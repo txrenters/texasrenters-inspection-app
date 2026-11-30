@@ -2315,6 +2315,9 @@ export class AdminService {
    * Metadata itself is still not exposed: it can hold a rejection reason or a
    * TBD note. `detail` names only the thing acted on -- the area for an area's
    * review mark, the finding's title for a decision -- and is null otherwise.
+   * The one exception is a correction (`INSPECTION_..._CORRECTED`): its reason
+   * is written for the record, to say why a stored fact was changed by hand,
+   * and the line is meaningless without it.
    */
   async inspectionAudit(user: AuthenticatedUser, id: string, query: AuditListQueryDto) {
     const where = {
@@ -2376,6 +2379,15 @@ export class AdminService {
         typeof row.metadata.areaName === 'string'
           ? row.metadata.areaName
           : null;
+      const correctionReason =
+        row.entityType === 'Inspection' &&
+        /^INSPECTION_[A-Z_]+_CORRECTED$/.test(row.action) &&
+        row.metadata &&
+        typeof row.metadata === 'object' &&
+        !Array.isArray(row.metadata) &&
+        typeof row.metadata.reason === 'string'
+          ? row.metadata.reason
+          : null;
       return {
         id: row.id,
         action: row.action,
@@ -2388,7 +2400,7 @@ export class AdminService {
         detail:
           row.entityType === 'InspectionFinding'
             ? (findingTitle.get(row.entityId) ?? null)
-            : areaName,
+            : (areaName ?? correctionReason),
       };
     });
     return this.page(items, total, query);

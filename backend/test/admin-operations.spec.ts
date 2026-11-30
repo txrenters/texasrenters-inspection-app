@@ -196,8 +196,28 @@ describe('administrator inspection operations', () => {
             actorApiClientId: 'client-1',
             metadata: {},
           },
+          {
+            id: 'audit-5',
+            action: 'INSPECTION_ON_SITE_TIME_CORRECTED',
+            createdAt: at,
+            entityType: 'Inspection',
+            entityId: 'inspection-1',
+            actorUserId: 'user-ernie',
+            actorApiClientId: null,
+            metadata: { reason: 'Submitted six days after the walk', from: 'x', to: 'y' },
+          },
+          {
+            id: 'audit-6',
+            action: 'INSPECTION_RESCHEDULED',
+            createdAt: at,
+            entityType: 'Inspection',
+            entityId: 'inspection-1',
+            actorUserId: 'user-ernie',
+            actorApiClientId: null,
+            metadata: { reason: 'private' },
+          },
         ]),
-        count: jest.fn().mockResolvedValue(3),
+        count: jest.fn().mockResolvedValue(5),
       },
       userProfile: {
         findMany: jest.fn().mockResolvedValue([{ id: 'user-ernie', displayName: 'Ernie' }]),
@@ -214,6 +234,9 @@ describe('administrator inspection operations', () => {
       { action: 'FINDING_APPROVED', actorName: 'Ernie', detail: 'Leak under the sink' },
       { action: 'AREA_REVIEWED', actorName: 'Ernie', detail: 'Living Room' },
       { action: 'INSPECTION_ASSIGNED', actorName: 'API client', detail: null },
+      // A hand correction says why; any other action's reason stays private.
+      { action: 'INSPECTION_ON_SITE_TIME_CORRECTED', actorName: 'Ernie', detail: 'Submitted six days after the walk' },
+      { action: 'INSPECTION_RESCHEDULED', actorName: 'Ernie', detail: null },
     ]);
     // A finding's title is only read for this inspection's findings.
     expect(prisma.inspectionFinding.findMany).toHaveBeenCalledWith({
