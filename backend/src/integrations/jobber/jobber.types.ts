@@ -34,6 +34,12 @@ export interface JobberConfig {
    */
   dayActionsEnabled: boolean;
   /**
+   * JOBBER_SCHEDULE_EDITS: whether the Schedule's visit windows change
+   * anything. `test` keeps a change here and never sends it; `live` sends
+   * each change made while live.
+   */
+  scheduleEdits: 'off' | 'test' | 'live';
+  /**
    * Whether the console may make an invoice or record a payment. Off until the
    * console sends them to Jobber: before that, either would exist here only.
    */

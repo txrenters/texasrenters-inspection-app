@@ -6,7 +6,9 @@ import type {
   JobberDayState,
   JobberDayTechnician,
   JobberDayWorkOrder,
+  JobberScheduleEdits,
   JobberVisitExtras,
+  JobberVisitPendingChange,
 } from '@texasrenters/shared';
 
 import { BUSINESS_TIME_ZONE, businessDate } from '../../common/business-day';
@@ -47,6 +49,11 @@ export interface StoredJobberVisit {
   inspectionId: string | null;
   lastAttemptAt: Date | null;
   payload: JobberVisit | null;
+  /**
+   * The office's changes from the Schedule's windows that Jobber does not show
+   * yet (2026-12-01). `payload` already has them laid over.
+   */
+  change?: JobberVisitPendingChange | null;
 }
 
 export interface DayTechnician {
@@ -73,6 +80,8 @@ export interface DayInput {
   pushesEnabled: boolean;
   /** JOBBER_DAY_ACTIONS_ENABLED: whether the buttons that send to Jobber are offered. */
   actionsEnabled?: boolean;
+  /** JOBBER_SCHEDULE_EDITS: whether the Schedule's visit windows change anything. */
+  scheduleEdits?: JobberScheduleEdits;
 }
 
 const OPEN = new Set(['SCHEDULED', 'IN_PROGRESS']);
@@ -194,6 +203,14 @@ export function compareJobberDay(input: DayInput): JobberDayComparison {
     const visit = inspection.jobberVisitId ? visitById.get(inspection.jobberVisitId) : undefined;
     const payload = visit?.payload ?? null;
     const cancelled = inspection.status === CANCELLED;
+    const changed = visit?.change ?? null;
+    // Moved to another day in the Schedule's windows: it is drawn there, from
+    // the visit, and not here as well.
+    if (changed?.kinds.includes('SCHEDULE') && payload?.startAt && businessDate(new Date(payload.startAt)) !== input.date)
+      continue;
+    // The team the office chose is the team drawn, in place of the inspection's
+    // one technician, until Jobber has it and the sync brings it back.
+    const chosenTeam = changed?.kinds.includes('TEAM') ? peopleHere(payload) : null;
 
     // A cancelled inspection with nothing open in Jobber is simply over.
     if (cancelled && (!payload?.startAt || payload.completedAt || visit?.status === 'IGNORED' || (visit && unseen(visit))))
@@ -251,10 +268,11 @@ export function compareJobberDay(input: DayInput): JobberDayComparison {
       buildingId: inspection.buildingId ?? buildingOf(payload),
       inspectionType: inspection.inspectionType,
       status: inspection.status,
-      technicianId: inspection.technician?.id ?? null,
-      technicianIds: [
-        ...new Set([...(inspection.technician ? [inspection.technician.id] : []), ...peopleHere(payload)]),
-      ],
+      technicianId: chosenTeam ? (chosenTeam[0] ?? null) : (inspection.technician?.id ?? null),
+      technicianIds:
+        chosenTeam ?? [
+          ...new Set([...(inspection.technician ? [inspection.technician.id] : []), ...peopleHere(payload)]),
+        ],
       here: {
         startAt: inspection.scheduledStartAt?.toISOString() ?? null,
         technician: inspection.technician?.displayName ?? null,
@@ -274,6 +292,7 @@ export function compareJobberDay(input: DayInput): JobberDayComparison {
       importNote: null,
       job: inspection.job ?? null,
       workOrder: inspection.workOrder ?? null,
+      change: changed,
     });
   }
 
@@ -302,6 +321,7 @@ export function compareJobberDay(input: DayInput): JobberDayComparison {
             : visit.status === 'SKIPPED_COMPLETE'
               ? 'Already completed in Jobber'
               : (visit.failureMessage ?? 'Not named as an inspection'),
+        change: visit.change ?? null,
       });
       for (const id of peopleHere(payload)) workPeople.add(id);
       continue;
@@ -339,6 +359,7 @@ export function compareJobberDay(input: DayInput): JobberDayComparison {
       ],
       waitingToSend: false,
       importNote: elsewhere ? null : (visit.failureMessage ?? humanStatus(visit.status)),
+      change: visit.change ?? null,
     });
   }
 
@@ -355,6 +376,7 @@ export function compareJobberDay(input: DayInput): JobberDayComparison {
     syncedAt: input.connection?.lastSyncCompletedAt?.toISOString() ?? null,
     pushesEnabled: input.pushesEnabled,
     actionsEnabled: input.actionsEnabled ?? false,
+    scheduleEdits: input.scheduleEdits ?? 'off',
     connected: Boolean(input.connection?.connected),
     technicians,
     rows,

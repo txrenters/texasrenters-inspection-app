@@ -76,6 +76,11 @@ export function getJobberConfig(env: NodeJS.ProcessEnv = process.env): JobberCon
     // built, so its Send / Cancel / Complete buttons stay hidden until one has
     // been tried on a demo visit. Reading from Jobber is not affected.
     dayActionsEnabled: env.JOBBER_DAY_ACTIONS_ENABLED === 'true',
+    // The Schedule's visit windows (2026-12-01). Exactly "test" or "live", else
+    // off, so a typo cannot start writing to Jobber. In "test" a change is kept
+    // here and never sent; only "live" sends, and only what is made while live.
+    scheduleEdits:
+      env.JOBBER_SCHEDULE_EDITS === 'test' ? 'test' : env.JOBBER_SCHEDULE_EDITS === 'live' ? 'live' : 'off',
     // Off unless exactly "true" (2026-11-05). Jobber is the record of what
     // the office billed and was paid. Until the console sends an invoice or a
     // payment to Jobber, one made here would be a second record that Jobber,

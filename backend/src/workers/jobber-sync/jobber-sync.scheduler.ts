@@ -9,6 +9,7 @@ import { JobberMirrorFileWorker } from './jobber-mirror-files.worker';
 import { JobberMirrorWorker } from './jobber-mirror.worker';
 import { JobberOutboundWorker } from './jobber-outbound.worker';
 import { JobberSyncWorker } from './jobber-sync.worker';
+import { JobberVisitChangeWorker } from './jobber-visit-change.worker';
 
 /**
  * Runs the Jobber pull on a schedule.
@@ -37,6 +38,7 @@ export class JobberSyncScheduler implements OnModuleInit, OnModuleDestroy {
   constructor(
     @Inject(JobberSyncWorker) private readonly worker: JobberSyncWorker,
     @Inject(JobberOutboundWorker) private readonly outbound: JobberOutboundWorker,
+    @Inject(JobberVisitChangeWorker) private readonly visitChanges: JobberVisitChangeWorker,
     @Inject(JobberInvoiceWorker) private readonly invoices: JobberInvoiceWorker,
     @Inject(JobberInvoiceFileWorker) private readonly invoiceFiles: JobberInvoiceFileWorker,
     @Inject(JobberMirrorWorker) private readonly mirror: JobberMirrorWorker,
@@ -137,6 +139,20 @@ export class JobberSyncScheduler implements OnModuleInit, OnModuleDestroy {
       } catch (error) {
         this.logger.error(
           `Jobber push failed: ${error instanceof Error ? error.message : 'unknown error'}`,
+        );
+      }
+      try {
+        // The office's changes from the Schedule's windows, on the same tick and
+        // after the outbox: still one writer to Jobber at a time. Sends nothing
+        // unless JOBBER_SCHEDULE_EDITS is `live`.
+        const changed = await withTenant(organizationId, () => this.visitChanges.run(organizationId));
+        if (changed.processed)
+          this.logger.log(
+            `Schedule changes: ${changed.sent} sent, ${changed.failed} retrying, ${changed.abandoned} abandoned.`,
+          );
+      } catch (error) {
+        this.logger.error(
+          `Schedule changes failed: ${error instanceof Error ? error.message : 'unknown error'}`,
         );
       }
       try {

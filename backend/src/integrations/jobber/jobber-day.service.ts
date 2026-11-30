@@ -13,6 +13,8 @@ import { businessDate, businessDayBounds, businessDayFromQuery } from '../../com
 import { PrismaService } from '../../common/prisma.service';
 import { workOrderStanding } from '../../work-orders/work-order-standing';
 import { compareJobberDay, type StoredJobberVisit } from './jobber-day';
+import { layChanges, pendingOf, type StoredVisitChange } from './jobber-visit-change';
+import { JobberVisitChangeService } from './jobber-visit-change.service';
 import { getJobberConfig } from './jobber.config';
 import { jobberVisitSchema } from './jobber.schemas';
 
@@ -23,7 +25,10 @@ import { jobberVisitSchema } from './jobber.schemas';
  */
 @Injectable()
 export class JobberDayService {
-  constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
+  constructor(
+    @Inject(PrismaService) private readonly prisma: PrismaService,
+    @Inject(JobberVisitChangeService) private readonly visitChanges: JobberVisitChangeService,
+  ) {}
 
   async day(organizationId: string, query?: string): Promise<JobberDayComparison> {
     const instant = businessDayFromQuery(query);
@@ -102,7 +107,10 @@ export class JobberDayService {
          AND (payload->>'startAt')::timestamptz < ${end}
     `;
     const linked = inspections.map((row) => row.jobberVisitId).filter((id): id is string => Boolean(id));
-    const visitIds = [...new Set([...linked, ...onTheDay.map((row) => row.jobberVisitId)])];
+    // And the visits the office moved onto the day in the Schedule's windows,
+    // which Jobber's copy still has on another (2026-12-01).
+    const movedOnto = await this.visitChanges.movedOnto(organizationId, date);
+    const visitIds = [...new Set([...linked, ...onTheDay.map((row) => row.jobberVisitId), ...movedOnto])];
     const stored = visitIds.length
       ? await this.prisma.jobberVisitImport.findMany({
           where: { organizationId, jobberVisitId: { in: visitIds } },
@@ -116,10 +124,36 @@ export class JobberDayService {
           },
         })
       : [];
-    const visits: StoredJobberVisit[] = stored.map((row) => {
-      const parsed = row.payload ? jobberVisitSchema.safeParse(row.payload) : null;
-      return { ...row, payload: parsed?.success ? parsed.data : null };
-    });
+    // The office's own changes to these visits, laid over Jobber's copy: every
+    // test change in `test`, the ones still to send in `live`, none when off.
+    // The stored visit is not altered -- this is only how the day is drawn.
+    const changeRows = await this.visitChanges.changes(organizationId, visitIds);
+    const changesOf = new Map<string, StoredVisitChange[]>();
+    for (const change of changeRows)
+      changesOf.set(change.jobberVisitId, [...(changesOf.get(change.jobberVisitId) ?? []), change]);
+    const jobberPeople = new Map(
+      changeRows.some((change) => change.kind === 'TEAM')
+        ? (await this.visitChanges.people(organizationId)).map((person) => [person.jobberUserId, person] as const)
+        : [],
+    );
+    const visits: StoredJobberVisit[] = stored
+      // Deleted in Jobber by a change already sent: gone, whatever the stored
+      // copy says until the next full sync notices.
+      .filter(
+        (row) =>
+          !(changesOf.get(row.jobberVisitId) ?? []).some(
+            (change) => change.kind === 'DELETE' && change.status === 'SENT',
+          ),
+      )
+      .map((row) => {
+        const parsed = row.payload ? jobberVisitSchema.safeParse(row.payload) : null;
+        const changes = changesOf.get(row.jobberVisitId) ?? [];
+        return {
+          ...row,
+          payload: parsed?.success ? layChanges(parsed.data, changes, jobberPeople) : null,
+          change: pendingOf(changes),
+        };
+      });
 
     // The building each Jobber property is linked to, so Jobber's own work is
     // on the Schedule's map too (2026-11-26). Stored links only: nothing is
@@ -207,6 +241,7 @@ export class JobberDayService {
         : null,
       pushesEnabled: getJobberConfig().pushEditsEnabled,
       actionsEnabled: getJobberConfig().dayActionsEnabled,
+      scheduleEdits: getJobberConfig().scheduleEdits,
     });
   }
 }
