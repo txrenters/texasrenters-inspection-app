@@ -219,6 +219,7 @@ export function ConsoleMap({
           <PortfolioLayers
             highlighted={portfolioOptions.highlighted ?? null}
             otherProperties={preferences.otherProperties}
+            pins={portfolioOptions.pins ?? null}
             properties={properties}
             selectedPropertyId={portfolioOptions.selectedPropertyId ?? null}
             searched={portfolioOptions.searched ?? null}

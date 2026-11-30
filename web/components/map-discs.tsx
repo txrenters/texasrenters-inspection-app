@@ -199,3 +199,48 @@ export function popupOffsets([x, y]: [number, number]) {
     'bottom-right': [x - diagonal, y - diagonal] as [number, number],
   };
 }
+
+/**
+ * A visit's pin as Jobber's map draws one (the office, 2026-12-01: "also the
+ * icons"): a pale green ring for a visit still to do, a dark green disc with a
+ * tick once it is completed, and a red one, the calendar struck through, for a
+ * visit nobody is on yet.
+ */
+export type VisitPinKind = 'todo' | 'done' | 'unassigned';
+
+export const VISIT_PIN_WORDS: Record<VisitPinKind, string> = {
+  todo: 'to do',
+  done: 'completed',
+  unassigned: 'nobody assigned',
+};
+
+export const VisitPin = memo(function VisitPin({ kind }: { kind: VisitPinKind }) {
+  return (
+    <svg
+      aria-hidden
+      className="drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)]"
+      data-visit-pin={kind}
+      height="24"
+      viewBox="0 0 24 24"
+      width="24"
+    >
+      {kind === 'todo' ? (
+        <circle cx="12" cy="12" fill="#1f2d27" r="7.5" stroke="#c8efba" strokeWidth="4" />
+      ) : kind === 'done' ? (
+        <>
+          <circle cx="12" cy="12" fill="#3f6f3c" r="10" stroke="#2f552d" strokeWidth="1" />
+          <path d="M7.4 12.4l3.1 3.1 6.1-6.6" fill="none" stroke="#d9f5cf" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.4" />
+        </>
+      ) : (
+        <>
+          <circle cx="12" cy="12" fill="#f0847d" r="10" stroke="#d9605a" strokeWidth="1" />
+          {/* A calendar, struck through: on the day, with nobody to do it. */}
+          <rect fill="none" height="8.5" rx="1.4" stroke="#fff" strokeWidth="1.5" width="10" x="7" y="8" />
+          <path d="M7 11h10M9.6 6.6v2.4M14.4 6.6v2.4" fill="none" stroke="#fff" strokeLinecap="round" strokeWidth="1.5" />
+          <path d="M6.2 6.2l11.6 11.6" fill="none" stroke="#f0847d" strokeLinecap="round" strokeWidth="3.4" />
+          <path d="M6.2 6.2l11.6 11.6" fill="none" stroke="#fff" strokeLinecap="round" strokeWidth="1.5" />
+        </>
+      )}
+    </svg>
+  );
+});
