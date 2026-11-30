@@ -33,6 +33,7 @@ import { businessDate } from '../common/business-day';
 import { ApplicationError } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
 import { shownItem } from './deleted-items';
+import { REQUISITION_ARRIVALS, requisitionArrivals } from './requisition-arrivals';
 import { nextDocumentCode, readPurchasingSettings, readPurchasingSetup, readStanding } from './purchasing-settings';
 import { RequisitionApproversService } from './requisition-approvers';
 import { ATTACHABLE, requisitionFiles } from './requisition-files';
@@ -349,10 +350,11 @@ export class PurchasingService {
     // Somebody else's, or another office's, is simply not there.
     if (!requisition) throw new ApplicationError(404, 'REQUISITION_NOT_FOUND', 'That requisition is not on the list.');
     const itemIds = requisition.lines.flatMap((line) => (line.item ? [line.item.id] : []));
-    const [companies, rules, levels, audits, orders, files, attached, office, unordered] = await Promise.all([
+    const [companies, rules, levels, audits, orders, files, attached, office, unordered, sources] = await Promise.all([
       this.companies(organizationId),
       this.rules(this.prisma, user),
-      itemIds.length ? this.prisma.stockLevel.groupBy({ by: ['itemId'], where: { organizationId, itemId: { in: itemIds } }, _sum: { quantity: true } }) : [],
+      // Value too (2026-11-30): what an order line with no price would do to an item's average cost.
+      itemIds.length ? this.prisma.stockLevel.groupBy({ by: ['itemId'], where: { organizationId, itemId: { in: itemIds } }, _sum: { quantity: true, valueCents: true } }) : [],
       this.prisma.auditLog.findMany({
         where: { organizationId, entityType: ENTITY, entityId: requisitionId },
         select: { action: true, actorUserId: true, metadata: true, createdAt: true },
@@ -361,7 +363,19 @@ export class PurchasingService {
       // The orders carrying its lines (2026-11-23: an order may carry several requisitions'); a cancelled one gave them back.
       this.prisma.purchaseOrder.findMany({
         where: { organizationId, status: { not: 'CANCELLED' }, sources: { some: { requisitionId, releasedAt: null } } },
-        select: { id: true, number: true, status: true, vendorId: true, vendor: { select: { id: true, number: true, name: true } } },
+        select: {
+          id: true,
+          number: true,
+          status: true,
+          vendorId: true,
+          vendor: { select: { id: true, number: true, name: true } },
+          // What happens next (2026-11-30): sent or not, who approved it, its bill, finished short.
+          sentAt: true,
+          approvedAt: true,
+          approvedBy: { select: { displayName: true } },
+          bill: { select: { status: true } },
+          shortClosedAt: true,
+        },
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       }),
       requisitionFiles(this.prisma, user, requisition),
@@ -370,6 +384,8 @@ export class PurchasingService {
       this.prisma.invoiceSettings.findUnique({ where: { organizationId }, select: { companyName: true, addressLine1: true, addressLine2: true, phone: true, email: true } }),
       // Its lines with an item and on no live order: what Make orders may still order (2026-11-23).
       this.prisma.purchaseRequisitionLine.count({ where: { organizationId, requisitionId, itemId: { not: null }, orderSources: { none: { releasedAt: null } } } }),
+      // Its lines on live orders and what arrived of them (2026-11-30): where each line stands, and what came into stock.
+      this.prisma.purchaseOrderSource.findMany({ where: { organizationId, requisitionId, releasedAt: null, order: { status: { not: 'CANCELLED' } } }, select: REQUISITION_ARRIVALS }),
     ]);
     // What arrived on its orders (2026-11-24): it reached Received with nothing in its history saying so.
     const orderNumber = new Map(orders.map((order) => [order.id, order.number]));
@@ -388,6 +404,7 @@ export class PurchasingService {
     const actors = actorIds.length ? await this.prisma.userProfile.findMany({ where: { id: { in: actorIds } }, select: { id: true, displayName: true } }) : [];
     const nameOf = new Map(actors.map((actor) => [actor.id, actor.displayName]));
     const onHand = new Map(levels.map((level) => [level.itemId, level._sum.quantity ?? 0]));
+    const stocked = requisitionArrivals(sources, new Map(levels.map((level) => [level.itemId, { onHand: level._sum.quantity ?? 0, valueCents: level._sum.valueCents ?? 0 }])));
     const history: RequisitionHistoryEntry[] = steps.map((audit) => {
       const note = (audit.metadata as { note?: string | null } | null)?.note;
       return { at: audit.createdAt.toISOString(), by: (audit.actorUserId && nameOf.get(audit.actorUserId)) || 'Somebody', what: `${audit.what}${note ? `: ${note}` : ''}` };
@@ -416,12 +433,25 @@ export class PurchasingService {
         notes: line.notes,
         onHand: line.item ? (onHand.get(line.item.id) ?? 0) : null,
         reorderLevel: line.item?.reorderLevel ?? null,
+        progress: stocked.progress.get(line.id) ?? null,
       })),
       quotes: requisition.quotes,
       decidedBy: requisition.decidedBy?.displayName ?? null,
       decidedAt: requisition.decidedAt?.toISOString() ?? null,
       history,
-      orders: orders.map((order) => ({ id: order.id, number: order.number, status: order.status, vendor: order.vendor })),
+      orders: orders.map((order) => ({
+        id: order.id,
+        number: order.number,
+        status: order.status,
+        vendor: order.vendor,
+        sentAt: order.sentAt?.toISOString() ?? null,
+        approvedBy: order.approvedBy?.displayName ?? null,
+        approvedAt: order.approvedAt?.toISOString() ?? null,
+        billStatus: order.bill?.status ?? null,
+        shortClosed: Boolean(order.shortClosedAt),
+      })),
+      intoStock: stocked.intoStock,
+      unpriced: stocked.unpriced,
       from: {
         // The company the stock is for, as its books name it; else the office's own name on its invoices.
         name: summary.company?.name ?? office?.companyName ?? 'TexasRenters.com',

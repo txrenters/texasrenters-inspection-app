@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { STOCK_PREFIX, averageCostCents, stockCode, stockKey, stockStatus, stockSummary } from '../src/contracts/inventory';
+import { STOCK_PREFIX, averageCostAfter, averageCostCents, stockCode, stockKey, stockStatus, stockSummary } from '../src/contracts/inventory';
 
 // Inventory, phase 1 (2026-11-19). Every figure invented.
 describe('how much stock is enough', () => {
@@ -21,6 +21,14 @@ describe('what one unit cost', () => {
   it('is the value on hand over the units on hand, to the cent', () => {
     expect(averageCostCents(18 * 342 + 5 * 360, 23)).toBe(346);
     expect(averageCostCents(0, 0)).toBeNull();
+  });
+
+  // 2026-11-30: an order line with no price brings its goods in at $0.00.
+  it('falls when goods come in for nothing, and is what they cost when there was none', () => {
+    expect(averageCostAfter({ onHand: 2_000, valueCents: 2_000 * 500 }, 1_000, 0)).toBe(333);
+    expect(averageCostAfter({ onHand: 0, valueCents: 0 }, 12, 390)).toBe(390);
+    expect(averageCostAfter({ onHand: 0, valueCents: 0 }, 12, 0)).toBe(0);
+    expect(averageCostAfter({ onHand: 0, valueCents: 0 }, 0, 0)).toBeNull();
   });
 });
 

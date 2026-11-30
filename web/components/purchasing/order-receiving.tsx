@@ -4,8 +4,11 @@ import {
   VENDOR_BILL_STATUS_LABEL,
   VENDOR_PAYMENT_METHODS,
   VENDOR_PAYMENT_METHOD_LABEL,
+  averageCostAfter,
+  averageCostCents,
   formatMoney,
   parseMoney,
+  zeroPriceEffect,
   type GoodsReceiptRow,
   type PurchaseOrderDetail,
   type VendorBillStatus,
@@ -267,6 +270,12 @@ function ReceiveDialog({ data, onClose, onPosted }: { data: PurchaseOrderDetail;
   });
   const invalid = rows.some((row) => row.quantity === null || row.over) || !rows.some((row) => row.quantity) || !fallback || Boolean(aheadOfTexas(receivedOn));
   const units = rows.reduce((sum, row) => sum + (row.quantity ?? 0), 0);
+  // A line with no price comes into stock at $0.00 and pulls the item's average cost down (2026-11-30): said before it is posted.
+  const unpriced = rows.flatMap((row) => {
+    if (row.line.unitPriceCents !== 0 || !row.quantity || row.over) return [];
+    const stock = row.line.stock ?? { onHand: 0, valueCents: 0 };
+    return [{ line: row.line, quantity: row.quantity, before: averageCostCents(stock.valueCents, stock.onHand), after: averageCostAfter(stock, row.quantity, 0) }];
+  });
 
   return (
     <FormDialog
@@ -373,6 +382,15 @@ function ReceiveDialog({ data, onClose, onPosted }: { data: PurchaseOrderDetail;
           </TableBody>
         </Table>
       </div>
+      {unpriced.map(({ line, quantity, before, after }) => (
+        <Alert key={line.id} variant="warning">
+          <AlertDescription>
+            <p>
+              <strong>{line.item.code} has no price on this order ($0.00).</strong> {zeroPriceEffect(line.item.code, quantity, before, after)} To bring it in at what it cost, close this and set the price with Change the order first.
+            </p>
+          </AlertDescription>
+        </Alert>
+      ))}
       <Field>
         <FieldLabel htmlFor="receive-note">Note, for damage or a short delivery</FieldLabel>
         <Input autoComplete="off" id="receive-note" maxLength={500} onChange={(event) => setNote(event.target.value)} value={note} />

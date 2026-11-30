@@ -337,7 +337,8 @@ export class PurchaseOrdersService {
     const organizationId = user.organizationId;
     const order = await this.prisma.purchaseOrder.findFirst({ where: { id: orderId, organizationId, AND: [this.visible(user)] }, select: ROW });
     if (!order) throw new ApplicationError(404, 'PURCHASE_ORDER_NOT_FOUND', 'That purchase order is not on the list.');
-    const [companies, setup, standing, office, deliveries, audits, receipts, vendorFiles] = await Promise.all([
+    const itemIds = [...new Set(order.lines.map((line) => line.item.id))];
+    const [companies, setup, standing, office, deliveries, audits, receipts, vendorFiles, levels] = await Promise.all([
       this.companyNames(organizationId),
       readPurchasingSetup(this.prisma, organizationId),
       readStanding(this.prisma, user),
@@ -370,7 +371,10 @@ export class PurchaseOrdersService {
         organizationId,
         requisitionsOf(order).map((requisition) => requisition.id),
       ),
+      // Each item's stock now (2026-11-30): Receive goods says what a line with no price does to its average cost.
+      itemIds.length ? this.prisma.stockLevel.groupBy({ by: ['itemId'], where: { organizationId, itemId: { in: itemIds } }, _sum: { quantity: true, valueCents: true } }) : [],
     ]);
+    const stockOf = new Map(levels.map((level) => [level.itemId, { onHand: level._sum.quantity ?? 0, valueCents: level._sum.valueCents ?? 0 }]));
     // Each requisition on it (2026-11-23): who asked, its lines here of all, and where it is.
     const onIt = requisitionsOf(order);
     const requisitions = await this.prisma.purchaseRequisition.findMany({
@@ -458,6 +462,7 @@ export class PurchaseOrdersService {
           requestedQuantity: its.reduce((sum, share) => sum + share.quantity, 0),
           receivedQuantity: line.receivedQuantity,
           shares: lineShares,
+          stock: stockOf.get(line.item.id) ?? { onHand: 0, valueCents: 0 },
         };
       }),
       requisitionsOn: onIt.flatMap((one): PurchaseOrderRequisition[] => {

@@ -700,6 +700,97 @@ describe('a requisition and its order', () => {
   });
 });
 
+// 2026-11-30, the office: "when the PR process is finished, it's not added to the stocks inventory". It goes in when it is received on the order.
+describe('what happens next, and what went into stock', () => {
+  const mount = (data: RequisitionDetail) => {
+    hooks.useRequisition.mockReturnValue({ isLoading: false, isError: false, data });
+    return render(<RequisitionPage />);
+  };
+  const READ = { edit: false, submit: false, cancel: false, approve: false, sendBack: false, reject: false, order: false, approveBlocked: null, attach: true, recall: false, reopen: false };
+  const HILL = { id: 'vendor-hill', number: 'V-00003', name: 'Hill Country Supply' };
+  const progress = (onOrder: number, received: number) => ({ order: { id: 'order-34', number: 'PO-0034' }, onOrder, received, stillToCome: onOrder - received });
+  const section = (name: string) => screen.getByRole('heading', { name }).closest('section') as HTMLElement;
+
+  it('says it waits to be sent to the vendor, that nothing is in stock until it is received on the order, and warns of an order line with no price', () => {
+    const [filters, batteries] = detail().lines;
+    mount(
+      detail({
+        status: 'ORDERED',
+        stage: 'PENDING_ORDER',
+        decidedBy: 'Sample Approver',
+        decidedAt: '2026-11-25T19:47:00.000Z',
+        orders: [{ id: 'order-34', number: 'PO-0034', status: 'APPROVED', vendor: HILL, sentAt: null, approvedBy: 'Pat Example', approvedAt: '2026-11-25T19:48:00.000Z', billStatus: null, shortClosed: false }],
+        lines: [
+          { ...filters!, estimatedUnitCostCents: 0, place: { id: 'place-stockroom', code: 'STORE', name: 'Stockroom' }, progress: progress(36, 0) },
+          { ...batteries!, place: { id: 'place-stockroom', code: 'STORE', name: 'Stockroom' }, progress: progress(24, 0) },
+        ],
+        intoStock: [],
+        unpriced: [{ order: { id: 'order-34', number: 'PO-0034' }, item: { id: 'item-filter', code: 'FLT-20251', name: 'Filter 20x25x1' }, stillToCome: 36, averageCostCents: 390, averageCostAfterCents: 195 }],
+        can: READ,
+      }),
+    );
+
+    const next = section('What Happens Next');
+    expect(next.textContent).toContain('Waiting to be sent to the vendor. PO-0034 to Hill Country Supply is approved (Released) but not sent yet.');
+    expect(next.textContent).toContain('stock goes up only when the goods are received on PO-0034');
+    const now = within(next).getByRole('listitem', { current: 'step' });
+    expect(now.textContent).toContain('Send PO-0034 to Hill Country Supply');
+    expect(within(now).getByRole('link', { name: 'Open PO-0034' }).getAttribute('href')).toBe('/purchasing/orders/order-34');
+    expect(next.textContent).toContain('This is the step that puts it into stock: 36 × FLT-20251, 24 × BAT-9V into Stockroom.');
+    expect(within(next).getByRole('alert').textContent).toBe(
+      "PO-0034 has no price on FLT-20251 ($0.00). Received like this, 36 come into stock at $0.00, and FLT-20251's average cost falls from $3.90 to $1.95. Set the price with Change the order on PO-0034 before it is received.",
+    );
+
+    // Each line: its order, what is on it, what came and what is still to come.
+    const lines = within(screen.getByRole('table', { name: 'Lines' }));
+    expect(lines.getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual(expect.arrayContaining(['Quantity', 'Purchase Order', 'On Order', 'Received', 'Still to Come']));
+    // Quantity 24; on PO-0034: 24 on order, none received, 24 still to come.
+    const cells = within(lines.getByRole('row', { name: /BAT-9V/ }))
+      .getAllByRole('cell')
+      .map((cell) => cell.textContent);
+    expect(cells.slice(cells.indexOf('PO-0034') - 1, cells.indexOf('PO-0034') + 4)).toEqual(['24', 'PO-0034', '24', '0', '24']);
+
+    expect(section('Into Stock').textContent).toContain('Nothing from this requisition has been received, so nothing is in stock from it yet. 60 units are still to come on PO-0034.');
+    expect(screen.getByRole('region', { name: 'Requisition Statistics' }).textContent).toContain('Received:0 of 60');
+  });
+
+  it('lists each receipt that brought its share into stock, a reversed one struck through, and what is next for the bill', () => {
+    mount(
+      detail({
+        status: 'ORDERED',
+        stage: 'RECEIVED',
+        orders: [{ id: 'order-34', number: 'PO-0034', status: 'RECEIVED', vendor: HILL, sentAt: '2026-11-24T15:00:00.000Z', approvedBy: 'Pat Example', approvedAt: '2026-11-24T14:00:00.000Z', billStatus: null, shortClosed: false }],
+        lines: detail().lines.map((line) => ({ ...line, progress: progress(line.quantity, line.quantity) })),
+        intoStock: [
+          { id: 'rl-1', receipt: 'RCV-0012', order: { id: 'order-34', number: 'PO-0034' }, receivedOn: '2026-11-27', item: { id: 'item-filter', code: 'FLT-20251', name: 'Filter 20x25x1' }, place: { id: 'place-stockroom', name: 'Stockroom' }, quantity: 36, unitCostCents: 390, by: 'Sample Receiver', reversed: null },
+          { id: 'rl-2', receipt: 'RCV-0013', order: { id: 'order-34', number: 'PO-0034' }, receivedOn: '2026-11-27', item: { id: 'item-battery', code: 'BAT-9V', name: 'Battery, 9 V' }, place: { id: 'place-stockroom', name: 'Stockroom' }, quantity: 24, unitCostCents: 185, by: 'Sample Receiver', reversed: { reason: 'Counted twice', at: '2026-11-27T20:00:00.000Z' } },
+          { id: 'rl-3', receipt: 'RCV-0014', order: { id: 'order-34', number: 'PO-0034' }, receivedOn: '2026-11-28', item: { id: 'item-battery', code: 'BAT-9V', name: 'Battery, 9 V' }, place: { id: 'place-stockroom', name: 'Stockroom' }, quantity: 24, unitCostCents: 185, by: 'Sample Receiver', reversed: null },
+        ],
+        unpriced: [],
+        can: READ,
+      }),
+    );
+
+    const next = section('What Happens Next');
+    expect(next.textContent).toContain('Everything has arrived and is in stock.');
+    expect(within(next).getByRole('listitem', { current: 'step' }).textContent).toContain("Enter the vendor's bill on PO-0034");
+    expect(within(next).queryByRole('alert')).toBeNull();
+
+    const stock = section('Into Stock');
+    // 36 at $3.90 and 24 at $1.85 are in; the reversed 24 count for nothing.
+    expect(stock.textContent).toContain('60 of 60 in stock · $184.80');
+    const table = within(within(stock).getByRole('table', { name: 'What went into stock from this requisition' }));
+    expect(table.getByRole('row', { name: /RCV-0012/ }).textContent).toContain('FLT-20251');
+    expect(within(table.getByRole('row', { name: /RCV-0012/ })).getByRole('link', { name: 'Item history' }).getAttribute('href')).toBe('/inventory/items/item-filter');
+    expect(within(table.getByRole('row', { name: /RCV-0012/ })).getByRole('link', { name: 'RCV-0012' }).getAttribute('href')).toBe('/purchasing/orders/order-34');
+    const reversed = table.getByRole('row', { name: /RCV-0013/ });
+    expect(reversed.textContent).toContain('Reversed');
+    expect(reversed.textContent).toContain('reversed: Counted twice');
+    expect(table.getByRole('row', { name: /Into stock from this requisition/ }).textContent).toContain('60');
+    expect(table.getByRole('row', { name: /Into stock from this requisition/ }).textContent).toContain('$184.80');
+  });
+});
+
 const orderRow = (over: Partial<PurchaseOrderRow> = {}): PurchaseOrderRow => ({
   id: 'order-9',
   number: 'PO-0009',

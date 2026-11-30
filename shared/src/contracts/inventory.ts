@@ -77,6 +77,15 @@ export function averageCostCents(valueCents: number, onHand: number): number | n
   return onHand > 0 ? Math.round(valueCents / onHand) : null;
 }
 
+/**
+ * Its average cost once `quantity` more arrive at `unitCostCents` each
+ * (2026-11-30): what a receipt at an order's price does to it. An order line
+ * with no price brings its goods in at $0.00 and pulls the average down.
+ */
+export function averageCostAfter(stock: { onHand: number; valueCents: number }, quantity: number, unitCostCents: number): number | null {
+  return averageCostCents(stock.valueCents + quantity * unitCostCents, stock.onHand + quantity);
+}
+
 /** A company's books, as the invoices know them: its Xero organisation. */
 export interface StockCompany {
   tenantId: string;

@@ -156,6 +156,11 @@ export interface PurchaseOrderLine {
   receivedQuantity: number;
   /** Each requisition's share, oldest first: what arrives goes to them in that order. */
   shares: PurchaseOrderShare[];
+  /**
+   * The item's stock now, everywhere (2026-11-30): Receive goods says what a
+   * receipt at this line's price does to its average cost.
+   */
+  stock?: { onHand: number; valueCents: number };
 }
 
 /** A requisition's share of an order line (2026-11-23). */
@@ -191,6 +196,24 @@ export function allocateReceived(receivedQuantity: number, shares: readonly { qu
     const given = Math.min(share.quantity, left);
     left -= given;
     return given;
+  });
+}
+
+/**
+ * How much of each receipt of an order line is one share's (2026-11-30): the
+ * receipts, in the order they were posted, fill the shares oldest requisition
+ * first, as `allocateReceived` gives them out. `receipts` are their
+ * quantities; `index` is the share's place among `shares`. The answer has one
+ * quantity a receipt, 0 for one that went to other shares.
+ */
+export function receiptsForShare(receipts: readonly number[], shares: readonly { quantity: number }[], index: number): number[] {
+  const start = shares.slice(0, Math.max(0, index)).reduce((sum, share) => sum + share.quantity, 0);
+  const end = start + (shares[index]?.quantity ?? 0);
+  let filled = 0;
+  return receipts.map((quantity) => {
+    const from = filled;
+    filled += Math.max(0, quantity);
+    return Math.max(0, Math.min(end, filled) - Math.max(start, from));
   });
 }
 
