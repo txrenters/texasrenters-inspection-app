@@ -81,9 +81,11 @@ const config: ExpoConfig = {
   // which means a new update URL compiled into every build.
   slug: 'inspection-texas-renters',
   /**
-   * Also the runtime version, via `runtimeVersion: { policy: 'appVersion' }`
-   * below — which makes this the fence between JavaScript and the native code
-   * it needs.
+   * The version the stores show. **Up to 1.4.0 it was also the runtime
+   * version**, through `runtimeVersion: { policy: 'appVersion' }`, which made
+   * it the fence between JavaScript and the native code it needs. From 1.4.1
+   * that fence is the pinned `runtimeVersion` below, and the history here is
+   * about it.
    *
    * **Bump it in the same change that adds a native module.** `expo-location`
    * and `expo-task-manager` landed on 2026-08-26 while this still said 1.0.0
@@ -126,8 +128,14 @@ const config: ExpoConfig = {
    * reason as `exit-reasons`: it is loaded with `requireOptionalNativeModule`,
    * and on a binary without it the queue keeps the `expo-file-system` uploader
    * it had. Uploads carry on with the app closed only on a build that has it.
+   *
+   * **1.4.1 (2026-12-01)** is the first build with that module, and a store
+   * number rather than a fence. App Store Connect takes no new build for a
+   * version once it is approved, and 1.4.0 was approved (Pending Developer
+   * Release), so the build had to be numbered higher. The runtime stays 1.4.0
+   * (below), so every phone already installed keeps receiving updates.
    */
-  version: '1.4.0',
+  version: '1.4.1',
   orientation: 'portrait',
   scheme: 'texasrenters-inspection',
   icon: './assets/icon.png',
@@ -236,10 +244,20 @@ const config: ExpoConfig = {
   // the whole difference being hoisted `@expo/config-plugins` files. A mismatch
   // is fatal, not a warning, so no build could complete at all.
   //
-  // What this costs: `version` must be bumped whenever native code, a plugin or
-  // a native dependency changes, or an update may reach a binary that cannot run
-  // it. That is a discipline rather than a guarantee — see the README.
-  runtimeVersion: { policy: 'appVersion' },
+  // What this costs: the runtime must change whenever native code, a plugin or
+  // a native dependency changes in a way the JavaScript needs, or an update may
+  // reach a binary that cannot run it. That is a discipline rather than a
+  // guarantee — see the README.
+  //
+  // **Pinned at '1.4.0' from 1.4.1 (2026-12-01)** -- the answer `appVersion`
+  // gave for 1.4.0, so the updates published from here reach every phone
+  // installed today as well as the new build. 1.4.1 exists only because App
+  // Store Connect takes no new build for an approved version (see `version`),
+  // and what it adds is optional to the JavaScript (`requireOptionalNativeModule`),
+  // so one bundle runs on both. The discipline above is now this string's:
+  // change it, not only `version`, in the change that adds native code the
+  // JavaScript cannot do without.
+  runtimeVersion: '1.4.0',
   extra: {
     dataSource: process.env.EXPO_PUBLIC_ENABLE_DEMO_DATA === 'true' ? 'mock' : 'api',
     apiBaseUrl: process.env.EXPO_PUBLIC_API_BASE_URL ?? null,

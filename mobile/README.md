@@ -71,12 +71,18 @@ EAS command with the `production` build and submit profiles.
 `preview` and `production`, matching their profile names. Publish with
 `eas update --channel production`.
 
-`runtimeVersion` uses the **`appVersion`** policy, so the runtime version is the
-`version` field in `app.config.ts`. An update published for `0.1.0` reaches
-installs built from `0.1.0` and no others.
+`runtimeVersion` used the **`appVersion`** policy up to 1.4.0, so the runtime
+version was the `version` field in `app.config.ts`. **From 1.4.1 (2026-12-01)
+it is pinned: `runtimeVersion: '1.4.0'`.** App Store Connect takes no new build
+for an approved version, so the build with `modules/background-upload` had to
+be 1.4.1, and its module is optional to the JavaScript, so the 1.4.0 phones
+already installed take the same updates. An update published for runtime
+`1.4.0` reaches installs whose runtime is `1.4.0` and no others.
 
-**This makes `version` load-bearing, not cosmetic.** Bump it whenever native
-code, a config plugin or a native dependency changes. Ship a native change
+**This makes `runtimeVersion` load-bearing, not cosmetic.** Change it whenever
+native code, a config plugin or a native dependency changes in a way the
+JavaScript cannot do without (a module loaded with `requireOptionalNativeModule`
+is the exception). Ship a native change
 without bumping, and an over-the-air update can deliver JavaScript that calls
 into a module the installed binary does not contain — which crashes on launch,
 for every device that takes the update, with no way to recall it.

@@ -32,6 +32,14 @@ the JavaScript would import a native module the binary does not contain.
 
 ## The runtime version is the whole mechanism
 
+> **From 1.4.1 (2026-12-01) the runtime is pinned**: `runtimeVersion: '1.4.0'`
+> in `app.config.ts`, while `version` says 1.4.1. App Store Connect takes no new
+> build for an approved version, so the build with `modules/background-upload`
+> had to be 1.4.1; that module is optional to the JavaScript, so 1.4.0 phones
+> run the same updates. Below, read "the runtime version" for `version` from
+> 1.4.1 on: it is the string to change when native code the JavaScript needs
+> is added.
+
 `app.config.ts` sets `runtimeVersion: { policy: 'appVersion' }`, so the runtime
 version *is* `version` — currently `1.0.0`. An update only reaches installs
 whose runtime version matches exactly.
