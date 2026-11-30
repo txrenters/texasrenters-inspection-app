@@ -6,6 +6,7 @@ import { environment } from '../config/environment';
 import type { PhotoCaptureType } from '../domain/models';
 import type { SnapshotCaptureSource } from '../capture/guided-capture';
 import { SessionExpiredError } from '../storage/offline-record-cache';
+import { backgroundUploader, type BackgroundUploader, photoUploadId } from './background-upload';
 
 /**
  * A photo upload that did not succeed, carrying the status that explains it.
@@ -62,58 +63,88 @@ export interface UploadRoomPhotoInput {
  * file upload task (RN FormData is unreliable for file URIs). The photo is
  * already persisted locally, so a failure here is recoverable — the caller marks
  * the snapshot FAILED and can retry with the same idempotency key.
+ *
+ * Through `background-upload` where the binary has it, so the photograph keeps
+ * going once the phone is locked or the app closed. Its id is the idempotency
+ * key: asked again after a restart, it collects the answer to the upload
+ * already made rather than sending another.
  */
-export async function uploadRoomPhoto(input: UploadRoomPhotoInput): Promise<{ id: string }> {
+export async function uploadRoomPhoto(
+  input: UploadRoomPhotoInput,
+  uploader: BackgroundUploader | undefined = backgroundUploader(),
+): Promise<{ id: string }> {
   const session = await getSession();
   if (!session) throw new SessionExpiredError();
   const baseUrl = environment.apiBaseUrls[0] ?? environment.apiBaseUrl;
   if (!baseUrl) throw new Error('The TexasRenters API URL is not configured for this app build.');
 
-  const task = LegacyFileSystem.createUploadTask(
-    resolveApiUrl(baseUrl, `/api/v1/technician/rooms/${encodeURIComponent(input.roomId)}/photos`),
-    input.uri,
-    {
-      httpMethod: 'POST',
-      uploadType: LegacyFileSystem.FileSystemUploadType.MULTIPART,
-      fieldName: 'file',
-      mimeType: 'image/jpeg',
-      parameters: {
-        idempotencyKey: input.idempotencyKey,
-        captureType: input.captureType,
-        ...(input.width ? { width: String(Math.round(input.width)) } : {}),
-        ...(input.height ? { height: String(Math.round(input.height)) } : {}),
-        ...(input.recordingSessionId ? { recordingSessionId: input.recordingSessionId } : {}),
-        ...(input.videoTimestampMs !== undefined
-          ? { videoTimestampMs: String(Math.max(0, Math.round(input.videoTimestampMs))) }
-          : {}),
-        ...(input.captureSource ? { captureSource: input.captureSource } : {}),
-        ...(input.sequenceNumber
-          ? { sequenceNumber: String(Math.max(1, Math.round(input.sequenceNumber))) }
-          : {}),
-        ...(input.findingId ? { findingId: input.findingId } : {}),
-        ...(input.checklistItemId ? { checklistItemId: input.checklistItemId } : {}),
-        ...(input.capturedAt ? { capturedAt: input.capturedAt } : {}),
-        ...(input.captureTimeZone ? { captureTimeZone: input.captureTimeZone } : {}),
-        ...(input.captureUtcOffsetMinutes !== undefined
-          ? { captureUtcOffsetMinutes: String(input.captureUtcOffsetMinutes) }
-          : {}),
-      },
-      headers: { authorization: `Bearer ${session.accessToken}` },
-    },
-  );
-  const result = await task.uploadAsync();
-  if (!result || result.status < 200 || result.status >= 300) {
+  const url = resolveApiUrl(baseUrl, `/api/v1/technician/rooms/${encodeURIComponent(input.roomId)}/photos`);
+  const parameters = photoParameters(input);
+  const headers = { authorization: `Bearer ${session.accessToken}` };
+
+  const result: { status?: number; body?: string | null; error?: string } = uploader
+    ? await uploader.send({
+        id: photoUploadId(input.idempotencyKey),
+        url,
+        method: 'POST',
+        fileUri: input.uri,
+        headers,
+        multipart: {
+          fieldName: 'file',
+          mimeType: 'image/jpeg',
+          fileName: input.uri.split('/').pop() || 'photo.jpg',
+          parameters,
+        },
+        notificationTitle: 'Sending inspection photos',
+      })
+    : await (async () => {
+        const task = LegacyFileSystem.createUploadTask(url, input.uri, {
+          httpMethod: 'POST',
+          uploadType: LegacyFileSystem.FileSystemUploadType.MULTIPART,
+          fieldName: 'file',
+          mimeType: 'image/jpeg',
+          parameters,
+          headers,
+        });
+        const answer = await task.uploadAsync();
+        return answer ? { status: answer.status, body: answer.body } : {};
+      })();
+
+  if (result.status === undefined || result.status < 200 || result.status >= 300) {
     const message = (() => {
       try {
-        return (JSON.parse(result?.body ?? '{}') as { message?: string }).message;
+        return (JSON.parse(result.body ?? '{}') as { message?: string }).message;
       } catch {
         return undefined;
       }
     })();
     throw new PhotoUploadError(
-      message ?? `The photo upload failed (${result?.status ?? 'no response'}).`,
-      result?.status,
+      message ?? result.error ?? `The photo upload failed (${result.status ?? 'no response'}).`,
+      result.status,
     );
   }
   return JSON.parse(result.body ?? '{}') as { id: string };
+}
+
+/** The form fields sent beside the photograph; every value a string, as multipart needs. */
+function photoParameters(input: UploadRoomPhotoInput): Record<string, string> {
+  return {
+    idempotencyKey: input.idempotencyKey,
+    captureType: input.captureType,
+    ...(input.width ? { width: String(Math.round(input.width)) } : {}),
+    ...(input.height ? { height: String(Math.round(input.height)) } : {}),
+    ...(input.recordingSessionId ? { recordingSessionId: input.recordingSessionId } : {}),
+    ...(input.videoTimestampMs !== undefined
+      ? { videoTimestampMs: String(Math.max(0, Math.round(input.videoTimestampMs))) }
+      : {}),
+    ...(input.captureSource ? { captureSource: input.captureSource } : {}),
+    ...(input.sequenceNumber ? { sequenceNumber: String(Math.max(1, Math.round(input.sequenceNumber))) } : {}),
+    ...(input.findingId ? { findingId: input.findingId } : {}),
+    ...(input.checklistItemId ? { checklistItemId: input.checklistItemId } : {}),
+    ...(input.capturedAt ? { capturedAt: input.capturedAt } : {}),
+    ...(input.captureTimeZone ? { captureTimeZone: input.captureTimeZone } : {}),
+    ...(input.captureUtcOffsetMinutes !== undefined
+      ? { captureUtcOffsetMinutes: String(input.captureUtcOffsetMinutes) }
+      : {}),
+  };
 }

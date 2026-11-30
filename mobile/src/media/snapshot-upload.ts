@@ -67,10 +67,15 @@ export type RetryPlan = { kind: 'permanent' } | { kind: 'retry'; delayMs: number
  * every session failure as retryable, so a permanent refusal spins for ever
  * against an answer that will never change.
  *
- * 408 and 429 are the exceptions: both explicitly mean "try again".
+ * 408 and 429 are the exceptions: both explicitly mean "try again". So is 401
+ * (2026-11-30): a photograph handed to the phone's background uploader can be
+ * sent long after it was handed over -- once a signal returns, with the app
+ * closed -- carrying a sign-in that ran out meanwhile. The next attempt asks
+ * for a fresh one, and a session that is truly over stops at
+ * `SessionExpiredError` before anything is sent.
  */
 export function retryPlanFor(status: number | undefined, attempts: number): RetryPlan {
-  const retryableClientError = status === 408 || status === 429;
+  const retryableClientError = status === 401 || status === 408 || status === 429;
   if (status !== undefined && status >= 400 && status < 500 && !retryableClientError)
     return { kind: 'permanent' };
   if (attempts >= MAX_AUTOMATIC_ATTEMPTS) return { kind: 'permanent' };

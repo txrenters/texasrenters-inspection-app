@@ -6,7 +6,8 @@ import { queryKeys } from '../features/queries';
 import { followPowerState, readPowerState } from '../lib/power-state';
 import { isCaptureActive, subscribeToCaptureActivity } from '../media/capture-activity';
 import { sweepReleasedRecordings } from '../media/recording-cleanup';
-import { MAX_UPLOADS_AT_ONCE } from '../media/upload-slots';
+import { backgroundUploader } from '../media/background-upload';
+import { uploadsAtOnce } from '../media/upload-slots';
 import { subscribeToVideoGate, videoGate } from '../media/video-hold';
 import { snapshotsAwaitingUpload, uploadSnapshotNow } from '../media/snapshot-upload';
 import { useDemoStore } from '../stores/demo.store';
@@ -27,6 +28,18 @@ const FOREGROUND_QUEUE_INTERVAL_MS = 4_000;
  * `nextAttemptAt` and drop out on the next pass anyway.
  */
 const MAX_DRAIN_PASSES = 25;
+
+/**
+ * Photographs handed to `background-upload` at once.
+ *
+ * One at a time while each upload lived only as long as the app: on an
+ * iPhone the photograph in flight carried on after the phone locked and the
+ * rest waited for the app to be opened. With the platform's own queue the
+ * next few are already handed over when the phone goes into a pocket. It
+ * still sends two at a time to our server, so a weak signal is not split
+ * further.
+ */
+const PHOTOS_HANDED_OVER_AT_ONCE = 3;
 
 /**
  * Runs the durable device queues independently of whichever screen is open.
@@ -88,7 +101,7 @@ export function UploadQueueRunner() {
       // Side by side, up to the queue's limit. Each `tick()` takes a recording
       // nobody else holds, and only one that may go beside the others; a drain
       // that finds none stops, and the other carries on.
-      const sent = await Promise.all(Array.from({ length: MAX_UPLOADS_AT_ONCE }, drainRecordings));
+      const sent = await Promise.all(Array.from({ length: uploadsAtOnce() }, drainRecordings));
       let uploaded = sent.reduce((total, count) => total + count, 0);
       /**
        * Photographs, after the recordings — and drained, not one per tick.
@@ -113,18 +126,32 @@ export function UploadQueueRunner() {
        * retrying the same item in a tight loop. `MAX_DRAIN_PASSES` bounds it
        * either way.
        */
-      for (let pass = 0; pass < MAX_DRAIN_PASSES; pass += 1) {
-        // Photographs wait for a take to end as the recordings do.
-        if (isCaptureActive()) break;
-        const { snapshots, updateSnapshot } = useDemoStore.getState();
-        const [due] = snapshotsAwaitingUpload(snapshots ?? []);
-        if (!due) break;
-        await uploadSnapshotNow(due, { update: updateSnapshot });
-        uploaded += 1;
-        // No uploads-list refresh here. That list is the recordings' alone --
-        // no photograph ever appears in it -- so the request it cost after each
-        // of an occupied visit's thirty photographs changed nothing on screen.
-      }
+      // Claimed before anything is awaited, so two drains never send the same one.
+      const claimed = new Set<string>();
+      const drainPhotographs = async () => {
+        let sentPhotographs = 0;
+        for (let pass = 0; pass < MAX_DRAIN_PASSES; pass += 1) {
+          // Photographs wait for a take to end as the recordings do.
+          if (isCaptureActive()) break;
+          const { snapshots, updateSnapshot } = useDemoStore.getState();
+          const due = snapshotsAwaitingUpload(snapshots ?? []).find((snapshot) => !claimed.has(snapshot.id));
+          if (!due) break;
+          claimed.add(due.id);
+          try {
+            await uploadSnapshotNow(due, { update: updateSnapshot });
+          } finally {
+            claimed.delete(due.id);
+          }
+          sentPhotographs += 1;
+          // No uploads-list refresh here. That list is the recordings' alone --
+          // no photograph ever appears in it -- so the request it cost after each
+          // of an occupied visit's thirty photographs changed nothing on screen.
+        }
+        return sentPhotographs;
+      };
+      const photographDrains = backgroundUploader() ? PHOTOS_HANDED_OVER_AT_ONCE : 1;
+      const photographs = await Promise.all(Array.from({ length: photographDrains }, drainPhotographs));
+      uploaded += photographs.reduce((total, count) => total + count, 0);
 
       if (!uploaded) return;
       /**

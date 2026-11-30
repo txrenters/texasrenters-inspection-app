@@ -121,6 +121,11 @@ const config: ExpoConfig = {
    * binary has ever drawn, and Liquid Glass comes only with a build made with
    * the iOS 26 SDK (`image: latest` in eas.json). A bundle that changed the
    * whole navigation shell is not one to land on a binary nobody tested it on.
+   *
+   * **Not bumped for `modules/background-upload` (2026-11-30)**, for the same
+   * reason as `exit-reasons`: it is loaded with `requireOptionalNativeModule`,
+   * and on a binary without it the queue keeps the `expo-file-system` uploader
+   * it had. Uploads carry on with the app closed only on a build that has it.
    */
   version: '1.4.0',
   orientation: 'portrait',
@@ -285,6 +290,13 @@ const config: ExpoConfig = {
       'android.permission.ACCESS_BACKGROUND_LOCATION',
       'android.permission.FOREGROUND_SERVICE',
       'android.permission.FOREGROUND_SERVICE_LOCATION',
+      /**
+       * The upload service (`modules/background-upload`), which keeps videos
+       * and photographs going after the app is closed. Its own manifest
+       * declares it too; named here so this list says everything the app asks
+       * for. Needs no prompt: Android grants it with the install.
+       */
+      'android.permission.FOREGROUND_SERVICE_DATA_SYNC',
     ],
     /**
      * Firebase, which `expo-notifications` requires on Android and nothing else

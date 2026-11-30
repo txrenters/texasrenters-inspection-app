@@ -1,5 +1,6 @@
 import { AppState, Platform } from 'react-native';
 
+import { backgroundUploader } from './background-upload';
 import { UPLOAD_LINK_EXPIRED_MESSAGE } from './stream-upload-runner';
 import type { UploadPath } from './tus-upload';
 import { WHOLE_FILE_MAX_BYTES } from './whole-file-upload';
@@ -25,6 +26,31 @@ import { WHOLE_FILE_MAX_BYTES } from './whole-file-upload';
 
 /** How many recordings may be in flight at once. */
 export const MAX_UPLOADS_AT_ONCE = 2;
+
+/**
+ * How many may be handed to `background-upload` at once (2026-11-30).
+ *
+ * More than go at once, on purpose. That uploader still sends two at a time
+ * -- iOS's session two per host, a lock on Android -- and the rest wait in the
+ * platform's own queue, where they keep going once the app is put away. Apple
+ * asks for exactly this: hand a background session many uploads together,
+ * since one started while the app is in the background waits on the system's
+ * discretion. So the rooms filmed before the phone goes into a pocket are with
+ * iOS, rather than two of them.
+ *
+ * Four, not every one. Each holds an upload link from the moment it is handed
+ * over, and a link lasts about 55 minutes; one that lapses in the queue is
+ * renewed by the next pass, so too many costs a wasted link, not a lost video.
+ * Each also reserves its 30 minutes (`MAX_DURATION_SECONDS` on the server) of
+ * the Stream account's storage until it arrives. That is not billed, but it
+ * counts against the account's capacity, so it is kept bounded per phone.
+ */
+export const MAX_HANDED_OVER_AT_ONCE = 4;
+
+/** How many recordings this binary's uploader may hold at once. */
+export function uploadsAtOnce(background = backgroundUploader() !== undefined) {
+  return background ? MAX_HANDED_OVER_AT_ONCE : MAX_UPLOADS_AT_ONCE;
+}
 
 export interface UploadPlan {
   /** The way it is expected to go; Cloudflare's own offset decides for certain once it starts. */
@@ -77,7 +103,7 @@ export function platformStartsTransfersNow(): boolean {
 }
 
 /** The recordings in flight. Module state, like the lock it replaces: one queue per app. */
-export function createUploadSlots(limit = MAX_UPLOADS_AT_ONCE) {
+export function createUploadSlots(limit = uploadsAtOnce()) {
   /** Recording id → whether it goes alone. */
   const held = new Map<string, boolean>();
   const onlyOne = (id: string) => [...held.keys()].every((other) => other === id);
