@@ -17,6 +17,7 @@ import { layChanges, pendingOf, type StoredVisitChange } from './jobber-visit-ch
 import { JobberVisitChangeService } from './jobber-visit-change.service';
 import { getJobberConfig } from './jobber.config';
 import { jobberVisitSchema } from './jobber.schemas';
+import { ScheduleItemService } from './schedule-item.service';
 
 /**
  * Loads one Texas day for `compareJobberDay`. Reads only: the inspections of
@@ -28,6 +29,7 @@ export class JobberDayService {
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(JobberVisitChangeService) private readonly visitChanges: JobberVisitChangeService,
+    @Inject(ScheduleItemService) private readonly scheduleItems: ScheduleItemService,
   ) {}
 
   async day(organizationId: string, query?: string): Promise<JobberDayComparison> {
@@ -192,7 +194,15 @@ export class JobberDayService {
       if (person && !people.has(person.id)) people.set(person.id, person);
     }
 
-    return compareJobberDay({
+    // The tasks and events the office made on the Schedule for the day
+    // (2026-12-01): the app's own, read beside the visits. Empty while off.
+    const items = await this.scheduleItems.forDay(
+      organizationId,
+      date,
+      new Map([...people.values()].map((person) => [person.id, person.displayName])),
+    );
+
+    const comparison = compareJobberDay({
       date,
       inspections: inspections.map((row) => ({
         id: row.id,
@@ -243,5 +253,6 @@ export class JobberDayService {
       actionsEnabled: getJobberConfig().dayActionsEnabled,
       scheduleEdits: getJobberConfig().scheduleEdits,
     });
+    return { ...comparison, items };
   }
 }

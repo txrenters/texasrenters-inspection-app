@@ -476,6 +476,7 @@ model Organization {
   jobberRecordFiles    JobberRecordFile[]
   jobberMirrorCursors  JobberMirrorCursor[]
   jobberVisitChanges   JobberVisitChange[]
+  scheduleItems        ScheduleItem[]
   jobberOutboundTasks  JobberOutboundTask[]
   workOrderImports     WorkOrderImport[]
   workOrderTriages     WorkOrderTriage[]
@@ -3271,6 +3272,46 @@ model JobberVisitChange {
   /// latest value is the one sent.
   @@unique([organizationId, jobberVisitId, kind, mode])
   @@index([organizationId, mode, status, nextAttemptAt])
+}
+
+/// What the office puts on the Schedule that is not a visit (2026-12-01).
+enum ScheduleItemKind {
+  /// Something for one or more people to do on a day: "Deliver the ladder".
+  TASK
+  /// Something on the day for everyone: a meeting, a holiday.
+  EVENT
+}
+
+/// A task or an event made on the Schedule, as Jobber's calendar has them.
+///
+/// The app's own record: nothing here is a Jobber visit, and nothing here is
+/// sent to Jobber. `mode` is the JOBBER_SCHEDULE_EDITS it was made under, so
+/// what the office made while testing is left behind at go-live, as its test
+/// changes to visits are.
+model ScheduleItem {
+  id              String                @id @default(uuid()) @db.Uuid
+  organizationId  String                @db.Uuid
+  kind            ScheduleItemKind
+  mode            JobberVisitChangeMode
+  title           String
+  details         String                @default("")
+  /// The Texas day it is on.
+  day             DateTime              @db.Date
+  /// "HH:MM" on the Texas clock; null for Anytime.
+  startTime       String?
+  durationMinutes Int
+  /// Who a task is for. Empty for nobody yet, and always for an event.
+  technicianIds   String[]              @db.Uuid
+  completedAt     DateTime?
+  /// One press of Save makes one item: a retry returns the one it made.
+  requestKey      String
+  createdById     String?               @db.Uuid
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+  organization    Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, requestKey])
+  @@index([organizationId, mode, day])
 }
 
 /// What we send back to Jobber. One value today, as an enum because the second

@@ -17,6 +17,7 @@ import { cn } from '@/lib/utils';
 
 import { JobberVisitPopup, useDragged } from './jobber-visit-popup';
 import { PersonDisc } from './person-disc';
+import { ScheduleItemPopup } from './schedule-item-popup';
 
 /** Who a visit is with, as either side names them. */
 export const personOf = (row: JobberDayRow) => row.here?.technician ?? row.jobber?.technician ?? null;
@@ -73,6 +74,8 @@ export function CalendarVisit({
   const person = named !== undefined ? named : personOf(row);
   // Everyone Jobber has on it, as its popup lists them; one person otherwise.
   const team: (string | null)[] = row.jobber?.technician?.includes(', ') ? row.jobber.technician.split(', ') : [person];
+  // A task or an event of the office's own (2026-12-01): not a visit, so nothing to set beside Jobber.
+  const item = row.item ?? null;
   const [open, setOpen] = useState(false);
   const dragged = useDragged();
   const differs = row.state !== 'MATCHES';
@@ -94,7 +97,8 @@ export function CalendarVisit({
             'focus-visible:ring-ring/50 flex w-full min-w-0 items-center gap-1.5 rounded-md border-l-[3px] px-1.5 py-1 text-left text-xs leading-tight outline-none focus-visible:ring-[3px]',
             tone.bar,
             tone.tint,
-            (isOneSided(row.state) || work) && 'border border-l-[3px] border-dashed',
+            (isOneSided(row.state) || work) && !item && 'border border-l-[3px] border-dashed',
+            item && 'border-primary/60 bg-primary/5',
             work && 'border-muted-foreground/40 bg-muted/40',
             (done || group === 'cancelled') && 'opacity-70',
             className,
@@ -115,6 +119,12 @@ export function CalendarVisit({
           >
             {label}
           </span>
+          {item ? (
+            <span className="text-muted-foreground ml-auto shrink-0 text-[9.5px] leading-4 font-semibold uppercase">
+              {item.mode === 'test' ? 'Test ' : ''}
+              {item.kind === 'TASK' ? 'Task' : 'Event'}
+            </span>
+          ) : null}
           {more > 0 ? (
             <span
               aria-label={`and ${more} more ${more === 1 ? 'kind' : 'kinds'} of work in the job`}
@@ -155,10 +165,12 @@ export function CalendarVisit({
       </PopoverTrigger>
       <PopoverContent
         align="start"
-        className={cn('max-w-[calc(100vw-2rem)] p-0', row.jobber ? 'w-[300px]' : 'w-80')}
+        className={cn('max-w-[calc(100vw-2rem)] p-0', row.jobber || item ? 'w-[300px]' : 'w-80')}
         style={row.jobber ? { transform: `translate(${dragged.offset.x}px, ${dragged.offset.y}px)` } : undefined}
       >
-        {row.jobber ? (
+        {item ? (
+          <ScheduleItemPopup item={item} onClose={() => setOpen(false)} />
+        ) : row.jobber ? (
           <JobberVisitPopup
             date={date}
             done={done || Boolean(row.jobber.completed)}

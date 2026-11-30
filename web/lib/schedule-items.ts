@@ -1,0 +1,55 @@
+'use client';
+
+import type { ScheduleAssignee, ScheduleDayItem, ScheduleItemCreate } from '@texasrenters/shared';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+
+import { api } from './api';
+
+/**
+ * Tasks and events made on the Schedule (2026-12-01), as Jobber's calendar has
+ * them. The app's own records: each of these is one read or one write of this
+ * app's database, on a click. None calls Jobber or a billed provider.
+ */
+
+const JOBBER = '/api/v1/admin/integrations/jobber';
+
+/** Who a task can be given to. Read when the list first opens, and kept. */
+export const useScheduleAssignees = (enabled: boolean) =>
+  useQuery({
+    queryKey: ['admin', 'jobber', 'assignees'] as const,
+    queryFn: ({ signal }) => api<ScheduleAssignee[]>(`${JOBBER}/day/assignees`, { signal }),
+    enabled,
+    staleTime: 10 * 60_000,
+    refetchOnWindowFocus: false,
+  });
+
+/** The days are what change: the item is drawn from the day it is on. */
+function useRefreshDays() {
+  const client = useQueryClient();
+  return () => void client.invalidateQueries({ queryKey: ['admin', 'jobber', 'day'] });
+}
+
+export const useCreateScheduleItem = () => {
+  const refresh = useRefreshDays();
+  return useMutation({
+    mutationFn: (item: ScheduleItemCreate) =>
+      api<ScheduleDayItem>(`${JOBBER}/day/items`, { method: 'POST', body: JSON.stringify(item) }),
+    onSuccess: refresh,
+  });
+};
+
+export type ScheduleItemAction = { id: string; action: 'complete'; completed: boolean } | { id: string; action: 'delete' };
+
+export const useScheduleItemAction = () => {
+  const refresh = useRefreshDays();
+  return useMutation({
+    mutationFn: (request: ScheduleItemAction): Promise<Record<string, boolean>> =>
+      request.action === 'delete'
+        ? api<Record<string, boolean>>(`${JOBBER}/day/items/${request.id}`, { method: 'DELETE' })
+        : api<Record<string, boolean>>(`${JOBBER}/day/items/${request.id}/complete`, {
+            method: 'POST',
+            body: JSON.stringify({ completed: request.completed }),
+          }),
+    onSuccess: refresh,
+  });
+};

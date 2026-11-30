@@ -8,6 +8,7 @@
  */
 
 import type { JobberScheduleEdits, JobberVisitPendingChange } from './jobber-visit-change.js';
+import type { ScheduleDayItem } from './schedule-item.js';
 
 /**
  * Where a visit stands between the two systems, most urgent first. A row
@@ -101,6 +102,12 @@ export interface JobberDayRow {
    * not show yet (2026-12-01). `jobber` above already has it laid over.
    */
   change?: JobberVisitPendingChange | null;
+  /**
+   * A task or an event made on the Schedule, drawn as a card (2026-12-01).
+   * Set by the console when it lays the day's `items` among the visits; a
+   * row with one is not a visit and has neither an inspection nor Jobber's.
+   */
+  item?: ScheduleDayItem | null;
 }
 
 /**
@@ -210,6 +217,12 @@ export interface JobberDayComparison {
   rows: JobberDayRow[];
   /** Jobber work that is not an inspection, listed so the counts add up. */
   otherWork: JobberDayOtherWork[];
+  /**
+   * The tasks and events the office made on the Schedule for the day
+   * (2026-12-01). The app's own: none is a Jobber visit. Absent on a day read
+   * before they existed, and empty while JOBBER_SCHEDULE_EDITS is off.
+   */
+  items?: ScheduleDayItem[];
 }
 
 /**
