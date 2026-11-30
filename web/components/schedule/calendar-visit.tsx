@@ -13,6 +13,7 @@ import { formatScheduledDate, humanize } from '@/lib/format';
 import { typeTitle, typeTone } from '@/lib/inspection-type-tone';
 import { JOBBER_DAY_LABEL, isOneSided, jobberDayTone } from '@/lib/jobber-day';
 import { statusGroup, visitName, visitStart, weekdayOf } from '@/lib/schedule-calendar';
+import { useHoverStore } from '@/lib/schedule-hover';
 import { cn } from '@/lib/utils';
 
 import { JobberVisitPopup, useDragged } from './jobber-visit-popup';
@@ -78,6 +79,14 @@ export function CalendarVisit({
   const item = row.item ?? null;
   const [open, setOpen] = useState(false);
   const dragged = useDragged();
+  // The map beside the calendar marks the property of the card the pointer is on, as Jobber's does (2026-12-01).
+  const hover = useHoverStore();
+  const hoverKey = `${row.key}|${date}`;
+  const mark =
+    hover && row.buildingId
+      ? () => hover.set({ key: hoverKey, buildingId: row.buildingId!, date, time, done })
+      : undefined;
+  const unmark = hover && row.buildingId ? () => hover.leave(hoverKey) : undefined;
   const differs = row.state !== 'MATCHES';
   const warning = jobberDayTone(row.state);
   // The other kinds of work in its job, drawn on this one card (2026-11-20).
@@ -93,6 +102,10 @@ export function CalendarVisit({
     >
       <PopoverTrigger asChild>
         <button
+          onBlur={unmark}
+          onFocus={mark}
+          onMouseEnter={mark}
+          onMouseLeave={unmark}
           className={cn(
             'focus-visible:ring-ring/50 flex w-full min-w-0 items-center gap-1.5 rounded-md border-l-[3px] px-1.5 py-1 text-left text-xs leading-tight outline-none focus-visible:ring-[3px]',
             tone.bar,

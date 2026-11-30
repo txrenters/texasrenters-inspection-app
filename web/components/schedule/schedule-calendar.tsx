@@ -27,6 +27,7 @@ import { fromDateValue, toDateValue } from '@/lib/date-range';
 import { formatDay } from '@/lib/format';
 import { typeTitle } from '@/lib/inspection-type-tone';
 import { ScheduleEditsContext } from '@/lib/jobber-visit-changes';
+import { createHoverStore, ScheduleHoverContext } from '@/lib/schedule-hover';
 import { jobberDayQuery } from '@/lib/queries';
 import {
   CALENDAR_VIEWS,
@@ -170,6 +171,8 @@ export function ScheduleCalendar({
    * as Jobber's does.
    */
   const mapOn = map && canMap;
+  // Which card the pointer is on, for the map to mark. Its own store, so a hover draws the mark and not the calendar.
+  const [hoverStore] = useState(createHoverStore);
   const cardOn = suggestions && canSuggest;
   // Picking a suggestion opens the map if it is not open: there is nowhere to point otherwise.
   const pick = canMap
@@ -202,6 +205,8 @@ export function ScheduleCalendar({
 
   return (
     <ScheduleEditsContext.Provider value={scheduleEdits}>
+      {/* Only while the map is on: with nothing to mark, a card writes nowhere. */}
+      <ScheduleHoverContext.Provider value={mapOn ? hoverStore : null}>
       <h1 className="sr-only">Schedule</h1>
       <div className="flex flex-col gap-3 pb-4">
         <div className="flex flex-wrap items-center gap-2">
@@ -345,6 +350,7 @@ export function ScheduleCalendar({
               date={anchor}
               focus={focus}
               hiddenTechnicians={hidden.technicians}
+              names={names}
               rows={shownOn(anchor).filter((row) => !row.item)}
             />
           </div>
@@ -352,9 +358,10 @@ export function ScheduleCalendar({
           <AiSuggestionsCard onClose={closeCard} onPick={pick} pickedId={picked?.inspectionId ?? null} />
         ) : mapOn ? (
           // A task or an event has no place, so it is not one the map says is missing one.
-          <ScheduleMap date={anchor} hiddenTechnicians={hidden.technicians} rows={shownOn(anchor).filter((row) => !row.item)} />
+          <ScheduleMap date={anchor} hiddenTechnicians={hidden.technicians} names={names} rows={shownOn(anchor).filter((row) => !row.item)} />
         ) : null}
       </div>
+      </ScheduleHoverContext.Provider>
     </ScheduleEditsContext.Provider>
   );
 }
