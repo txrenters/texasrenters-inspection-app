@@ -1,6 +1,8 @@
 import * as LegacyFileSystem from 'expo-file-system/legacy';
 import { Platform } from 'react-native';
 
+import { backgroundUploader, type BackgroundUploader, wholeFileUploadId } from './background-upload';
+
 /**
  * A recording sent to Cloudflare in one request, by the operating system.
  *
@@ -17,6 +19,10 @@ import { Platform } from 'react-native';
  * is suspended. If iOS ends the app before it finishes, the bytes still arrive;
  * the queue's next pass asks Cloudflare how much it has and sends the rest in
  * chunks.
+ *
+ * From 2026-11-30 that uploader is `background-upload` where the binary has
+ * it: a session iOS reconnects to after closing the app, and WorkManager on
+ * Android, where an upload used to end with the app's process.
  */
 
 /**
@@ -36,16 +42,28 @@ export interface WholeFileResponse {
 }
 
 /** Sends one file as the body of one request; null when the request was cancelled. */
-export type WholeFileSender = (request: {
+export type WholeFileSender = ((request: {
   url: string;
   localUri: string;
   headers: Record<string, string>;
   onProgress: (sentBytes: number) => void;
-}) => Promise<WholeFileResponse | null>;
+}) => Promise<WholeFileResponse | null>) & {
+  /**
+   * Waits out a transfer of this upload link the platform is still making, or
+   * finished while the app was closed.
+   *
+   * Asked before Cloudflare's offset is read: a restarted app does not
+   * remember handing a recording over, and must not send it a second time
+   * beside the one still going.
+   */
+  settle?: (uploadUrl: string, onProgress?: (sentBytes: number) => void) => Promise<void>;
+};
 
 /** The platform's own uploader, where there is one: never on the web build. */
 export function nativeWholeFileSender(): WholeFileSender | undefined {
   if (Platform.OS !== 'ios' && Platform.OS !== 'android') return undefined;
+  const background = backgroundUploader();
+  if (background) return backgroundWholeFileSender(background);
   return async ({ url, localUri, headers, onProgress }) => {
     const task = LegacyFileSystem.createUploadTask(
       url,
@@ -53,8 +71,7 @@ export function nativeWholeFileSender(): WholeFileSender | undefined {
       {
         httpMethod: 'PATCH',
         uploadType: LegacyFileSystem.FileSystemUploadType.BINARY_CONTENT,
-        // Ignored on Android, where the request lives as long as the process --
-        // which the shift's location service keeps running.
+        // Ignored on Android, where the request lives as long as the process.
         sessionType: LegacyFileSystem.FileSystemSessionType.BACKGROUND,
         headers,
       },
@@ -63,6 +80,38 @@ export function nativeWholeFileSender(): WholeFileSender | undefined {
     const result = await task.uploadAsync();
     return result ? { status: result.status, headers: result.headers ?? {} } : null;
   };
+}
+
+/**
+ * A recording sent whole through `background-upload`.
+ *
+ * One upload per link, by the link: asked again after a restart, it attaches
+ * to the transfer already made rather than starting another. With no answer
+ * from Cloudflare -- no signal for too long, or the app swiped away on an
+ * iPhone -- it throws, and the queue reads Cloudflare's offset and carries on
+ * from there.
+ */
+export function backgroundWholeFileSender(uploader: BackgroundUploader): WholeFileSender {
+  const send: WholeFileSender = async ({ url, localUri, headers, onProgress }) => {
+    const record = await uploader.send(
+      {
+        id: wholeFileUploadId(url),
+        url,
+        method: 'PATCH',
+        fileUri: localUri,
+        headers,
+        tusResume: true,
+        notificationTitle: 'Sending inspection videos',
+      },
+      (sentBytes) => onProgress(sentBytes),
+    );
+    if (record.status === undefined) throw new Error(record.error ?? 'The upload did not finish.');
+    return { status: record.status, headers: record.headers ?? {} };
+  };
+  send.settle = async (uploadUrl, onProgress) => {
+    await uploader.settle(wholeFileUploadId(uploadUrl), onProgress && ((sentBytes) => onProgress(sentBytes)));
+  };
+  return send;
 }
 
 /** A response header by name, whatever case the platform reports it in. */

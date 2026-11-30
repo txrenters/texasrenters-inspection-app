@@ -147,6 +147,16 @@ export async function uploadFileInChunks(options: {
   if (totalBytes <= 0) throw new TusUploadError('The local recording is empty.', 'permanent');
 
   const chunkBytes = alignChunkSize(options.chunkBytes ?? DEFAULT_CHUNK_BYTES);
+  // A transfer the platform is still making for this link -- handed over
+  // before a restart this run does not remember -- is waited out first, so
+  // the offset read next is the one it left, and no second send starts beside it.
+  try {
+    await options.wholeFile?.settle?.(options.uploadUrl, (sentBytes) =>
+      options.onProgress?.({ uploadedBytes: Math.min(sentBytes, totalBytes), totalBytes }),
+    );
+  } catch {
+    // Nothing to wait for that can be read; Cloudflare's offset decides.
+  }
   let offset = await fetchUploadOffset(options.uploadUrl, options.signal);
   options.onProgress?.({ uploadedBytes: offset, totalBytes });
 
