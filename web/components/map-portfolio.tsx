@@ -10,6 +10,9 @@ import { inBox, padBox, ringIsLegible, spotOffsets, type Box } from '@/component
 import { useMapStroke } from '@/components/map-colors';
 import {
   DoneBadge,
+  VISIT_PIN_WORDS,
+  VisitPin,
+  type VisitPinKind,
   GroupDisc,
   LooseDisc,
   OTHER_PROPERTY_RIM,
@@ -263,7 +266,9 @@ function groupLabel(group: NonNullable<PropertyPosition['tbpGroup']>) {
 }
 
 /** What hovering over a disc says, before it is clicked. */
-function discTitle(property: PropertyPosition, done: boolean) {
+function discTitle(property: PropertyPosition, done: boolean, pin?: VisitPinKind) {
+  // A visit's pin says where the visit stands; the group belongs to the planning maps.
+  if (pin) return `${property.name} · ${VISIT_PIN_WORDS[pin]}`;
   const said = property.tbpGroup
     ? `${property.name} · ${groupLabel(property.tbpGroup)}`
     : property.tbpEnrolled
@@ -313,7 +318,10 @@ const PortfolioDisc = memo(function PortfolioDisc({
   open,
   onOpen,
   searched = false,
+  pin,
 }: {
+  /** Drawn as Jobber's visit pin, in place of the property's own disc. See `PortfolioOptions.pins`. */
+  pin?: VisitPinKind;
   property: PropertyPosition;
   dim: boolean;
   /** Every inspection it had on the day being shown is in. */
@@ -346,10 +354,12 @@ const PortfolioDisc = memo(function PortfolioDisc({
       <span
         className="relative inline-flex"
         style={dim ? { opacity: 0.25 } : undefined}
-        title={discTitle(property, done)}
+        title={discTitle(property, done, pin)}
       >
         {searched ? <SearchHalo /> : null}
-        {property.tbpGroup ? (
+        {pin ? (
+          <VisitPin kind={pin} />
+        ) : property.tbpGroup ? (
           <GroupDisc approximate={approximate} fill={property.tbpGroup.color} ink={ink} />
         ) : kind === 'LOOSE' ? (
           <LooseDisc approximate={approximate} color={UNGROUPED_GREEN} />
@@ -358,7 +368,7 @@ const PortfolioDisc = memo(function PortfolioDisc({
         )}
         {/* On the disc's shoulder rather than in place of it: the colour still
             says which group, the tick says the day's work there is in. */}
-        {done ? <DoneBadge className="absolute -top-1.5 -right-1.5" /> : null}
+        {done && !pin ? <DoneBadge className="absolute -top-1.5 -right-1.5" /> : null}
       </span>
     </Marker>
   );
@@ -472,7 +482,10 @@ export const PropertyLayer = memo(function PropertyLayer({
   searched = null,
   selectedPropertyId,
   visits = null,
+  pins = null,
 }: {
+  /** Visits drawn as Jobber's pins. See `PortfolioOptions.pins`. */
+  pins?: ReadonlyMap<string, VisitPinKind> | null;
   /** The day's inspections by property, where the map is about a day. See `PortfolioOptions.visits`. */
   visits?: ReadonlyMap<string, readonly PropertyVisit[]> | null;
   /** What a search on the page is showing. See `PortfolioOptions.searched`. */
@@ -562,6 +575,7 @@ export const PropertyLayer = memo(function PropertyLayer({
           offset={offsets.get(property.id)}
           onOpen={setOpenId}
           open={property.id === openId}
+          pin={pins?.get(property.id)}
           property={property}
           searched={Boolean(searched?.has(property.id))}
         />
@@ -683,6 +697,12 @@ export interface PortfolioOptions {
    * recede. Null or empty when nothing is being searched.
    */
   searched?: ReadonlySet<string> | null;
+  /**
+   * Properties drawn as Jobber's visit pins in place of their own discs, by
+   * property: to do, completed, or nobody assigned (2026-12-01). The Schedule's
+   * map sets it; a map that does not draws every property as before.
+   */
+  pins?: ReadonlyMap<string, VisitPinKind> | null;
 }
 
 /** What a map says about the crew, beyond where they are. */
@@ -714,6 +734,7 @@ export function PortfolioLayers({
   searched = null,
   selectedPropertyId = null,
   visits = null,
+  pins = null,
   zones = false,
   otherProperties = true,
 }: Required<Pick<PortfolioOptions, 'properties'>> &
@@ -762,6 +783,7 @@ export function PortfolioLayers({
         highlighted={highlighted}
         properties={shown}
         searched={searched}
+        pins={pins}
         selectedPropertyId={selectedPropertyId}
         visits={visits}
       />

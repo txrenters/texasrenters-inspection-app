@@ -1,24 +1,24 @@
-import type { JobberDayRow, PropertyPosition, TechnicianRoute } from '@texasrenters/shared';
+import type { JobberDayRow, PropertyPosition } from '@texasrenters/shared';
 import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { dayRuns, ScheduleMap } from './schedule-map';
+import { bearing, dayRuns, pinsOf, runArrows, ScheduleMap } from './schedule-map';
 
 /**
- * The map beside the Schedule (the office, 2026-11-05): only the shown day's
- * properties, and each technician's day along the roads -- the routes the
- * technician map keeps -- rather than stops joined straight. Places invented.
+ * The map beside the Schedule: only the shown day's properties, drawn as
+ * Jobber draws them (the office, 2026-12-01: "make the arrow the same as
+ * jobber, also the icons") -- a straight arrow from each of a technician's
+ * stops to the next, and a pin that says to do, completed or nobody assigned.
+ * Nothing is asked of Mapbox for a route. Places invented.
  */
 
 const seen = vi.hoisted(() => ({
-  portfolio: null as null | { properties: readonly { id: string }[] },
-  routes: [] as { ids: readonly string[]; date: string; enabled: boolean }[],
-  locate: true,
-  routeData: [] as unknown[],
+  portfolio: null as null | { properties: readonly { id: string }[]; pins?: ReadonlyMap<string, string> | null },
+  routesRead: 0,
 }));
 
 vi.mock('@/components/console-map', () => ({
-  ConsoleMap: ({ portfolio }: { portfolio: { properties: readonly { id: string }[] } }) => {
+  ConsoleMap: ({ portfolio }: { portfolio: NonNullable<(typeof seen)['portfolio']> }) => {
     seen.portfolio = portfolio;
     return <div>the map</div>;
   },
@@ -29,7 +29,6 @@ vi.mock('react-map-gl/mapbox', () => ({
   Source: () => null,
   useMap: () => ({ current: null }),
 }));
-vi.mock('@/lib/auth', () => ({ usePermissions: () => ({ has: (key: string) => key !== 'technicians:locate' || seen.locate }) }));
 
 const place = (id: string, latitude: number, longitude: number) =>
   ({ id, latitude, longitude, name: id, tbpEnrolled: true }) as unknown as PropertyPosition;
@@ -42,25 +41,31 @@ const DAY = [
 vi.mock('@/lib/queries', () => ({
   useMapAssignments: () => ({ data: DAY, isLoading: false }),
   usePropertyLocations: () => ({ data: PLACES }),
-  useTechnicianRoutes: (ids: readonly string[], date: string, enabled: boolean) => {
-    seen.routes.push({ ids, date, enabled });
-    return seen.routeData;
+  // The technician map's road routes: this map must never read them.
+  useTechnicianRoutes: () => {
+    seen.routesRead += 1;
+    return [];
   },
 }));
 
-const route = (technicianId: string, driven: [number, number][], ahead: [number, number][]) =>
-  ({ technicianId, geometry: ahead, history: { stops: [], geometry: driven } }) as unknown as TechnicianRoute;
-
 beforeEach(() => {
   seen.portfolio = null;
-  seen.routes = [];
-  seen.locate = true;
-  seen.routeData = [];
+  seen.routesRead = 0;
 });
 
-/** The calendar's shown visits, as far as the map reads them: where each is. */
-const shownAt = (...buildingIds: (string | null)[]) =>
-  buildingIds.map((buildingId, index) => ({ key: `row-${index}`, buildingId }) as unknown as JobberDayRow);
+/** A visit as far as the map reads it: where it is, who is on it, and where it stands. */
+const visit = (buildingId: string | null, over: Partial<JobberDayRow> = {}) =>
+  ({
+    key: `row-${buildingId}-${Math.random()}`,
+    buildingId,
+    inspectionId: 'insp',
+    status: 'SCHEDULED',
+    technicianId: 'tech-a',
+    technicianIds: ['tech-a'],
+    jobber: null,
+    ...over,
+  }) as unknown as JobberDayRow;
+const shownAt = (...buildingIds: (string | null)[]) => buildingIds.map((buildingId) => visit(buildingId));
 const NOBODY_HIDDEN: ReadonlySet<string> = new Set();
 const mapOf = (rows = shownAt('b-1', 'b-2', 'b-3'), hidden = NOBODY_HIDDEN) => (
   <ScheduleMap date="2026-11-02" hiddenTechnicians={hidden} rows={rows} />
@@ -79,63 +84,114 @@ describe('the Schedule map', () => {
     expect(screen.getByText(/1 on the calendar is not on the map/)).toBeTruthy();
   });
 
-  it("follows the calendar's Team filter: no line, and no route read, for a technician hidden there (2026-11-26)", () => {
+  it("follows the calendar's Team filter: nobody hidden there is named or drawn (2026-11-26)", () => {
     render(mapOf(shownAt('b-1', 'b-2'), new Set(['tech-z'])));
-    expect(seen.routes.at(-1)?.ids).toEqual(['tech-a']);
     expect(screen.getByText('Ada Lane')).toBeTruthy();
-    expect(screen.queryByText('Zoe Park')).toBeNull();
+    expect(screen.queryByText(/Zoe Park/)).toBeNull();
   });
 
-  it("reads the day's saved routes once per technician on it, and only with technicians:locate", () => {
+  it('reads no route and says nothing of roads: the arrows are drawn from places it already has', () => {
     render(mapOf());
-    expect(seen.routes.at(-1)).toEqual({ ids: ['tech-a', 'tech-z'], date: '2026-11-02', enabled: true });
-
-    seen.locate = false;
-    render(mapOf());
-    expect(seen.routes.at(-1)?.enabled).toBe(false);
+    expect(seen.routesRead).toBe(0);
+    expect(screen.queryByText(/From the office/)).toBeNull();
+    expect(screen.getByText('Ada Lane · Zoe Park')).toBeTruthy();
   });
 
-  it('says where the routes start once one is drawn', () => {
-    seen.routeData = [route('tech-a', [[29.77, -95.41], [29.9, -95.6]], [[29.9, -95.6], [29.8, -95.5]])];
-    render(mapOf());
-    expect(screen.getByText(/From the office/)).toBeTruthy();
+  it("hands the map Jobber's pin for each property on the day", () => {
+    render(
+      mapOf([
+        visit('b-1'),
+        visit('b-2', { status: 'COMPLETED' }),
+        visit('b-3', { technicianId: null, technicianIds: [] }),
+      ]),
+    );
+    expect([...(seen.portfolio?.pins ?? [])].sort()).toEqual([
+      ['b-1', 'todo'],
+      ['b-2', 'done'],
+      ['b-3', 'unassigned'],
+    ]);
   });
 });
 
 describe("a technician's day on the map", () => {
   const positions = new Map(PLACES.map((p) => [p.id, p]));
 
-  it('is the saved route along the roads: the drive done and the drive ahead', () => {
-    const driven: [number, number][] = [[29.77, -95.41], [29.85, -95.5], [29.9, -95.6]];
-    const ahead: [number, number][] = [[29.9, -95.6], [29.8, -95.5]];
-    const [ada] = dayRuns(DAY, positions, { allowed: true, byTechnician: new Map([['tech-a', route('tech-a', driven, ahead)]]) });
-    expect(ada).toMatchObject({ name: 'Ada Lane', driven, ahead, straight: [] });
-  });
-
-  it('draws nothing while the route is still loading, rather than a straight line that jumps', () => {
-    const [ada] = dayRuns(DAY, positions, { allowed: true, byTechnician: new Map() });
-    expect(ada).toMatchObject({ driven: [], ahead: [], straight: [] });
-  });
-
-  it('joins the stops straight where no road route can be shown', () => {
-    const failed = dayRuns(DAY, positions, { allowed: true, byTechnician: new Map([['tech-a', route('tech-a', [], [])]]) });
-    expect(failed[0]!.straight).toEqual([
-      [29.9, -95.6],
-      [29.8, -95.5],
+  it('is their stops with a place, in the order of the day', () => {
+    expect(dayRuns(DAY, positions)).toEqual([
+      { technicianId: 'tech-a', name: 'Ada Lane', stops: [[29.9, -95.6], [29.8, -95.5]] },
+      { technicianId: 'tech-z', name: 'Zoe Park', stops: [[29.7, -95.4]] },
     ]);
-    const notAllowed = dayRuns(DAY, positions, { allowed: false, byTechnician: new Map() });
-    expect(notAllowed.map((run) => run.straight.length)).toEqual([2, 1]);
   });
 
   it('leaves out a stop with no place, and a technician with none at all', () => {
     const runs = dayRuns(
       [...DAY, { technicianId: 'tech-x', displayName: 'Nobody placed', stops: [{ buildingId: 'b-unknown' }] }],
       positions,
-      { allowed: false, byTechnician: new Map() },
     );
     expect(runs.map((run) => [run.technicianId, run.stops.length])).toEqual([
       ['tech-a', 2],
       ['tech-z', 1],
     ]);
+  });
+});
+
+describe("Jobber's arrows", () => {
+  it('go straight from each stop to the next, never between two technicians', () => {
+    const arrows = runArrows([
+      { technicianId: 'a', name: 'Ada', stops: [[29.9, -95.6], [29.8, -95.5], [29.7, -95.4]] },
+      { technicianId: 'z', name: 'Zoe', stops: [[30.4, -95.9], [30.3, -95.9]] },
+    ]);
+    expect(arrows.map((arrow) => [arrow.from, arrow.to])).toEqual([
+      [[29.9, -95.6], [29.8, -95.5]],
+      [[29.8, -95.5], [29.7, -95.4]],
+      [[30.4, -95.9], [30.3, -95.9]],
+    ]);
+  });
+
+  it('draw nothing for one stop, or between two visits at one property', () => {
+    expect(runArrows([{ technicianId: 'a', name: 'Ada', stops: [[29.9, -95.6]] }])).toEqual([]);
+    const twice = runArrows([{ technicianId: 'a', name: 'Ada', stops: [[29.9, -95.6], [29.9, -95.6], [29.8, -95.5]] }]);
+    expect(twice).toHaveLength(1);
+    expect(twice[0]?.from).toEqual([29.9, -95.6]);
+  });
+
+  it('point the way they go: north is 0, east 90, south 180, west 270', () => {
+    expect(bearing([29, -95], [30, -95])).toBeCloseTo(0, 5);
+    expect(bearing([29, -95], [29, -94])).toBeCloseTo(90, 0);
+    expect(bearing([30, -95], [29, -95])).toBeCloseTo(180, 5);
+    expect(bearing([29, -94], [29, -95])).toBeCloseTo(270, 0);
+    expect(runArrows([{ technicianId: 'a', name: 'Ada', stops: [[30, -95], [29, -95]] }])[0]?.bearing).toBeCloseTo(180, 5);
+  });
+});
+
+describe("Jobber's pins", () => {
+  it('is to do while a visit there is open and somebody is on it', () => {
+    expect(pinsOf([visit('b-1')]).get('b-1')).toBe('todo');
+    expect(pinsOf([visit('b-1', { status: 'IN_PROGRESS' })]).get('b-1')).toBe('todo');
+  });
+
+  it('is completed only once every visit there is done -- here, or in Jobber', () => {
+    expect(pinsOf([visit('b-1', { status: 'COMPLETED' })]).get('b-1')).toBe('done');
+    expect(pinsOf([visit('b-1', { status: 'COMPLETED' }), visit('b-1')]).get('b-1')).toBe('todo');
+    const jobberWork = visit('b-1', {
+      inspectionId: null,
+      status: null,
+      jobberWork: true,
+      jobber: { completed: true } as JobberDayRow['jobber'],
+    });
+    expect(pinsOf([jobberWork]).get('b-1')).toBe('done');
+  });
+
+  it('is nobody assigned while a visit still to do has no one on it', () => {
+    const nobody = { technicianId: null, technicianIds: [] };
+    expect(pinsOf([visit('b-1', nobody)]).get('b-1')).toBe('unassigned');
+    expect(pinsOf([visit('b-1'), visit('b-1', nobody)]).get('b-1')).toBe('unassigned');
+    // Finished with nobody named is finished: there is nothing left to assign.
+    expect(pinsOf([visit('b-1', { ...nobody, status: 'COMPLETED' })]).get('b-1')).toBe('done');
+  });
+
+  it('leaves out a cancelled visit and one with no place', () => {
+    const pins = pinsOf([visit('b-1', { status: 'CANCELLED' }), visit(null)]);
+    expect(pins.size).toBe(0);
   });
 });

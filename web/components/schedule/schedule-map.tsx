@@ -1,98 +1,118 @@
 'use client';
 
-import { OFFICE, type JobberDayRow, type PropertyPosition, type TechnicianRoute } from '@texasrenters/shared';
-import { BuildingIcon } from 'lucide-react';
-import type { ExpressionSpecification } from 'mapbox-gl';
+import { OFFICE, type JobberDayRow, type PropertyPosition } from '@texasrenters/shared';
 import { memo, useEffect, useMemo, useRef } from 'react';
-import { Layer, Marker, Source, useMap } from 'react-map-gl/mapbox';
+import { Layer, Source, useMap } from 'react-map-gl/mapbox';
 
 import { ConsoleMap } from '@/components/console-map';
 import { fitTo } from '@/components/map-camera';
-import { useMapStroke } from '@/components/map-colors';
-import { featureCollection, lineFeature } from '@/components/map-geometry';
-import { usePermissions } from '@/lib/auth';
+import type { VisitPinKind } from '@/components/map-discs';
+import { featureCollection, lineFeature, pointFeature } from '@/components/map-geometry';
 import { visitsByProperty } from '@/lib/day-visits';
 import { formatScheduledDate } from '@/lib/format';
-import { useMapAssignments, usePropertyLocations, useTechnicianRoutes } from '@/lib/queries';
-import { technicianKey, weekdayOf } from '@/lib/schedule-calendar';
-import { cn } from '@/lib/utils';
+import { useMapAssignments, usePropertyLocations } from '@/lib/queries';
+import { peopleOf, statusGroup, technicianKey, weekdayOf } from '@/lib/schedule-calendar';
 
-/**
- * A technician's colour on this map, and on the legend under it. The
- * categorical chart tokens, spelled out so Tailwind generates each one.
- */
-const RUN_STROKES = ['stroke-chart-1', 'stroke-chart-2', 'stroke-chart-3', 'stroke-chart-4', 'stroke-chart-5'] as const;
-const RUN_SWATCHES = ['bg-chart-1', 'bg-chart-2', 'bg-chart-3', 'bg-chart-4', 'bg-chart-5'] as const;
+type Point = [number, number];
+type Path = Point[];
 
-type Path = [number, number][];
+/** Jobber's teal: every arrow on its map is this one colour. */
+export const ARROW_TEAL = '#35b8cc';
 
 export interface Run {
   technicianId: string;
   name: string;
-  tone: number;
-  /** The day's stops in order: where the properties are, and the frame. */
+  /** The day's stops in order, `[latitude, longitude]`: where the arrows go, and the frame. */
   stops: Path;
-  /** The drive already made, from the office through the finished stops, along the roads. */
-  driven: Path;
-  /** The drive still ahead, along the roads. */
-  ahead: Path;
-  /** Stops joined straight, only where no road route can be shown. */
-  straight: Path;
 }
 
-const NO_ROUTES: readonly TechnicianRoute[] = [];
-
 /**
- * Each technician's day as the map draws it (the office, 2026-11-05: "group
- * connectors not the actual routes that was already saved").
- *
- * With the route the technician map keeps for the day, the line is that route:
- * the drive done, from the office through the finished stops, and the drive
- * ahead. Without it -- no `technicians:locate`, or the route could not be
- * drawn -- the stops are joined straight, as before. A route still loading
- * draws nothing rather than a straight line that jumps to the roads a moment
- * later.
+ * Each technician's day as the map draws it: their stops that have a place, in
+ * the order of their day. A stop with no place is left out, and so is a
+ * technician with none at all.
  */
 export function dayRuns(
   day: readonly { technicianId: string; displayName: string; stops: readonly { buildingId?: string | null }[] }[],
   positions: ReadonlyMap<string, PropertyPosition>,
-  routes: { allowed: boolean; byTechnician: ReadonlyMap<string, TechnicianRoute> },
 ): Run[] {
   return day
-    .map((entry, index): Run => {
-      const stops = entry.stops.flatMap((stop): Path => {
+    .map((entry): Run => ({
+      technicianId: entry.technicianId,
+      name: entry.displayName,
+      stops: entry.stops.flatMap((stop): Path => {
         const place = stop.buildingId ? positions.get(stop.buildingId) : undefined;
         return place ? [[place.latitude, place.longitude]] : [];
-      });
-      const route = routes.allowed ? routes.byTechnician.get(entry.technicianId) : undefined;
-      const driven = route?.history.geometry ?? [];
-      const ahead = route?.geometry ?? [];
-      const drawn = driven.length > 1 || ahead.length > 1;
-      const straight = !routes.allowed || (route && !drawn) ? stops : [];
-      return { technicianId: entry.technicianId, name: entry.displayName, tone: index % RUN_STROKES.length, stops, driven, ahead, straight };
-    })
+      }),
+    }))
     .filter((run) => run.stops.length > 0);
 }
 
+/** The compass bearing from one place to the next, in degrees clockwise from north. */
+export function bearing([fromLatitude, fromLongitude]: Point, [toLatitude, toLongitude]: Point): number {
+  const radians = (degrees: number) => (degrees * Math.PI) / 180;
+  const along = radians(toLongitude - fromLongitude);
+  const y = Math.sin(along) * Math.cos(radians(toLatitude));
+  const x =
+    Math.cos(radians(fromLatitude)) * Math.sin(radians(toLatitude)) -
+    Math.sin(radians(fromLatitude)) * Math.cos(radians(toLatitude)) * Math.cos(along);
+  return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+}
+
 /**
- * Jobber's map beside the schedule: the day's properties alone, each
- * technician's day drawn along the roads in their colour.
+ * Jobber's arrows (the office, 2026-12-01: "make the arrow the same as
+ * jobber"): a straight line from each stop to the next in the order of the
+ * day, with a head at the stop it arrives at. Two visits at one property in a
+ * row are one place, and draw nothing between them.
+ */
+export function runArrows(runs: readonly Run[]): { from: Point; to: Point; bearing: number }[] {
+  return runs.flatMap((run) =>
+    run.stops.flatMap((to, index) => {
+      const from = run.stops[index - 1];
+      if (!from || (from[0] === to[0] && from[1] === to[1])) return [];
+      return [{ from, to, bearing: bearing(from, to) }];
+    }),
+  );
+}
+
+/**
+ * Where each property on the day stands, as Jobber's pins say it: completed
+ * once every visit there is done, nobody assigned while one still to do has no
+ * one on it, and to do otherwise. Read from the visits the calendar shows.
+ */
+export function pinsOf(rows: readonly JobberDayRow[]): Map<string, VisitPinKind> {
+  const byProperty = new Map<string, { open: number; unassigned: number }>();
+  for (const row of rows) {
+    if (!row.buildingId) continue;
+    const group = statusGroup(row);
+    if (group === 'cancelled') continue;
+    const held = byProperty.get(row.buildingId) ?? { open: 0, unassigned: 0 };
+    const done = group === 'done' || Boolean(row.jobber?.completed);
+    if (!done) {
+      held.open += 1;
+      if (!peopleOf(row).some(Boolean)) held.unassigned += 1;
+    }
+    byProperty.set(row.buildingId, held);
+  }
+  return new Map(
+    [...byProperty].map(([id, held]) => [id, held.unassigned ? 'unassigned' : held.open ? 'todo' : 'done'] as const),
+  );
+}
+
+/**
+ * Jobber's map beside the schedule: the day's properties alone, as its pins,
+ * with a straight teal arrow from each of a technician's stops to the next.
  *
  * Only the day's properties are drawn (the office, 2026-11-05: "hide those
  * other properties or groups if not shown"); the rest of the portfolio is the
- * technician map's and the Group maker's.
+ * technician map's and the Group maker's. The lines along the roads, with the
+ * drive done and the drive ahead, are the technician map's too: here the office
+ * asked for Jobber's arrows instead (2026-12-01).
  *
  * **What it costs, per day shown:** one Mapbox map load while "Map" is on, one
- * read of the day's assignments (every five minutes), the property positions
- * (cached thirty minutes, shared with every map), and, with
- * `technicians:locate`, one route read per technician on the day. Those are the
- * technician map's own routes: the server keeps each technician-day's drawn
- * route and redraws it only when that day's stops change, under its daily
- * Mapbox ceiling, so reading them again every minute costs nothing, and a day
- * the office has opened before costs nothing either. A day nobody has opened
- * since the server started is drawn once: one Directions request a technician
- * for the drive already made, and a Matrix and a Directions request for the
- * drive ahead.
+ * read of the day's assignments (every five minutes), and the property
+ * positions (cached thirty minutes, shared with every map). No route is read
+ * and no Directions or Matrix request is made for this map: an arrow is drawn
+ * in the browser from two places it already has.
  */
 export function ScheduleMap({
   date,
@@ -106,56 +126,46 @@ export function ScheduleMap({
    * property current in calendar"). The map pins these and nothing else.
    */
   rows: readonly JobberDayRow[];
-  /** The calendar's Team filter: a technician hidden there has no line, and no route is read for them. */
+  /** The calendar's Team filter: a technician hidden there has no arrows. */
   hiddenTechnicians: ReadonlySet<string>;
 }) {
-  const { has } = usePermissions();
-  const allowed = has('technicians:locate');
   const assignments = useMapAssignments(date);
   const locations = usePropertyLocations();
   const shown = useMemo(
     () => (assignments.data ?? []).filter((entry) => !hiddenTechnicians.has(technicianKey(entry.technicianId))),
     [assignments.data, hiddenTechnicians],
   );
-  const ids = useMemo(() => shown.map((entry) => entry.technicianId), [shown]);
-  const routes = useTechnicianRoutes(ids, date, allowed && ids.length > 0) ?? NO_ROUTES;
 
-  const { dayProperties, highlighted, visits, runs, unplaced } = useMemo(() => {
+  const { dayProperties, highlighted, visits, runs, unplaced, pins } = useMemo(() => {
     const positions = new Map<string, PropertyPosition>((locations.data ?? []).map((place) => [place.id, place]));
     const onDay = new Set(rows.flatMap((row) => (row.buildingId ? [row.buildingId] : [])));
     return {
       dayProperties: (locations.data ?? []).filter((place) => onDay.has(place.id)),
       highlighted: onDay,
       visits: visitsByProperty(shown),
-      runs: dayRuns(shown, positions, {
-        allowed,
-        byTechnician: new Map(routes.map((route) => [route.technicianId, route])),
-      }),
+      runs: dayRuns(shown, positions),
+      pins: pinsOf(rows),
       // On the calendar but with no place to pin: no building, or one not yet placed.
       unplaced: locations.data ? rows.filter((row) => !row.buildingId || !positions.has(row.buildingId)).length : 0,
     };
-  }, [allowed, locations.data, routes, rows, shown]);
-
-  const drawsRoutes = runs.some((run) => run.driven.length > 1 || run.ahead.length > 1);
+  }, [locations.data, rows, shown]);
 
   return (
     <section
       aria-label={`Map of ${weekdayOf(date)}, ${formatScheduledDate(date)}`}
       className="bg-card flex h-[28rem] flex-col overflow-hidden rounded-xl border lg:sticky lg:top-[calc(var(--app-header-height)+1rem)] lg:h-[calc(100svh-var(--app-header-height)-2rem)]"
     >
-      {/* The day and whose line is whose, above the map: below it, the panel's
-          foot sits past the bottom of the screen until the page is scrolled. */}
+      {/* The day and whose arrows are drawn, above the map: below it, the
+          panel's foot sits past the bottom of the screen until the page is scrolled. */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b px-3 py-2 text-xs">
         <span className="text-heading font-semibold">
           {weekdayOf(date)}, {formatScheduledDate(date)}
         </span>
         {runs.length ? (
-          runs.map((run) => (
-            <span className="flex items-center gap-1.5" key={run.technicianId}>
-              <span aria-hidden className={cn('size-2 rounded-full', RUN_SWATCHES[run.tone])} />
-              {run.name}
-            </span>
-          ))
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span aria-hidden className="h-0.5 w-4 shrink-0 rounded-full" style={{ backgroundColor: ARROW_TEAL }} />
+            {runs.map((run) => run.name).join(' · ')}
+          </span>
         ) : (
           <span className="text-muted-foreground">
             {assignments.isLoading ? 'Loading the day…' : 'Nobody shown has a stop with a place on the map.'}
@@ -166,17 +176,13 @@ export function ScheduleMap({
             {unplaced} on the calendar {unplaced === 1 ? 'is' : 'are'} not on the map: no place for {unplaced === 1 ? 'it' : 'them'} yet
           </span>
         ) : null}
-        {drawsRoutes ? (
-          <span className="text-muted-foreground ml-auto">From the office · solid is done, dashed is ahead</span>
-        ) : null}
       </div>
       <div className="min-h-0 flex-1">
         <ConsoleMap
           initialView={{ latitude: OFFICE.latitude, longitude: OFFICE.longitude, zoom: 9 }}
-          portfolio={{ properties: dayProperties, highlighted, visits }}
+          portfolio={{ properties: dayProperties, highlighted, visits, pins }}
         >
-          <RunsLayer runs={runs} />
-          {drawsRoutes ? <OfficeMarker /> : null}
+          <ArrowsLayer runs={runs} />
           <FrameDay date={date} runs={runs} />
         </ConsoleMap>
       </div>
@@ -201,90 +207,89 @@ function FrameDay({ date, runs }: { date: string; runs: readonly Run[] }) {
   return null;
 }
 
-/** Where every route starts (routes-start-from-the-office, 2026-10-22). */
-function OfficeMarker() {
-  return (
-    <Marker anchor="center" latitude={OFFICE.latitude} longitude={OFFICE.longitude}>
-      <span
-        aria-label="The office, where every route starts"
-        className="bg-heading text-background grid size-6 place-items-center rounded-md border-2 border-white shadow-md"
-        role="img"
-        title="Office"
-      >
-        <BuildingIcon aria-hidden className="size-3.5" />
-      </span>
-    </Marker>
-  );
+const ARROW_IMAGE = 'schedule-arrow-head';
+/** The head as drawn, in screen pixels, and at twice that for a sharp edge. */
+const HEAD = 14;
+
+/** An arrowhead pointing north, in Jobber's teal: the symbol layer turns it to each line's bearing. */
+function arrowHead(): ImageData | null {
+  const size = HEAD * 2;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const pen = canvas.getContext('2d');
+  if (!pen) return null;
+  pen.fillStyle = ARROW_TEAL;
+  pen.beginPath();
+  pen.moveTo(size / 2, 2);
+  pen.lineTo(size - 5, size - 4);
+  pen.lineTo(size / 2, size - 10);
+  pen.lineTo(5, size - 4);
+  pen.closePath();
+  pen.fill();
+  return pen.getImageData(0, 0, size, size);
 }
 
 /**
- * Each technician's day in their colour: the drive done solid, the drive ahead
- * dashed, and stops joined straight -- lighter -- only where no road route can
- * be shown.
+ * The arrows: a line a leg, and a head where it arrives. Drawn by the map from
+ * what it is given -- nothing is asked of Mapbox for them.
+ *
+ * The head is an image the map is handed when it asks for one, which it does
+ * again after the base map is changed (Roadmap, Satellite) and its images are
+ * gone with the old style.
  */
-const RunsLayer = memo(function RunsLayer({ runs }: { runs: readonly Run[] }) {
-  // A fixed number of hook calls: one per colour, whatever the day holds.
-  const strokes = [
-    useMapStroke(RUN_STROKES[0]),
-    useMapStroke(RUN_STROKES[1]),
-    useMapStroke(RUN_STROKES[2]),
-    useMapStroke(RUN_STROKES[3]),
-    useMapStroke(RUN_STROKES[4]),
-  ];
-  const data = useMemo(
-    () =>
-      featureCollection(
-        runs.flatMap((run) =>
-          (
-            [
-              ['driven', run.driven],
-              ['ahead', run.ahead],
-              ['straight', run.straight],
-            ] as const
-          )
-            .filter(([, path]) => path.length > 1)
-            .map(([kind, path]) => lineFeature(path, { tone: run.tone, kind })),
-        ),
-      ),
-    [runs],
-  );
-  const color: ExpressionSpecification = [
-    'match',
-    ['get', 'tone'],
-    0,
-    strokes[0],
-    1,
-    strokes[1],
-    2,
-    strokes[2],
-    3,
-    strokes[3],
-    strokes[4],
-  ];
+const ArrowsLayer = memo(function ArrowsLayer({ runs }: { runs: readonly Run[] }) {
+  const { current: map } = useMap();
+  useEffect(() => {
+    if (!map) return;
+    const give = () => {
+      if (map.hasImage(ARROW_IMAGE)) return;
+      const head = arrowHead();
+      if (head) map.addImage(ARROW_IMAGE, head, { pixelRatio: 2 });
+    };
+    const onMissing = (event: { id: string }) => {
+      if (event.id === ARROW_IMAGE) give();
+    };
+    give();
+    map.on('styleimagemissing', onMissing);
+    return () => {
+      map.off('styleimagemissing', onMissing);
+    };
+  }, [map]);
+
+  const { lines, heads } = useMemo(() => {
+    const arrows = runArrows(runs);
+    return {
+      lines: featureCollection(arrows.map((arrow) => lineFeature([arrow.from, arrow.to]))),
+      heads: featureCollection(arrows.map((arrow) => pointFeature(arrow.to[0], arrow.to[1], { bearing: arrow.bearing }))),
+    };
+  }, [runs]);
 
   return (
-    <Source data={data} id="schedule-runs" type="geojson">
-      <Layer
-        filter={['==', ['get', 'kind'], 'driven']}
-        id="schedule-runs-driven"
-        layout={{ 'line-cap': 'round', 'line-join': 'round' }}
-        paint={{ 'line-color': color, 'line-width': 3.5, 'line-opacity': 0.9 }}
-        type="line"
-      />
-      <Layer
-        filter={['==', ['get', 'kind'], 'ahead']}
-        id="schedule-runs-ahead"
-        layout={{ 'line-cap': 'round', 'line-join': 'round' }}
-        paint={{ 'line-color': color, 'line-width': 3, 'line-opacity': 0.85, 'line-dasharray': [2, 1.5] }}
-        type="line"
-      />
-      <Layer
-        filter={['==', ['get', 'kind'], 'straight']}
-        id="schedule-runs-straight"
-        layout={{ 'line-cap': 'round', 'line-join': 'round' }}
-        paint={{ 'line-color': color, 'line-width': 2, 'line-opacity': 0.6, 'line-dasharray': [1, 2] }}
-        type="line"
-      />
-    </Source>
+    <>
+      <Source data={lines} id="schedule-arrows" type="geojson">
+        <Layer
+          id="schedule-arrow-lines"
+          layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+          paint={{ 'line-color': ARROW_TEAL, 'line-width': 2, 'line-opacity': 0.95 }}
+          type="line"
+        />
+      </Source>
+      <Source data={heads} id="schedule-arrow-heads" type="geojson">
+        <Layer
+          id="schedule-arrow-heads"
+          layout={{
+            'icon-image': ARROW_IMAGE,
+            'icon-rotate': ['get', 'bearing'],
+            'icon-rotation-alignment': 'map',
+            // Back from the stop it arrives at, so the head shows beside the pin and not under it.
+            'icon-offset': [0, HEAD + 6],
+            'icon-allow-overlap': true,
+            'icon-ignore-placement': true,
+          }}
+          type="symbol"
+        />
+      </Source>
+    </>
   );
 });
