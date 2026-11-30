@@ -44,6 +44,7 @@ import { JobberError } from './jobber.errors';
 import { JobberMappingService } from './jobber.mapping.service';
 import { JobberOAuthService } from './jobber.oauth.service';
 import { JobberService } from './jobber.service';
+import { ScheduleItemService } from './schedule-item.service';
 import { JobberOutboundWorker } from '../../workers/jobber-sync/jobber-outbound.worker';
 import { JobberSyncWorker } from '../../workers/jobber-sync/jobber-sync.worker';
 
@@ -64,6 +65,7 @@ export class JobberIntegrationController {
     private readonly mirror: JobberMirrorService,
     private readonly visitDetails: JobberVisitDetailsService,
     private readonly visitChanges: JobberVisitChangeService,
+    private readonly scheduleItems: ScheduleItemService,
   ) {}
 
   /**
@@ -190,6 +192,43 @@ export class JobberIntegrationController {
     if (!isVisitChangeKind(kind))
       throw new ApplicationError(404, 'JOBBER_VISIT_CHANGE_KIND_UNKNOWN', 'There is no such kind of change.');
     return kind;
+  }
+
+  /*
+   * Tasks and events made on the Schedule (2026-12-01), as Jobber's calendar
+   * has them. The app's own records of this organization, audited; none is a
+   * Jobber visit and none calls Jobber. Refused while JOBBER_SCHEDULE_EDITS is
+   * off. See ScheduleItemService.
+   */
+
+  /** Who a task can be given to: the active technicians, by name. */
+  @Get('day/assignees')
+  @RequirePermissions('inspections:read')
+  dayAssignees(@Req() request: AuthenticatedRequest) {
+    return this.scheduleItems.assignees(request.user.organizationId);
+  }
+
+  @Post('day/items')
+  @RequirePermissions('inspections:manage')
+  createScheduleItem(@Req() request: AuthenticatedRequest, @Body() body: Record<string, unknown>) {
+    return this.scheduleItems.create(request.user, body);
+  }
+
+  @Post('day/items/:id/complete')
+  @HttpCode(200)
+  @RequirePermissions('inspections:manage')
+  completeScheduleItem(
+    @Req() request: AuthenticatedRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: Record<string, unknown>,
+  ) {
+    return this.scheduleItems.complete(request.user, id, body);
+  }
+
+  @Delete('day/items/:id')
+  @RequirePermissions('inspections:manage')
+  deleteScheduleItem(@Req() request: AuthenticatedRequest, @Param('id', ParseUUIDPipe) id: string) {
+    return this.scheduleItems.remove(request.user, id);
   }
 
   /*

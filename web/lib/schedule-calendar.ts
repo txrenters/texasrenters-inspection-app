@@ -1,4 +1,10 @@
-import { isFinishedStatus, type JobberDayComparison, type JobberDayOtherWork, type JobberDayRow } from '@texasrenters/shared';
+import {
+  isFinishedStatus,
+  type JobberDayComparison,
+  type JobberDayOtherWork,
+  type JobberDayRow,
+  type ScheduleDayItem,
+} from '@texasrenters/shared';
 
 import { BUSINESS_TIME_ZONE, shiftDay } from '@/lib/clock';
 
@@ -127,6 +133,8 @@ export const STATUS_GROUPS = [
 ] as const satisfies readonly { value: VisitStatusGroup; label: string }[];
 
 export function statusGroup(row: JobberDayRow): VisitStatusGroup {
+  // A task or an event of the office's own: to do until it is ticked.
+  if (row.item) return row.item.completed ? 'done' : 'upcoming';
   if (row.jobberWork) return 'work';
   if (!row.inspectionId) return 'jobber';
   if (row.status === 'CANCELLED') return 'cancelled';
@@ -140,6 +148,10 @@ export const NOBODY = 'nobody';
 export const technicianKey = (technicianId: string | null) => technicianId ?? NOBODY;
 /** A visit with no known type, so the Type filter can still hide it. */
 export const UNKNOWN_TYPE = 'UNKNOWN';
+/** The office's own tasks and events, as one entry in the Type filter (2026-12-01). */
+export const ITEM_TYPE = 'TASK_OR_EVENT';
+/** What the Type filter files a row under. */
+export const typeKeyOf = (row: JobberDayRow) => (row.item ? ITEM_TYPE : (row.inspectionType ?? UNKNOWN_TYPE));
 
 /** What each filter hides, so a new technician or type shows until somebody unticks it. */
 export interface CalendarFilters {
@@ -161,7 +173,7 @@ export function peopleOf(row: JobberDayRow): (string | null)[] {
 
 export function isShown(row: JobberDayRow, hidden: CalendarFilters): boolean {
   return (
-    !hidden.types.has(row.inspectionType ?? UNKNOWN_TYPE) &&
+    !hidden.types.has(typeKeyOf(row)) &&
     // Shown while anyone on it is shown.
     peopleOf(row).some((id) => !hidden.technicians.has(technicianKey(id))) &&
     !hidden.statuses.has(statusGroup(row))
@@ -187,6 +199,9 @@ export function dayColumns(day: JobberDayComparison | undefined): DayColumn[] {
   for (const work of day?.otherWork ?? [])
     for (const id of work.technicianIds ?? (work.technicianId ? [work.technicianId] : []))
       if (!people.has(id)) people.set(id, work.technician ?? 'Technician');
+  // And somebody whose only work that day is a task the office gave them (2026-12-01).
+  for (const item of day?.items ?? [])
+    for (const member of item.team) if (!people.has(member.technicianId)) people.set(member.technicianId, member.name);
   const columns = [...people].map(([technicianId, name]) => ({ technicianId, name }));
   return [{ technicianId: null, name: 'Unassigned' }, ...columns.sort((a, b) => a.name.localeCompare(b.name))];
 }
@@ -230,9 +245,45 @@ function workRow(work: JobberDayOtherWork): JobberDayRow {
  * calendar holds what Jobber's does. Both come from what the sync stored; no
  * Jobber call is made to draw them.
  */
+/**
+ * A task or an event the office made on the Schedule, as a calendar card
+ * (2026-12-01). A task is in the column of everyone it is for, Unassigned for
+ * nobody; an event is for everyone, so it is in every person's column.
+ */
+function itemRow(item: ScheduleDayItem, everyone: readonly string[]): JobberDayRow {
+  const people = item.kind === 'EVENT' ? [...everyone] : item.team.map((member) => member.technicianId);
+  return {
+    key: `item:${item.id}`,
+    inspectionId: null,
+    jobberVisitId: null,
+    property: item.title,
+    buildingId: null,
+    inspectionType: null,
+    status: null,
+    technicianId: people[0] ?? null,
+    technicianIds: people,
+    here: { startAt: item.startAt, technician: item.team.map((member) => member.name).join(', ') || null },
+    jobber: null,
+    state: 'MATCHES',
+    differences: [],
+    waitingToSend: false,
+    importNote: null,
+    item,
+  };
+}
+
 export function calendarRows(day: JobberDayComparison | undefined): JobberDayRow[] {
   if (!day) return [];
-  return [...day.rows.filter(readyForCalendar), ...(day.otherWork ?? []).map(workRow)];
+  const items = day.items ?? [];
+  // Everyone with a column that day, for an event: read only when there is one.
+  const everyone = items.some((item) => item.kind === 'EVENT')
+    ? dayColumns(day).flatMap((column) => (column.technicianId ? [column.technicianId] : []))
+    : [];
+  return [
+    ...day.rows.filter(readyForCalendar),
+    ...(day.otherWork ?? []).map(workRow),
+    ...items.map((item) => itemRow(item, everyone)),
+  ];
 }
 
 /**

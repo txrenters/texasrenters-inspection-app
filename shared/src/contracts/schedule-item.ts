@@ -1,0 +1,68 @@
+import { z } from 'zod';
+
+/**
+ * A task or an event made on the Schedule (2026-12-01), as Jobber's calendar
+ * has them: a click on a person's empty ground, a title, a day, how long.
+ *
+ * The app's own record. It is not a Jobber visit and is not sent to Jobber.
+ * Made only while JOBBER_SCHEDULE_EDITS is `test` or `live`, and kept apart by
+ * the mode it was made in: what the office made while testing is left behind
+ * at go-live.
+ */
+export const SCHEDULE_ITEM_KINDS = ['TASK', 'EVENT'] as const;
+export type ScheduleItemKind = (typeof SCHEDULE_ITEM_KINDS)[number];
+
+export const scheduleItemCreateSchema = z
+  .object({
+    /** Made once by the form: a retried Save returns the item the first one made. */
+    requestKey: z.string().uuid(),
+    kind: z.enum(SCHEDULE_ITEM_KINDS),
+    title: z.string().trim().min(1, 'Give it a title.').max(255),
+    details: z.string().max(10_000).default(''),
+    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'A day as YYYY-MM-DD.'),
+    /** The Texas clock; null for Anytime. */
+    startTime: z
+      .string()
+      .regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'A time as HH:MM.')
+      .nullable(),
+    durationHours: z
+      .number({ message: 'How long, in hours.' })
+      .gt(0, 'How long, in hours.')
+      .max(24, 'A day at most.')
+      .refine((hours) => Number.isInteger(hours * 4), 'To the quarter hour.'),
+    technicianIds: z
+      .array(z.string().uuid())
+      .max(50)
+      .refine((ids) => new Set(ids).size === ids.length, 'A person is on it once.'),
+  })
+  .superRefine((value, context) => {
+    if (value.kind === 'EVENT' && value.technicianIds.length)
+      context.addIssue({ code: 'custom', path: ['technicianIds'], message: 'An event is for everyone: nobody is assigned to it.' });
+  });
+export type ScheduleItemCreate = z.infer<typeof scheduleItemCreateSchema>;
+
+export const scheduleItemCompleteSchema = z.object({ completed: z.boolean() });
+
+/** One task or event on a Texas day, as the calendar draws it. */
+export interface ScheduleDayItem {
+  id: string;
+  kind: ScheduleItemKind;
+  title: string;
+  details: string;
+  /** The Texas day, `YYYY-MM-DD`. */
+  date: string;
+  /** ISO instant; null for Anytime. */
+  startAt: string | null;
+  durationMinutes: number;
+  /** Who a task is for, by name. Empty for nobody yet, and for an event. */
+  team: { technicianId: string; name: string }[];
+  completed: boolean;
+  /** Made while the office was testing: here only until go-live, then left behind. */
+  mode: 'test' | 'live';
+}
+
+/** Somebody a task can be given to. */
+export interface ScheduleAssignee {
+  technicianId: string;
+  name: string;
+}

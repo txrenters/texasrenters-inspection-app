@@ -48,7 +48,7 @@ import {
   stepAnchor,
   technicianKey,
   texasMinutes,
-  UNKNOWN_TYPE,
+  typeKeyOf,
   visitName,
   visitStart,
   weekdayOf,
@@ -58,6 +58,7 @@ import {
 import { cn } from '@/lib/utils';
 
 import { CalendarVisit, PersonDisc, personOf } from './calendar-visit';
+import { NewWorkGround } from './new-work-popover';
 import { ScheduleMap } from './schedule-map';
 import { UnassignedDrawer } from './unassigned-drawer';
 
@@ -144,6 +145,9 @@ export function ScheduleCalendar({
     // Somebody whose only visit that day is Jobber work (2026-11-25).
     for (const work of data.otherWork ?? [])
       if (work.technicianId && work.technician && !names.has(work.technicianId)) names.set(work.technicianId, work.technician);
+    // Or a task the office gave them (2026-12-01).
+    for (const item of data.items ?? [])
+      for (const member of item.team) if (!names.has(member.technicianId)) names.set(member.technicianId, member.name);
   }
   const nameOf: NameOf = (row) => (row.technicianId ? (names.get(row.technicianId) ?? personOf(row)) : null);
 
@@ -296,7 +300,10 @@ export function ScheduleCalendar({
             />
           )}
         </div>
-        {mapOn ? <ScheduleMap date={anchor} hiddenTechnicians={hidden.technicians} rows={shownOn(anchor)} /> : null}
+        {mapOn ? (
+          // A task or an event has no place, so it is not one the map says is missing one.
+          <ScheduleMap date={anchor} hiddenTechnicians={hidden.technicians} rows={shownOn(anchor).filter((row) => !row.item)} />
+        ) : null}
       </div>
     </ScheduleEditsContext.Provider>
   );
@@ -308,9 +315,12 @@ function filterOptions(byDate: ReadonlyMap<string, JobberDayComparison>, nameOf:
   const people = new Map<string, FilterOption>([[NOBODY, { value: NOBODY, label: 'Unassigned' }]]);
   for (const day of byDate.values())
     for (const row of calendarRows(day)) {
-      const type = row.inspectionType ?? UNKNOWN_TYPE;
+      const type = typeKeyOf(row);
       if (!types.has(type))
-        types.set(type, { value: type, label: row.inspectionType ? typeTitle(type) : 'Type not known yet' });
+        types.set(type, {
+          value: type,
+          label: row.item ? 'Tasks and events' : row.inspectionType ? typeTitle(type) : 'Type not known yet',
+        });
       // Everyone on it, so the second person on a shared visit can be picked too.
       for (const id of peopleOf(row)) {
         const key = technicianKey(id);
@@ -636,7 +646,14 @@ function DayView({
           {grid.map((column) =>
             menu(
               column,
-              <div className="min-w-0 border-l p-1.5">
+              // A click on its empty ground opens Jobber's small window there: Job, Request, Task, Event (2026-12-01).
+              <NewWorkGround
+                className="min-w-0 border-l p-1.5"
+                date={date}
+                enabled={dayMenu.canCreate}
+                onNewJob={dayMenu.onNewJob}
+                technician={{ id: column.technicianId, name: column.name }}
+              >
                 <VisitStack
                   date={date}
                   nameOf={nameOf}
@@ -644,7 +661,7 @@ function DayView({
                   showPerson={false}
                   shown={DAY_SHOWN}
                 />
-              </div>,
+              </NewWorkGround>,
             ),
           )}
         </div>
