@@ -26,6 +26,7 @@ import { businessToday } from '@/lib/clock';
 import { fromDateValue, toDateValue } from '@/lib/date-range';
 import { formatDay } from '@/lib/format';
 import { typeTitle } from '@/lib/inspection-type-tone';
+import { ScheduleEditsContext } from '@/lib/jobber-visit-changes';
 import { jobberDayQuery } from '@/lib/queries';
 import {
   CALENDAR_VIEWS,
@@ -135,6 +136,8 @@ export function ScheduleCalendar({
    * days' own technician lists rather than the row's names, which either side
    * may leave empty: a visit under somebody must never show the "nobody" disc.
    */
+  // Whether the visit windows change anything: the server's switch, as the days say it (2026-12-01).
+  const scheduleEdits = [...byDate.values()].find((data) => data.scheduleEdits)?.scheduleEdits ?? 'off';
   const names = new Map<string, string>();
   for (const data of byDate.values()) {
     for (const person of data.technicians) if (person.technicianId) names.set(person.technicianId, person.name);
@@ -175,7 +178,7 @@ export function ScheduleCalendar({
   const newJobDay = view === 'day' || !days.includes(today) ? anchor : today;
 
   return (
-    <>
+    <ScheduleEditsContext.Provider value={scheduleEdits}>
       <h1 className="sr-only">Schedule</h1>
       <div className="flex flex-col gap-3 pb-4">
         <div className="flex flex-wrap items-center gap-2">
@@ -295,7 +298,7 @@ export function ScheduleCalendar({
         </div>
         {mapOn ? <ScheduleMap date={anchor} hiddenTechnicians={hidden.technicians} rows={shownOn(anchor)} /> : null}
       </div>
-    </>
+    </ScheduleEditsContext.Provider>
   );
 }
 

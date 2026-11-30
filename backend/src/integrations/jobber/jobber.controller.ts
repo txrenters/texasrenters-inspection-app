@@ -3,12 +3,14 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Header,
   HttpCode,
   Param,
   ParseUUIDPipe,
   Post,
+  Put,
   Query,
   Req,
   UseGuards,
@@ -23,6 +25,7 @@ import {
 } from '../../common/auth';
 import { JobberClient } from './jobber.client';
 import { JobberDayActionsService } from './jobber-day-actions.service';
+import { isVisitChangeKind, JobberVisitChangeService } from './jobber-visit-change.service';
 import { JobberVisitDetailsService } from './jobber-visit-details.service';
 import { JobberDayService } from './jobber-day.service';
 import { JobberMirrorService } from './jobber-mirror.service';
@@ -60,6 +63,7 @@ export class JobberIntegrationController {
     private readonly dayActions: JobberDayActionsService,
     private readonly mirror: JobberMirrorService,
     private readonly visitDetails: JobberVisitDetailsService,
+    private readonly visitChanges: JobberVisitChangeService,
   ) {}
 
   /**
@@ -86,6 +90,106 @@ export class JobberIntegrationController {
   @RequirePermissions('inspections:read')
   visitDetailsOf(@Req() request: AuthenticatedRequest, @Param('jobberVisitId') jobberVisitId: string) {
     return this.visitDetails.details(request.user.organizationId, jobberVisitId);
+  }
+
+  /*
+   * The Schedule's visit windows (2026-12-01): the team, the schedule, the
+   * title and instructions, done, deleted. Each is the whole new value for one
+   * visit of this organization, audited, and goes where JOBBER_SCHEDULE_EDITS
+   * says -- nowhere while it is off, here only in `test`, here and to Jobber's
+   * queue in `live`. None calls Jobber. See JobberVisitChangeService.
+   */
+
+  /** Who can be put on a visit: the people Jobber has had on one lately. No call to Jobber. */
+  @Get('day/people')
+  @RequirePermissions('inspections:read')
+  dayPeople(@Req() request: AuthenticatedRequest) {
+    return this.visitChanges.people(request.user.organizationId);
+  }
+
+  /** One visit as the Edit visit window opens on it, the office's changes laid over Jobber's copy. */
+  @Get('day/visits/:jobberVisitId/editable')
+  @RequirePermissions('inspections:read')
+  visitEditable(@Req() request: AuthenticatedRequest, @Param('jobberVisitId') jobberVisitId: string) {
+    return this.visitChanges.editable(request.user.organizationId, jobberVisitId);
+  }
+
+  @Put('day/visits/:jobberVisitId/team')
+  @RequirePermissions('inspections:manage')
+  visitTeam(
+    @Req() request: AuthenticatedRequest,
+    @Param('jobberVisitId') jobberVisitId: string,
+    @Body() body: Record<string, unknown>,
+  ) {
+    return this.visitChanges.request(request.user, jobberVisitId, 'TEAM', body);
+  }
+
+  @Put('day/visits/:jobberVisitId/schedule')
+  @RequirePermissions('inspections:manage')
+  visitSchedule(
+    @Req() request: AuthenticatedRequest,
+    @Param('jobberVisitId') jobberVisitId: string,
+    @Body() body: Record<string, unknown>,
+  ) {
+    return this.visitChanges.request(request.user, jobberVisitId, 'SCHEDULE', body);
+  }
+
+  @Put('day/visits/:jobberVisitId/details')
+  @RequirePermissions('inspections:manage')
+  visitText(
+    @Req() request: AuthenticatedRequest,
+    @Param('jobberVisitId') jobberVisitId: string,
+    @Body() body: Record<string, unknown>,
+  ) {
+    return this.visitChanges.request(request.user, jobberVisitId, 'DETAILS', body);
+  }
+
+  @Post('day/visits/:jobberVisitId/complete')
+  @HttpCode(200)
+  @RequirePermissions('inspections:manage')
+  visitComplete(
+    @Req() request: AuthenticatedRequest,
+    @Param('jobberVisitId') jobberVisitId: string,
+    @Body() body: Record<string, unknown>,
+  ) {
+    return this.visitChanges.request(request.user, jobberVisitId, 'COMPLETE', body);
+  }
+
+  /** Refused for a visit that is an inspection here: that is cancelled from its own page. */
+  @Delete('day/visits/:jobberVisitId')
+  @RequirePermissions('inspections:manage')
+  visitDelete(@Req() request: AuthenticatedRequest, @Param('jobberVisitId') jobberVisitId: string) {
+    return this.visitChanges.request(request.user, jobberVisitId, 'DELETE', {});
+  }
+
+  /** A change Jobber refused, queued again. */
+  @Post('day/visits/:jobberVisitId/changes/:kind/retry')
+  @HttpCode(200)
+  @RequirePermissions('inspections:manage')
+  visitChangeRetry(
+    @Req() request: AuthenticatedRequest,
+    @Param('jobberVisitId') jobberVisitId: string,
+    @Param('kind') kind: string,
+  ) {
+    return this.visitChanges.retry(request.user, jobberVisitId, this.changeKind(kind));
+  }
+
+  /** "Use Jobber's": the office's change taken back. */
+  @Delete('day/visits/:jobberVisitId/changes/:kind')
+  @RequirePermissions('inspections:manage')
+  visitChangeWithdraw(
+    @Req() request: AuthenticatedRequest,
+    @Param('jobberVisitId') jobberVisitId: string,
+    @Param('kind') kind: string,
+  ) {
+    return this.visitChanges.withdraw(request.user, jobberVisitId, this.changeKind(kind));
+  }
+
+  private changeKind(value: string) {
+    const kind = value.toUpperCase();
+    if (!isVisitChangeKind(kind))
+      throw new ApplicationError(404, 'JOBBER_VISIT_CHANGE_KIND_UNKNOWN', 'There is no such kind of change.');
+    return kind;
   }
 
   /*

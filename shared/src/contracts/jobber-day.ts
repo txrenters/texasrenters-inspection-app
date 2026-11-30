@@ -7,6 +7,8 @@
  * race the sync for a token.
  */
 
+import type { JobberScheduleEdits, JobberVisitPendingChange } from './jobber-visit-change.js';
+
 /**
  * Where a visit stands between the two systems, most urgent first. A row
  * carries the first that applies; `differences` lists all that do.
@@ -94,6 +96,11 @@ export interface JobberDayRow {
    * Read-only: nothing here sends it anywhere.
    */
   jobberWork?: boolean;
+  /**
+   * What the office changed on it in the Schedule's windows that Jobber does
+   * not show yet (2026-12-01). `jobber` above already has it laid over.
+   */
+  change?: JobberVisitPendingChange | null;
 }
 
 /**
@@ -175,6 +182,8 @@ export interface JobberDayOtherWork extends JobberVisitExtras {
   completed: boolean;
   /** Why the sync left it alone: not an inspection, a filter delivery, ignored by the office. */
   reason: string;
+  /** The office's changes Jobber does not show yet; already laid over the fields above. */
+  change?: JobberVisitPendingChange | null;
 }
 
 export interface JobberDayComparison {
@@ -191,6 +200,11 @@ export interface JobberDayComparison {
    * The buttons that only read from Jobber do not depend on it.
    */
   actionsEnabled: boolean;
+  /**
+   * Whether the Schedule's visit windows change anything (2026-12-01):
+   * JOBBER_SCHEDULE_EDITS. Absent on a day read before it existed, which is off.
+   */
+  scheduleEdits?: JobberScheduleEdits;
   connected: boolean;
   technicians: JobberDayTechnician[];
   rows: JobberDayRow[];

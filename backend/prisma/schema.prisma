@@ -475,6 +475,7 @@ model Organization {
   jobberRecords        JobberRecord[]
   jobberRecordFiles    JobberRecordFile[]
   jobberMirrorCursors  JobberMirrorCursor[]
+  jobberVisitChanges   JobberVisitChange[]
   jobberOutboundTasks  JobberOutboundTask[]
   workOrderImports     WorkOrderImport[]
   workOrderTriages     WorkOrderTriage[]
@@ -3216,6 +3217,61 @@ model WorkOrderImport {
   @@index([inspectionId])
 }
 
+
+/// What the office changed on a visit from the Schedule (2026-12-01).
+enum JobberVisitChangeKind {
+  /// Everyone on the visit, by Jobber's user id.
+  TEAM
+  /// The day, the end day, and the clock times or none (Anytime).
+  SCHEDULE
+  /// The title and the instructions.
+  DETAILS
+  COMPLETE
+  DELETE
+}
+
+/// Whether a change may ever reach Jobber. Written once, from
+/// JOBBER_SCHEDULE_EDITS, when the change is made; never altered.
+enum JobberVisitChangeMode {
+  /// Made while the office was trying the Schedule's windows. Shown on the
+  /// Schedule only, and never sent: the office starts fresh at go-live.
+  TEST
+  LIVE
+}
+
+/// A change the office made to a Jobber visit in the Schedule's windows, by
+/// the visit's own Jobber id: most work orders have no inspection here.
+///
+/// Its own table, not kinds on `JobberOutboundTask`: that queue is keyed by
+/// inspection and its worker reads the inspection for what to send. A change
+/// here carries its whole new value.
+model JobberVisitChange {
+  id             String                @id @default(uuid()) @db.Uuid
+  organizationId String                @db.Uuid
+  jobberVisitId  String
+  kind           JobberVisitChangeKind
+  mode           JobberVisitChangeMode
+  /// The whole new value, validated by the kind's schema: the full team, the
+  /// full schedule. Never a difference.
+  value          Json
+  /// A TEST change stays PENDING for good: nothing ever sends it (a check
+  /// constraint in the migration holds it there).
+  status         JobberOutboundStatus  @default(PENDING)
+  attempts       Int                   @default(0)
+  nextAttemptAt  DateTime              @default(now())
+  /// Sanitized. Never the provider body.
+  lastError      String?
+  sentAt         DateTime?
+  requestedById  String?               @db.Uuid
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+  organization   Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  /// One change of a kind per visit: a second edit replaces the first, so the
+  /// latest value is the one sent.
+  @@unique([organizationId, jobberVisitId, kind, mode])
+  @@index([organizationId, mode, status, nextAttemptAt])
+}
 
 /// What we send back to Jobber. One value today, as an enum because the second
 /// one is foreseeable and a boolean column would have to be migrated away.

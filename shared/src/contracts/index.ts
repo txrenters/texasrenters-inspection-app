@@ -61,6 +61,7 @@ export interface ApiErrorContract {
 
 export * from './admin.js';
 export * from './jobber-day.js';
+export * from './jobber-visit-change.js';
 export * from './xero.js';
 export * from './xero-check.js';
 export * from './xero-invoice-form.js';

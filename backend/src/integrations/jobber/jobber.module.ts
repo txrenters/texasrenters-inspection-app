@@ -10,10 +10,12 @@ import { JobberMirrorWorker } from '../../workers/jobber-sync/jobber-mirror.work
 import { JobberOutboundWorker } from '../../workers/jobber-sync/jobber-outbound.worker';
 import { JobberSyncScheduler } from '../../workers/jobber-sync/jobber-sync.scheduler';
 import { JobberSyncWorker } from '../../workers/jobber-sync/jobber-sync.worker';
+import { JobberVisitChangeWorker } from '../../workers/jobber-sync/jobber-visit-change.worker';
 import { InvoiceTakeoverController } from './invoice-takeover.controller';
 import { InvoiceTakeoverService } from './invoice-takeover.service';
 import { JobberClient } from './jobber.client';
 import { JobberDayActionsService } from './jobber-day-actions.service';
+import { JobberVisitChangeService } from './jobber-visit-change.service';
 import { JobberVisitDetailsService } from './jobber-visit-details.service';
 import { JobberDayService } from './jobber-day.service';
 import { JobberMirrorService } from './jobber-mirror.service';
@@ -41,8 +43,10 @@ import { JobberTokenService } from './jobber.tokens.service';
     JobberDayService,
     JobberDayActionsService,
     JobberVisitDetailsService,
+    JobberVisitChangeService,
     JobberSyncWorker,
     JobberOutboundWorker,
+    JobberVisitChangeWorker,
     JobberInvoiceWorker,
     JobberInvoiceFileWorker,
     JobberMirrorWorker,

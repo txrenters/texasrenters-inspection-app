@@ -1,6 +1,6 @@
 'use client';
 
-import type { JobberDayRow } from '@texasrenters/shared';
+import type { JobberDayRow, JobberVisitPendingChange } from '@texasrenters/shared';
 import {
   CalendarIcon,
   ChevronRightIcon,
@@ -27,10 +27,18 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { businessTimeOfDay } from '@/lib/clock';
 import { formatScheduledDate } from '@/lib/format';
+import {
+  useJobberVisitChange,
+  useJobberVisitChangeAction,
+  useJobberVisitEditable,
+  useScheduleEdits,
+} from '@/lib/jobber-visit-changes';
 import { useJobberVisitDetails } from '@/lib/queries';
 import { cn } from '@/lib/utils';
 
+import { EditVisitDialog } from './edit-visit-dialog';
 import { PersonDisc } from './person-disc';
+import { TeamPicker } from './team-picker';
 
 /** Jobber's own calendar on a day: where anything not done here yet is done (2026-11-25). */
 export const jobberDayUrl = (date: string) => `https://secure.getjobber.com/schedule/day/${date.replaceAll('-', '/')}`;
@@ -68,10 +76,12 @@ export function useDragged() {
  * and close, the title, "Visit", Completed, Details, Team with its add and
  * remove, Location, Start, and ··· / Find a time / Edit / Details.
  *
- * Nothing here changes Jobber -- the office's choice while it tests the app
- * (2026-11-25). Completed, add or remove a person, Find a time and Edit say so
- * and point to Jobber's calendar on the day; Details opens the Visit details
- * window, read from Jobber.
+ * Whether its buttons change anything is the server's switch (2026-12-01).
+ * Off, Completed, add or remove a person and Edit say "Not in this app yet" and
+ * point to Jobber's calendar on the day, as they have since 2026-11-25. In test
+ * they work and the change stays in this app; live, it is sent to Jobber as
+ * well. Find a time is not here yet in any mode. Details opens the Visit
+ * details window, read from Jobber.
  */
 export function JobberVisitPopup({
   row,
@@ -96,7 +106,19 @@ export function JobberVisitPopup({
   const jobber = row.jobber;
   const [notice, setNotice] = useState(false);
   const [details, setDetails] = useState(false);
+  const [editing, setEditing] = useState(false);
   const notHere = () => setNotice(true);
+  // The visit as the office left it, read only once the windows change anything.
+  const mode = useScheduleEdits();
+  const visitId = row.jobberVisitId;
+  const edits = mode !== 'off' && Boolean(visitId);
+  const editable = useJobberVisitEditable(visitId, edits);
+  const change = useJobberVisitChange();
+  const people = editable.data?.team ?? null;
+  const completed = editable.data?.completed ?? done;
+  const setTeam = (jobberUserIds: string[]) => {
+    if (visitId) change.mutate({ jobberVisitId: visitId, kind: 'TEAM', value: { jobberUserIds } });
+  };
 
   return (
     <div className="text-sm">
@@ -119,7 +141,15 @@ export function JobberVisitPopup({
           <p className="text-muted-foreground text-xs">Visit</p>
         </div>
         <label className="flex w-fit cursor-pointer items-center gap-2">
-          <Checkbox checked={done} onCheckedChange={notHere} />
+          <Checkbox
+            checked={completed}
+            disabled={change.isPending}
+            onCheckedChange={(ticked) =>
+              edits && visitId
+                ? change.mutate({ jobberVisitId: visitId, kind: 'COMPLETE', value: { completed: ticked === true } })
+                : notHere()
+            }
+          />
           Completed
         </label>
         {/* Always there, as on Jobber's: the property, then its job. */}
@@ -142,22 +172,56 @@ export function JobberVisitPopup({
         <section>
           <h3 className="font-semibold">Team</h3>
           <div className="mt-1 flex flex-wrap items-center gap-1.5">
-            <button
-              aria-label="Add a technician"
-              className="text-primary hover:bg-muted inline-flex size-7 items-center justify-center rounded-md border"
-              onClick={notHere}
-              type="button"
-            >
-              <PlusIcon className="size-4" />
-            </button>
-            {team.map((name, index) => (
+            {edits && people ? (
+              <TeamPicker onChange={setTeam} selected={people.map((person) => person.jobberUserId)}>
+                <button
+                  aria-label="Add a technician"
+                  className="text-primary hover:bg-muted inline-flex size-7 items-center justify-center rounded-md border"
+                  type="button"
+                >
+                  <PlusIcon className="size-4" />
+                </button>
+              </TeamPicker>
+            ) : (
+              <button
+                aria-label="Add a technician"
+                className="text-primary hover:bg-muted inline-flex size-7 items-center justify-center rounded-md border disabled:opacity-50"
+                // Still reading who is on it: nothing to add to yet.
+                disabled={edits}
+                onClick={notHere}
+                type="button"
+              >
+                <PlusIcon className="size-4" />
+              </button>
+            )}
+            {edits && people
+              ? people.map((person) => (
+                  <span className="bg-muted flex min-w-0 items-center gap-1.5 rounded-full py-0.5 pr-1 pl-0.5" key={person.jobberUserId}>
+                    <PersonDisc name={person.name} />
+                    <span className="truncate">{person.name}</span>
+                    <button
+                      aria-label={`Remove ${person.name}`}
+                      className="text-muted-foreground hover:text-heading rounded-full p-0.5"
+                      onClick={() =>
+                        setTeam(people.filter((other) => other.jobberUserId !== person.jobberUserId).map((other) => other.jobberUserId))
+                      }
+                      type="button"
+                    >
+                      <XIcon className="size-3.5" />
+                    </button>
+                  </span>
+                ))
+              : null}
+            {edits && people && !people.length ? <span className="text-muted-foreground">Unassigned</span> : null}
+            {(edits && people ? [] : team).map((name, index) => (
               <span className="bg-muted flex min-w-0 items-center gap-1.5 rounded-full py-0.5 pr-1 pl-0.5" key={name ?? index}>
                 <PersonDisc name={name} />
                 <span className="truncate">{name ?? 'Unassigned'}</span>
                 {name ? (
                   <button
                     aria-label={`Remove ${name}`}
-                    className="text-muted-foreground hover:text-heading rounded-full p-0.5"
+                    className="text-muted-foreground hover:text-heading rounded-full p-0.5 disabled:opacity-50"
+                    disabled={edits}
                     onClick={notHere}
                     type="button"
                   >
@@ -188,6 +252,12 @@ export function JobberVisitPopup({
           </a>
         </p>
       ) : null}
+      {edits && visitId ? <VisitChangeNote change={editable.data?.change ?? row.change ?? null} jobberVisitId={visitId} /> : null}
+      {change.isError ? (
+        <p className="text-destructive mx-3 mb-2 text-xs" role="alert">
+          {change.error instanceof Error ? change.error.message : 'The change could not be saved.'}
+        </p>
+      ) : null}
       <div className="flex items-center gap-2 px-3 pb-3">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -208,7 +278,7 @@ export function JobberVisitPopup({
           <ClockIcon className="size-4" />
           Find a time
         </Button>
-        <Button onClick={notHere} size="sm" variant="outline">
+        <Button onClick={edits ? () => setEditing(true) : notHere} size="sm" variant="outline">
           Edit
         </Button>
         <Button disabled={!row.jobberVisitId} onClick={() => setDetails(true)} size="sm">
@@ -217,6 +287,9 @@ export function JobberVisitPopup({
       </div>
       {row.jobberVisitId ? (
         <VisitDetailsDialog date={date} jobberVisitId={row.jobberVisitId} onOpenChange={setDetails} open={details} row={row} />
+      ) : null}
+      {edits && visitId ? (
+        <EditVisitDialog jobberVisitId={visitId} onOpenChange={setEditing} open={editing} row={row} />
       ) : null}
     </div>
   );
@@ -243,6 +316,12 @@ export function VisitDetailsDialog({
   const query = useJobberVisitDetails(jobberVisitId, open);
   const visit = query.data;
   const [notice, setNotice] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const mode = useScheduleEdits();
+  const edits = mode !== 'off';
+  const change = useJobberVisitChange();
+  // Done as the office left it: Jobber's copy, or the change waiting over it.
+  const done = Boolean(visit?.completed) || Boolean(row.jobber?.completed);
   const title = visit?.title ?? row.jobber?.title ?? row.property;
   const address = visit?.addressLines ?? (row.jobber?.address ? [row.jobber.address] : []);
   const time = visit?.startAt ? businessTimeOfDay(visit.startAt) : null;
@@ -281,8 +360,13 @@ export function VisitDetailsDialog({
             </div>
           </div>
           <div className="grid grid-cols-2 gap-3">
-            <Button disabled={visit?.completed} onClick={() => setNotice(true)}>
-              {visit?.completed ? 'Completed' : 'Mark Complete'}
+            <Button
+              disabled={done || change.isPending}
+              onClick={() =>
+                edits ? change.mutate({ jobberVisitId, kind: 'COMPLETE', value: { completed: true } }) : setNotice(true)
+              }
+            >
+              {done ? 'Completed' : 'Mark Complete'}
             </Button>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -292,6 +376,7 @@ export function VisitDetailsDialog({
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
+                {edits ? <DropdownMenuItem onSelect={() => setEditing(true)}>Edit</DropdownMenuItem> : null}
                 {visit?.job?.url ? (
                   <DropdownMenuItem asChild>
                     <a href={visit.job.url} rel="noreferrer" target="_blank">
@@ -318,6 +403,12 @@ export function VisitDetailsDialog({
               <a className="text-primary font-medium underline" href={jobberDayUrl(visit?.date ?? date)} rel="noreferrer" target="_blank">
                 Open Jobber’s calendar
               </a>
+            </p>
+          ) : null}
+          {edits ? <VisitChangeNote change={row.change ?? null} flush jobberVisitId={jobberVisitId} /> : null}
+          {change.isError ? (
+            <p className="text-destructive text-sm" role="alert">
+              {change.error instanceof Error ? change.error.message : 'The change could not be saved.'}
             </p>
           ) : null}
           {query.isError ? (
@@ -464,7 +555,59 @@ export function VisitDetailsDialog({
           </Tabs>
         </div>
       </DialogContent>
+      {edits ? <EditVisitDialog jobberVisitId={jobberVisitId} onOpenChange={setEditing} open={editing} row={row} /> : null}
     </Dialog>
+  );
+}
+
+/**
+ * Where the office's changes to a visit stand (2026-12-01). A test change says
+ * it is only here; a live one says it is on its way, or why Jobber refused it
+ * with Retry. "Use Jobber's" takes the change back and shows Jobber's copy.
+ */
+export function VisitChangeNote({
+  change,
+  jobberVisitId,
+  flush,
+}: {
+  change: JobberVisitPendingChange | null;
+  jobberVisitId: string;
+  /** Inside a window's own padding, where the popup's side margin is not wanted. */
+  flush?: boolean;
+}) {
+  const action = useJobberVisitChangeAction();
+  if (!change) return null;
+  const refused = change.status === 'FAILED' || change.status === 'ABANDONED';
+  const words =
+    change.mode === 'test'
+      ? change.deleted
+        ? 'Test change: deleted here only. Jobber still has it.'
+        : 'Test change: saved in this app only, not sent to Jobber.'
+      : refused
+        ? `Jobber has not taken the change: ${change.error ?? 'it could not be sent'}.`
+        : 'Sending to Jobber…';
+  return (
+    <p className={cn('bg-muted mb-2 rounded-md px-3 py-2 text-xs', !flush && 'mx-3', refused && 'text-destructive')} role="status">
+      {words}{' '}
+      {change.mode === 'live' && refused ? (
+        <button
+          className="text-primary font-medium underline"
+          disabled={action.isPending}
+          onClick={() => action.mutate({ jobberVisitId, kinds: change.kinds, action: 'retry' })}
+          type="button"
+        >
+          Retry
+        </button>
+      ) : null}{' '}
+      <button
+        className="text-primary font-medium underline"
+        disabled={action.isPending}
+        onClick={() => action.mutate({ jobberVisitId, kinds: change.kinds, action: 'withdraw' })}
+        type="button"
+      >
+        Use Jobber’s
+      </button>
+    </p>
   );
 }
 

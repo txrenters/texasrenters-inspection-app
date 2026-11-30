@@ -220,6 +220,7 @@ function workRow(work: JobberDayOtherWork): JobberDayRow {
     waitingToSend: false,
     importNote: work.reason,
     jobberWork: true,
+    change: work.change ?? null,
   };
 }
 

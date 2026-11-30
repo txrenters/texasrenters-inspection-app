@@ -107,7 +107,12 @@ export function CalendarVisit({
           {time ? (
             <span className="text-muted-foreground shrink-0 font-mono text-[10.5px]">{time.replace(' ', '')}</span>
           ) : null}
-          <span className={cn('text-heading min-w-0 truncate font-medium', group === 'cancelled' && 'line-through')}>
+          <span
+            className={cn(
+              'text-heading min-w-0 truncate font-medium',
+              (group === 'cancelled' || row.change?.deleted) && 'line-through',
+            )}
+          >
             {label}
           </span>
           {more > 0 ? (
@@ -118,11 +123,29 @@ export function CalendarVisit({
               +{more}
             </span>
           ) : null}
+          {row.change ? (
+            // The office changed it in the Schedule's windows and Jobber does not show that yet (2026-12-01).
+            <span
+              className={cn(
+                'ml-auto shrink-0 rounded-sm border px-1 text-[9.5px] leading-4 font-semibold uppercase',
+                row.change.status === 'FAILED' || row.change.status === 'ABANDONED'
+                  ? 'border-destructive text-destructive'
+                  : 'border-warning text-warning',
+              )}
+            >
+              {row.change.mode === 'test'
+                ? 'Test change'
+                : row.change.status === 'FAILED' || row.change.status === 'ABANDONED'
+                  ? 'Not sent'
+                  : 'Sending'}
+            </span>
+          ) : null}
           {differs ? (
             <span
               aria-label={JOBBER_DAY_LABEL[row.state]}
               className={cn(
-                'ml-auto size-1.5 shrink-0 rounded-full',
+                'size-1.5 shrink-0 rounded-full',
+                !row.change && 'ml-auto',
                 warning === 'destructive' ? 'bg-destructive' : 'bg-warning',
               )}
               role="img"

@@ -1,0 +1,128 @@
+import { z } from 'zod';
+
+/**
+ * What the office changes on a Jobber visit in the Schedule's windows
+ * (2026-12-01): the team, the schedule, the title and instructions, done,
+ * deleted. Each carries the whole new value, never a difference.
+ *
+ * Where a change goes is the server's switch, JOBBER_SCHEDULE_EDITS:
+ *
+ *   off   the buttons say "Not in this app yet", as before
+ *   test  saved here and shown on the Schedule only; never sent to Jobber
+ *   live  saved here and sent to Jobber, each as it is made
+ *
+ * Nothing made in `test` is ever sent: the office starts fresh at go-live.
+ */
+export type JobberScheduleEdits = 'off' | 'test' | 'live';
+
+export const JOBBER_VISIT_CHANGE_KINDS = ['TEAM', 'SCHEDULE', 'DETAILS', 'COMPLETE', 'DELETE'] as const;
+export type JobberVisitChangeKind = (typeof JOBBER_VISIT_CHANGE_KINDS)[number];
+
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'A day as YYYY-MM-DD.');
+const clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'A time as HH:MM.');
+
+/** Everyone on the visit, by Jobber's user id. Empty for nobody. */
+export const jobberVisitTeamSchema = z.object({
+  jobberUserIds: z
+    .array(z.string().min(1).max(200))
+    .max(50)
+    .refine((ids) => new Set(ids).size === ids.length, 'A person is on a visit once.'),
+});
+export type JobberVisitTeam = z.infer<typeof jobberVisitTeamSchema>;
+
+/**
+ * The visit's days, and its clock times or none. Anytime is both times null;
+ * a timed visit has both. The end is never before the start.
+ */
+export const jobberVisitScheduleSchema = z
+  .object({
+    startDate: day,
+    endDate: day,
+    startTime: clock.nullable(),
+    endTime: clock.nullable(),
+  })
+  .superRefine((value, context) => {
+    if ((value.startTime === null) !== (value.endTime === null))
+      context.addIssue({
+        code: 'custom',
+        path: [value.startTime === null ? 'startTime' : 'endTime'],
+        message: 'Give both a start and an end time, or tick Anytime.',
+      });
+    if (value.endDate < value.startDate)
+      context.addIssue({ code: 'custom', path: ['endDate'], message: 'The end date is before the start date.' });
+    else if (
+      value.endDate === value.startDate &&
+      value.startTime !== null &&
+      value.endTime !== null &&
+      value.endTime <= value.startTime
+    )
+      context.addIssue({ code: 'custom', path: ['endTime'], message: 'The end time is not after the start time.' });
+  });
+export type JobberVisitSchedule = z.infer<typeof jobberVisitScheduleSchema>;
+
+export const jobberVisitTextSchema = z.object({
+  title: z.string().trim().min(1, 'A visit needs a title.').max(255),
+  instructions: z.string().max(10_000),
+});
+export type JobberVisitText = z.infer<typeof jobberVisitTextSchema>;
+
+/** Completed, or opened again. */
+export const jobberVisitCompleteSchema = z.object({ completed: z.boolean() });
+export type JobberVisitComplete = z.infer<typeof jobberVisitCompleteSchema>;
+
+export const jobberVisitDeleteSchema = z.object({});
+
+export const JOBBER_VISIT_CHANGE_SCHEMAS = {
+  TEAM: jobberVisitTeamSchema,
+  SCHEDULE: jobberVisitScheduleSchema,
+  DETAILS: jobberVisitTextSchema,
+  COMPLETE: jobberVisitCompleteSchema,
+  DELETE: jobberVisitDeleteSchema,
+} as const;
+
+export interface JobberVisitChangeValues {
+  TEAM: JobberVisitTeam;
+  SCHEDULE: JobberVisitSchedule;
+  DETAILS: JobberVisitText;
+  COMPLETE: JobberVisitComplete;
+  DELETE: Record<string, never>;
+}
+
+/** Where one change of the office's stands. */
+export type JobberVisitChangeStatus = 'PENDING' | 'SENT' | 'FAILED' | 'ABANDONED';
+
+/**
+ * The office's changes to a visit that Jobber does not show yet: test changes,
+ * and live ones still to be sent or refused. Laid over Jobber's copy on the
+ * Schedule; absent when there are none.
+ */
+export interface JobberVisitPendingChange {
+  mode: 'test' | 'live';
+  kinds: JobberVisitChangeKind[];
+  /** The worst of the kinds: ABANDONED, else FAILED, else PENDING. */
+  status: JobberVisitChangeStatus;
+  /** Why Jobber refused one, sanitized; null while none has failed. */
+  error: string | null;
+  /** The visit is deleted here: drawn struck through until Jobber has done it. */
+  deleted: boolean;
+}
+
+/** Somebody Jobber can put on a visit, as Jobber names them. */
+export interface JobberPerson {
+  jobberUserId: string;
+  name: string;
+  email: string | null;
+}
+
+/** One visit as the Edit visit window opens on it: Jobber's copy with the office's changes laid over. */
+export interface JobberVisitEditable {
+  jobberVisitId: string;
+  title: string;
+  instructions: string;
+  schedule: JobberVisitSchedule;
+  team: JobberPerson[];
+  completed: boolean;
+  /** Linked to an inspection here: it is cancelled from its own page, not deleted. */
+  inspectionId: string | null;
+  change: JobberVisitPendingChange | null;
+}
