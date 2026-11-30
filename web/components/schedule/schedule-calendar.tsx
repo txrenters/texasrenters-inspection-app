@@ -1,6 +1,6 @@
 'use client';
 
-import type { JobberDayComparison, JobberDayRow } from '@texasrenters/shared';
+import type { JobberDayComparison, JobberDayRow, WorkOrderSuggestion } from '@texasrenters/shared';
 import { useQueries } from '@tanstack/react-query';
 import { ArrowLeftIcon, ArrowRightIcon, ChevronDownIcon, MapIcon, PlusIcon } from 'lucide-react';
 import { Fragment, useMemo, useState, type MouseEvent, type ReactElement, type ReactNode } from 'react';
@@ -57,6 +57,7 @@ import {
 } from '@/lib/schedule-calendar';
 import { cn } from '@/lib/utils';
 
+import { AiSuggestionsButton, AiSuggestionsCard } from './ai-suggestions-card';
 import { CalendarVisit, PersonDisc, personOf } from './calendar-visit';
 import { NewWorkGround } from './new-work-popover';
 import { ScheduleMap } from './schedule-map';
@@ -112,6 +113,11 @@ export function ScheduleCalendar({
   const { has } = usePermissions();
   const canMap = has('technicians:read') && has('properties:read');
   const [hidden, setHidden] = useState<CalendarFilters>(NO_FILTERS);
+  // The AI suggestions card beside the calendar (2026-12-01). Closed until asked for: nothing is read while it is.
+  const [suggestions, setSuggestions] = useState(false);
+  const canSuggest = has('inspections:read');
+  // The suggestion the map is pointing to (2026-12-01): picked on the card, shown on the map beside it.
+  const [picked, setPicked] = useState<WorkOrderSuggestion | null>(null);
   const openNewJob = useNewJob();
   const canCreate = has('inspections:manage');
 
@@ -164,6 +170,19 @@ export function ScheduleCalendar({
    * as Jobber's does.
    */
   const mapOn = map && canMap;
+  const cardOn = suggestions && canSuggest;
+  // Picking a suggestion opens the map if it is not open: there is nowhere to point otherwise.
+  const pick = canMap
+    ? (item: WorkOrderSuggestion) => {
+        setPicked((now) => (now?.inspectionId === item.inspectionId ? null : item));
+        if (!map) onChange({ map: true });
+      }
+    : undefined;
+  const closeCard = () => {
+    setSuggestions(false);
+    setPicked(null);
+  };
+  const focus = cardOn && picked ? { buildingId: picked.buildingId, label: picked.property } : null;
   const openDayView = (date: string) => onChange({ view: 'day', anchor: date });
   const openDay = (date: string) => (mapOn ? onChange({ anchor: date }) : openDayView(date));
   const mapDay = mapOn ? anchor : null;
@@ -239,6 +258,7 @@ export function ScheduleCalendar({
               value={view}
             />
             <UnassignedDrawer />
+            {canSuggest ? <AiSuggestionsButton onToggle={() => (suggestions ? closeCard() : setSuggestions(true))} open={suggestions} /> : null}
             {canMap ? (
               <Button
                 aria-pressed={map}
@@ -261,7 +281,23 @@ export function ScheduleCalendar({
         </div>
       </div>
 
-      <div className={cn(mapOn && 'grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,38%)]')}>
+      <div
+        className={cn(
+          (mapOn || cardOn) && 'grid items-start gap-4',
+          /*
+           * The card sits where Jobber has Unscheduled: between the calendar and
+           * the map. With both open the room is shared by how wide the window is
+           * (2026-12-01: "make it responsive with the map"):
+           *
+           *   narrow       the calendar, then the card and the map side by side under it
+           *   wide         the calendar, and beside it the card over the map
+           *   widest       three columns, as Jobber's
+           */
+          mapOn && cardOn && 'lg:grid-cols-[minmax(0,1fr)_minmax(18rem,34%)] 2xl:grid-cols-[minmax(0,1fr)_18rem_minmax(20rem,32%)]',
+          mapOn && !cardOn && 'lg:grid-cols-[minmax(0,1fr)_minmax(20rem,38%)]',
+          !mapOn && cardOn && 'lg:grid-cols-[minmax(0,1fr)_20rem]',
+        )}
+      >
         <div className="min-w-0">
           {failed ? (
             <ErrorState error={failed.error} retry={() => results.forEach((result) => void result.refetch())} />
@@ -300,7 +336,21 @@ export function ScheduleCalendar({
             />
           )}
         </div>
-        {mapOn ? (
+        {mapOn && cardOn ? (
+          // One cell that holds both until the window is wide enough for a column each, when it steps aside.
+          <div className="grid min-w-0 items-start gap-4 sm:grid-cols-2 lg:sticky lg:top-[calc(var(--app-header-height)+1rem)] lg:grid-cols-1 2xl:contents">
+            <AiSuggestionsCard beside onClose={closeCard} onPick={pick} pickedId={picked?.inspectionId ?? null} />
+            <ScheduleMap
+              beside
+              date={anchor}
+              focus={focus}
+              hiddenTechnicians={hidden.technicians}
+              rows={shownOn(anchor).filter((row) => !row.item)}
+            />
+          </div>
+        ) : cardOn ? (
+          <AiSuggestionsCard onClose={closeCard} onPick={pick} pickedId={picked?.inspectionId ?? null} />
+        ) : mapOn ? (
           // A task or an event has no place, so it is not one the map says is missing one.
           <ScheduleMap date={anchor} hiddenTechnicians={hidden.technicians} rows={shownOn(anchor).filter((row) => !row.item)} />
         ) : null}

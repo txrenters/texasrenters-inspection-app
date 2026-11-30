@@ -12,6 +12,7 @@ import { visitsByProperty } from '@/lib/day-visits';
 import { formatScheduledDate } from '@/lib/format';
 import { useMapAssignments, usePropertyLocations } from '@/lib/queries';
 import { peopleOf, statusGroup, technicianKey, weekdayOf } from '@/lib/schedule-calendar';
+import { cn } from '@/lib/utils';
 
 type Point = [number, number];
 type Path = Point[];
@@ -118,7 +119,18 @@ export function ScheduleMap({
   date,
   rows,
   hiddenTechnicians,
+  beside = false,
+  focus = null,
 }: {
+  /**
+   * A property the page is pointing to -- a suggestion picked on the AI
+   * suggestions card (2026-12-01). It is pinned and ringed whether or not it is
+   * on the day shown, and the map moves to it. Its place comes from the
+   * positions the map already has: pointing asks no provider anything.
+   */
+  focus?: { buildingId: string | null; label: string } | null;
+  /** The AI suggestions card is open too: the two share the room beside the calendar, and the map takes what the card leaves. */
+  beside?: boolean;
   date: string;
   /**
    * The day's visits as the calendar shows them -- its Team, Type and Status
@@ -136,24 +148,35 @@ export function ScheduleMap({
     [assignments.data, hiddenTechnicians],
   );
 
-  const { dayProperties, highlighted, visits, runs, unplaced, pins } = useMemo(() => {
+  const { dayProperties, highlighted, visits, runs, unplaced, pins, pointed } = useMemo(() => {
     const positions = new Map<string, PropertyPosition>((locations.data ?? []).map((place) => [place.id, place]));
     const onDay = new Set(rows.flatMap((row) => (row.buildingId ? [row.buildingId] : [])));
+    const pointed = focus?.buildingId ? (positions.get(focus.buildingId) ?? null) : null;
+    const pins = pinsOf(rows);
+    // Pointed to from the card and not on the day shown: work nobody is on yet, so that pin.
+    if (pointed && !pins.has(pointed.id)) pins.set(pointed.id, 'unassigned');
     return {
-      dayProperties: (locations.data ?? []).filter((place) => onDay.has(place.id)),
+      dayProperties: (locations.data ?? []).filter((place) => onDay.has(place.id) || place.id === pointed?.id),
       highlighted: onDay,
+      pointed,
       visits: visitsByProperty(shown),
       runs: dayRuns(shown, positions),
-      pins: pinsOf(rows),
+      pins,
       // On the calendar but with no place to pin: no building, or one not yet placed.
       unplaced: locations.data ? rows.filter((row) => !row.buildingId || !positions.has(row.buildingId)).length : 0,
     };
-  }, [locations.data, rows, shown]);
+  }, [focus?.buildingId, locations.data, rows, shown]);
+  const ringed = useMemo(() => (pointed ? new Set([pointed.id]) : null), [pointed]);
 
   return (
     <section
       aria-label={`Map of ${weekdayOf(date)}, ${formatScheduledDate(date)}`}
-      className="bg-card flex h-[28rem] flex-col overflow-hidden rounded-xl border lg:sticky lg:top-[calc(var(--app-header-height)+1rem)] lg:h-[calc(100svh-var(--app-header-height)-2rem)]"
+      className={cn(
+        'bg-card flex h-[28rem] min-w-0 flex-col overflow-hidden rounded-xl border',
+        beside
+          ? 'lg:h-[calc(60svh-var(--app-header-height)/2-3rem)] 2xl:sticky 2xl:top-[calc(var(--app-header-height)+1rem)] 2xl:h-[calc(100svh-var(--app-header-height)-2rem)]'
+          : 'lg:sticky lg:top-[calc(var(--app-header-height)+1rem)] lg:h-[calc(100svh-var(--app-header-height)-2rem)]',
+      )}
     >
       {/* The day and whose arrows are drawn, above the map: below it, the
           panel's foot sits past the bottom of the screen until the page is scrolled. */}
@@ -171,6 +194,15 @@ export function ScheduleMap({
             {assignments.isLoading ? 'Loading the day…' : 'Nobody shown has a stop with a place on the map.'}
           </span>
         )}
+        {focus ? (
+          <span className={pointed ? 'text-heading font-medium' : 'text-warning'} role="status">
+            {pointed
+              ? `Pointing to ${focus.label}`
+              : locations.data
+                ? `${focus.label} has no place on the map yet`
+                : `Finding ${focus.label}…`}
+          </span>
+        ) : null}
         {unplaced ? (
           <span className="text-muted-foreground">
             {unplaced} on the calendar {unplaced === 1 ? 'is' : 'are'} not on the map: no place for {unplaced === 1 ? 'it' : 'them'} yet
@@ -180,9 +212,11 @@ export function ScheduleMap({
       <div className="min-h-0 flex-1">
         <ConsoleMap
           initialView={{ latitude: OFFICE.latitude, longitude: OFFICE.longitude, zoom: 9 }}
-          portfolio={{ properties: dayProperties, highlighted, visits, pins }}
+          // Ringed, drawn over the rest and its window opened, as a property picked from a list is.
+          portfolio={{ properties: dayProperties, highlighted, visits, pins, searched: ringed, selectedPropertyId: pointed?.id ?? null }}
         >
           <ArrowsLayer runs={runs} />
+          <PointTo place={pointed} />
           <FrameDay date={date} runs={runs} />
         </ConsoleMap>
       </div>
@@ -204,6 +238,20 @@ function FrameDay({ date, runs }: { date: string; runs: readonly Run[] }) {
     if (!map || !latest.current.length) return;
     fitTo(map, latest.current, 48);
   }, [map, key]);
+  return null;
+}
+
+/** Moves the map to a property the page points to, each time a different one is picked. */
+function PointTo({ place }: { place: PropertyPosition | null }) {
+  const { current: map } = useMap();
+  const id = place?.id ?? null;
+  const latest = useRef(place);
+  latest.current = place;
+  useEffect(() => {
+    const to = latest.current;
+    if (!map || !to) return;
+    map.flyTo({ center: [to.longitude, to.latitude], zoom: Math.max(map.getZoom(), 12), duration: 800 });
+  }, [map, id]);
   return null;
 }
 
