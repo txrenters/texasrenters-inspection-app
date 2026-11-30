@@ -217,7 +217,7 @@ export function ScheduleMap({
         >
           <ArrowsLayer runs={runs} />
           <PointTo place={pointed} />
-          <FrameDay date={date} runs={runs} />
+          <FrameDay date={date} holding={pointed !== null} runs={runs} />
         </ConsoleMap>
       </div>
     </section>
@@ -227,15 +227,24 @@ export function ScheduleMap({
 /**
  * Frames the day's stops when the day changes or its stops first arrive --
  * and only then, so the map does not jump while somebody is looking at a street.
+ *
+ * Not while a property is pointed to (`holding`). "Show on the map" with the
+ * map off opens the map and points in one click, so the day's stops arrive
+ * after PointTo has begun its flight -- and the frame, an instant jump, cut it
+ * short and left the property's window hanging off the top edge (seen on
+ * v2.5.277, 2026-11-30). Letting go does not re-frame the day: the map stays
+ * where it was taken.
  */
-function FrameDay({ date, runs }: { date: string; runs: readonly Run[] }) {
+function FrameDay({ date, holding, runs }: { date: string; holding: boolean; runs: readonly Run[] }) {
   const { current: map } = useMap();
   const points = runs.flatMap((run) => run.stops);
   const latest = useRef(points);
   latest.current = points;
+  const held = useRef(holding);
+  held.current = holding;
   const key = `${date}:${points.length > 0}`;
   useEffect(() => {
-    if (!map || !latest.current.length) return;
+    if (!map || !latest.current.length || held.current) return;
     fitTo(map, latest.current, 48);
   }, [map, key]);
   return null;

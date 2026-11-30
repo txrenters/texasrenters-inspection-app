@@ -1,5 +1,6 @@
 import type { JobberDayRow, PropertyPosition } from '@texasrenters/shared';
 import { render, screen } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { bearing, dayRuns, pinsOf, runArrows, ScheduleMap } from './schedule-map';
@@ -20,19 +21,21 @@ const seen = vi.hoisted(() => ({
     selectedPropertyId?: string | null;
   },
   routesRead: 0,
+  /** The map's camera, when a test watches where it is moved; null draws no camera at all. */
+  map: null as null | Record<string, ReturnType<typeof vi.fn>>,
 }));
 
 vi.mock('@/components/console-map', () => ({
-  ConsoleMap: ({ portfolio }: { portfolio: NonNullable<(typeof seen)['portfolio']> }) => {
+  ConsoleMap: ({ portfolio, children }: { portfolio: NonNullable<(typeof seen)['portfolio']>; children?: ReactNode }) => {
     seen.portfolio = portfolio;
-    return <div>the map</div>;
+    return <div>the map{children}</div>;
   },
 }));
 vi.mock('react-map-gl/mapbox', () => ({
   Layer: () => null,
   Marker: () => null,
   Source: () => null,
-  useMap: () => ({ current: null }),
+  useMap: () => ({ current: seen.map }),
 }));
 
 const place = (id: string, latitude: number, longitude: number) =>
@@ -56,7 +59,23 @@ vi.mock('@/lib/queries', () => ({
 beforeEach(() => {
   seen.portfolio = null;
   seen.routesRead = 0;
+  seen.map = null;
 });
+
+/** A camera to watch: where the map is flown, and when the whole day is framed. */
+const watchCamera = () => {
+  const map = {
+    addImage: vi.fn(),
+    fitBounds: vi.fn(),
+    flyTo: vi.fn(),
+    getZoom: vi.fn(() => 9),
+    hasImage: vi.fn(() => true),
+    off: vi.fn(),
+    on: vi.fn(),
+  };
+  seen.map = map;
+  return map;
+};
 
 /** A visit as far as the map reads it: where it is, who is on it, and where it stands. */
 const visit = (buildingId: string | null, over: Partial<JobberDayRow> = {}) =>
@@ -151,6 +170,31 @@ describe('a property the page points to (2026-12-01)', () => {
   it('reads no route for it either', () => {
     render(pointing('b-far'));
     expect(seen.routesRead).toBe(0);
+  });
+
+  it('is where the map goes when the same click opens the map -- the day is not framed over it (v2.5.277, 2026-11-30)', () => {
+    // "Show on the map" with the map off: the map mounts with the property
+    // pointed and the day's stops at once. The frame is an instant jump, so it
+    // would cut the flight short and leave the window off the top edge.
+    const camera = watchCamera();
+    render(pointing('b-far'));
+    expect(camera.flyTo).toHaveBeenCalledTimes(1);
+    expect(camera.flyTo.mock.calls[0]?.[0]).toMatchObject({ center: [-95.9, 30.4], zoom: 12 });
+    expect(camera.fitBounds).not.toHaveBeenCalled();
+  });
+
+  it('keeps the map there when it is let go: the day is not framed again', () => {
+    const camera = watchCamera();
+    const { rerender } = render(pointing('b-far'));
+    rerender(mapOf(shownAt('b-1', 'b-2')));
+    expect(camera.fitBounds).not.toHaveBeenCalled();
+  });
+
+  it("leaves the day framed when nothing is pointed to", () => {
+    const camera = watchCamera();
+    render(mapOf());
+    expect(camera.fitBounds).toHaveBeenCalledTimes(1);
+    expect(camera.flyTo).not.toHaveBeenCalled();
   });
 });
 
