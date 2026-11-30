@@ -201,6 +201,13 @@ function database() {
       }),
     },
     stockLevel: {
+      // Each item's stock, everywhere, from the movements (2026-11-30): the order's page reads it for Receive goods.
+      groupBy: jest.fn(async ({ where }: { where: { itemId: { in: string[] } } }) =>
+        where.itemId.in.map((itemId) => {
+          const its = movements.filter((row) => row.itemId === itemId);
+          return { itemId, _sum: { quantity: its.reduce((sum, row) => sum + (row.quantity as number), 0), valueCents: its.reduce((sum, row) => sum + (row.quantity as number) * ((row.unitCostCents as number | undefined) ?? 0), 0) } };
+        }),
+      ),
       findUnique: jest.fn(async ({ where }: { where: { itemId_placeId: { itemId: string; placeId: string } } }) => ({
         quantity: movements.filter((row) => row.itemId === where.itemId_placeId.itemId && row.placeId === where.itemId_placeId.placeId).reduce((sum, row) => sum + (row.quantity as number), 0),
       })),
@@ -279,6 +286,11 @@ describe('receiving goods', () => {
     expect(orderLines.slice(0, 2).map((line) => line.receivedQuantity)).toEqual([36, 20]);
     expect(order).toMatchObject({ status: 'PARTLY_RECEIVED', can: { receive: true, cancel: false, closeShort: false } });
     expect(order.lines.map((line) => [line.item.code, line.quantity, line.receivedQuantity])).toEqual([['FLT-0003', 36, 36], ['PRT-0001', 24, 20]]);
+    // Each item's stock now, everywhere (2026-11-30): what Receive goods says a line with no price would do to it.
+    expect(order.lines.map((line) => line.stock)).toEqual([
+      { onHand: 36, valueCents: 36 * 390 },
+      { onHand: 20, valueCents: 20 * 185 },
+    ]);
     expect(order.receipts).toEqual([
       expect.objectContaining({ number: 'RCV-0001', receivedOn: '2026-11-19', packingSlip: 'PS-44817', note: 'One box of batteries missing.', by: 'Sample Stock Keeper', reversed: null, lines: [expect.objectContaining({ itemCode: 'FLT-0003', placeName: 'Stockroom', quantity: 36 }), expect.objectContaining({ itemCode: 'PRT-0001', placeName: 'Van 1', quantity: 20 })] }),
     ]);

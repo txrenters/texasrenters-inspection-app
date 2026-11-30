@@ -132,6 +132,37 @@ describe('what has arrived', () => {
     });
   });
 
+  // 2026-11-30: PO-0003 had no price; received like that, its filters would come in at $0.00.
+  it('warns before posting a line with no price, saying what it does to the average cost, and still posts it', async () => {
+    const [filters, batteries] = order().lines;
+    render(
+      <ReceivingSection
+        data={order({
+          can: { ...NOTHING, receive: true },
+          lines: [filters!, { ...batteries!, unitPriceCents: 0, stock: { onHand: 12, valueCents: 12 * 185 } }],
+        })}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Receive goods' }));
+    const dialog = screen.getByRole('dialog', { name: 'Receive goods' });
+
+    // 12 on hand at $1.85, and 24 more at $0.00: $0.62 each.
+    expect(within(dialog).getByRole('alert').textContent).toBe(
+      "PRT-0001 has no price on this order ($0.00). Received like this, 24 come into stock at $0.00, and PRT-0001's average cost falls from $1.85 to $0.62. To bring it in at what it cost, close this and set the price with Change the order first.",
+    );
+    // It follows what is typed, and goes when nothing of it is received now.
+    fireEvent.change(within(dialog).getByLabelText('Battery, 9 V arrived now'), { target: { value: '12' } });
+    expect(within(dialog).getByRole('alert').textContent).toContain('12 come into stock at $0.00, and PRT-0001\'s average cost falls from $1.85 to $0.93.');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Post receipt' }));
+    await waitFor(() => expect(edits.receive!.mutateAsync).toHaveBeenCalledTimes(1));
+  });
+
+  it('gives no warning for a line with its price', () => {
+    render(<ReceivingSection data={order({ can: { ...NOTHING, receive: true } })} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Receive goods' }));
+    expect(within(screen.getByRole('dialog', { name: 'Receive goods' })).queryByRole('alert')).toBeNull();
+  });
+
   it('reverses a receipt only with a reason', async () => {
     render(<ReceivingSection data={order({ can: { ...NOTHING, reverseReceipt: true } })} />);
     fireEvent.click(screen.getByRole('button', { name: 'Reverse RCV-0008' }));

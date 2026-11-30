@@ -14,6 +14,7 @@
 
 import { formatMoney } from './invoices.js';
 import type { PurchaseOrderFrom, PurchaseOrderStatus } from './purchase-orders.js';
+import type { VendorBillStatus } from './receiving.js';
 import { missingFieldProblem, type RequisitionFieldValues, type RequisitionPageLayout } from './purchasing-page.js';
 import { approvalStepFor, type ApprovalStep, type RequisitionFileRules } from './purchasing-setup.js';
 
@@ -121,6 +122,74 @@ export interface RequisitionOrder {
   number: string | null;
   status: PurchaseOrderStatus;
   vendor: { id: string; number: string | null; name: string } | null;
+  /** When it was emailed to the vendor; null when it was not sent from the console (2026-11-30). */
+  sentAt?: string | null;
+  /** Who approved it, the purchasing manager, and when. */
+  approvedBy?: string | null;
+  approvedAt?: string | null;
+  /** Its vendor's bill, once entered. */
+  billStatus?: VendorBillStatus | null;
+  /** Finished short: the rest will not arrive. */
+  shortClosed?: boolean;
+}
+
+/** Where a requisition line stands on its purchase order (2026-11-30). */
+export interface RequisitionLineProgress {
+  order: { id: string; number: string | null };
+  /** Its share of the order line: what it asked for there. */
+  onOrder: number;
+  /** What has arrived of that share: an order line's arrivals go to its requisitions, the oldest first. */
+  received: number;
+  /** Still to arrive of it; 0 once the order was finished short. */
+  stillToCome: number;
+}
+
+/**
+ * What came into stock for a requisition (2026-11-30): one receipt line, this
+ * requisition's share of it only. Stock goes up when goods are received on
+ * the purchase order; a requisition by itself moves none.
+ */
+export interface RequisitionReceipt {
+  /** The receipt line's own id: one row a receipt line. */
+  id: string;
+  /** "RCV-0012". */
+  receipt: string;
+  order: { id: string; number: string | null };
+  receivedOn: string;
+  item: { id: string; code: string; name: string; deleted?: boolean };
+  place: { id: string; name: string };
+  quantity: number;
+  /** What one cost as it came in: the order's price then. */
+  unitCostCents: number;
+  by: string;
+  /** Set once the receipt was reversed: its stock went back out, and it counts for nothing. */
+  reversed: { reason: string; at: string } | null;
+}
+
+/**
+ * An order line still to arrive with no price (2026-11-30): received like
+ * that, its goods come into stock at $0.00 and pull the item's average cost
+ * down. The office sets the price on the order first.
+ */
+export interface UnpricedArrival {
+  order: { id: string; number: string | null };
+  item: { id: string; code: string; name: string };
+  /** What is still to arrive of the whole order line. */
+  stillToCome: number;
+  /** The item's average cost now, everywhere, and once that arrives at $0.00; null with nothing on hand. */
+  averageCostCents: number | null;
+  averageCostAfterCents: number | null;
+}
+
+/**
+ * What receiving `quantity` of an item at $0.00 does (2026-11-30): "Received
+ * like this, 1,000 come into stock at $0.00, and FLT-0001's average cost
+ * falls from $5.00 to $3.33."
+ */
+export function zeroPriceEffect(code: string, quantity: number, averageCostCents: number | null, averageCostAfterCents: number | null): string {
+  const arrives = `Received like this, ${quantity.toLocaleString('en-US')} come into stock at $0.00`;
+  if (averageCostCents === null || averageCostAfterCents === null || averageCostAfterCents >= averageCostCents) return `${arrives}.`;
+  return `${arrives}, and ${code}'s average cost falls from ${formatMoney(averageCostCents)} to ${formatMoney(averageCostAfterCents)}.`;
 }
 
 /**
@@ -294,6 +363,8 @@ export interface RequisitionLine {
   /** On hand of the item now, and its reorder level; null for something not on the list. */
   onHand: number | null;
   reorderLevel: number | null;
+  /** Where it stands on its purchase order (2026-11-30); null until it is on one. */
+  progress?: RequisitionLineProgress | null;
 }
 
 export interface RequisitionQuote {
@@ -451,6 +522,10 @@ export interface RequisitionDetail extends RequisitionRow {
   history: RequisitionHistoryEntry[];
   /** The orders made from it, one a vendor (2026-11-20, part 4), oldest first; a cancelled one is left out. */
   orders: RequisitionOrder[];
+  /** What came into stock for it, receipt line by receipt line, oldest first (2026-11-30); a reversed one stays, marked. */
+  intoStock?: RequisitionReceipt[];
+  /** Its order lines still to arrive with no price (2026-11-30). */
+  unpriced?: UnpricedArrival[];
   /** Who it is from, as its PDF heads it: the company it is for, at the office's address. */
   from: PurchaseOrderFrom;
   /** What is attached to it, oldest first. */

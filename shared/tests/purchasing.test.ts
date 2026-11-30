@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { allocateReceived, formatTaxRate, orderSubmitProblem, orderTaxCents, orderTotals, purchaseOrderNumber } from '../src/contracts/purchase-orders';
-import { REQUISITION_STAGE_LABEL, orderGroups, requisitionNumber, requisitionStage, requisitionSubmitProblem, requisitionTotalCents } from '../src/contracts/purchasing';
+import { allocateReceived, formatTaxRate, orderSubmitProblem, orderTaxCents, orderTotals, purchaseOrderNumber, receiptsForShare } from '../src/contracts/purchase-orders';
+import { REQUISITION_STAGE_LABEL, orderGroups, requisitionNumber, requisitionStage, requisitionSubmitProblem, requisitionTotalCents, zeroPriceEffect } from '../src/contracts/purchasing';
 import { departmentRefusal } from '../src/contracts/purchasing-roles';
 import { DEFAULT_PAGE_LAYOUT } from '../src/contracts/purchasing-page';
 import { DEFAULT_FILE_RULES, stepsFromLimit } from '../src/contracts/purchasing-setup';
@@ -156,6 +156,28 @@ describe('one order from several requisitions (2026-11-23)', () => {
     // Never more than each asked, and never less than none.
     expect(allocateReceived(50, shares)).toEqual([12, 24, 6]);
     expect(allocateReceived(-3, shares)).toEqual([0, 0, 0]);
+  });
+
+  // 2026-11-30: a requisition's Into Stock is its share of each receipt.
+  it('tells which receipts brought each share, as the arrivals were given out', () => {
+    const shares = [{ quantity: 12 }, { quantity: 24 }, { quantity: 6 }];
+    // 20, then 16, then 6 came.
+    expect(receiptsForShare([20, 16, 6], shares, 0)).toEqual([12, 0, 0]);
+    expect(receiptsForShare([20, 16, 6], shares, 1)).toEqual([8, 16, 0]);
+    expect(receiptsForShare([20, 16, 6], shares, 2)).toEqual([0, 0, 6]);
+    // Each share's receipts add up to what allocateReceived gives it.
+    const given = allocateReceived(30, shares);
+    shares.forEach((_, index) => expect(receiptsForShare([20, 10], shares, index).reduce((sum, quantity) => sum + quantity, 0)).toBe(given[index]));
+    // More than was asked for goes to nobody; a share not on the line gets nothing.
+    expect(receiptsForShare([50], shares, 2)).toEqual([6]);
+    expect(receiptsForShare([20], shares, 5)).toEqual([0]);
+  });
+
+  it('says what goods with no price do to the average cost', () => {
+    expect(zeroPriceEffect('FLT-0001', 1_000, 500, 333)).toBe("Received like this, 1,000 come into stock at $0.00, and FLT-0001's average cost falls from $5.00 to $3.33.");
+    // Nothing on hand to pull down, or nothing to fall from.
+    expect(zeroPriceEffect('FLT-0001', 12, null, 0)).toBe('Received like this, 12 come into stock at $0.00.');
+    expect(zeroPriceEffect('FLT-0001', 12, 0, 0)).toBe('Received like this, 12 come into stock at $0.00.');
   });
 
   it('calls a requisition Received once all of its share has arrived, though its order waits for others', () => {

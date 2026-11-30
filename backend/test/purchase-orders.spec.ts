@@ -243,6 +243,8 @@ function database() {
       findMany: jest.fn(async ({ where }: { where: Where }) => vendors.filter((row) => matches(row, where))),
     },
     stockPlace: { findFirst: jest.fn(async ({ where }: { where: Where }) => ((where.id === STOCKROOM || where.id === TRUCK) && where.organizationId === ORG ? { id: where.id } : null)) },
+    // Nothing on hand yet (2026-11-30): the order's page reads each item's stock for Receive goods.
+    stockLevel: { groupBy: jest.fn(async () => []) },
     xeroOrganisation: { findMany: jest.fn(async () => [{ xeroTenantId: 'tenant-thmp', name: 'THMP' }]) },
     purchasingSettings: { findUnique: jest.fn(async () => null) },
     // No approval steps saved: the office's limit reads as two steps (Purchasing Setup, 2026-11-20).

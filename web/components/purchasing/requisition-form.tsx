@@ -32,7 +32,8 @@ import { ItemCodePicker, ItemLookupDialog, type PickerItem } from '@/components/
 import { DocumentTitle, FactBox, FastTab, FieldRow, FieldValue } from '@/components/purchasing/nav-kit';
 import { CommentsTab, LinksFactBox, NotesFactBox } from '@/components/purchasing/requisition-attached';
 import { CategoriesDialog, CopyDocumentDialog, DeleteDialog, NoteDialog } from '@/components/purchasing/requisition-dialogs';
-import { RequisitionSteps, approverFor } from '@/components/purchasing/requisition-parts';
+import { RequisitionSteps, approverFor, waitingOn } from '@/components/purchasing/requisition-parts';
+import { IntoStockTab, WhatHappensNext } from '@/components/purchasing/requisition-progress';
 import { RequisitionRibbon } from '@/components/purchasing/requisition-ribbon';
 import { CELL, CELL_INPUT, CELL_TEXT, RowNumber, Sheet, SheetBody, SheetHead, sheetKeys, type SheetColumn } from '@/components/purchasing/sheet-grid';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -179,6 +180,14 @@ const LINE_COLUMNS: readonly SheetColumn[] = [
   { key: 'vendor', label: 'Vendor No.', width: 'w-44' },
   { key: 'notes', label: 'Notes', width: 'w-80' },
   { key: 'department', label: 'Department Code', width: 'w-36' },
+];
+
+/** Where each line stands on its order, beside its quantity, once it has one (2026-11-30). */
+const PROGRESS_COLUMNS: readonly SheetColumn[] = [
+  { key: 'order', label: 'Purchase Order', width: 'w-32' },
+  { key: 'on-order', label: 'On Order', numeric: true, width: 'w-24' },
+  { key: 'received', label: 'Received', numeric: true, width: 'w-24' },
+  { key: 'still', label: 'Still to Come', numeric: true, width: 'w-28' },
 ];
 
 /** The decisions an opened requisition's ribbon takes, the page's to make. */
@@ -493,6 +502,8 @@ export function RequisitionForm({
   const vendorsNamed = orderGroups(shownLines, chosenVendorId).filter((group) => group.vendorId).length;
   const showsDepartment = showsField('LINE_DEPARTMENT', reading ? reading.lines.some((line) => line.department) : lines.some((line) => line.departmentId !== NONE));
   const showsNotes = showsField('LINE_NOTES', reading ? reading.lines.some((line) => line.notes) : lines.some((line) => line.notes.trim()));
+  // Read once it is on an order (2026-11-30): what each line has on order, has received and is still to come.
+  const showsProgress = Boolean(reading?.orders.length);
   const lineColumns = LINE_COLUMNS.flatMap((column) =>
     column.key === 'department'
       ? showsDepartment
@@ -502,8 +513,12 @@ export function RequisitionForm({
         ? showsNotes
           ? [{ ...column, required: required('LINE_NOTES') }]
           : []
-        : [column],
+        : column.key === 'quantity' && showsProgress
+          ? [column, ...PROGRESS_COLUMNS]
+          : [column],
   );
+  const received = reading?.lines.reduce((sum, line) => sum + (line.progress?.received ?? 0), 0) ?? 0;
+  const onOrder = reading?.lines.reduce((sum, line) => sum + (line.progress?.onOrder ?? 0), 0) ?? 0;
   const boxes = factBoxesFor(page, permissions);
 
   const save = (submit: boolean) => {
@@ -636,6 +651,8 @@ export function RequisitionForm({
               </Link>
             ),
           })),
+          // What has come into stock of what is on order (2026-11-30).
+          ...(showsProgress ? [{ label: 'Received', value: `${formatCount(received)} of ${formatCount(onOrder)}` }] : []),
         ]}
         title="Requisition Statistics"
       >
@@ -744,6 +761,8 @@ export function RequisitionForm({
 
       <div className="grid items-start gap-3 xl:grid-cols-[minmax(0,1fr)_18rem]">
         <div className="grid min-w-0 gap-3">
+          {/* Where it stands and whose turn it is, naming the step that puts it into stock (2026-11-30). */}
+          {requisition ? <WhatHappensNext requisition={requisition} whoApproves={waitingOn({ ...requisition, stage: 'PENDING_APPROVAL' }, choices.settings)} /> : null}
           <FastTab title="General">
             <div className="grid gap-x-6 @2xl:grid-cols-2">
               <div>
@@ -1085,6 +1104,22 @@ export function RequisitionForm({
                           <td className={CELL_TEXT}>{line.description ?? line.item?.name}</td>
                           <td className={CELL_TEXT}>{line.place?.code ?? line.place?.name ?? EMPTY}</td>
                           <td className={cn(CELL_TEXT, 'text-right tabular-nums')}>{formatCount(line.quantity)}</td>
+                          {showsProgress ? (
+                            <>
+                              <td className={CELL_TEXT}>
+                                {line.progress ? (
+                                  <Link className="underline underline-offset-4" href={`/purchasing/orders/${line.progress.order.id}`}>
+                                    {line.progress.order.number ?? 'Draft order'}
+                                  </Link>
+                                ) : (
+                                  EMPTY
+                                )}
+                              </td>
+                              <td className={cn(CELL_TEXT, 'text-right tabular-nums')}>{line.progress ? formatCount(line.progress.onOrder) : EMPTY}</td>
+                              <td className={cn(CELL_TEXT, 'text-right tabular-nums')}>{line.progress ? formatCount(line.progress.received) : EMPTY}</td>
+                              <td className={cn(CELL_TEXT, 'text-right tabular-nums')}>{line.progress ? formatCount(line.progress.stillToCome) : EMPTY}</td>
+                            </>
+                          ) : null}
                           <td className={cn(CELL_TEXT, 'text-muted-foreground')}>{line.item?.unit ?? ''}</td>
                           <td className={cn(CELL_TEXT, 'text-right tabular-nums')}>{dollars(line.estimatedUnitCostCents)}</td>
                           <td className={cn(CELL_TEXT, 'text-right tabular-nums')}>{formatMoney(line.quantity * line.estimatedUnitCostCents)}</td>
@@ -1140,6 +1175,9 @@ export function RequisitionForm({
               ) : null}
             </div>
           </FastTab>
+
+          {/* What came into stock for it, receipt by receipt (2026-11-30): once it is on an order. */}
+          {reading && showsProgress ? <IntoStockTab requisition={reading} /> : null}
 
           <FastTab defaultOpen={quotes.length > 0 || overLimit} title="Quotes">
             {editing ? (

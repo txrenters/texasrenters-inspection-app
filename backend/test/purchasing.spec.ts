@@ -105,6 +105,7 @@ function database() {
    * requisition's lines to its vendor, or every line when it names none (2026-11-23: the lines an order carries).
    */
   const liveOrders: Row[] = [];
+  const arrivals: Row[] = [];
   const carried = (order: Row) =>
     lines.filter((line) => line.requisitionId === order.requisitionId && line.itemId && (order.vendorId === undefined || line.vendorId === order.vendorId));
   const onLiveOrders = (requisitionId: unknown) =>
@@ -194,8 +195,11 @@ function database() {
           .map((row) => ({ id: `order-${liveOrders.indexOf(row)}`, number: null, status: 'DRAFT', vendorId: row.vendorId ?? null, vendor: vendors.find((vendor) => vendor.id === row.vendorId) ?? null })),
       ),
     },
-    // Its lines on live orders.
-    purchaseOrderSource: { count: jest.fn(async ({ where }: { where: Where }) => onLiveOrders(where.requisitionId).length) },
+    // Its lines on live orders; `arrivals` are their shares as the requisition's page reads them (2026-11-30), none unless a test says so.
+    purchaseOrderSource: {
+      count: jest.fn(async ({ where }: { where: Where }) => onLiveOrders(where.requisitionId).length),
+      findMany: jest.fn(async ({ where }: { where: Where }) => arrivals.filter((row) => row.requisitionId === where.requisitionId)),
+    },
     // Who it is from, for its PDF.
     invoiceSettings: { findUnique: jest.fn(async () => ({ companyName: 'Example Office', addressLine1: '1 Example Plaza', addressLine2: null, phone: null, email: null })) },
     stockItem: { findMany: jest.fn(async ({ where }: { where: Where }) => items.filter((row) => matches(row, where))), count: jest.fn(async () => items.length) },
@@ -322,7 +326,7 @@ function database() {
   // The approvers are asked by email after a submit (2026-11-20): counted here, sent nowhere.
   const approvers = { ask: jest.fn(async () => 0) };
   const service = new PurchasingService(db as never, approvers as never);
-  return { db, items, requisitions, lines, quotes, audits, codes, files, notes, links, liveOrders, storage, service, approvers, steps, persons, setup: new PurchasingSetupService(db as never), filesService: new RequisitionFilesService(db as never, storage as never, service), notesService: new RequisitionNotesService(db as never, service) };
+  return { db, items, requisitions, lines, quotes, audits, codes, files, notes, links, liveOrders, arrivals, storage, service, approvers, steps, persons, setup: new PurchasingSetupService(db as never), filesService: new RequisitionFilesService(db as never, storage as never, service), notesService: new RequisitionNotesService(db as never, service) };
 }
 
 const line = (itemId: string, quantity: number, estimatedUnitCostCents: number) => ({ itemId, quantity, estimatedUnitCostCents });
@@ -515,6 +519,59 @@ describe('a requisition', () => {
     await service.submit(asker, two.id);
     await service.decide(manager, two.id, 'APPROVED', {});
     await expect(service.cancel(asker, two.id)).rejects.toMatchObject({ code: 'REQUISITION_MOVED_ON' });
+  });
+
+  // 2026-11-30, the office: "when the PR process is finished, it's not added to the stocks" -- it goes in when it is received on the order.
+  it('says where each line stands on its order, what came into stock, and an order line with no price before it is received', async () => {
+    const { service, lines, arrivals } = database();
+    const draft = await service.create(asker, small());
+    const batteries = lines.find((row) => row.requisitionId === draft.id && row.itemId === BATTERY)!;
+    arrivals.push({
+      id: 'source-1',
+      requisitionId: draft.id,
+      requisitionLineId: batteries.id,
+      itemId: BATTERY,
+      placeId: STOCKROOM,
+      quantity: 24,
+      order: {
+        id: 'order-1',
+        number: 'PO-0034',
+        status: 'PARTLY_RECEIVED',
+        shortClosedAt: null,
+        sources: [{ id: 'source-1', itemId: BATTERY, placeId: STOCKROOM, quantity: 24 }],
+        lines: [
+          {
+            id: 'order-line-1',
+            itemId: BATTERY,
+            placeId: STOCKROOM,
+            quantity: 24,
+            unitPriceCents: 0,
+            receivedQuantity: 10,
+            item: { id: BATTERY, code: 'BAT-9V', name: 'Battery, 9 V', deletedAt: null },
+            receiptLines: [
+              {
+                id: 'receipt-line-1',
+                quantity: 10,
+                place: { id: STOCKROOM, name: 'Stockroom' },
+                movement: { unitCostCents: 0 },
+                receipt: { number: 'RCV-0001', receivedOn: new Date('2026-11-27T00:00:00Z'), createdAt: new Date('2026-11-27T15:00:00Z'), createdByName: 'Sample Receiver', reversedAt: null, reverseReason: null },
+              },
+            ],
+          },
+        ],
+      },
+    });
+
+    const read = await service.detail(asker, draft.id);
+    expect(read.lines.map((one) => [one.item?.code, one.progress])).toEqual([
+      ['FLT-20251', null],
+      ['BAT-9V', { order: { id: 'order-1', number: 'PO-0034' }, onOrder: 24, received: 10, stillToCome: 14 }],
+    ]);
+    expect(read.intoStock).toEqual([
+      expect.objectContaining({ id: 'receipt-line-1', receipt: 'RCV-0001', order: { id: 'order-1', number: 'PO-0034' }, receivedOn: '2026-11-27', place: { id: STOCKROOM, name: 'Stockroom' }, quantity: 10, unitCostCents: 0, by: 'Sample Receiver', reversed: null }),
+    ]);
+    // 5 batteries worth $9.25 on hand: 14 more at $0.00 bring the average from $1.85 to $0.49.
+    expect(read.unpriced).toEqual([{ order: { id: 'order-1', number: 'PO-0034' }, item: { id: BATTERY, code: 'BAT-9V', name: 'Battery, 9 V' }, stillToCome: 14, averageCostCents: 185, averageCostAfterCents: 49 }]);
   });
 });
 
@@ -1017,7 +1074,10 @@ describe('the orders made from a requisition (2026-11-20, one a vendor)', () => 
     requisitions[0]!.status = 'ORDERED';
     liveOrders.push({ requisitionId: draft.id, vendorId: HILL });
     const ordered = await service.detail(buyer, draft.id);
-    expect(ordered.orders).toEqual([{ id: 'order-0', number: null, status: 'DRAFT', vendor: expect.objectContaining({ id: HILL, name: 'Hill Country Supply' }) }]);
+    // Not sent, approved or billed yet (2026-11-30: what happens next reads them).
+    expect(ordered.orders).toEqual([
+      { id: 'order-0', number: null, status: 'DRAFT', vendor: expect.objectContaining({ id: HILL, name: 'Hill Country Supply' }), sentAt: null, approvedBy: null, approvedAt: null, billStatus: null, shortClosed: false },
+    ]);
     expect(ordered.can.order).toBe(true);
 
     liveOrders.push({ requisitionId: draft.id, vendorId: ALAMO });
