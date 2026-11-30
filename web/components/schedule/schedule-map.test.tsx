@@ -23,6 +23,7 @@ const seen = vi.hoisted(() => ({
     selectedPropertyId?: string | null;
   },
   routesRead: 0,
+  sources: {} as Record<string, { features: { properties: Record<string, unknown>; geometry: { coordinates: unknown } }[] }>,
 }));
 
 vi.mock('@/components/console-map', () => ({
@@ -34,7 +35,10 @@ vi.mock('@/components/console-map', () => ({
 vi.mock('react-map-gl/mapbox', () => ({
   Layer: () => null,
   Marker: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
-  Source: () => null,
+  Source: ({ id, data }: { id: string; data: (typeof seen)['sources'][string] }) => {
+    seen.sources[id] = data;
+    return null;
+  },
   useMap: () => ({ current: null }),
 }));
 
@@ -59,6 +63,7 @@ vi.mock('@/lib/queries', () => ({
 beforeEach(() => {
   seen.portfolio = null;
   seen.routesRead = 0;
+  seen.sources = {};
 });
 
 /** A visit as far as the map reads it: where it is, who is on it, and where it stands. */
@@ -161,6 +166,57 @@ describe('a property the page points to (2026-12-01)', () => {
   it('reads no route for it either', () => {
     render(pointing('b-far'));
     expect(seen.routesRead).toBe(0);
+  });
+
+  it("draws the suggested arrow, dashed, from the technician's stop it would go beside -- pinning that stop too", () => {
+    render(
+      <ScheduleMap
+        date="2026-11-02"
+        focus={{ buildingId: 'b-far', label: '9 Sample Way', fromBuildingId: 'b-3', note: 'Wednesday, December 2 · Ada Lane' }}
+        hiddenTechnicians={NOBODY_HIDDEN}
+        names={NAMES}
+        rows={shownAt('b-1', 'b-2')}
+      />,
+    );
+    const lines = seen.sources['schedule-arrows']!.features;
+    const suggested = lines.filter((line) => line.properties.suggested === true);
+    expect(suggested).toHaveLength(1);
+    // From b-3 to b-far, as [longitude, latitude].
+    expect(suggested[0]?.geometry.coordinates).toEqual([
+      [-95.4, 29.7],
+      [-95.9, 30.4],
+    ]);
+    // The day's own arrow is still there, and not dashed.
+    expect(lines.filter((line) => line.properties.suggested === false)).toHaveLength(1);
+    // The stop it starts from is on another day: pinned as the technician's work still to do.
+    expect(seen.portfolio?.properties.map((property) => property.id).sort()).toEqual(['b-1', 'b-2', 'b-3', 'b-far']);
+    expect(seen.portfolio?.pins?.get('b-3')).toBe('todo');
+    expect(screen.getByRole('status').textContent).toBe('Pointing to 9 Sample Way · Wednesday, December 2 · Ada Lane');
+  });
+
+  it('draws no suggested arrow with nowhere to start it, or nowhere to point it', () => {
+    render(
+      <ScheduleMap
+        date="2026-11-02"
+        focus={{ buildingId: 'b-far', label: '9 Sample Way', fromBuildingId: null }}
+        hiddenTechnicians={NOBODY_HIDDEN}
+        names={NAMES}
+        rows={shownAt('b-1', 'b-2')}
+      />,
+    );
+    expect(seen.sources['schedule-arrows']!.features.some((line) => line.properties.suggested === true)).toBe(false);
+    render(
+      <ScheduleMap
+        date="2026-11-02"
+        focus={{ buildingId: 'b-unknown', label: '9 Sample Way', fromBuildingId: 'b-3' }}
+        hiddenTechnicians={NOBODY_HIDDEN}
+        names={NAMES}
+        rows={shownAt('b-1', 'b-2')}
+      />,
+    );
+    expect(seen.sources['schedule-arrows']!.features.some((line) => line.properties.suggested === true)).toBe(false);
+    // And the stop is not pinned for an arrow that is not drawn.
+    expect(seen.portfolio?.properties.map((property) => property.id).sort()).toEqual(['b-1', 'b-2']);
   });
 });
 

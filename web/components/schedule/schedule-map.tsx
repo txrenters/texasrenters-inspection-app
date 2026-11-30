@@ -145,7 +145,14 @@ export function ScheduleMap({
    * on the day shown, and the map moves to it. Its place comes from the
    * positions the map already has: pointing asks no provider anything.
    */
-  focus?: { buildingId: string | null; label: string } | null;
+  focus?: {
+    buildingId: string | null;
+    label: string;
+    /** The stop its arrow starts from: the technician's work it would go beside on the day suggested. */
+    fromBuildingId?: string | null;
+    /** Said after the label: the day suggested, and who. */
+    note?: string;
+  } | null;
   /** The AI suggestions card is open too: the two share the room beside the calendar, and the map takes what the card leaves. */
   beside?: boolean;
   date: string;
@@ -167,17 +174,24 @@ export function ScheduleMap({
     [assignments.data, hiddenTechnicians],
   );
 
-  const { dayProperties, highlighted, visits, runs, unplaced, pins, pointed, positions } = useMemo(() => {
+  const { dayProperties, highlighted, visits, runs, unplaced, pins, pointed, pointedFrom, positions } = useMemo(() => {
     const positions = new Map<string, PropertyPosition>((locations.data ?? []).map((place) => [place.id, place]));
     const onDay = new Set(rows.flatMap((row) => (row.buildingId ? [row.buildingId] : [])));
     const pointed = focus?.buildingId ? (positions.get(focus.buildingId) ?? null) : null;
+    // Where the suggested arrow starts: only with somewhere to point it.
+    const pointedFrom = pointed && focus?.fromBuildingId ? (positions.get(focus.fromBuildingId) ?? null) : null;
     const pins = pinsOf(rows);
     // Pointed to from the card and not on the day shown: work nobody is on yet, so that pin.
     if (pointed && !pins.has(pointed.id)) pins.set(pointed.id, 'unassigned');
+    // The stop the arrow starts from, when it is on another day than the one shown: the technician's work, still to do.
+    if (pointedFrom && !pins.has(pointedFrom.id)) pins.set(pointedFrom.id, 'todo');
     return {
-      dayProperties: (locations.data ?? []).filter((place) => onDay.has(place.id) || place.id === pointed?.id),
+      dayProperties: (locations.data ?? []).filter(
+        (place) => onDay.has(place.id) || place.id === pointed?.id || place.id === pointedFrom?.id,
+      ),
       highlighted: onDay,
       pointed,
+      pointedFrom,
       positions,
       // The inspections at each property, for its window. The arrows are not drawn from these.
       visits: visitsByProperty(shown),
@@ -186,7 +200,15 @@ export function ScheduleMap({
       // On the calendar but with no place to pin: no building, or one not yet placed.
       unplaced: locations.data ? rows.filter((row) => !row.buildingId || !positions.has(row.buildingId)).length : 0,
     };
-  }, [focus?.buildingId, hiddenTechnicians, locations.data, names, rows, shown]);
+  }, [focus?.buildingId, focus?.fromBuildingId, hiddenTechnicians, locations.data, names, rows, shown]);
+  // The suggested arrow: from the technician's stop it would go beside to the work order's property.
+  const suggested = useMemo(
+    () =>
+      pointed && pointedFrom
+        ? { from: [pointedFrom.latitude, pointedFrom.longitude] as Point, to: [pointed.latitude, pointed.longitude] as Point }
+        : null,
+    [pointed, pointedFrom],
+  );
   const ringed = useMemo(() => (pointed ? new Set([pointed.id]) : null), [pointed]);
   // Everything pinned is framed, not only what an arrow reaches: a visit nobody is on is on the day too.
   const framed = useMemo(() => dayProperties.map((place): Point => [place.latitude, place.longitude]), [dayProperties]);
@@ -223,7 +245,7 @@ export function ScheduleMap({
         {focus ? (
           <span className={pointed ? 'text-heading font-medium' : 'text-warning'} role="status">
             {pointed
-              ? `Pointing to ${focus.label}`
+              ? `Pointing to ${focus.label}${focus.note ? ` · ${focus.note}` : ''}`
               : locations.data
                 ? `${focus.label} has no place on the map yet`
                 : `Finding ${focus.label}…`}
@@ -241,8 +263,8 @@ export function ScheduleMap({
           // Ringed, drawn over the rest and its window opened, as a property picked from a list is.
           portfolio={{ properties: dayProperties, highlighted, visits, pins, searched: ringed, selectedPropertyId: pointed?.id ?? null }}
         >
-          <ArrowsLayer runs={runs} />
-          <PointTo place={pointed} />
+          <ArrowsLayer runs={runs} suggested={suggested} />
+          <PointTo place={pointed} points={framed} />
           {hovered && hoveredPlace ? (
             <HoverMark
               done={hovered.done}
@@ -301,16 +323,19 @@ export function HoverMark({ place, label, done }: { place: PropertyPosition; lab
   );
 }
 
-/** Moves the map to a property the page points to, each time a different one is picked. */
-function PointTo({ place }: { place: PropertyPosition | null }) {
+/** Brings a property the page points to into view, each time a different one is picked, without zooming in. */
+function PointTo({ place, points }: { place: PropertyPosition | null; points: readonly Point[] }) {
   const { current: map } = useMap();
   const id = place?.id ?? null;
-  const latest = useRef(place);
-  latest.current = place;
+  const latest = useRef({ place, points });
+  latest.current = { place, points };
   useEffect(() => {
-    const to = latest.current;
+    const { place: to, points: all } = latest.current;
     if (!map || !to) return;
-    map.flyTo({ center: [to.longitude, to.latitude], zoom: Math.max(map.getZoom(), 12), duration: 800 });
+    // Never zoomed in (the office, 2026-12-01: "when i click a card ... it should not zoom in"). The map
+    // stays as it is while the pin is in view; out of view, it widens to hold the day and the pin together.
+    if (map.getBounds()?.contains([to.longitude, to.latitude])) return;
+    fitTo(map, all.length ? [...all] : [[to.latitude, to.longitude]], 48);
   }, [map, id]);
   return null;
 }
@@ -346,7 +371,14 @@ function arrowHead(): ImageData | null {
  * again after the base map is changed (Roadmap, Satellite) and its images are
  * gone with the old style.
  */
-const ArrowsLayer = memo(function ArrowsLayer({ runs }: { runs: readonly Run[] }) {
+const ArrowsLayer = memo(function ArrowsLayer({
+  runs,
+  suggested = null,
+}: {
+  runs: readonly Run[];
+  /** A visit that is only suggested: its arrow is dashed, so it is not read as part of anybody's day. */
+  suggested?: { from: Point; to: Point } | null;
+}) {
   const { current: map } = useMap();
   useEffect(() => {
     if (!map) return;
@@ -367,19 +399,33 @@ const ArrowsLayer = memo(function ArrowsLayer({ runs }: { runs: readonly Run[] }
 
   const { lines, heads } = useMemo(() => {
     const arrows = runArrows(runs);
+    const extra = suggested ? [{ ...suggested, bearing: bearing(suggested.from, suggested.to) }] : [];
     return {
-      lines: featureCollection(arrows.map((arrow) => lineFeature([arrow.from, arrow.to]))),
-      heads: featureCollection(arrows.map((arrow) => pointFeature(arrow.to[0], arrow.to[1], { bearing: arrow.bearing }))),
+      lines: featureCollection([
+        ...arrows.map((arrow) => lineFeature([arrow.from, arrow.to], { suggested: false })),
+        ...extra.map((arrow) => lineFeature([arrow.from, arrow.to], { suggested: true })),
+      ]),
+      heads: featureCollection(
+        [...arrows, ...extra].map((arrow) => pointFeature(arrow.to[0], arrow.to[1], { bearing: arrow.bearing })),
+      ),
     };
-  }, [runs]);
+  }, [runs, suggested]);
 
   return (
     <>
       <Source data={lines} id="schedule-arrows" type="geojson">
         <Layer
+          filter={['!=', ['get', 'suggested'], true]}
           id="schedule-arrow-lines"
           layout={{ 'line-cap': 'round', 'line-join': 'round' }}
           paint={{ 'line-color': ARROW_TEAL, 'line-width': 2, 'line-opacity': 0.95 }}
+          type="line"
+        />
+        <Layer
+          filter={['==', ['get', 'suggested'], true]}
+          id="schedule-arrow-suggested"
+          layout={{ 'line-cap': 'butt', 'line-join': 'round' }}
+          paint={{ 'line-color': ARROW_TEAL, 'line-width': 2.5, 'line-opacity': 0.95, 'line-dasharray': [2, 1.5] }}
           type="line"
         />
       </Source>

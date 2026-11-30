@@ -185,7 +185,16 @@ export function ScheduleCalendar({
     setSuggestions(false);
     setPicked(null);
   };
-  const focus = cardOn && picked ? { buildingId: picked.buildingId, label: picked.property } : null;
+  const focus =
+    cardOn && picked
+      ? {
+          buildingId: picked.buildingId,
+          label: picked.property,
+          // The technician's stop it would go beside on the day suggested: where its arrow starts.
+          fromBuildingId: picked.near?.buildingId ?? null,
+          note: `${formatDay(picked.suggestedDate, 'long')}${picked.technician ? ` · ${picked.technician.name}` : ''}`,
+        }
+      : null;
   const openDayView = (date: string) => onChange({ view: 'day', anchor: date });
   const openDay = (date: string) => (mapOn ? onChange({ anchor: date }) : openDayView(date));
   const mapDay = mapOn ? anchor : null;

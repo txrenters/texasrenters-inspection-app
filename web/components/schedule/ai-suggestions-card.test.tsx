@@ -4,7 +4,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { AiSuggestionsButton, AiSuggestionsCard } from './ai-suggestions-card';
+import { AiSuggestionsButton, AiSuggestionsCard, dayWords } from './ai-suggestions-card';
 
 /**
  * The Schedule's "AI suggestions" card (2026-12-01), where Jobber has
@@ -38,6 +38,13 @@ const suggestion = (over: Partial<WorkOrderSuggestion> = {}): WorkOrderSuggestio
   scope: 'MINOR',
   approved: true,
   estimate: 120,
+  emergency: false,
+  created: '2026-11-30',
+  suggestedDate: '2026-12-03',
+  dueBy: '2026-12-04',
+  overdue: false,
+  dayRule: 'CLUSTER',
+  near: { buildingId: 'b-near', property: '9 Near Rd', miles: 3.1 },
   ...over,
 });
 
@@ -100,6 +107,9 @@ describe('the AI suggestions card', () => {
     expect(within(list).getByText('· WO#9001')).toBeTruthy();
     expect(within(list).getByText('Ada Lane')).toBeTruthy();
     expect(within(list).getByText(/Minor job · 88% sure/)).toBeTruthy();
+    // The day to do it, and why that day.
+    expect(within(list).getByText('Dec 3, 2026')).toBeTruthy();
+    expect(within(list).getByText(/Ada Lane is 3.1 mi away that day, at 9 Near Rd · due by Dec 4, 2026/)).toBeTruthy();
     expect(within(list).getByText('The kitchen tap drips.')).toBeTruthy();
     expect(within(list).getByText('Ada Lane holds Plumbing at Major and is 4 miles away.')).toBeTruthy();
     expect(within(list).getByRole('link', { name: 'Open the work order' }).getAttribute('href')).toBe('/inspections/insp-1');
@@ -119,6 +129,29 @@ describe('the AI suggestions card', () => {
     expect(within(stuck).getByText('Not sure what the job is')).toBeTruthy();
     expect(within(stuck).getByText('Nobody holds Roofing at Major.')).toBeTruthy();
     expect(within(card).getByText(/· 3/)).toBeTruthy();
+  });
+
+  it('says an emergency is same day, and what is late', async () => {
+    server.items = [
+      suggestion({ emergency: true, suggestedDate: '2026-11-30', dueBy: '2026-11-30', dayRule: 'EMERGENCY', near: null }),
+      suggestion({ inspectionId: 'insp-2', overdue: true, dayRule: 'EARLIEST', near: null, suggestedDate: '2026-12-14' }),
+    ];
+    mount();
+    const card = await open();
+    expect(await within(card).findByText('Emergency · same day')).toBeTruthy();
+    expect(within(card).getByText('Late')).toBeTruthy();
+    expect(within(card).getByText(/An emergency is done the day it is created/)).toBeTruthy();
+    expect(within(card).getByText(/Was due by Dec 4, 2026: the first day now possible/)).toBeTruthy();
+  });
+
+  it('says why the day in each case', () => {
+    expect(dayWords(suggestion({ dayRule: 'EARLIEST', near: null }))).toBe(
+      'The first day the rules allow, with nothing of theirs nearby · due by Dec 4, 2026',
+    );
+    expect(dayWords(suggestion({ emergency: true, overdue: true, dayRule: 'EMERGENCY', near: null }))).toBe(
+      'Created Nov 30, 2026: an emergency is done the same day',
+    );
+    expect(dayWords(suggestion({ technician: null }))).toContain('The technician is 3.1 mi away that day');
   });
 
   it('tags a work order not approved yet, as the calendar does', async () => {
