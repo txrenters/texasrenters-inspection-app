@@ -13,7 +13,12 @@ import { bearing, dayRuns, pinsOf, runArrows, ScheduleMap } from './schedule-map
  */
 
 const seen = vi.hoisted(() => ({
-  portfolio: null as null | { properties: readonly { id: string }[]; pins?: ReadonlyMap<string, string> | null },
+  portfolio: null as null | {
+    properties: readonly { id: string }[];
+    pins?: ReadonlyMap<string, string> | null;
+    searched?: ReadonlySet<string> | null;
+    selectedPropertyId?: string | null;
+  },
   routesRead: 0,
 }));
 
@@ -110,6 +115,42 @@ describe('the Schedule map', () => {
       ['b-2', 'done'],
       ['b-3', 'unassigned'],
     ]);
+  });
+});
+
+describe('a property the page points to (2026-12-01)', () => {
+  const pointing = (buildingId: string | null, rows = shownAt('b-1', 'b-2')) => (
+    <ScheduleMap date="2026-11-02" focus={{ buildingId, label: '9 Sample Way' }} hiddenTechnicians={NOBODY_HIDDEN} rows={rows} />
+  );
+
+  it('is pinned, ringed and opened even when it is not on the day shown', () => {
+    render(pointing('b-far'));
+    expect(seen.portfolio?.properties.map((property) => property.id).sort()).toEqual(['b-1', 'b-2', 'b-far']);
+    // Work nobody is on yet, so that pin.
+    expect(seen.portfolio?.pins?.get('b-far')).toBe('unassigned');
+    expect([...(seen.portfolio?.searched ?? [])]).toEqual(['b-far']);
+    expect(seen.portfolio?.selectedPropertyId).toBe('b-far');
+    expect(screen.getByRole('status').textContent).toBe('Pointing to 9 Sample Way');
+  });
+
+  it('keeps the pin a property already has on the day', () => {
+    render(pointing('b-1', [visit('b-1', { status: 'COMPLETED' })]));
+    expect(seen.portfolio?.pins?.get('b-1')).toBe('done');
+    expect(seen.portfolio?.selectedPropertyId).toBe('b-1');
+  });
+
+  it('says so when the property has no place, and points at nothing', () => {
+    render(pointing('b-unknown'));
+    expect(screen.getByRole('status').textContent).toBe('9 Sample Way has no place on the map yet');
+    expect(seen.portfolio?.selectedPropertyId).toBeNull();
+    expect(seen.portfolio?.searched).toBeNull();
+    render(pointing(null));
+    expect(screen.getAllByRole('status').at(-1)?.textContent).toBe('9 Sample Way has no place on the map yet');
+  });
+
+  it('reads no route for it either', () => {
+    render(pointing('b-far'));
+    expect(seen.routesRead).toBe(0);
   });
 });
 
