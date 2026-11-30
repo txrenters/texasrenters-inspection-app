@@ -11,6 +11,7 @@ import {
 } from '../common/auth';
 import { TechnicianScopeSheetService } from './technician-scope-sheet';
 import { WorkOrderCrewService } from './work-order-crew';
+import { WorkOrderSuggestionsService } from './work-order-suggestions.service';
 import { autoAssignLive, autoAssignMode, WorkOrderTriageService } from './work-order-triage.service';
 
 export class ImportScopeSheetDto {
@@ -40,6 +41,7 @@ export class WorkOrderMatchingController {
     @Inject(TechnicianScopeSheetService) private readonly sheet: TechnicianScopeSheetService,
     @Inject(WorkOrderTriageService) private readonly triage: WorkOrderTriageService,
     @Inject(WorkOrderCrewService) private readonly crew: WorkOrderCrewService,
+    @Inject(WorkOrderSuggestionsService) private readonly suggested: WorkOrderSuggestionsService,
   ) {}
 
   @Get('crew')
@@ -52,6 +54,18 @@ export class WorkOrderMatchingController {
   @RequirePermissions('technicians:skills')
   setCrew(@Req() request: AuthenticatedRequest, @Body() body: SetWorkOrderCrewDto) {
     return this.crew.set(request.user, body.technicianIds);
+  }
+
+  /**
+   * Who the matcher would send to each work order nobody is on yet, for the
+   * Schedule's "AI suggestions" card (2026-12-01). The stored readings only:
+   * no AI is asked and nobody is assigned. `inspections:read`, as the
+   * Schedule itself -- it is the office's view of work still to hand out.
+   */
+  @Get('suggestions')
+  @RequirePermissions('inspections:read')
+  suggestions(@Req() request: AuthenticatedRequest) {
+    return this.suggested.list(request.user.organizationId);
   }
 
   @Get()
