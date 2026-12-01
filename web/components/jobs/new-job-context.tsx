@@ -16,6 +16,9 @@ export interface NewJobPrefill {
   technicianId?: string;
   propertyId?: string;
   inspectionTypes?: JobInspectionType[];
+  /** Typed in the Schedule's small Job form before More Options (2026-12-01). */
+  title?: string;
+  notes?: string;
   /** Said under the title: "from the Schedule". */
   from?: string;
 }
