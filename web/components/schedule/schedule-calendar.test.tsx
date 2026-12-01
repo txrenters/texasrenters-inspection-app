@@ -201,7 +201,7 @@ describe('the Day view', () => {
     mount();
     await screen.findByText('Zoe Park');
     fireEvent.click(screen.getByRole('button', { name: 'Team: All' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Zoe Park' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Zoe Park/ }));
 
     expect(screen.queryByRole('button', { name: /9 Oak Ln/ })).toBeNull();
     expect(screen.getByRole('button', { name: /12 Elm Ct/ })).toBeTruthy();
@@ -400,32 +400,42 @@ describe('the toolbar', () => {
 describe('one person picked for the map', () => {
   it('shows only them on the map, and everyone again on a second click', async () => {
     mount({ map: true });
-    const zoe = await screen.findByRole('button', { name: 'Zoe Park' });
+    const zoe = await screen.findByRole('button', { name: /^Zoe Park/ });
     expect(zoe.getAttribute('aria-pressed')).toBe('false');
 
     fireEvent.click(zoe);
     expect(screen.getByText('map shows only Zoe Park')).toBeTruthy();
     expect(zoe.getAttribute('aria-pressed')).toBe('true');
-    expect(screen.getByRole('button', { name: 'Ada Lane' }).getAttribute('aria-pressed')).toBe('false');
+    expect(screen.getByRole('button', { name: /^Ada Lane/ }).getAttribute('aria-pressed')).toBe('false');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Ada Lane' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Ada Lane/ }));
     expect(screen.getByText('map shows only Ada Lane')).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Ada Lane' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Ada Lane/ }));
     expect(screen.queryByText(/map shows only/)).toBeNull();
+  });
+
+  it('is picked from anywhere in the head of their column, the count of visits too (2026-12-02)', async () => {
+    mount({ map: true });
+    const head = await screen.findByRole('button', { name: /^Zoe Park/ });
+    // The count is part of the same button, not beside it.
+    const count = within(head).getByText(/visits?$/);
+    fireEvent.click(count);
+    expect(screen.getByText('map shows only Zoe Park')).toBeTruthy();
+    expect(head.getAttribute('aria-pressed')).toBe('true');
   });
 
   it("is let go from the map's own way back", async () => {
     mount({ map: true });
-    fireEvent.click(await screen.findByRole('button', { name: 'Zoe Park' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Zoe Park/ }));
     fireEvent.click(screen.getByText('map shows only Zoe Park'));
     expect(screen.queryByText(/map shows only/)).toBeNull();
-    expect(screen.getByRole('button', { name: 'Zoe Park' }).getAttribute('aria-pressed')).toBe('false');
+    expect(screen.getByRole('button', { name: /^Zoe Park/ }).getAttribute('aria-pressed')).toBe('false');
   });
 
   it('opens the map when it is off', async () => {
     mount({ map: false });
-    fireEvent.click(await screen.findByRole('button', { name: 'Zoe Park' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Zoe Park/ }));
     expect(onChange).toHaveBeenCalledWith({ map: true });
   });
 });
