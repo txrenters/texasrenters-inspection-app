@@ -135,7 +135,6 @@ export function ScheduleMap({
   date,
   rows,
   hiddenTechnicians,
-  beside = false,
   focus = null,
   names,
 }: {
@@ -153,8 +152,6 @@ export function ScheduleMap({
     /** Said after the label: the day suggested, and who. */
     note?: string;
   } | null;
-  /** The AI suggestions card is open too: the two share the room beside the calendar, and the map takes what the card leaves. */
-  beside?: boolean;
   date: string;
   /**
    * The day's visits as the calendar shows them -- its Team, Type and Status
@@ -221,9 +218,8 @@ export function ScheduleMap({
       aria-label={`Map of ${weekdayOf(date)}, ${formatScheduledDate(date)}`}
       className={cn(
         'bg-card flex h-[28rem] min-w-0 flex-col overflow-hidden rounded-xl border',
-        beside
-          ? 'lg:h-[calc(60svh-var(--app-header-height)/2-3rem)] 2xl:sticky 2xl:top-[calc(var(--app-header-height)+1rem)] 2xl:h-[calc(100svh-var(--app-header-height)-2rem)]'
-          : 'lg:sticky lg:top-[calc(var(--app-header-height)+1rem)] lg:h-[calc(100svh-var(--app-header-height)-2rem)]',
+        // Always a column of its own beside the calendar, the height of the screen -- never under the AI suggestions card.
+        'lg:sticky lg:top-[calc(var(--app-header-height)+1rem)] lg:h-[calc(100svh-var(--app-header-height)-2rem)]',
       )}
     >
       {/* The day and whose arrows are drawn, above the map: below it, the
