@@ -133,10 +133,11 @@ export function pinsOf(rows: readonly JobberDayRow[]): Map<string, VisitPinKind>
  */
 export function ScheduleMap({
   date,
-  rows,
-  hiddenTechnicians,
+  rows: dayRows,
+  hiddenTechnicians: teamHidden,
   focus = null,
   names,
+  only = null,
 }: {
   /**
    * A property the page is pointing to -- a suggestion picked on the AI
@@ -163,9 +164,33 @@ export function ScheduleMap({
   hiddenTechnicians: ReadonlySet<string>;
   /** Who each technician is, as the calendar names its columns. */
   names?: ReadonlyMap<string, string>;
+  /**
+   * One person picked in the calendar -- a click on their column's name (the
+   * office, 2026-12-01: "when i click amy wilson or any technician in calendar,
+   * it also only shows amy in map"). Only their stops are pinned and only their
+   * arrows drawn, the map is framed on them, and the header says so with the
+   * way back. `key` is the column's: a technician's id, or Unassigned's.
+   */
+  only?: { key: string; name: string; onClear: () => void } | null;
 }) {
   const assignments = useMapAssignments(date);
   const locations = usePropertyLocations();
+  const onlyKey = only?.key ?? null;
+  // A visit two people share is still the picked person's stop.
+  const rows = useMemo(
+    () => (onlyKey ? dayRows.filter((row) => peopleOf(row).some((id) => technicianKey(id) === onlyKey)) : dayRows),
+    [dayRows, onlyKey],
+  );
+  // With one person picked, everybody else is hidden as the Team filter would hide them.
+  const hiddenTechnicians = useMemo(() => {
+    if (!onlyKey) return teamHidden;
+    const others = new Set<string>([
+      ...dayRows.flatMap((row) => peopleOf(row).map(technicianKey)),
+      ...(assignments.data ?? []).map((entry) => technicianKey(entry.technicianId)),
+    ]);
+    others.delete(onlyKey);
+    return others;
+  }, [assignments.data, dayRows, onlyKey, teamHidden]);
   const shown = useMemo(
     () => (assignments.data ?? []).filter((entry) => !hiddenTechnicians.has(technicianKey(entry.technicianId))),
     [assignments.data, hiddenTechnicians],
@@ -228,6 +253,18 @@ export function ScheduleMap({
         <span className="text-heading font-semibold">
           {weekdayOf(date)}, {formatScheduledDate(date)}
         </span>
+        {only ? (
+          <span className="flex items-center gap-1.5">
+            <span className="text-heading font-medium">Only {only.name}</span>
+            <button
+              className="text-primary focus-visible:ring-ring/50 rounded-sm underline-offset-2 outline-none hover:underline focus-visible:ring-[3px]"
+              onClick={only.onClear}
+              type="button"
+            >
+              Show everyone
+            </button>
+          </span>
+        ) : null}
         {runs.length ? (
           <span className="flex min-w-0 items-center gap-1.5">
             <span aria-hidden className="h-0.5 w-4 shrink-0 rounded-full" style={{ backgroundColor: ARROW_TEAL }} />
@@ -268,7 +305,7 @@ export function ScheduleMap({
               place={hoveredPlace}
             />
           ) : null}
-          <FrameDay date={date} points={framed} />
+          <FrameDay date={date} only={onlyKey} points={framed} />
         </ConsoleMap>
       </div>
     </section>
@@ -278,12 +315,14 @@ export function ScheduleMap({
 /**
  * Frames the day's stops when the day changes or its stops first arrive --
  * and only then, so the map does not jump while somebody is looking at a street.
+ * And when one person is picked in the calendar, or let go: the map was asked
+ * for their stops, so it goes to them once.
  */
-function FrameDay({ date, points }: { date: string; points: readonly Point[] }) {
+function FrameDay({ date, only, points }: { date: string; only: string | null; points: readonly Point[] }) {
   const { current: map } = useMap();
   const latest = useRef(points);
   latest.current = points;
-  const key = `${date}:${points.length > 0}`;
+  const key = `${date}:${points.length > 0}:${only ?? ''}`;
   useEffect(() => {
     if (!map || !latest.current.length) return;
     fitTo(map, latest.current, 48);

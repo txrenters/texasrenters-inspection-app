@@ -74,7 +74,18 @@ vi.mock('@/lib/auth', () => ({ usePermissions: () => ({ has: () => true }) }));
 // The New job panel is the shell's; here only whether it is asked to open, and with what.
 const openNewJob = vi.hoisted(() => vi.fn());
 vi.mock('@/components/jobs/new-job-context', () => ({ useNewJob: () => openNewJob }));
-vi.mock('./schedule-map', () => ({ ScheduleMap: ({ date }: { date: string }) => <div>map of {date}</div> }));
+vi.mock('./schedule-map', () => ({
+  ScheduleMap: ({ date, only }: { date: string; only?: { name: string; onClear: () => void } | null }) => (
+    <div>
+      map of {date}
+      {only ? (
+        <button onClick={only.onClear} type="button">
+          map shows only {only.name}
+        </button>
+      ) : null}
+    </div>
+  ),
+}));
 
 function row(over: Partial<JobberDayRow> = {}): JobberDayRow {
   return {
@@ -378,6 +389,44 @@ describe('the toolbar', () => {
   it('shows the map of the day beside the calendar while it is on', () => {
     mount({ map: true });
     expect(screen.getByText('map of 2026-11-04')).toBeTruthy();
+  });
+});
+
+/**
+ * A click on a person's name at the head of their column (the office,
+ * 2026-12-01: "when i click amy wilson or any technician in calendar, it also
+ * only shows amy in map").
+ */
+describe('one person picked for the map', () => {
+  it('shows only them on the map, and everyone again on a second click', async () => {
+    mount({ map: true });
+    const zoe = await screen.findByRole('button', { name: 'Zoe Park' });
+    expect(zoe.getAttribute('aria-pressed')).toBe('false');
+
+    fireEvent.click(zoe);
+    expect(screen.getByText('map shows only Zoe Park')).toBeTruthy();
+    expect(zoe.getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('button', { name: 'Ada Lane' }).getAttribute('aria-pressed')).toBe('false');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Ada Lane' }));
+    expect(screen.getByText('map shows only Ada Lane')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Ada Lane' }));
+    expect(screen.queryByText(/map shows only/)).toBeNull();
+  });
+
+  it("is let go from the map's own way back", async () => {
+    mount({ map: true });
+    fireEvent.click(await screen.findByRole('button', { name: 'Zoe Park' }));
+    fireEvent.click(screen.getByText('map shows only Zoe Park'));
+    expect(screen.queryByText(/map shows only/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Zoe Park' }).getAttribute('aria-pressed')).toBe('false');
+  });
+
+  it('opens the map when it is off', async () => {
+    mount({ map: false });
+    fireEvent.click(await screen.findByRole('button', { name: 'Zoe Park' }));
+    expect(onChange).toHaveBeenCalledWith({ map: true });
   });
 });
 

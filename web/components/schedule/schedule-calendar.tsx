@@ -119,6 +119,8 @@ export function ScheduleCalendar({
   const canSuggest = has('inspections:read');
   // The suggestion the map is pointing to (2026-12-01): picked on the card, shown on the map beside it.
   const [picked, setPicked] = useState<WorkOrderSuggestion | null>(null);
+  // The one person the map shows (2026-12-01): picked by a click on their column's name in the Day view.
+  const [only, setOnly] = useState<string | null>(null);
   const openNewJob = useNewJob();
   const canCreate = has('inspections:manage');
 
@@ -195,6 +197,18 @@ export function ScheduleCalendar({
           note: `${formatDay(picked.suggestedDate, 'long')}${picked.technician ? ` · ${picked.technician.name}` : ''}`,
         }
       : null;
+  // Nobody is picked once the Team filter hides them, or while the map is off: there is nothing to show only them on.
+  const onlyKey = mapOn && only && !hidden.technicians.has(only) ? only : null;
+  // A click on a column's name: the map shows only them; a second click lets go. It opens the map if it is off.
+  const pickOnly = canMap
+    ? (key: string) => {
+        setOnly(onlyKey === key ? null : key);
+        if (!map) onChange({ map: true });
+      }
+    : undefined;
+  const onlyOnMap = onlyKey
+    ? { key: onlyKey, name: onlyKey === NOBODY ? 'Unassigned' : (names.get(onlyKey) ?? 'Technician'), onClear: () => setOnly(null) }
+    : null;
   const openDayView = (date: string) => onChange({ view: 'day', anchor: date });
   const openDay = (date: string) => (mapOn ? onChange({ anchor: date }) : openDayView(date));
   const mapDay = mapOn ? anchor : null;
@@ -326,6 +340,8 @@ export function ScheduleCalendar({
               dayMenu={dayMenu}
               hidden={hidden}
               nameOf={nameOf}
+              onPickOnly={pickOnly}
+              only={onlyKey}
               rows={shownOn(anchor)}
               today={today}
             />
@@ -361,6 +377,7 @@ export function ScheduleCalendar({
               focus={focus}
               hiddenTechnicians={hidden.technicians}
               names={names}
+              only={onlyOnMap}
               rows={shownOn(anchor).filter((row) => !row.item)}
             />
           </div>
@@ -368,7 +385,13 @@ export function ScheduleCalendar({
           <AiSuggestionsCard onClose={closeCard} onPick={pick} pickedId={picked?.inspectionId ?? null} />
         ) : mapOn ? (
           // A task or an event has no place, so it is not one the map says is missing one.
-          <ScheduleMap date={anchor} hiddenTechnicians={hidden.technicians} names={names} rows={shownOn(anchor).filter((row) => !row.item)} />
+          <ScheduleMap
+            date={anchor}
+            hiddenTechnicians={hidden.technicians}
+            names={names}
+            only={onlyOnMap}
+            rows={shownOn(anchor).filter((row) => !row.item)}
+          />
         ) : null}
       </div>
       </ScheduleHoverContext.Provider>
@@ -646,6 +669,8 @@ function DayView({
   dayMenu,
   hidden,
   nameOf,
+  onPickOnly,
+  only = null,
   rows,
   today,
 }: {
@@ -654,6 +679,10 @@ function DayView({
   dayMenu: DayMenuActions;
   hidden: CalendarFilters;
   nameOf: NameOf;
+  /** A click on a column's name: the map shows only that person. Absent where there is no map to show them on. */
+  onPickOnly?: (key: string) => void;
+  /** The column the map is showing alone. */
+  only?: string | null;
   rows: JobberDayRow[];
   today: string;
 }) {
@@ -696,13 +725,32 @@ function DayView({
           {grid.map((column) =>
             menu(
               column,
-              <div className="flex min-w-0 flex-col items-center gap-1 border-l px-2 py-2.5">
-                <span className="flex max-w-full min-w-0 items-center gap-2">
-                  <PersonDisc name={column.technicianId ? column.name : null} />
-                  <span className={cn('truncate text-sm font-semibold', column.technicianId ? 'text-heading' : 'text-warning')}>
-                    {column.name}
+              <div className={cn('flex min-w-0 flex-col items-center gap-1 border-l px-2 py-2.5', only === column.key && 'bg-primary/10')}>
+                {onPickOnly ? (
+                  // Their name is the way to see only them on the map (2026-12-01); pressed while it does.
+                  <button
+                    aria-pressed={only === column.key}
+                    className={cn(
+                      'focus-visible:ring-ring/50 hover:bg-accent flex max-w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-1.5 py-0.5 outline-none focus-visible:ring-[3px]',
+                      only === column.key && 'ring-primary ring-2',
+                    )}
+                    onClick={() => onPickOnly(column.key)}
+                    title={only === column.key ? 'Show everyone on the map' : `Show only ${column.name} on the map`}
+                    type="button"
+                  >
+                    <PersonDisc name={column.technicianId ? column.name : null} />
+                    <span className={cn('truncate text-sm font-semibold', column.technicianId ? 'text-heading' : 'text-warning')}>
+                      {column.name}
+                    </span>
+                  </button>
+                ) : (
+                  <span className="flex max-w-full min-w-0 items-center gap-2">
+                    <PersonDisc name={column.technicianId ? column.name : null} />
+                    <span className={cn('truncate text-sm font-semibold', column.technicianId ? 'text-heading' : 'text-warning')}>
+                      {column.name}
+                    </span>
                   </span>
-                </span>
+                )}
                 <VisitCount count={column.rows.filter(counts).length} />
               </div>,
             ),
