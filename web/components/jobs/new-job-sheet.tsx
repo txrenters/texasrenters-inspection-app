@@ -107,7 +107,7 @@ export function NewJobSheet({ prefill, onClose }: { prefill: NewJobPrefill; onCl
 
   const [number, setNumber] = useState('');
   const [numberTyped, setNumberTyped] = useState(false);
-  const [title, setTitle] = useState('');
+  const [title, setTitle] = useState(prefill.title ?? '');
 
   const [propertyId, setPropertyId] = useState(prefill.propertyId ?? '');
   const [propertySearch, setPropertySearch] = useState('');
@@ -122,7 +122,7 @@ export function NewJobSheet({ prefill, onClose }: { prefill: NewJobPrefill; onCl
   const [day, setDay] = useState(prefill.date && /^\d{4}-\d{2}-\d{2}$/.test(prefill.date) ? prefill.date : businessToday());
   const [technicianId, setTechnicianId] = useState(prefill.technicianId ?? '');
   const [types, setTypes] = useState<ReadonlySet<JobInspectionType>>(new Set(prefill.inspectionTypes ?? []));
-  const [notes, setNotes] = useState('');
+  const [notes, setNotes] = useState(prefill.notes ?? '');
   const [technicianWillCapture, setTechnicianWillCapture] = useState(false);
 
   const ordered = JOB_INSPECTION_TYPES.filter((type) => types.has(type));

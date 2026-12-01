@@ -20,13 +20,28 @@ const JOBBER = '/api/v1/admin/integrations/jobber';
 const ADA = '30000000-0000-4000-8000-000000000001';
 const BEN = '30000000-0000-4000-8000-000000000002';
 const calls = vi.hoisted(() => ({ made: [] as Array<{ path: string; method: string; body: any }> }));
-const server = vi.hoisted(() => ({ refuse: null as string | null }));
+const server = vi.hoisted(() => ({
+  refuse: null as string | null,
+  /** The picked property's active units, and its approved rooms. */
+  units: [] as Array<{ id: string; isActive: boolean }>,
+  areas: [{ id: 'a1', name: 'Kitchen', status: 'APPROVED', unitId: null, source: 'IMPORTED' }] as unknown[],
+}));
 
-vi.mock('@/lib/api', () => ({
+vi.mock('@/lib/api', async (original) => ({
+  ...(await original<Record<string, unknown>>()),
   api: async (path: string, init: { method?: string; body?: string } = {}) => {
     const method = init.method ?? 'GET';
     calls.made.push({ path, method, body: init.body ? JSON.parse(init.body) : undefined });
     if (method !== 'GET' && server.refuse) throw new Error(server.refuse);
+    if (path.includes('/admin/properties?'))
+      return {
+        page: 1,
+        totalPages: 1,
+        items: [{ id: 'p1', name: '12 Sample St', addressLine1: '12 Sample St', city: 'Testville', state: 'TX', postalCode: '00000' }],
+      };
+    if (path.endsWith('/units?page=1&pageSize=100')) return { items: server.units };
+    if (path.endsWith('/areas')) return server.areas;
+    if (path.endsWith('/admin/jobs')) return { id: 'job-1', number: 'J-00042', title: 'Move-out' };
     if (path.endsWith('/day/assignees'))
       return [
         { technicianId: '30000000-0000-4000-8000-000000000001', name: 'Ada Lane' },
@@ -71,6 +86,8 @@ const openOn = async (tab: 'Job' | 'Request' | 'Task' | 'Event') => {
 beforeEach(() => {
   calls.made = [];
   server.refuse = null;
+  server.units = [];
+  server.areas = [{ id: 'a1', name: 'Kitchen', status: 'APPROVED', unitId: null, source: 'IMPORTED' }];
   newJob.mockClear();
 });
 
@@ -95,15 +112,133 @@ describe('the ground of a column', () => {
     const window_ = await screen.findByRole('dialog', { name: 'New work' });
     expect(within(window_).getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Job', 'Request', 'Task', 'Event']);
     expect(within(window_).getByRole('tab', { name: 'Job' }).getAttribute('aria-selected')).toBe('true');
-    // Opening it asks the server nothing.
-    expect(calls.made).toEqual([]);
+    // Opening it reads the properties to choose from, of this app, and nothing else: no write, no provider.
+    await waitFor(() => expect(calls.made.length).toBeGreaterThan(0));
+    expect(calls.made.every((call) => call.method === 'GET' && call.path.startsWith('/api/v1/admin/properties?'))).toBe(true);
   });
 
-  it('hands a job to the New job window, for the person and the day of the column', async () => {
+  /** Jobber's Job form (2026-12-01: "the ui should be the same especially the form"). */
+  const pickProperty = async (window_: HTMLElement) => {
+    fireEvent.click(within(window_).getByRole('combobox', { name: 'Client or address' }));
+    fireEvent.click(await screen.findByRole('option', { name: /12 Sample St/ }));
+    // Picked, and its list put away, before anything else is pressed.
+    await waitFor(() => expect(within(window_).getByRole('combobox', { name: 'Client or address' }).textContent).toContain('12 Sample St'));
+    await waitFor(() => expect(screen.queryByRole('option', { name: /12 Sample St/ })).toBeNull());
+  };
+  const addLineItem = async (window_: HTMLElement, name: string) => {
+    fireEvent.click(within(window_).getByRole('button', { name: 'Add Line Item' }));
+    const list = await screen.findByRole('listbox', { name: 'Inspections' });
+    fireEvent.click(within(list).getByRole('button', { name }));
+  };
+  const jobSaves = () => writes().filter((call) => call.path.endsWith('/admin/jobs'));
+
+  it("has Jobber's Job form, in its order, on the column's person and day", async () => {
     mountGround('test');
     const window_ = await openOn('Job');
-    fireEvent.click(within(window_).getByRole('button', { name: 'New job' }));
-    expect(newJob).toHaveBeenCalledWith('2026-12-01', ADA);
+    expect(within(window_).getByRole('combobox', { name: 'Client or address' }).textContent).toContain('Search client or address');
+    expect(within(window_).getByPlaceholderText('Title')).toBeTruthy();
+    for (const name of ['Add Instructions', 'Add Line Item', 'Assign', 'More Options', 'Save'])
+      expect(within(window_).getByRole('button', { name })).toBeTruthy();
+    expect(within(window_).getByText('Ada Lane')).toBeTruthy();
+    expect(within(window_).getByLabelText('Start Date').textContent).toContain('December 1, 2026');
+    // A job has a day and no length yet: shown as Jobber has them, and not changed here.
+    expect((within(window_).getByLabelText('Duration in hours') as HTMLInputElement).disabled).toBe(true);
+    expect(within(window_).getByRole('checkbox', { name: 'Anytime' }).getAttribute('aria-disabled') ?? 'disabled').toBeTruthy();
+  });
+
+  it('saves a job with one request, and books nothing in Jobber', async () => {
+    mountGround('test');
+    const window_ = await openOn('Job');
+    await pickProperty(window_);
+    fireEvent.change(within(window_).getByPlaceholderText('Title'), { target: { value: 'The sink' } });
+    fireEvent.click(within(window_).getByRole('button', { name: 'Add Instructions' }));
+    fireEvent.change(within(window_).getByLabelText('Instructions'), { target: { value: 'Gate code 1234' } });
+    await addLineItem(window_, 'Move-out');
+    await waitFor(() => expect(within(window_).getByRole('list', { name: 'Line items' }).textContent).toContain('Move-out'));
+
+    fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(jobSaves()).toHaveLength(1));
+    const { body } = jobSaves()[0]!;
+    expect(body).toMatchObject({
+      propertyId: 'p1',
+      technicianId: ADA,
+      title: 'The sink',
+      internalNotes: 'Gate code 1234',
+      inspectionTypes: ['MOVE_OUT'],
+    });
+    expect(body.scheduledAt.slice(0, 10)).toBe('2026-12-01');
+    expect(typeof body.requestKey).toBe('string');
+    // Nothing for Jobber: that is More Options, in the New job window.
+    expect(body.jobberBooking).toBeUndefined();
+    expect(writes()).toHaveLength(1);
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New work' })).toBeNull());
+  });
+
+  it('says what is missing instead of asking the server', async () => {
+    mountGround('test');
+    const window_ = await openOn('Job');
+    fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+    expect(within(window_).getByRole('alert').textContent).toBe('Choose a property.');
+    await pickProperty(window_);
+    await waitFor(() => expect(within(window_).getByRole('alert').textContent).toBe('Add at least one line item.'));
+    expect(writes()).toEqual([]);
+  });
+
+  it('sends a property with more than one unit to More Options, where the unit is chosen', async () => {
+    server.units = [
+      { id: 'u1', isActive: true },
+      { id: 'u2', isActive: true },
+    ];
+    mountGround('test');
+    const window_ = await openOn('Job');
+    await pickProperty(window_);
+    await addLineItem(window_, 'Move-out');
+    fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(within(window_).getByRole('alert').textContent).toMatch(/more than one unit/));
+    expect(writes()).toEqual([]);
+  });
+
+  it('uses the one unit a property has', async () => {
+    server.units = [
+      { id: 'u1', isActive: true },
+      { id: 'u-old', isActive: false },
+    ];
+    mountGround('test');
+    const window_ = await openOn('Job');
+    await pickProperty(window_);
+    await addLineItem(window_, 'Move-out');
+    await waitFor(() => expect(calls.made.some((call) => call.path.endsWith('/areas'))).toBe(true));
+    fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(jobSaves()).toHaveLength(1));
+    expect(jobSaves()[0]!.body.unitId).toBe('u1');
+  });
+
+  it('keeps one key for the job, so a second Save after a refusal cannot make a second one', async () => {
+    server.refuse = 'The property is not active.';
+    mountGround('test');
+    const window_ = await openOn('Job');
+    await pickProperty(window_);
+    await addLineItem(window_, 'Move-out');
+    fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+    expect((await within(window_).findByRole('alert')).textContent).toBe('The property is not active.');
+    server.refuse = null;
+    fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(jobSaves()).toHaveLength(2));
+    expect(jobSaves()[0]!.body.requestKey).toBe(jobSaves()[1]!.body.requestKey);
+  });
+
+  it('hands what was typed to the New job window from More Options, and saves nothing itself', async () => {
+    mountGround('test');
+    const window_ = await openOn('Job');
+    await pickProperty(window_);
+    fireEvent.change(within(window_).getByPlaceholderText('Title'), { target: { value: 'The sink' } });
+    await addLineItem(window_, 'Move-out');
+    fireEvent.click(within(window_).getByRole('button', { name: 'More Options' }));
+    expect(newJob).toHaveBeenCalledWith(
+      '2026-12-01',
+      ADA,
+      expect.objectContaining({ propertyId: 'p1', title: 'The sink', inspectionTypes: ['MOVE_OUT'], technicianId: ADA }),
+    );
     expect(writes()).toEqual([]);
   });
 

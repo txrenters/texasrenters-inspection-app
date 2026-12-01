@@ -5,7 +5,7 @@ import { useQueries } from '@tanstack/react-query';
 import { ArrowLeftIcon, ArrowRightIcon, ChevronDownIcon, MapIcon, PlusIcon } from 'lucide-react';
 import { Fragment, useMemo, useState, type MouseEvent, type ReactElement, type ReactNode } from 'react';
 
-import { useNewJob } from '@/components/jobs/new-job-context';
+import { useNewJob, type NewJobPrefill } from '@/components/jobs/new-job-context';
 import { FilterPill, type FilterOption } from '@/components/planning/filter-pill';
 import { ErrorState } from '@/components/states';
 import { Button } from '@/components/ui/button';
@@ -218,8 +218,8 @@ export function ScheduleCalendar({
    */
   const dayMenu: DayMenuActions = {
     canCreate,
-    onNewJob: (date, technicianId) =>
-      openNewJob({ date, technicianId: technicianId ?? undefined, from: 'from the Schedule' }),
+    onNewJob: (date, technicianId, more) =>
+      openNewJob({ ...more, date, technicianId: technicianId ?? undefined, from: 'from the Schedule' }),
     onOpenDayView: view === 'day' ? undefined : openDayView,
     onShowOnMap: canMap ? (date) => onChange({ map: true, anchor: date }) : undefined,
   };
@@ -468,7 +468,7 @@ function VisitCount({ count }: { count: number }) {
 interface DayMenuActions {
   /** May make jobs (`inspections:manage`). */
   canCreate: boolean;
-  onNewJob: (date: string, technicianId?: string | null) => void;
+  onNewJob: (date: string, technicianId?: string | null, more?: NewJobPrefill) => void;
   /** Absent on the Day view, which is the day already. */
   onOpenDayView?: (date: string) => void;
   /** Absent for an account that may not see the map. */
