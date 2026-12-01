@@ -17,7 +17,7 @@ export const SENT_UNAPPROVED = 'sent_unapproved';
  */
 export function workOrderStanding(payload: unknown): JobberDayWorkOrder {
   const handoff = payload as {
-    work_order?: { approved_date?: unknown; cost_estimate?: unknown };
+    work_order?: { approved_date?: unknown; cost_estimate?: unknown; is_emergency?: unknown };
     approval?: { rule?: unknown } | null;
   } | null;
   const order = handoff?.work_order;
@@ -27,5 +27,7 @@ export function workOrderStanding(payload: unknown): JobberDayWorkOrder {
   return {
     approved: approvedOnRecord || !sentUnapproved,
     estimate: typeof estimate === 'number' && Number.isFinite(estimate) ? estimate : null,
+    // The maintenance app's own mark, and nothing else: nothing here decides what an emergency is.
+    emergency: order?.is_emergency === true,
   };
 }

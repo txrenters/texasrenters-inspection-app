@@ -1,7 +1,7 @@
 'use client';
 
 import type { JobberDayRow } from '@texasrenters/shared';
-import { CheckIcon } from 'lucide-react';
+import { CheckIcon, SirenIcon } from 'lucide-react';
 import Link from 'next/link';
 import { useState, type CSSProperties } from 'react';
 
@@ -19,6 +19,7 @@ import { cn } from '@/lib/utils';
 import { JobberVisitPopup, useDragged } from './jobber-visit-popup';
 import { PersonDisc } from './person-disc';
 import { ScheduleItemPopup } from './schedule-item-popup';
+import { EMERGENCY_CARD } from './work-order-tag';
 
 /** Who a visit is with, as either side names them. */
 export const personOf = (row: JobberDayRow) => row.here?.technician ?? row.jobber?.technician ?? null;
@@ -87,6 +88,8 @@ export function CalendarVisit({
       ? () => hover.set({ key: hoverKey, buildingId: row.buildingId!, date, time, done })
       : undefined;
   const unmark = hover && row.buildingId ? () => hover.leave(hoverKey) : undefined;
+  // An emergency work order is red, whatever kind of work it is (the office, 2026-12-01).
+  const emergency = Boolean(row.workOrder?.emergency);
   const differs = row.state !== 'MATCHES';
   const warning = jobberDayTone(row.state);
   // The other kinds of work in its job, drawn on this one card (2026-11-20).
@@ -113,6 +116,7 @@ export function CalendarVisit({
             (isOneSided(row.state) || work) && !item && 'border border-l-[3px] border-dashed',
             item && 'border-primary/60 bg-primary/5',
             work && 'border-muted-foreground/40 bg-muted/40',
+            emergency && EMERGENCY_CARD,
             (done || group === 'cancelled') && 'opacity-70',
             className,
           )}
@@ -121,6 +125,7 @@ export function CalendarVisit({
         >
           {showPerson ? <PersonDisc className="size-4 text-[8px]" name={person} /> : null}
           {done ? <CheckIcon aria-label="Done" className="text-success size-3 shrink-0" /> : null}
+          {emergency ? <SirenIcon aria-label="Emergency" className="text-destructive size-3 shrink-0" /> : null}
           {time ? (
             <span className="text-muted-foreground shrink-0 font-mono text-[10.5px]">{time.replace(' ', '')}</span>
           ) : null}

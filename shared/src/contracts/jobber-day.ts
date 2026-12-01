@@ -131,6 +131,8 @@ export interface JobberDayWorkOrder {
   approved: boolean;
   /** Dollars; null when nobody has estimated it yet. */
   estimate: number | null;
+  /** The maintenance app marked it an emergency: its card and its row are drawn red (the office, 2026-12-01). */
+  emergency: boolean;
 }
 
 /** A row's job: its number, its title, and every kind of work in it, the lead first. */

@@ -587,8 +587,8 @@ describe('making a job from the Schedule (2026-11-20)', () => {
 describe('a work order not approved yet (2026-11-26)', () => {
   it('stays off the calendar until it is approved -- it waits on the Work orders page -- and an approved one is on it, untagged', async () => {
     asked.days['2026-11-04'] = day('2026-11-04', [
-      row({ inspectionId: 'insp-wait', property: '12 Elm Ct', workOrder: { approved: false, estimate: null } }),
-      row({ inspectionId: 'insp-ready', property: '3 Pine Rd', workOrder: { approved: true, estimate: null } }),
+      row({ inspectionId: 'insp-wait', property: '12 Elm Ct', workOrder: { approved: false, estimate: null, emergency: false } }),
+      row({ inspectionId: 'insp-ready', property: '3 Pine Rd', workOrder: { approved: true, estimate: null, emergency: false } }),
     ]);
     mount();
 

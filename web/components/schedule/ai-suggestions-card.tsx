@@ -188,6 +188,8 @@ function Suggestion({
       className={cn(
         'rounded-lg border-l-[3px] px-3 py-2 text-sm',
         picked ? 'border-primary bg-primary/5' : 'border-warning bg-warning/5',
+        // An emergency is red, so it is seen before the rest (the office, 2026-12-01).
+        item.emergency && 'border-destructive bg-destructive/10',
         onPick && 'cursor-pointer',
         onMap && 'ring-primary ring-2',
       )}
@@ -201,7 +203,7 @@ function Suggestion({
           {item.property}
           {item.workOrderNumber ? <span className="text-muted-foreground font-normal"> · WO#{item.workOrderNumber}</span> : null}
         </p>
-        <WorkOrderTag compact workOrder={{ approved: item.approved, estimate: item.estimate }} />
+        <WorkOrderTag compact workOrder={{ approved: item.approved, estimate: item.estimate, emergency: item.emergency }} />
       </div>
       <p className="text-muted-foreground text-xs">
         {item.scope ? `${item.scope === 'MAJOR' ? 'Major' : 'Minor'} job` : 'Job'}

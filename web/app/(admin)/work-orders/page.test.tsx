@@ -126,9 +126,9 @@ describe('each row', () => {
 
   it('says in Approval which are not approved yet or have no estimate, and which are ready (2026-11-26)', () => {
     mount({}, [
-      row({ id: 'wo-wait', workOrderNumber: 44901, workOrder: { approved: false, estimate: null } }),
-      row({ id: 'wo-quote', workOrderNumber: 44902, workOrder: { approved: true, estimate: null } }),
-      row({ id: 'wo-ready', workOrderNumber: 44903, workOrder: { approved: true, estimate: 240 } }),
+      row({ id: 'wo-wait', workOrderNumber: 44901, workOrder: { approved: false, estimate: null, emergency: false } }),
+      row({ id: 'wo-quote', workOrderNumber: 44902, workOrder: { approved: true, estimate: null, emergency: false } }),
+      row({ id: 'wo-ready', workOrderNumber: 44903, workOrder: { approved: true, estimate: 240, emergency: false } }),
     ]);
 
     expect(screen.getByRole('columnheader', { name: 'Approval' })).toBeInTheDocument();
@@ -136,6 +136,24 @@ describe('each row', () => {
     // Not approved and not quoted either: both say so, the approval first.
     expect(screen.getAllByText('No estimate')).toHaveLength(2);
     expect(screen.getByText('Approved · $240.00')).toBeInTheDocument();
+  });
+});
+
+describe('an emergency work order (2026-12-01)', () => {
+  it('has its row drawn red and says Emergency on it, and no other row does', () => {
+    mount({}, [
+      row({ id: 'wo-fire', workOrderNumber: 44911, workOrder: { approved: true, estimate: null, emergency: true } }),
+      row({ id: 'wo-calm', workOrderNumber: 44912, workOrder: { approved: true, estimate: null, emergency: false } }),
+      // A row whose hand-off was never read has nothing to say either way.
+      row({ id: 'wo-bare', workOrderNumber: 44913 }),
+    ]);
+
+    const tags = screen.getAllByText('Emergency');
+    expect(tags).toHaveLength(1);
+    const red = tags[0]!.closest('tr')!;
+    expect(red.textContent).toContain('#44911');
+    expect(red.className).toContain('bg-destructive/10');
+    expect(document.querySelectorAll('tr[class*="bg-destructive"]')).toHaveLength(1);
   });
 });
 

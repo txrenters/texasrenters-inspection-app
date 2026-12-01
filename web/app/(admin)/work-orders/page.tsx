@@ -12,7 +12,7 @@ import { EmptyState, ErrorState } from '@/components/states';
 import { StatusBadge } from '@/components/status-badge';
 import { WorkOrderDialog } from '@/components/work-order-dialog';
 import { WorkOrderMatchingActions } from '@/components/work-order-matching-actions';
-import { workOrderGaps, WorkOrderTag } from '@/components/schedule/work-order-tag';
+import { EMERGENCY_ROW, EmergencyTag, workOrderGaps, WorkOrderTag } from '@/components/schedule/work-order-tag';
 import { businessTimeOfDay } from '@/lib/clock';
 import { EMPTY, formatScheduledDate, humanize } from '@/lib/format';
 import { useInspections } from '@/lib/queries';
@@ -45,8 +45,10 @@ const columns: Array<Column<WorkOrderRow>> = [
     header: 'Work order',
     primary: true,
     cell: (row) => (
-      <span className="font-mono font-medium tabular-nums">
-        {row.workOrderNumber ? `#${row.workOrderNumber}` : EMPTY}
+      <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5">
+        <span className="font-mono font-medium tabular-nums">{row.workOrderNumber ? `#${row.workOrderNumber}` : EMPTY}</span>
+        {/* Said as well as coloured: the row is red, and this is why. */}
+        {row.workOrder?.emergency ? <EmergencyTag compact /> : null}
       </span>
     ),
   },
@@ -204,6 +206,8 @@ export default function WorkOrdersPage() {
           <DataTable
             columns={columns}
             label="Work orders"
+            // An emergency is red, so it is seen before the rest (the office, 2026-12-01).
+            rowClassName={(row) => (row.workOrder?.emergency ? EMERGENCY_ROW : undefined)}
             rowOpen={(row) => () => setOpenId(row.id)}
             rowKey={(row) => row.id}
             rows={rows}

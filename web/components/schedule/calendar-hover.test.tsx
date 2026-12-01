@@ -103,3 +103,27 @@ describe('a card the pointer is on', () => {
     expect(heard).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('an emergency work order on the calendar (2026-12-01)', () => {
+  const standing = { approved: true, estimate: null };
+
+  it('is drawn red, and says so in words', () => {
+    mount(null, row({ inspectionType: 'MAINTENANCE', workOrder: { ...standing, emergency: true } }));
+    const card = screen.getByRole('button', { name: /12 Sample St/ });
+    expect(card.className).toContain('bg-destructive/15');
+    expect(card.className).toContain('border-l-destructive');
+    // Red in place of its type's colour, not on top of it.
+    expect(card.className).not.toContain('bg-muted ');
+    expect(screen.getByLabelText('Emergency')).toBeTruthy();
+  });
+
+  it('is left as it was for any other work order, and for a visit that is not one', () => {
+    const first = mount(null, row({ inspectionType: 'MAINTENANCE', workOrder: { ...standing, emergency: false } }));
+    expect(screen.getByRole('button', { name: /12 Sample St/ }).className).not.toContain('destructive');
+    expect(screen.queryByLabelText('Emergency')).toBeNull();
+    first.unmount();
+
+    mount(null, row({ workOrder: null }));
+    expect(screen.getByRole('button', { name: /12 Sample St/ }).className).not.toContain('destructive');
+  });
+});
