@@ -25,6 +25,8 @@ const server = vi.hoisted(() => ({
   /** The picked property's active units, and its approved rooms. */
   units: [] as Array<{ id: string; isActive: boolean }>,
   areas: [{ id: 'a1', name: 'Kitchen', status: 'APPROVED', unitId: null, source: 'IMPORTED' }] as unknown[],
+  /** Jobber's Add Line Item list, and whether Save can send now. */
+  catalog: { items: [] as unknown[], canSend: true, reason: null as string | null },
 }));
 
 vi.mock('@/lib/api', async (original) => ({
@@ -41,7 +43,8 @@ vi.mock('@/lib/api', async (original) => ({
       };
     if (path.endsWith('/units?page=1&pageSize=100')) return { items: server.units };
     if (path.endsWith('/areas')) return server.areas;
-    if (path.endsWith('/admin/jobs')) return { id: 'job-1', number: 'J-00042', title: 'Move-out' };
+    if (path.endsWith('/day/line-items')) return server.catalog;
+    if (path.endsWith('/day/jobs')) return { jobberJobId: 'job-1', jobberVisitId: 'visit-1', jobNumber: 501 };
     if (path.endsWith('/day/assignees'))
       return [
         { technicianId: '30000000-0000-4000-8000-000000000001', name: 'Ada Lane' },
@@ -88,6 +91,15 @@ beforeEach(() => {
   server.refuse = null;
   server.units = [];
   server.areas = [{ id: 'a1', name: 'Kitchen', status: 'APPROVED', unitId: null, source: 'IMPORTED' }];
+  server.catalog = {
+    items: [
+      { id: 'svc-moveout', name: 'Move Out Inspection', description: null, unitPrice: 75, category: 'SERVICE' },
+      { id: 'svc-filter', name: 'Filter Change', description: 'One filter', unitPrice: 39.99, category: 'SERVICE' },
+      { id: 'svc-winter', name: 'Winterize House', description: null, unitPrice: null, category: 'SERVICE' },
+    ],
+    canSend: true,
+    reason: null,
+  };
   newJob.mockClear();
 });
 
@@ -114,7 +126,11 @@ describe('the ground of a column', () => {
     expect(within(window_).getByRole('tab', { name: 'Job' }).getAttribute('aria-selected')).toBe('true');
     // Opening it reads the properties to choose from, of this app, and nothing else: no write, no provider.
     await waitFor(() => expect(calls.made.length).toBeGreaterThan(0));
-    expect(calls.made.every((call) => call.method === 'GET' && call.path.startsWith('/api/v1/admin/properties?'))).toBe(true);
+    expect(
+      calls.made.every(
+        (call) => call.method === 'GET' && (call.path.startsWith('/api/v1/admin/properties?') || call.path.endsWith('/day/line-items')),
+      ),
+    ).toBe(true);
   });
 
   /** Jobber's Job form (2026-12-01: "the ui should be the same especially the form"). */
@@ -125,15 +141,17 @@ describe('the ground of a column', () => {
     await waitFor(() => expect(within(window_).getByRole('combobox', { name: 'Client or address' }).textContent).toContain('12 Sample St'));
     await waitFor(() => expect(screen.queryByRole('option', { name: /12 Sample St/ })).toBeNull());
   };
-  const addLineItem = async (window_: HTMLElement, name: string) => {
+  const addLineItem = async (window_: HTMLElement, name: RegExp) => {
     fireEvent.click(within(window_).getByRole('button', { name: 'Add Line Item' }));
-    const list = await screen.findByRole('listbox', { name: 'Inspections' });
+    const list = await screen.findByRole('listbox', { name: "Jobber's products and services" });
     fireEvent.click(within(list).getByRole('button', { name }));
   };
-  const jobSaves = () => writes().filter((call) => call.path.endsWith('/admin/jobs'));
+  const jobSaves = () => writes().filter((call) => call.path.endsWith('/day/jobs'));
+  /** Jobber has been asked whether Save can send: until then Save says it is checking. */
+  const catalogRead = () => waitFor(() => expect(calls.made.some((call) => call.path.endsWith('/day/line-items'))).toBe(true));
 
   it("has Jobber's Job form, in its order, on the column's person and day", async () => {
-    mountGround('test');
+    mountGround('live');
     const window_ = await openOn('Job');
     expect(within(window_).getByRole('combobox', { name: 'Client or address' }).textContent).toContain('Search client or address');
     expect(within(window_).getByPlaceholderText('Title')).toBeTruthy();
@@ -141,46 +159,83 @@ describe('the ground of a column', () => {
       expect(within(window_).getByRole('button', { name })).toBeTruthy();
     expect(within(window_).getByText('Ada Lane')).toBeTruthy();
     expect(within(window_).getByLabelText('Start Date').textContent).toContain('December 1, 2026');
-    // A job has a day and no length yet: shown as Jobber has them, and not changed here.
+    // A visit has a day and no length yet: shown as Jobber has them, and not changed here.
     expect((within(window_).getByLabelText('Duration in hours') as HTMLInputElement).disabled).toBe(true);
     expect(within(window_).getByRole('checkbox', { name: 'Anytime' }).getAttribute('aria-disabled') ?? 'disabled').toBeTruthy();
   });
 
-  it('saves a job with one request, and books nothing in Jobber', async () => {
-    mountGround('test');
+  it('needs only the client: saves with no title and no line item, in one request to Jobber', async () => {
+    mountGround('live');
+    const window_ = await openOn('Job');
+    await pickProperty(window_);
+    await catalogRead();
+    await waitFor(() => expect(within(window_).getByRole('note').textContent).toMatch(/Only the client is required/));
+
+    fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(jobSaves()).toHaveLength(1));
+    expect(jobSaves()[0]!.body).toMatchObject({
+      propertywareBuildingId: 'p1',
+      propertywareUnitId: null,
+      title: '',
+      instructions: '',
+      date: '2026-12-01',
+      technicianId: ADA,
+      lineItems: [],
+    });
+    expect(writes()).toHaveLength(1);
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New work' })).toBeNull());
+  });
+
+  it("lists Jobber's own line items with their prices, and sends their ids -- never a price", async () => {
+    mountGround('live');
     const window_ = await openOn('Job');
     await pickProperty(window_);
     fireEvent.change(within(window_).getByPlaceholderText('Title'), { target: { value: 'The sink' } });
     fireEvent.click(within(window_).getByRole('button', { name: 'Add Instructions' }));
     fireEvent.change(within(window_).getByLabelText('Instructions'), { target: { value: 'Gate code 1234' } });
-    await addLineItem(window_, 'Move-out');
-    await waitFor(() => expect(within(window_).getByRole('list', { name: 'Line items' }).textContent).toContain('Move-out'));
+    await catalogRead();
+    fireEvent.click(within(window_).getByRole('button', { name: 'Add Line Item' }));
+    const list = await screen.findByRole('listbox', { name: "Jobber's products and services" });
+    await waitFor(() => expect(within(list).getAllByRole('option')).toHaveLength(3));
+    expect(within(list).getAllByRole('option').map((option) => option.textContent)).toEqual([
+      'Move Out Inspection$75.00',
+      'Filter ChangeOne filter$39.99',
+      'Winterize House',
+    ]);
+    fireEvent.click(within(list).getByRole('button', { name: /Move Out Inspection/ }));
+    fireEvent.click(within(list).getByRole('button', { name: /Filter Change/ }));
+    await waitFor(() => expect(within(window_).getByRole('list', { name: 'Line items' }).textContent).toContain('Filter Change$39.99'));
 
     fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(jobSaves()).toHaveLength(1));
     const { body } = jobSaves()[0]!;
-    expect(body).toMatchObject({
-      propertyId: 'p1',
-      technicianId: ADA,
-      title: 'The sink',
-      internalNotes: 'Gate code 1234',
-      inspectionTypes: ['MOVE_OUT'],
-    });
-    expect(body.scheduledAt.slice(0, 10)).toBe('2026-12-01');
-    expect(typeof body.requestKey).toBe('string');
-    // Nothing for Jobber: that is More Options, in the New job window.
-    expect(body.jobberBooking).toBeUndefined();
-    expect(writes()).toHaveLength(1);
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New work' })).toBeNull());
+    expect(body).toMatchObject({ title: 'The sink', instructions: 'Gate code 1234' });
+    expect(body.lineItems).toEqual([
+      { productOrServiceId: 'svc-moveout', quantity: 1 },
+      { productOrServiceId: 'svc-filter', quantity: 1 },
+    ]);
   });
 
   it('says what is missing instead of asking the server', async () => {
-    mountGround('test');
+    mountGround('live');
     const window_ = await openOn('Job');
     fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
-    expect(within(window_).getByRole('alert').textContent).toBe('Choose a property.');
+    expect(within(window_).getByRole('alert').textContent).toBe('Choose the client or address.');
+    expect(writes()).toEqual([]);
+  });
+
+  it('sends nothing while the server says it cannot, and says why', async () => {
+    server.catalog = { items: [], canSend: false, reason: 'Sending a job to Jobber from here is switched off on this server. Use More Options.' };
+    // In `test` the window has its own note as well, about tasks and events.
+    mountGround('test');
+    const window_ = await openOn('Job');
     await pickProperty(window_);
-    await waitFor(() => expect(within(window_).getByRole('alert').textContent).toBe('Add at least one line item.'));
+    await catalogRead();
+    await waitFor(() =>
+      expect(within(window_).getAllByRole('note').some((note) => /switched off on this server/.test(note.textContent ?? ''))).toBe(true),
+    );
+    fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(within(window_).getByRole('alert').textContent).toMatch(/switched off on this server/));
     expect(writes()).toEqual([]);
   });
 
@@ -189,10 +244,9 @@ describe('the ground of a column', () => {
       { id: 'u1', isActive: true },
       { id: 'u2', isActive: true },
     ];
-    mountGround('test');
+    mountGround('live');
     const window_ = await openOn('Job');
     await pickProperty(window_);
-    await addLineItem(window_, 'Move-out');
     fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(within(window_).getByRole('alert').textContent).toMatch(/more than one unit/));
     expect(writes()).toEqual([]);
@@ -203,36 +257,43 @@ describe('the ground of a column', () => {
       { id: 'u1', isActive: true },
       { id: 'u-old', isActive: false },
     ];
-    mountGround('test');
+    mountGround('live');
     const window_ = await openOn('Job');
     await pickProperty(window_);
-    await addLineItem(window_, 'Move-out');
-    await waitFor(() => expect(calls.made.some((call) => call.path.endsWith('/areas'))).toBe(true));
+    await catalogRead();
+    await waitFor(() => expect(calls.made.some((call) => call.path.endsWith('/units?page=1&pageSize=100'))).toBe(true));
+    await waitFor(() => expect(within(window_).getByRole('note').textContent).toMatch(/Only the client is required/));
+    // A press while the units are still being read says so; it saves once they are in.
     fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(within(window_).queryByRole('alert')).toBeNull());
+    if (!jobSaves().length && within(window_).queryByRole('button', { name: 'Save' }))
+      fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(jobSaves()).toHaveLength(1));
-    expect(jobSaves()[0]!.body.unitId).toBe('u1');
+    expect(jobSaves()[0]!.body.propertywareUnitId).toBe('u1');
   });
 
-  it('keeps one key for the job, so a second Save after a refusal cannot make a second one', async () => {
-    server.refuse = 'The property is not active.';
-    mountGround('test');
+  it('keeps one key for the job, so a second Save after a refusal cannot make a second one in Jobber', async () => {
+    server.refuse = 'This property is not linked to a property in Jobber yet.';
+    mountGround('live');
     const window_ = await openOn('Job');
     await pickProperty(window_);
-    await addLineItem(window_, 'Move-out');
+    await catalogRead();
+    await waitFor(() => expect(within(window_).getByRole('note').textContent).toMatch(/Only the client is required/));
     fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
-    expect((await within(window_).findByRole('alert')).textContent).toBe('The property is not active.');
+    expect((await within(window_).findByRole('alert')).textContent).toBe('This property is not linked to a property in Jobber yet.');
     server.refuse = null;
     fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(jobSaves()).toHaveLength(2));
     expect(jobSaves()[0]!.body.requestKey).toBe(jobSaves()[1]!.body.requestKey);
   });
 
-  it('hands what was typed to the New job window from More Options, and saves nothing itself', async () => {
-    mountGround('test');
+  it('hands what was typed to the New job window from More Options, with the inspections its lines name, and sends nothing', async () => {
+    mountGround('live');
     const window_ = await openOn('Job');
     await pickProperty(window_);
     fireEvent.change(within(window_).getByPlaceholderText('Title'), { target: { value: 'The sink' } });
-    await addLineItem(window_, 'Move-out');
+    await catalogRead();
+    await addLineItem(window_, /Move Out Inspection/);
     fireEvent.click(within(window_).getByRole('button', { name: 'More Options' }));
     expect(newJob).toHaveBeenCalledWith(
       '2026-12-01',

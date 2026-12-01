@@ -226,6 +226,33 @@ export const JOB_CREATE_MUTATION = `
 `;
 
 /**
+ * Jobber's Products & Services, for the Schedule's Add Line Item (2026-12-02).
+ *
+ * NOT verified against the live schema: written from Jobber's published API
+ * (`productOrServices`, `defaultUnitCost`), where the visit and invoice reads
+ * above already select `linkedProductOrService`. It only reads. If Jobber
+ * refuses a name here the list is empty and a job can still be made without
+ * line items -- the first read on the live account is what settles it.
+ */
+export const PRODUCTS_AND_SERVICES_QUERY = `
+  query ProductsAndServices($first: Int!, $after: String) {
+    productOrServices(first: $first, after: $after) {
+      nodes {
+        id
+        name
+        description
+        defaultUnitCost
+        category
+      }
+      pageInfo {
+        hasNextPage
+        endCursor
+      }
+    }
+  }
+`;
+
+/**
  * How the office bills a benefit-package job, read from their own jobs.
  *
  * Not a default and not a guess: three live TBP jobs were inspected and all
