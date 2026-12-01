@@ -128,6 +128,7 @@ describe('the sidebar', () => {
       ['Properties', '/properties'],
       ['Tenants', '/tenants'],
       ['Reschedules', '/reschedules'],
+      ['Jobs', '/jobs'],
       // Inspections is a section header (a toggle), open because we are in it.
       ['All inspections', '/inspections'],
       ['Move-in', '/inspections?type=MOVE_IN'],
