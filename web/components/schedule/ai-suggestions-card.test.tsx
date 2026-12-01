@@ -109,6 +109,9 @@ describe('the AI suggestions card', () => {
     expect(within(list).getByText(/Minor job · 88% sure/)).toBeTruthy();
     // The day to do it, and why that day.
     expect(within(list).getByText('Dec 3, 2026')).toBeTruthy();
+    // Each day said for what it is (2026-12-02): when it was created, and the day suggested.
+    const days = within(list).getAllByRole('term').map((term) => `${term.textContent} ${term.nextElementSibling?.textContent}`);
+    expect(days).toEqual(['Created: Nov 30, 2026', 'Suggested: Dec 3, 2026']);
     expect(within(list).getByText(/Ada Lane is 3.1 mi away that day, at 9 Near Rd · due by Dec 4, 2026/)).toBeTruthy();
     expect(within(list).getByText('The kitchen tap drips.')).toBeTruthy();
     expect(within(list).getByText('Ada Lane holds Plumbing at Major and is 4 miles away.')).toBeTruthy();
@@ -154,6 +157,40 @@ describe('the AI suggestions card', () => {
     const tag = await within(card).findByText('Emergency · same day');
     expect(tag.closest('li')?.className).toContain('bg-destructive/10');
     expect(within(card).getAllByRole('listitem').filter((item) => item.className.includes('bg-destructive'))).toHaveLength(1);
+  });
+
+  it('finds a suggestion by its address, its work order number or who is suggested, without asking the server (2026-12-02)', async () => {
+    server.items = [
+      suggestion({ inspectionId: 'insp-1', property: '12 Sample St', workOrderNumber: 44801 }),
+      suggestion({ inspectionId: 'insp-2', property: '9 Other Way', workOrderNumber: 44902, technician: { id: 'tech-ben', name: 'Ben Sample' } }),
+      suggestion({ inspectionId: 'insp-3', property: '3 Stuck Ct', workOrderNumber: 44903, kind: 'NO_FIT', technician: null }),
+    ];
+    mount();
+    const card = await open();
+    const box = await within(card).findByRole('searchbox', { name: 'Search AI suggestions' });
+    const shown = () => within(card).getAllByRole('listitem').map((item) => item.textContent ?? '');
+    expect(shown()).toHaveLength(3);
+    const asked = calls.made.length;
+
+    fireEvent.change(box, { target: { value: 'other' } });
+    expect(shown()).toHaveLength(1);
+    expect(shown()[0]).toContain('9 Other Way');
+
+    fireEvent.change(box, { target: { value: '#44903' } });
+    expect(shown()[0]).toContain('3 Stuck Ct');
+    // The group it is in is still said, with its own count.
+    expect(within(card).getByText('Needs a person · 1')).toBeTruthy();
+
+    fireEvent.change(box, { target: { value: 'ben' } });
+    expect(shown()[0]).toContain('9 Other Way');
+
+    fireEvent.change(box, { target: { value: 'nowhere' } });
+    expect(within(card).queryAllByRole('listitem')).toHaveLength(0);
+    expect(within(card).getByRole('status').textContent).toContain('No suggestion matches “nowhere”.');
+
+    fireEvent.change(box, { target: { value: '' } });
+    expect(shown()).toHaveLength(3);
+    expect(calls.made.length).toBe(asked);
   });
 
   it('says why the day in each case', () => {
