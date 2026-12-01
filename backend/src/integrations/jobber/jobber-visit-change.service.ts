@@ -11,7 +11,7 @@ import {
 import type { AuthenticatedUser } from '../../common/auth';
 import { ApplicationError } from '../../common/errors';
 import { PrismaService } from '../../common/prisma.service';
-import { layChanges, pendingOf, scheduleOf, type StoredVisitChange } from './jobber-visit-change';
+import { guardedTeamOf, layChanges, liveGuardProblem, pendingOf, scheduleOf, type StoredVisitChange } from './jobber-visit-change';
 import { getJobberConfig } from './jobber.config';
 import { jobberVisitSchema, type JobberVisit } from './jobber.schemas';
 
@@ -56,12 +56,17 @@ export class JobberVisitChangeService {
       );
     if (kind === 'COMPLETE' && value.completed === false && mode === JobberVisitChangeMode.LIVE)
       throw new ApplicationError(409, 'JOBBER_VISIT_REOPEN_IN_JOBBER', 'Open a completed visit again in Jobber.');
+    let nextTeam: Array<{ id: string; email: string | null }> | null = null;
     if (kind === 'TEAM') {
-      const known = new Set((await this.people(user.organizationId)).map((person) => person.jobberUserId));
-      const unknown = (value.jobberUserIds as string[]).filter((id) => !known.has(id));
+      const people = new Map((await this.people(user.organizationId)).map((person) => [person.jobberUserId, person]));
+      const unknown = (value.jobberUserIds as string[]).filter((id) => !people.has(id));
       if (unknown.length)
         throw new ApplicationError(400, 'JOBBER_PERSON_UNKNOWN', 'Somebody chosen is not a person Jobber has put on a visit.');
+      nextTeam = (value.jobberUserIds as string[]).map((id) => ({ id, email: people.get(id)?.email ?? null }));
     }
+    // A first live test is for the people named and nobody else (2026-12-02): refused
+    // here, before anything is queued, and again by the worker before anything is sent.
+    if (mode === JobberVisitChangeMode.LIVE) this.requireGuard(kind, visit.payload, nextTeam);
 
     const before = await this.changes(user.organizationId, [jobberVisitId], mode);
     await this.prisma.$transaction(async (tx) => {
@@ -133,6 +138,9 @@ export class JobberVisitChangeService {
   async retry(user: AuthenticatedUser, jobberVisitId: string, kind: JobberVisitChangeKind) {
     if (this.requireMode() !== JobberVisitChangeMode.LIVE)
       throw new ApplicationError(409, 'JOBBER_SCHEDULE_EDITS_TEST', 'A test change is not sent to Jobber.');
+    // Whose visit it is now, not when the change was made: the worker checks the new team itself.
+    const visit = await this.storedVisit(user.organizationId, jobberVisitId);
+    this.requireGuard(kind === 'TEAM' ? 'DETAILS' : kind, visit.payload, null, kind === 'TEAM');
     return this.prisma.$transaction(async (tx) => {
       const { count } = await tx.jobberVisitChange.updateMany({
         where: {
@@ -194,30 +202,7 @@ export class JobberVisitChangeService {
    * the same source the worker already takes a person's Jobber id from.
    */
   async people(organizationId: string): Promise<JobberPerson[]> {
-    const since = new Date(Date.now() - PERSON_SEEN_DAYS * 24 * 60 * 60_000);
-    const rows = await this.prisma.$queryRaw<Array<{ id: string; name: string | null; email: string | null }>>`
-      SELECT DISTINCT ON (node->>'id')
-             node->>'id' AS id,
-             node->'name'->>'full' AS name,
-             lower(node->'email'->>'raw') AS email
-        FROM "JobberVisitImport" AS visit,
-             jsonb_array_elements(
-               CASE WHEN jsonb_typeof(visit.payload->'assignedUsers'->'nodes') = 'array'
-                    THEN visit.payload->'assignedUsers'->'nodes'
-                    ELSE '[]'::jsonb END
-             ) AS node
-       WHERE visit."organizationId" = ${organizationId}::uuid
-         AND visit."lastAttemptAt" >= ${since}
-         AND node->>'id' IS NOT NULL
-       ORDER BY node->>'id', visit."lastAttemptAt" DESC
-    `;
-    return rows
-      .map((row) => ({
-        jobberUserId: row.id,
-        name: row.name?.trim() || row.email?.trim() || 'Somebody in Jobber',
-        email: row.email?.trim() || null,
-      }))
-      .sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }));
+    return readJobberPeople(this.prisma, organizationId);
   }
 
   /**
@@ -262,6 +247,23 @@ export class JobberVisitChangeService {
     return rows.map((row) => row.jobberVisitId);
   }
 
+  /**
+   * Refuses a live change the guard does not allow (JOBBER_SCHEDULE_EDITS_LIVE_ONLY).
+   * `orNobodyOn`: a refused team change sent again, whose visit may have nobody on it.
+   */
+  private requireGuard(
+    kind: JobberVisitChangeKind,
+    visit: JobberVisit,
+    nextTeam: Array<{ id: string; email: string | null }> | null,
+    orNobodyOn = false,
+  ) {
+    const only = getJobberConfig().scheduleEditsLiveOnly;
+    const team = guardedTeamOf(visit);
+    if (orNobodyOn && only.length && team.length === 0) return;
+    const problem = liveGuardProblem(only, kind, team, nextTeam);
+    if (problem) throw new ApplicationError(409, 'JOBBER_SCHEDULE_EDITS_GUARDED', problem);
+  }
+
   /** The mode changes are made and read in now; null while the switch is off. */
   mode(): JobberVisitChangeMode | null {
     const { scheduleEdits } = getJobberConfig();
@@ -302,6 +304,42 @@ export class JobberVisitChangeService {
       throw new ApplicationError(404, 'JOBBER_VISIT_NOT_FOUND', 'The sync has not read this Jobber visit.');
     return { inspectionId: row.inspectionId, payload: parsed.data as JobberVisit };
   }
+}
+
+/**
+ * Everyone Jobber has had on a visit the sync read in the last 90 days, from
+ * the visits already stored. No call to Jobber. One list for the Schedule's
+ * team picker and for the worker's guard, so they cannot disagree about who a
+ * Jobber id is.
+ */
+export async function readJobberPeople(
+  prisma: Pick<PrismaService, '$queryRaw'>,
+  organizationId: string,
+): Promise<JobberPerson[]> {
+  const since = new Date(Date.now() - PERSON_SEEN_DAYS * 24 * 60 * 60_000);
+  const rows = await prisma.$queryRaw<Array<{ id: string; name: string | null; email: string | null }>>`
+    SELECT DISTINCT ON (node->>'id')
+           node->>'id' AS id,
+           node->'name'->>'full' AS name,
+           lower(node->'email'->>'raw') AS email
+      FROM "JobberVisitImport" AS visit,
+           jsonb_array_elements(
+             CASE WHEN jsonb_typeof(visit.payload->'assignedUsers'->'nodes') = 'array'
+                  THEN visit.payload->'assignedUsers'->'nodes'
+                  ELSE '[]'::jsonb END
+           ) AS node
+     WHERE visit."organizationId" = ${organizationId}::uuid
+       AND visit."lastAttemptAt" >= ${since}
+       AND node->>'id' IS NOT NULL
+     ORDER BY node->>'id', visit."lastAttemptAt" DESC
+  `;
+  return rows
+    .map((row) => ({
+      jobberUserId: row.id,
+      name: row.name?.trim() || row.email?.trim() || 'Somebody in Jobber',
+      email: row.email?.trim() || null,
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }));
 }
 
 export const isVisitChangeKind = (value: string): value is JobberVisitChangeKind =>

@@ -40,6 +40,13 @@ export interface JobberConfig {
    */
   scheduleEdits: 'off' | 'test' | 'live';
   /**
+   * JOBBER_SCHEDULE_EDITS_LIVE_ONLY: the people a first live test is for, by
+   * Jobber user id or by email. While it names anybody, `live` sends a change
+   * only for a visit that is theirs alone; every other visit is refused, and
+   * is changed in Jobber as before. Empty: `live` is for everyone.
+   */
+  scheduleEditsLiveOnly: string[];
+  /**
    * Whether the console may make an invoice or record a payment. Off until the
    * console sends them to Jobber: before that, either would exist here only.
    */

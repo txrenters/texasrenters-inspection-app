@@ -19,6 +19,50 @@ import type { JobberVisit } from './jobber.schemas';
  * or leaving every test change behind at go-live -- is only not laying it over.
  */
 
+/** Somebody on a visit, as far as the live guard reads them. */
+export interface GuardedPerson {
+  id: string;
+  email?: string | null;
+}
+
+export const LIVE_GUARD_OTHER_VISIT =
+  'Sending to Jobber is being tested on one person. Only a visit that is theirs alone can be changed here for now. Make this change in Jobber.';
+export const LIVE_GUARD_OTHER_PERSON =
+  'Sending to Jobber is being tested on one person. Nobody else can be put on a visit from here for now. Do it in Jobber.';
+
+/** Who is on the visit as Jobber's stored copy has it -- not as a change waiting to be sent would leave it. */
+export function guardedTeamOf(visit: JobberVisit): GuardedPerson[] {
+  return (visit.assignedUsers?.nodes ?? []).map((node) => ({ id: node.id, email: node.email?.raw ?? null }));
+}
+
+/**
+ * The guard on a first live test (2026-12-02: "only ronil cajan"). `only` is
+ * JOBBER_SCHEDULE_EDITS_LIVE_ONLY: Jobber user ids, matched exactly, or emails,
+ * matched without regard to case. Returns why a change may not be sent, or null.
+ *
+ * A visit may be changed when everybody on it is on the list -- theirs alone.
+ * A visit two people share is not, and neither is one that is somebody else's.
+ * Its team may also be set on a visit nobody is on, since that visit is nobody
+ * else's; either way the new team may hold only people on the list (or nobody).
+ * With nobody on the list there is no guard, and `live` is for everyone.
+ */
+export function liveGuardProblem(
+  only: readonly string[],
+  kind: JobberVisitChangeKind,
+  team: readonly GuardedPerson[],
+  nextTeam: readonly GuardedPerson[] | null,
+): string | null {
+  if (!only.length) return null;
+  const listed = (person: GuardedPerson) =>
+    only.some((entry) => entry === person.id || (Boolean(person.email) && entry.toLowerCase() === person.email!.trim().toLowerCase()));
+  const theirs = team.length > 0 && team.every(listed);
+  if (kind !== 'TEAM') return theirs ? null : LIVE_GUARD_OTHER_VISIT;
+  if (!theirs && team.length > 0) return LIVE_GUARD_OTHER_VISIT;
+  // A team change with no team to read is not guessed at.
+  if (!nextTeam) return LIVE_GUARD_OTHER_PERSON;
+  return nextTeam.every(listed) ? null : LIVE_GUARD_OTHER_PERSON;
+}
+
 export interface StoredVisitChange {
   jobberVisitId: string;
   kind: JobberVisitChangeKind;
