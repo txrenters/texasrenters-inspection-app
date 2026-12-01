@@ -44,7 +44,7 @@ describe("a visit's details from Jobber (2026-11-25)", () => {
       date: '2026-11-25',
       addressLines: ['1204 Cedar Hollow Dr', 'Springfield, Texas 77000'],
       instructions: 'Pest control - Seeing an influx of spiders and ants around the home.\n\nTenant: Jordan Example',
-      job: { number: '21118', title: 'General Maintenance' },
+      job: { id: null, number: '21118', title: 'General Maintenance' },
       team: ['Emanuel Hall'],
       client: { name: 'Jordan Example', phones: ['5555550100'], emails: ['jordan@example.test'] },
       notes: [{ message: 'Gate code 1234' }],

@@ -18,6 +18,7 @@ import { JobberDayActionsService } from './jobber-day-actions.service';
 import { JobberVisitChangeService } from './jobber-visit-change.service';
 import { JobberVisitDetailsService } from './jobber-visit-details.service';
 import { JobberDayService } from './jobber-day.service';
+import { JobberJobService } from './jobber-job.service';
 import { JobberMirrorService } from './jobber-mirror.service';
 import { JOBBER_CONFIG, getJobberConfig } from './jobber.config';
 import { JobberIntegrationController, JobberOAuthCallbackController } from './jobber.controller';
@@ -44,6 +45,7 @@ import { ScheduleJobberJobService } from './schedule-jobber-job.service';
     JobberService,
     JobberDayService,
     JobberDayActionsService,
+    JobberJobService,
     JobberVisitDetailsService,
     JobberVisitChangeService,
     ScheduleItemService,

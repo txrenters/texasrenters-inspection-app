@@ -21,6 +21,7 @@ import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '@/compon
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { formatScheduledDate } from '@/lib/format';
+import { jobberJobHref } from '@/lib/jobber-jobs';
 import { useScheduleEdits } from '@/lib/jobber-visit-changes';
 import { propertyOptionLabel } from '@/lib/property-label';
 import { usePropertyOptions, useUnits } from '@/lib/queries';
@@ -265,6 +266,7 @@ function JobForm({
         onSuccess: (job) => {
           toast.success(job.jobNumber ? `Job #${job.jobNumber} is in Jobber` : 'The job is in Jobber', {
             description: 'It is on the Schedule now.',
+            action: { label: 'Open the job', onClick: () => window.location.assign(jobberJobHref(job.jobberJobId)) },
           });
           onDone();
         },

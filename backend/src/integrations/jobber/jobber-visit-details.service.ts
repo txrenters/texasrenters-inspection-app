@@ -21,7 +21,7 @@ const DETAILS_QUERY = `
     visits(first: 1, filter: { ids: $ids }) {
       nodes {
         id title instructions startAt allDay completedAt incompleteJobFormsCount
-        job { jobNumber title jobberWebUri }
+        job { id jobNumber title jobberWebUri }
         client { name defaultPhones defaultEmails jobberWebUri }
         property { address { street1 street2 city province postalCode } }
         assignedUsers(first: 5) { nodes { name { full } } }
@@ -51,7 +51,7 @@ interface DetailsNode {
   allDay?: boolean | null;
   completedAt?: string | null;
   incompleteJobFormsCount?: number | null;
-  job?: { jobNumber?: number | string | null; title?: string | null; jobberWebUri?: string | null } | null;
+  job?: { id?: string | null; jobNumber?: number | string | null; title?: string | null; jobberWebUri?: string | null } | null;
   client?: { name?: string | null; defaultPhones?: Strings; defaultEmails?: Strings; jobberWebUri?: string | null } | null;
   property?: {
     address?: { street1?: string | null; street2?: string | null; city?: string | null; province?: string | null; postalCode?: string | null } | null;
@@ -145,6 +145,7 @@ export function toDetails(node: DetailsNode, lines: LineItemsNode | null | undef
     instructions: node.instructions?.trim() || null,
     job: node.job
       ? {
+          id: node.job.id ?? null,
           number: jobNumber === null || jobNumber === undefined || jobNumber === '' ? null : String(jobNumber),
           title: node.job.title ?? null,
           url: node.job.jobberWebUri ?? null,
