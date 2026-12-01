@@ -318,24 +318,34 @@ describe('a day against Jobber', () => {
 describe("a work order's approval (2026-11-26)", () => {
   it("is not approved only when the maintenance app sent it unapproved and nobody has approved it since", () => {
     const unapproved = { work_order: { approved_date: null, cost_estimate: null }, approval: { rule: 'sent_unapproved' } };
-    expect(workOrderStanding(unapproved)).toEqual({ approved: false, estimate: null });
+    expect(workOrderStanding(unapproved)).toEqual({ approved: false, estimate: null, emergency: false });
     expect(workOrderStanding({ ...unapproved, work_order: { approved_date: '2026-12-03T15:30:00+00:00', cost_estimate: 240 } })).toEqual({
       approved: true,
       estimate: 240,
+      emergency: false,
     });
     // Sent under the maintenance app's own rules -- under the threshold, an emergency -- it is ready, approved date or not.
     expect(workOrderStanding({ work_order: { approved_date: null, cost_estimate: 120 }, approval: { rule: 'under_threshold' } })).toEqual({
       approved: true,
       estimate: 120,
+      emergency: false,
     });
     expect(workOrderStanding({ work_order: { approved_date: null, cost_estimate: null } }).approved).toBe(true);
   });
 
+  it('is an emergency only when the maintenance app marked it one (2026-12-01)', () => {
+    expect(workOrderStanding({ work_order: { is_emergency: true } }).emergency).toBe(true);
+    // Not a missing mark, not a word, not a hand-off that never arrived.
+    expect(workOrderStanding({ work_order: { is_emergency: null } }).emergency).toBe(false);
+    expect(workOrderStanding({ work_order: { is_emergency: 'true' } }).emergency).toBe(false);
+    expect(workOrderStanding(null).emergency).toBe(false);
+  });
+
   it("carries it on the work order's row, and on nothing else", () => {
     const result = day({
-      inspections: [inspection({ workOrder: { approved: false, estimate: null } }), inspection({ id: 'insp-2', jobberVisitId: null })],
+      inspections: [inspection({ workOrder: { approved: false, estimate: null, emergency: false } }), inspection({ id: 'insp-2', jobberVisitId: null })],
     });
-    expect(result.rows.find((row) => row.inspectionId === 'insp-1')?.workOrder).toEqual({ approved: false, estimate: null });
+    expect(result.rows.find((row) => row.inspectionId === 'insp-1')?.workOrder).toEqual({ approved: false, estimate: null, emergency: false });
     expect(result.rows.find((row) => row.inspectionId === 'insp-2')?.workOrder).toBeNull();
   });
 });

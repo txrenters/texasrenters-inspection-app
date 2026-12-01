@@ -12,6 +12,30 @@ export function workOrderGaps(workOrder: JobberDayWorkOrder | null | undefined):
 }
 
 /**
+ * An emergency work order is drawn red wherever it is listed -- its card on the
+ * calendar, its row in Work orders, its AI suggestion (the office, 2026-12-01:
+ * "highlight the card red if it is emergency"). The maintenance app's own mark,
+ * `is_emergency`; nothing here decides what an emergency is.
+ */
+export const EMERGENCY_CARD = 'border-l-destructive bg-destructive/15 hover:bg-destructive/25';
+export const EMERGENCY_ROW = 'bg-destructive/10 hover:bg-destructive/15 focus-within:bg-destructive/15';
+
+/** The word beside the colour: red alone says nothing to a screen reader, or to someone who cannot tell it from amber. */
+export function EmergencyTag({ compact = false, className }: { compact?: boolean; className?: string }) {
+  return (
+    <span
+      className={cn(
+        'border-destructive/50 bg-destructive/10 text-destructive shrink-0 rounded-full border px-1.5 font-semibold whitespace-nowrap',
+        compact ? 'text-[10px] leading-4' : 'text-xs leading-5',
+        className,
+      )}
+    >
+      Emergency
+    </span>
+  );
+}
+
+/**
  * The tag on a work order the maintenance app sent before it was approved, or
  * without an estimate (2026-11-26: "add a tag on card or change the color of
  * the card, that there is no approval or estimate"). Amber, as a warning:

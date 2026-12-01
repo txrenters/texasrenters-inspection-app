@@ -163,6 +163,7 @@ export function DataTable<Row>({
   rowKey,
   rowHref,
   rowOpen,
+  rowClassName,
   label,
   actions,
   selection,
@@ -193,6 +194,11 @@ export function DataTable<Row>({
    * page (the office, 2026-11-21).
    */
   rowOpen?: (row: Row) => (() => void) | undefined;
+  /**
+   * A row that has to stand out from the rest: an emergency work order, drawn
+   * red. Say it in a cell too -- colour alone tells a screen reader nothing.
+   */
+  rowClassName?: (row: Row) => string | undefined;
   label?: string;
   /** Trailing per-row controls, rendered in a final unlabelled column. */
   actions?: (row: Row) => ReactNode;
@@ -257,7 +263,7 @@ export function DataTable<Row>({
                 // The selected tint comes from TableRow's `data-[state=selected]`
                 // rather than a second class here, so selection looks identical
                 // in every table in the console.
-                className={cn('group/row relative', (href || open) && 'focus-within:bg-accent')}
+                className={cn('group/row relative', (href || open) && 'focus-within:bg-accent', rowClassName?.(row))}
                 data-state={checked ? 'selected' : undefined}
               >
                 {selection ? (

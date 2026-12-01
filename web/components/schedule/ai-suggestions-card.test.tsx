@@ -144,6 +144,18 @@ describe('the AI suggestions card', () => {
     expect(within(card).getByText(/Was due by Dec 4, 2026: the first day now possible/)).toBeTruthy();
   });
 
+  it('draws an emergency red, and only an emergency (2026-12-01)', async () => {
+    server.items = [
+      suggestion({ emergency: true, dayRule: 'EMERGENCY', near: null }),
+      suggestion({ inspectionId: 'insp-2', near: null }),
+    ];
+    mount();
+    const card = await open();
+    const tag = await within(card).findByText('Emergency · same day');
+    expect(tag.closest('li')?.className).toContain('bg-destructive/10');
+    expect(within(card).getAllByRole('listitem').filter((item) => item.className.includes('bg-destructive'))).toHaveLength(1);
+  });
+
   it('says why the day in each case', () => {
     expect(dayWords(suggestion({ dayRule: 'EARLIEST', near: null }))).toBe(
       'The first day the rules allow, with nothing of theirs nearby · due by Dec 4, 2026',
