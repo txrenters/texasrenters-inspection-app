@@ -76,6 +76,27 @@ this work sets it.
 (`JOBBER_SYNC_ENABLED`, `JOBBER_PUSH_EDITS_ENABLED`). With either off, a save
 is refused with the reason, not queued.
 
+### A first live test: `JOBBER_SCHEDULE_EDITS_LIVE_ONLY`
+
+Added 2026-12-02, for the office's first test against Jobber ("only ronil
+cajan"). A comma-separated list of Jobber user ids or emails. It only narrows
+`live`; it sends nothing by itself, and it changes nothing in `test`.
+
+While it names anybody and the switch is `live`:
+
+- a change is queued only for a visit whose whole team is on the list -- theirs
+  alone. A visit shared with anybody else, and a visit that is somebody else's,
+  is refused (`JOBBER_SCHEDULE_EDITS_GUARDED`) and is changed in Jobber as before;
+- a team change may also be made on a visit nobody is on, and the new team may
+  hold only people on the list, or nobody;
+- the worker checks again on the line that sends, against the visit as the sync
+  last read it, and gives up on a change the guard no longer allows;
+- a name that matches nobody means nothing is sent for anybody.
+
+Empty or unset: `live` is for everyone, as designed above. It does not cover
+booking a new job in Jobber from the New job window (`JOBBER_BOOKING_ENABLED`),
+which is a separate path.
+
 ## Data model
 
 One new table, scoped by `organizationId`, cascade on organization delete.

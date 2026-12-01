@@ -6,6 +6,9 @@ import { PrismaService } from '../../common/prisma.service';
 import { JobberClient } from '../../integrations/jobber/jobber.client';
 import { getJobberConfig } from '../../integrations/jobber/jobber.config';
 import { JobberError } from '../../integrations/jobber/jobber.errors';
+import { jobberVisitSchema, type JobberVisit } from '../../integrations/jobber/jobber.schemas';
+import { guardedTeamOf, liveGuardProblem } from '../../integrations/jobber/jobber-visit-change';
+import { readJobberPeople } from '../../integrations/jobber/jobber-visit-change.service';
 import {
   VISIT_COMPLETE_MUTATION,
   VISIT_DELETE_MUTATION,
@@ -122,6 +125,7 @@ export class JobberVisitChangeWorker {
     if (!parsed.success)
       throw new JobberError('The saved change could not be read.', 'JOBBER_VISIT_CHANGE_UNREADABLE', 422);
     const visitId = change.jobberVisitId;
+    await this.assertGuard(organizationId, change, parsed.data);
 
     switch (change.kind) {
       case 'TEAM': {
@@ -176,6 +180,31 @@ export class JobberVisitChangeWorker {
         return this.assertNoUserErrors(response.visitDelete);
       }
     }
+  }
+
+  /**
+   * The guard on a first live test (JOBBER_SCHEDULE_EDITS_LIVE_ONLY), checked
+   * again on the line that sends: whose visit it is as the sync last read it,
+   * not as it was when the change was queued. A change it does not allow is
+   * given up on, not retried -- waiting does not make the visit theirs.
+   */
+  private async assertGuard(organizationId: string, change: JobberVisitChange, value: unknown) {
+    const only = getJobberConfig().scheduleEditsLiveOnly;
+    if (!only.length) return;
+    const stored = await this.prisma.jobberVisitImport.findFirst({
+      where: { organizationId, jobberVisitId: change.jobberVisitId },
+      select: { payload: true },
+    });
+    const visit = stored?.payload ? jobberVisitSchema.safeParse(stored.payload) : null;
+    if (!visit?.success)
+      throw new JobberError('The visit could not be read to check whose it is.', 'JOBBER_VISIT_CHANGE_UNREADABLE', 422);
+    let nextTeam: Array<{ id: string; email: string | null }> | null = null;
+    if (change.kind === 'TEAM') {
+      const people = new Map((await readJobberPeople(this.prisma, organizationId)).map((person) => [person.jobberUserId, person]));
+      nextTeam = (value as { jobberUserIds: string[] }).jobberUserIds.map((id) => ({ id, email: people.get(id)?.email ?? null }));
+    }
+    const problem = liveGuardProblem(only, change.kind, guardedTeamOf(visit.data as JobberVisit), nextTeam);
+    if (problem) throw new JobberError(problem, 'JOBBER_VISIT_CHANGE_UNREADABLE', 422);
   }
 
   /**

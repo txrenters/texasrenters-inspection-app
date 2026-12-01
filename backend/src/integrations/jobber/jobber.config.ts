@@ -81,6 +81,13 @@ export function getJobberConfig(env: NodeJS.ProcessEnv = process.env): JobberCon
     // here and never sent; only "live" sends, and only what is made while live.
     scheduleEdits:
       env.JOBBER_SCHEDULE_EDITS === 'test' ? 'test' : env.JOBBER_SCHEDULE_EDITS === 'live' ? 'live' : 'off',
+    // Who a first live test is for (2026-12-02: "only ronil cajan"), by Jobber
+    // user id or email, comma-separated. It only ever narrows `live`: it sends
+    // nothing by itself, and a name on it that matches nobody means nothing is sent.
+    scheduleEditsLiveOnly: (env.JOBBER_SCHEDULE_EDITS_LIVE_ONLY ?? '')
+      .split(',')
+      .map((entry) => entry.trim())
+      .filter(Boolean),
     // Off unless exactly "true" (2026-11-05). Jobber is the record of what
     // the office billed and was paid. Until the console sends an invoice or a
     // payment to Jobber, one made here would be a second record that Jobber,

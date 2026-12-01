@@ -261,6 +261,148 @@ describe('a change made live', () => {
   });
 });
 
+/**
+ * A first live test is for the people named and nobody else (the office,
+ * 2026-12-02: "only ronil cajan"). JOBBER_SCHEDULE_EDITS_LIVE_ONLY narrows
+ * `live`: a change is sent only for a visit that is theirs alone.
+ */
+describe('the guard on a first live test (JOBBER_SCHEDULE_EDITS_LIVE_ONLY)', () => {
+  const only = (list: string) => {
+    switches('live');
+    process.env.JOBBER_SCHEDULE_EDITS_LIVE_ONLY = list;
+  };
+  const visitOf = (...ids: string[]) => ({
+    inspectionId: null,
+    payload: payload({
+      assignedUsers: {
+        nodes: ids.map((id) => ({ id, email: { raw: `${id.replace('user-', '')}@example.test` }, name: { full: id } })),
+      },
+    }),
+  });
+  const GUARDED = { code: 'JOBBER_SCHEDULE_EDITS_GUARDED' };
+  const details = { title: 'New title', instructions: 'New words' };
+
+  it("queues a change to a visit that is the named person's alone, by email or by Jobber id", async () => {
+    only('Ada@Example.test');
+    const byEmail = serviceSetup({ visit: visitOf('user-ada') });
+    expect(await byEmail.service.request(user(), VISIT, 'DETAILS', details)).toEqual({ kind: 'DETAILS', mode: 'live', queued: true });
+
+    only(' user-ada ,someone@else.test');
+    const byId = serviceSetup({ visit: visitOf('user-ada') });
+    expect(await byId.service.request(user(), VISIT, 'COMPLETE', { completed: true })).toMatchObject({ queued: true });
+  });
+
+  it.each([
+    ['DETAILS', details],
+    ['SCHEDULE', { startDate: '2026-12-03', endDate: '2026-12-03', startTime: null, endTime: null }],
+    ['COMPLETE', { completed: true }],
+    ['DELETE', {}],
+    ['TEAM', { jobberUserIds: ['user-ada'] }],
+  ] as const)("refuses %s on somebody else's visit, and writes nothing", async (kind, body) => {
+    only('ada@example.test');
+    const { service, prisma } = serviceSetup({ visit: visitOf('user-ben') });
+    await expect(service.request(user(), VISIT, kind, body)).rejects.toMatchObject(GUARDED);
+    expect(prisma.jobberVisitChange.upsert).not.toHaveBeenCalled();
+    expect(prisma.auditLog.create).not.toHaveBeenCalled();
+  });
+
+  it('refuses a visit the named person shares with somebody else, and one nobody is on', async () => {
+    only('ada@example.test');
+    const shared = serviceSetup({ visit: visitOf('user-ada', 'user-ben') });
+    await expect(shared.service.request(user(), VISIT, 'DETAILS', details)).rejects.toMatchObject(GUARDED);
+    const empty = serviceSetup({ visit: visitOf() });
+    await expect(empty.service.request(user(), VISIT, 'DETAILS', details)).rejects.toMatchObject(GUARDED);
+    expect(shared.prisma.jobberVisitChange.upsert).not.toHaveBeenCalled();
+    expect(empty.prisma.jobberVisitChange.upsert).not.toHaveBeenCalled();
+  });
+
+  it('lets the named person be put on a visit nobody is on, or taken off their own, and nobody else put on either', async () => {
+    only('ada@example.test');
+    const empty = serviceSetup({ visit: visitOf() });
+    expect(await empty.service.request(user(), VISIT, 'TEAM', { jobberUserIds: ['user-ada'] })).toMatchObject({ queued: true });
+    const own = serviceSetup({ visit: visitOf('user-ada') });
+    expect(await own.service.request(user(), VISIT, 'TEAM', { jobberUserIds: [] })).toMatchObject({ queued: true });
+
+    const addsBen = serviceSetup({ visit: visitOf('user-ada') });
+    await expect(addsBen.service.request(user(), VISIT, 'TEAM', { jobberUserIds: ['user-ada', 'user-ben'] })).rejects.toMatchObject(GUARDED);
+    const benOnEmpty = serviceSetup({ visit: visitOf() });
+    await expect(benOnEmpty.service.request(user(), VISIT, 'TEAM', { jobberUserIds: ['user-ben'] })).rejects.toMatchObject(GUARDED);
+    expect(addsBen.prisma.jobberVisitChange.upsert).not.toHaveBeenCalled();
+    expect(benOnEmpty.prisma.jobberVisitChange.upsert).not.toHaveBeenCalled();
+  });
+
+  it('sends nothing for anybody when the name on it matches nobody', async () => {
+    only('nobody@example.test');
+    const { service, prisma } = serviceSetup({ visit: visitOf('user-ada') });
+    await expect(service.request(user(), VISIT, 'DETAILS', details)).rejects.toMatchObject(GUARDED);
+    expect(prisma.jobberVisitChange.upsert).not.toHaveBeenCalled();
+  });
+
+  it('will not send a refused change again for a visit that is not theirs', async () => {
+    only('ada@example.test');
+    const { service, prisma } = serviceSetup({ visit: visitOf('user-ben') });
+    await expect(service.retry(user(), VISIT, 'DETAILS')).rejects.toMatchObject(GUARDED);
+    expect(prisma.jobberVisitChange.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('does not touch test: a test change is kept for any visit, and still never sent', async () => {
+    switches('test');
+    process.env.JOBBER_SCHEDULE_EDITS_LIVE_ONLY = 'ada@example.test';
+    const { service } = serviceSetup({ visit: visitOf('user-ben') });
+    expect(await service.request(user(), VISIT, 'DETAILS', details)).toEqual({ kind: 'DETAILS', mode: 'test', queued: false });
+  });
+
+  it('is no guard at all with nobody named: live is for everyone, as before', async () => {
+    only('  ,  ');
+    const { service } = serviceSetup({ visit: visitOf('user-ben') });
+    expect(await service.request(user(), VISIT, 'DETAILS', details)).toMatchObject({ queued: true });
+  });
+
+  /** The worker checks again on the line that sends: whose visit it is now, not when the change was queued. */
+  const guardedWorker = (due: Array<Record<string, unknown>>, stored: unknown) => {
+    const setup = workerSetup(due);
+    setup.prisma.jobberVisitImport = { findFirst: jest.fn().mockResolvedValue(stored) };
+    setup.prisma.$queryRaw = jest.fn().mockResolvedValue(PEOPLE);
+    return setup;
+  };
+
+  it("the worker sends a change to the named person's visit", async () => {
+    only('ada@example.test');
+    const { worker, client, prisma } = guardedWorker([row({ kind: 'DETAILS', value: details })], visitOf('user-ada'));
+    expect(await worker.run(ORG)).toMatchObject({ sent: 1, abandoned: 0 });
+    expect(client.request).toHaveBeenCalledTimes(1);
+    expect(prisma.jobberVisitImport.findFirst.mock.calls[0][0].where).toEqual({ organizationId: ORG, jobberVisitId: VISIT });
+  });
+
+  it('the worker gives up on a change whose visit became somebody else\'s, without calling Jobber', async () => {
+    only('ada@example.test');
+    const { worker, client, prisma } = guardedWorker([row({ kind: 'DETAILS', value: details })], visitOf('user-ben'));
+    expect(await worker.run(ORG)).toMatchObject({ sent: 0, abandoned: 1 });
+    expect(client.request).not.toHaveBeenCalled();
+    expect(prisma.jobberVisitChange.updateMany.mock.calls[0][0].data).toMatchObject({ status: 'ABANDONED' });
+  });
+
+  it('the worker will not put anybody else on a visit, nor send for a visit it cannot read', async () => {
+    only('ada@example.test');
+    const addsBen = guardedWorker([row({ kind: 'TEAM', value: { jobberUserIds: ['user-ada', 'user-ben'] } })], visitOf('user-ada'));
+    expect(await addsBen.worker.run(ORG)).toMatchObject({ sent: 0, abandoned: 1 });
+    expect(addsBen.client.request).not.toHaveBeenCalled();
+
+    const unread = guardedWorker([row({ kind: 'DETAILS', value: details })], null);
+    expect(await unread.worker.run(ORG)).toMatchObject({ sent: 0, abandoned: 1 });
+    expect(unread.client.request).not.toHaveBeenCalled();
+  });
+
+  it('the worker reads no visit and no people with nobody named', async () => {
+    switches('live');
+    const { worker, client, prisma } = guardedWorker([row({ kind: 'DETAILS', value: details })], visitOf('user-ben'));
+    expect(await worker.run(ORG)).toMatchObject({ sent: 1 });
+    expect(client.request).toHaveBeenCalledTimes(1);
+    expect(prisma.jobberVisitImport.findFirst).not.toHaveBeenCalled();
+    expect(prisma.$queryRaw).not.toHaveBeenCalled();
+  });
+});
+
 /* ------------------------------------------------------------------ worker */
 
 function workerSetup(due: Array<Record<string, unknown>>) {
