@@ -1,0 +1,286 @@
+import { Prisma } from '@prisma/client';
+import { UserRole } from '@texasrenters/shared';
+
+import type { AuthenticatedUser } from '../src/common/auth';
+import * as booking from '../src/integrations/jobber/jobber.booking';
+import { JOB_CREATE_MUTATION, PRODUCTS_AND_SERVICES_QUERY, VISIT_CREATE_MUTATION } from '../src/integrations/jobber/jobber.queries';
+import { guardAllows, ScheduleJobberJobService } from '../src/integrations/jobber/schedule-jobber-job.service';
+
+/**
+ * A job made in Jobber from the Schedule's small window (2026-12-02): only
+ * the client is required, the line items are Jobber's own with Jobber's own
+ * prices, one press of Save is one job, and nothing is sent unless every
+ * switch is on -- and, during the first live test, only for the person named.
+ */
+
+jest.mock('../src/integrations/jobber/jobber.booking');
+const linked = booking.linkedJobberProperty as jest.Mock;
+const jobberUser = booking.jobberUserIdForEmail as jest.Mock;
+
+const ORG = '10000000-0000-4000-8000-000000000001';
+const ADA = '30000000-0000-4000-8000-000000000001';
+const KEY = '40000000-0000-4000-8000-000000000001';
+const BUILDING = '60000000-0000-4000-8000-000000000001';
+const ROW = '70000000-0000-4000-8000-000000000001';
+
+function user(): AuthenticatedUser {
+  return {
+    id: '10000000-0000-4000-8000-000000000002',
+    authUserId: 'auth-office',
+    organizationId: ORG,
+    displayName: 'Office',
+    roles: [UserRole.PROPERTY_ADMIN],
+    permissions: ['inspections:manage'],
+    mustChangePassword: false,
+    principalType: 'USER',
+  } as AuthenticatedUser;
+}
+
+const saved = { ...process.env };
+const switches = (edits = 'live', bookingOn = 'true') => {
+  process.env.JOBBER_SCHEDULE_EDITS = edits;
+  process.env.JOBBER_SYNC_ENABLED = 'true';
+  process.env.JOBBER_BOOKING_ENABLED = bookingOn;
+  process.env.JOBBER_CLIENT_ID = 'id';
+  process.env.JOBBER_CLIENT_SECRET = 'secret';
+  process.env.JOBBER_OAUTH_REDIRECT_URI = 'https://example.test/callback';
+  process.env.JOBBER_API_VERSION = '2025-01-20';
+  delete process.env.JOBBER_SCHEDULE_EDITS_LIVE_ONLY;
+};
+afterEach(() => {
+  for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
+  Object.assign(process.env, saved);
+  jest.clearAllMocks();
+});
+
+const CATALOG = {
+  productOrServices: {
+    nodes: [
+      { id: 'svc-movein', name: 'Move In Inspection', description: ' ', defaultUnitCost: 75, category: 'SERVICE' },
+      { id: 'svc-filter', name: 'Filter Change', description: 'One filter', defaultUnitCost: 39.99, category: 'SERVICE' },
+    ],
+    pageInfo: { hasNextPage: false, endCursor: null },
+  },
+};
+
+const body = (over: Record<string, unknown> = {}) => ({
+  requestKey: KEY,
+  propertywareBuildingId: BUILDING,
+  date: '2026-12-05',
+  ...over,
+});
+
+function setup({ existing = null as Record<string, unknown> | null, jobber = {} as Record<string, unknown> } = {}) {
+  let row: Record<string, unknown> | null = existing;
+  const prisma = {
+    scheduleJobberJob: {
+      findFirst: jest.fn(async () => row),
+      create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => {
+        if (row) throw new Prisma.PrismaClientKnownRequestError('duplicate', { code: 'P2002', clientVersion: 'test' });
+        row = { id: ROW, status: 'SENDING', jobberJobId: null, jobberJobNumber: null, jobberVisitId: null, ...data };
+        return row;
+      }),
+      update: jest.fn(async ({ data }: { data: Record<string, unknown> }) => (row = { ...row, ...data })),
+      updateMany: jest.fn(async () => ({ count: row && row.status === 'FAILED' ? 1 : 0 })),
+    },
+    userProfile: { findFirst: jest.fn().mockResolvedValue({ email: 'ada@example.test' }) },
+    propertywareBuilding: { findFirst: jest.fn().mockResolvedValue({ id: BUILDING }) },
+    auditLog: { create: jest.fn().mockResolvedValue({}) },
+    $transaction: jest.fn(async (steps: Array<Promise<unknown>>) => Promise.all(steps)),
+  };
+  const answers: Record<string, unknown> = {
+    [PRODUCTS_AND_SERVICES_QUERY]: CATALOG,
+    [JOB_CREATE_MUTATION]: { jobCreate: { job: { id: 'job-1', jobNumber: 501 }, userErrors: [] } },
+    [VISIT_CREATE_MUTATION]: { visitCreate: { createdVisits: [{ id: 'visit-1' }], userErrors: [] } },
+    ...jobber,
+  };
+  const client = {
+    request: jest.fn(async (...[, query]: [string, string, Record<string, any>?]) => {
+      const answer = answers[query];
+      if (answer instanceof Error) throw answer;
+      return answer;
+    }),
+  };
+  const sync = { syncVisit: jest.fn().mockResolvedValue({}) };
+  linked.mockResolvedValue({ status: 'LINKED', jobberPropertyId: 'prop-1' });
+  jobberUser.mockResolvedValue('user-ada');
+  const service = new ScheduleJobberJobService(prisma as never, client as never, sync as never);
+  const sentTo = (query: string) => client.request.mock.calls.filter((call) => call[1] === query).map((call) => call[2] ?? {});
+  return { service, prisma, client, sync, sentTo };
+}
+
+describe('a job made in Jobber from the Schedule', () => {
+  it('needs only the client: no title, no line item, nobody on it', async () => {
+    switches();
+    const { service, sentTo, sync, prisma } = setup();
+    expect(await service.create(user(), body())).toEqual({ jobberJobId: 'job-1', jobberVisitId: 'visit-1', jobNumber: 501 });
+
+    const [job] = sentTo(JOB_CREATE_MUTATION);
+    expect(job!.input).toEqual({ propertyId: 'prop-1', invoicing: { invoicingType: 'FIXED_PRICE', invoicingSchedule: 'ON_COMPLETION' } });
+    const [visit] = sentTo(VISIT_CREATE_MUTATION);
+    expect(visit!.jobId).toBe('job-1');
+    expect(visit!.input.visits[0].schedule).toMatchObject({ startAt: { date: '2026-12-05' }, endAt: { date: '2026-12-05' }, notifyTeam: false });
+    expect(visit!.input.visits[0].schedule.teamMemberIdsToAssign).toBeUndefined();
+    // No catalog read for a job with no lines.
+    expect(sentTo(PRODUCTS_AND_SERVICES_QUERY)).toHaveLength(0);
+    expect(sync.syncVisit).toHaveBeenCalledWith(ORG, 'visit-1');
+    expect(prisma.auditLog.create.mock.calls[0][0].data).toMatchObject({ action: 'SCHEDULE_JOBBER_JOB_CREATED', entityId: 'visit-1' });
+  });
+
+  it("sends Jobber's own name and price for a line item, never the browser's, and names the visit by its lines", async () => {
+    switches();
+    const { service, sentTo } = setup();
+    await service.create(
+      user(),
+      body({
+        technicianId: ADA,
+        instructions: 'Gate code on file',
+        lineItems: [
+          { productOrServiceId: 'svc-movein', quantity: 1, unitPrice: 1, name: 'Free' },
+          { productOrServiceId: 'svc-filter', quantity: 2 },
+        ],
+      }),
+    );
+    const [job] = sentTo(JOB_CREATE_MUTATION);
+    expect(job!.input.title).toBe('Move In Inspection + Filter Change');
+    expect(job!.input.lineItems).toEqual([
+      { name: 'Move In Inspection', quantity: 1, unitPrice: 75, productOrServiceId: 'svc-movein', saveToProductsAndServices: false },
+      { name: 'Filter Change', description: 'One filter', quantity: 2, unitPrice: 39.99, productOrServiceId: 'svc-filter', saveToProductsAndServices: false },
+    ]);
+    const [visit] = sentTo(VISIT_CREATE_MUTATION);
+    expect(visit!.input.visits[0]).toMatchObject({ title: 'Move In Inspection + Filter Change', instructions: 'Gate code on file' });
+    expect(visit!.input.visits[0].schedule.teamMemberIdsToAssign).toEqual(['user-ada']);
+  });
+
+  it('refuses a line item Jobber no longer has, before anything is sent', async () => {
+    switches();
+    const { service, sentTo, prisma } = setup();
+    await expect(service.create(user(), body({ lineItems: [{ productOrServiceId: 'gone' }] }))).rejects.toMatchObject({ code: 'SCHEDULE_JOBBER_JOB_LINE' });
+    expect(sentTo(JOB_CREATE_MUTATION)).toHaveLength(0);
+    expect(prisma.scheduleJobberJob.create).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['test', 'true'],
+    ['off', 'true'],
+    ['live', 'false'],
+  ])('sends nothing while the switches are %s / booking %s', async (edits, bookingOn) => {
+    switches(edits, bookingOn);
+    const { service, client, prisma } = setup();
+    await expect(service.create(user(), body())).rejects.toMatchObject({ code: 'SCHEDULE_JOBBER_JOB_OFF' });
+    expect(client.request).not.toHaveBeenCalled();
+    expect(prisma.scheduleJobberJob.create).not.toHaveBeenCalled();
+    expect((await service.catalog(ORG)).canSend).toBe(false);
+  });
+
+  it('refuses a property with no Jobber property, and one that is not this organization', async () => {
+    switches();
+    const unlinked = setup();
+    linked.mockResolvedValue({ status: 'NOT_LINKED' });
+    await expect(unlinked.service.create(user(), body())).rejects.toMatchObject({ code: 'JOBBER_PROPERTY_NOT_LINKED' });
+    expect(unlinked.client.request).not.toHaveBeenCalled();
+
+    const foreign = setup();
+    foreign.prisma.propertywareBuilding.findFirst.mockResolvedValue(null);
+    await expect(foreign.service.create(user(), body())).rejects.toMatchObject({ code: 'PROPERTY_NOT_FOUND' });
+    expect(foreign.prisma.propertywareBuilding.findFirst.mock.calls[0][0].where).toEqual({ id: BUILDING, organizationId: ORG });
+    expect(foreign.client.request).not.toHaveBeenCalled();
+  });
+
+  it('refuses a person who is not a technician here, or whom Jobber does not know', async () => {
+    switches();
+    const stranger = setup();
+    stranger.prisma.userProfile.findFirst.mockResolvedValue(null);
+    await expect(stranger.service.create(user(), body({ technicianId: ADA }))).rejects.toMatchObject({ code: 'SCHEDULE_JOBBER_JOB_PERSON' });
+
+    const unknown = setup();
+    jobberUser.mockResolvedValue(null);
+    await expect(unknown.service.create(user(), body({ technicianId: ADA }))).rejects.toMatchObject({ code: 'SCHEDULE_JOBBER_JOB_PERSON' });
+    expect(unknown.client.request).not.toHaveBeenCalled();
+  });
+
+  describe('one press of Save is one job', () => {
+    it('answers a second press from the row, asking Jobber nothing', async () => {
+      switches();
+      const { service, client } = setup({
+        existing: { id: ROW, status: 'SENT', jobberJobId: 'job-1', jobberJobNumber: 501, jobberVisitId: 'visit-1' },
+      });
+      expect(await service.create(user(), body())).toEqual({ jobberJobId: 'job-1', jobberVisitId: 'visit-1', jobNumber: 501 });
+      expect(client.request).not.toHaveBeenCalled();
+    });
+
+    it('finishes a job whose visit failed on the job Jobber already made, not on a second one', async () => {
+      switches();
+      const { service, sentTo } = setup({
+        existing: { id: ROW, status: 'FAILED', jobberJobId: 'job-1', jobberJobNumber: 501, jobberVisitId: null },
+      });
+      expect(await service.create(user(), body())).toMatchObject({ jobberJobId: 'job-1', jobberVisitId: 'visit-1' });
+      expect(sentTo(JOB_CREATE_MUTATION)).toHaveLength(0);
+      expect(sentTo(VISIT_CREATE_MUTATION)[0]!.jobId).toBe('job-1');
+    });
+
+    it('refuses a press while another is still sending', async () => {
+      switches();
+      const { service, client } = setup({ existing: { id: ROW, status: 'SENDING', jobberJobId: null, jobberVisitId: null } });
+      await expect(service.create(user(), body())).rejects.toMatchObject({ code: 'SCHEDULE_JOBBER_JOB_SENDING' });
+      expect(client.request).not.toHaveBeenCalled();
+    });
+
+    it("keeps the job's id and marks the row failed when Jobber refuses the visit", async () => {
+      switches();
+      const { service, prisma } = setup({ jobber: { [VISIT_CREATE_MUTATION]: { visitCreate: { userErrors: [{ message: 'Start is invalid' }] } } } });
+      await expect(service.create(user(), body())).rejects.toMatchObject({ code: 'JOBBER_USER_ERROR' });
+      const updates = prisma.scheduleJobberJob.update.mock.calls.map((call) => call[0].data);
+      expect(updates[0]).toEqual({ jobberJobId: 'job-1', jobberJobNumber: 501 });
+      expect(updates[1]).toMatchObject({ status: 'FAILED' });
+      expect(prisma.auditLog.create).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('during the first live test (JOBBER_SCHEDULE_EDITS_LIVE_ONLY)', () => {
+    it('sends a job for the person named, and for nobody else -- nor for nobody', async () => {
+      switches();
+      process.env.JOBBER_SCHEDULE_EDITS_LIVE_ONLY = 'user-ada';
+      const theirs = setup();
+      expect(await theirs.service.create(user(), body({ technicianId: ADA }))).toMatchObject({ jobberVisitId: 'visit-1' });
+
+      const unassigned = setup();
+      await expect(unassigned.service.create(user(), body())).rejects.toMatchObject({ code: 'JOBBER_SCHEDULE_EDITS_GUARDED' });
+      expect(unassigned.client.request).not.toHaveBeenCalled();
+
+      const other = setup();
+      jobberUser.mockResolvedValue('user-ben');
+      other.prisma.userProfile.findFirst.mockResolvedValue({ email: 'ben@example.test' });
+      await expect(other.service.create(user(), body({ technicianId: ADA }))).rejects.toMatchObject({ code: 'JOBBER_SCHEDULE_EDITS_GUARDED' });
+      expect(other.client.request).not.toHaveBeenCalled();
+    });
+
+    it('matches by Jobber id exactly, or by email without regard to case', () => {
+      expect(guardAllows([], null)).toBe(true);
+      expect(guardAllows(['user-ada'], { jobberUserId: 'user-ada', email: null })).toBe(true);
+      expect(guardAllows(['Ada@Example.test'], { jobberUserId: null, email: 'ada@example.test' })).toBe(true);
+      expect(guardAllows(['user-ada'], { jobberUserId: 'user-ben', email: 'ben@example.test' })).toBe(false);
+      expect(guardAllows(['user-ada'], null)).toBe(false);
+    });
+  });
+
+  describe("Jobber's Products & Services", () => {
+    it('is read once in ten minutes, however often the window is opened', async () => {
+      switches();
+      const { service, sentTo } = setup();
+      const first = await service.catalog(ORG, 1_000);
+      await service.catalog(ORG, 1_000 + 9 * 60_000);
+      expect(sentTo(PRODUCTS_AND_SERVICES_QUERY)).toHaveLength(1);
+      await service.catalog(ORG, 1_000 + 11 * 60_000);
+      expect(sentTo(PRODUCTS_AND_SERVICES_QUERY)).toHaveLength(2);
+      expect(first).toMatchObject({ canSend: true, reason: null });
+      expect(first.items[0]).toEqual({ id: 'svc-movein', name: 'Move In Inspection', description: null, unitPrice: 75, category: 'SERVICE' });
+    });
+
+    it('is an empty list, not an error, when Jobber cannot be read', async () => {
+      switches();
+      const { service } = setup({ jobber: { [PRODUCTS_AND_SERVICES_QUERY]: new Error('Cannot query field') } });
+      expect(await service.catalog(ORG)).toEqual({ items: [], canSend: true, reason: null });
+    });
+  });
+});
