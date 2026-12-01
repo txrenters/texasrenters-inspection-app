@@ -17,6 +17,7 @@ import {
   Hammer,
   KeyRound,
   MapPin,
+  BriefcaseBusiness,
   ReceiptText,
   RefreshCw,
   Shapes,
@@ -175,6 +176,14 @@ export const adminNavigation: AdminNavigationGroup[] = [
         title: 'Schedule',
         href: '/schedule',
         icon: CalendarDays,
+        permission: 'inspections:read',
+      },
+      {
+        // Jobber's Jobs (2026-12-02: "also add a job page"): the jobs the sync
+        // has a visit of, each opening a page laid out as Jobber's. Read-only.
+        title: 'Jobs',
+        href: '/jobs',
+        icon: BriefcaseBusiness,
         permission: 'inspections:read',
       },
       {

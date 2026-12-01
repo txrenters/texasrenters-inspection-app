@@ -242,7 +242,8 @@ export interface JobberVisitDetails {
   /** The address one line a part, as Jobber prints it. */
   addressLines: string[];
   instructions: string | null;
-  job: { number: string | null; title: string | null; url: string | null } | null;
+  /** `id` is Jobber's, for the job's page here; absent on a copy read before it was asked for. */
+  job: { id?: string | null; number: string | null; title: string | null; url: string | null } | null;
   team: string[];
   client: { name: string | null; phones: string[]; emails: string[]; url: string | null } | null;
   notes: { message: string; createdAt: string | null }[];

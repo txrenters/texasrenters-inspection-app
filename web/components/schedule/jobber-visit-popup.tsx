@@ -33,6 +33,7 @@ import {
   useJobberVisitEditable,
   useScheduleEdits,
 } from '@/lib/jobber-visit-changes';
+import { jobberJobHref } from '@/lib/jobber-jobs';
 import { useJobberVisitDetails } from '@/lib/queries';
 import { cn } from '@/lib/utils';
 
@@ -377,6 +378,11 @@ export function VisitDetailsDialog({
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
                 {edits ? <DropdownMenuItem onSelect={() => setEditing(true)}>Edit</DropdownMenuItem> : null}
+                {visit?.job?.id ? (
+                  <DropdownMenuItem asChild>
+                    <Link href={jobberJobHref(visit.job.id)}>Open the job</Link>
+                  </DropdownMenuItem>
+                ) : null}
                 {visit?.job?.url ? (
                   <DropdownMenuItem asChild>
                     <a href={visit.job.url} rel="noreferrer" target="_blank">
@@ -443,7 +449,13 @@ export function VisitDetailsDialog({
                   <h3 className="font-semibold">Job</h3>
                   {visit?.job ?? row.jobber?.jobNumber ? (
                     <div className="mt-1">
-                      {visit?.job?.url ? (
+                      {visit?.job?.id ? (
+                        // The job's own page here (2026-12-02), laid out as Jobber's.
+                        <Link className="text-primary flex items-center justify-between underline underline-offset-2" href={jobberJobHref(visit.job.id)}>
+                          Job # {visit.job.number}
+                          <ChevronRightIcon className="size-4" />
+                        </Link>
+                      ) : visit?.job?.url ? (
                         <a className="text-primary flex items-center justify-between underline underline-offset-2" href={visit.job.url} rel="noreferrer" target="_blank">
                           Job # {visit.job.number}
                           <ChevronRightIcon className="size-4" />

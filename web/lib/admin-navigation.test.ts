@@ -53,6 +53,7 @@ describe('admin navigation', () => {
       expect(group.items.map((item) => [item.title, item.href])).toEqual([
         ['Work orders', '/work-orders'],
         ['Schedule', '/schedule'],
+        ['Jobs', '/jobs'],
         ['Reschedules', '/reschedules'],
       ]);
       // Moved here, not copied: Field work no longer lists either.

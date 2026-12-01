@@ -28,6 +28,7 @@ import { JobberDayActionsService } from './jobber-day-actions.service';
 import { isVisitChangeKind, JobberVisitChangeService } from './jobber-visit-change.service';
 import { JobberVisitDetailsService } from './jobber-visit-details.service';
 import { JobberDayService } from './jobber-day.service';
+import { JobberJobService } from './jobber-job.service';
 import { JobberMirrorService } from './jobber-mirror.service';
 import {
   JobberDayInspectionActionDto,
@@ -66,6 +67,7 @@ export class JobberIntegrationController {
     private readonly visitDetails: JobberVisitDetailsService,
     private readonly visitChanges: JobberVisitChangeService,
     private readonly scheduleItems: ScheduleItemService,
+    private readonly jobs: JobberJobService,
   ) {}
 
   /**
@@ -92,6 +94,28 @@ export class JobberIntegrationController {
   @RequirePermissions('inspections:read')
   visitDetailsOf(@Req() request: AuthenticatedRequest, @Param('jobberVisitId') jobberVisitId: string) {
     return this.visitDetails.details(request.user.organizationId, jobberVisitId);
+  }
+
+  /*
+   * Jobber's jobs as pages of this app (2026-12-02). Read-only, and
+   * `inspections:read` as the day is: they are the office's view of the work.
+   * The list reads only what the sync stored -- no call to Jobber. One job's
+   * page reads Jobber, kept five minutes and held to a daily ceiling, and only
+   * for a job the sync has a visit of for this organization. The id is a
+   * query value, not a path part: Jobber's ids can hold a slash.
+   */
+
+  @Get('jobs')
+  @RequirePermissions('inspections:read')
+  jobList(@Req() request: AuthenticatedRequest, @Query('search') search?: string, @Query('page') page?: string) {
+    return this.jobs.list(request.user.organizationId, { search, page });
+  }
+
+  @Get('jobs/details')
+  @RequirePermissions('inspections:read')
+  jobDetails(@Req() request: AuthenticatedRequest, @Query('id') id?: string) {
+    if (!id || id.length > 200) throw new ApplicationError(400, 'JOBBER_JOB_ID_REQUIRED', 'Say which job.');
+    return this.jobs.details(request.user.organizationId, id);
   }
 
   /*
