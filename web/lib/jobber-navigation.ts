@@ -28,6 +28,8 @@ export const JOBBER_SIDEBAR_SECTIONS: readonly (readonly string[])[] = [
     '/properties',
     '/tenants',
     '/reschedules',
+    // Jobber's own Jobs, where Jobber has them: after the requests, before the invoices (2026-12-02).
+    '/jobs',
     '/inspections',
     '/work-orders',
     '/invoices',

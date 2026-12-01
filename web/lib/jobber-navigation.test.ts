@@ -43,6 +43,7 @@ describe('the Jobber-style arrangement', () => {
 
     expect(navigation.sidebar.flat().map((item) => item.href)).toEqual([
       '/schedule',
+      '/jobs',
       '/inspections',
       '/work-orders',
       '/lease-schedule',
