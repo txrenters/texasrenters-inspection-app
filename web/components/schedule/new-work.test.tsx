@@ -1,4 +1,10 @@
-import type { JobberDayComparison, JobberScheduleEdits, ScheduleDayItem } from '@texasrenters/shared';
+import {
+  workOrderJobberInstructions,
+  workOrderJobberTitle,
+  type JobberDayComparison,
+  type JobberScheduleEdits,
+  type ScheduleDayItem,
+} from '@texasrenters/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -25,6 +31,10 @@ const server = vi.hoisted(() => ({
   /** The picked property's active units, and its approved rooms. */
   units: [] as Array<{ id: string; isActive: boolean }>,
   areas: [{ id: 'a1', name: 'Kitchen', status: 'APPROVED', unitId: null, source: 'IMPORTED' }] as unknown[],
+  /** The Work orders page's rows, and one work order in full. Invented. */
+  workOrders: [] as unknown[],
+  workOrder: null as unknown,
+  workOrderRefused: null as string | null,
   /** Jobber's Add Line Item list, and whether Save can send now. */
   catalog: { items: [] as unknown[], canSend: true, reason: null as string | null },
 }));
@@ -44,6 +54,11 @@ vi.mock('@/lib/api', async (original) => ({
     if (path.endsWith('/units?page=1&pageSize=100')) return { items: server.units };
     if (path.endsWith('/areas')) return server.areas;
     if (path.endsWith('/day/line-items')) return server.catalog;
+    if (path.endsWith('/work-order')) {
+      if (server.workOrderRefused) throw new Error(server.workOrderRefused);
+      return server.workOrder;
+    }
+    if (path.includes('/admin/inspections?')) return { page: 1, totalPages: 1, total: server.workOrders.length, items: server.workOrders };
     if (path.endsWith('/day/jobs')) return { jobberJobId: 'job-1', jobberVisitId: 'visit-1', jobNumber: 501 };
     if (path.endsWith('/day/assignees'))
       return [
@@ -99,6 +114,32 @@ beforeEach(() => {
     ],
     canSend: true,
     reason: null,
+  };
+  server.workOrderRefused = null;
+  server.workOrders = [
+    {
+      id: 'insp-wo-1',
+      workOrderNumber: 44833,
+      propertywareBuilding: { id: 'p-wo', name: '12 Sample St', addressLine1: '12 Sample St', city: 'Testville', state: 'TX' },
+      propertywareUnit: { id: 'u-wo', name: 'B' },
+      jobberSchedule: null,
+    },
+    {
+      id: 'insp-wo-2',
+      workOrderNumber: 44834,
+      propertywareBuilding: { id: 'p-2', name: '9 Example Ave', addressLine1: '9 Example Ave', city: 'Testville', state: 'TX' },
+      propertywareUnit: null,
+      jobberSchedule: { scheduled: true, date: '2026-12-03', startAt: null, team: [], completed: false },
+    },
+  ];
+  server.workOrder = {
+    number: 44833,
+    zone: '4',
+    category: 'General Maintenance',
+    type: 'Service',
+    address: '12 Sample St, Testville, TX 00000',
+    description: ' The unit will not kick on. ',
+    tenants: [{ name: 'Sample Tenant', phone: '5550100', email: null }],
   };
   newJob.mockClear();
 });
@@ -303,6 +344,73 @@ describe('the ground of a column', () => {
     expect(writes()).toEqual([]);
   });
 
+  /** Import WO (2026-12-02: "can we add import WO button, and the data came from the work order page"). */
+  const openImport = async (window_: HTMLElement) => {
+    fireEvent.click(within(window_).getByRole('button', { name: 'Import WO' }));
+    return screen.findByRole('listbox', { name: 'Work orders' });
+  };
+
+  it('reads the work orders only once Import WO is opened, and says which is already in Jobber', async () => {
+    mountGround('live');
+    const window_ = await openOn('Job');
+    await catalogRead();
+    expect(calls.made.some((call) => call.path.includes('/admin/inspections'))).toBe(false);
+
+    const list = await openImport(window_);
+    expect(calls.made.filter((call) => call.path.includes('/admin/inspections?')).map((call) => call.path)).toEqual([
+      '/api/v1/admin/inspections?page=1&pageSize=10&source=WORK_ORDER',
+    ]);
+    const options = within(list).getAllByRole('option').map((option) => option.textContent);
+    expect(options[0]).toBe('#4483312 Sample St');
+    expect(options[1]).toContain('#448349 Example Ave');
+    expect(options[1]).toContain('Already in Jobber');
+  });
+
+  it("fills the form from a work order: its property and unit, the job named as Jobber's, the instructions as the office writes them", async () => {
+    mountGround('live');
+    const window_ = await openOn('Job');
+    await catalogRead();
+    const list = await openImport(window_);
+    fireEvent.click(within(list).getByRole('button', { name: /#44833/ }));
+
+    await waitFor(() =>
+      expect((within(window_).getByPlaceholderText('Title') as HTMLInputElement).value).toBe('12 Sample St - Zone 4 - General Maintenance - #44833'),
+    );
+    expect((within(window_).getByLabelText('Instructions') as HTMLTextAreaElement).value).toBe('The unit will not kick on. - Sample Tenant - 5550100');
+    expect(within(window_).getByRole('combobox', { name: 'Client or address' }).textContent).toContain('12 Sample St');
+    expect(within(window_).getByText('From work order #44833')).toBeTruthy();
+    // One read of the work order, and nothing saved or sent by importing.
+    expect(calls.made.filter((call) => call.path.endsWith('/work-order')).map((call) => call.path)).toEqual([
+      '/api/v1/admin/inspections/insp-wo-1/work-order',
+    ]);
+    expect(writes()).toEqual([]);
+
+    await waitFor(() => expect(within(window_).getByRole('note').textContent).toMatch(/Only the client is required/));
+    fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(within(window_).queryByRole('alert')).toBeNull());
+    if (!jobSaves().length && within(window_).queryByRole('button', { name: 'Save' }))
+      fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(jobSaves()).toHaveLength(1));
+    expect(jobSaves()[0]!.body).toMatchObject({
+      propertywareBuildingId: 'p-wo',
+      // The work order's own unit, not a guess from how many the property has.
+      propertywareUnitId: 'u-wo',
+      title: '12 Sample St - Zone 4 - General Maintenance - #44833',
+      instructions: 'The unit will not kick on. - Sample Tenant - 5550100',
+    });
+  });
+
+  it('says so when the work order cannot be read, and leaves the form as it was', async () => {
+    server.workOrderRefused = 'This inspection did not come from a work order.';
+    mountGround('live');
+    const window_ = await openOn('Job');
+    fireEvent.change(within(window_).getByPlaceholderText('Title'), { target: { value: 'Mine' } });
+    const list = await openImport(window_);
+    fireEvent.click(within(list).getByRole('button', { name: /#44833/ }));
+    expect((await within(window_).findByRole('alert')).textContent).toBe('This inspection did not come from a work order.');
+    expect((within(window_).getByPlaceholderText('Title') as HTMLInputElement).value).toBe('Mine');
+  });
+
   it('says requests are still to come', async () => {
     mountGround('test');
     const window_ = await openOn('Request');
@@ -502,5 +610,32 @@ describe('a task’s popup', () => {
     mountPopup(item({ kind: 'EVENT', team: [] }));
     expect(screen.getByText('Event')).toBeTruthy();
     expect(screen.queryByRole('checkbox', { name: 'Completed' })).toBeNull();
+  });
+});
+
+describe("a work order's job, named as the office names one in Jobber", () => {
+  it('is the street, the zone, the category and the number', () => {
+    expect(workOrderJobberTitle({ address: '12 Sample St, Testville, TX 00000', zone: 'Zone 04', category: ' General Maintenance ', number: 44833 })).toBe(
+      '12 Sample St - Zone 4 - General Maintenance - #44833',
+    );
+  });
+
+  it('leaves out what the work order does not carry', () => {
+    expect(workOrderJobberTitle({ address: '12 Sample St', zone: null, category: null, number: 7 })).toBe('12 Sample St - #7');
+    expect(workOrderJobberTitle({ address: null, zone: null, category: null, number: null })).toBe('');
+  });
+
+  it('writes the instructions as the problem, then who to ask for and their number', () => {
+    expect(
+      workOrderJobberInstructions({
+        description: ' No heat ',
+        tenants: [
+          { name: null, phone: null },
+          { name: 'Sample Tenant', phone: '5550100' },
+        ],
+      }),
+    ).toBe('No heat - Sample Tenant - 5550100');
+    expect(workOrderJobberInstructions({ description: 'No heat', tenants: [] })).toBe('No heat');
+    expect(workOrderJobberInstructions({ description: null, tenants: [] })).toBe('');
   });
 });

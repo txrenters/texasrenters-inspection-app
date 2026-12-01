@@ -76,3 +76,40 @@ export function scheduleJobberJobTitle(title: string, lineNames: readonly string
   if (typed) return typed;
   return lineNames.length ? lineNames.join(' + ').slice(0, 255) : null;
 }
+
+/**
+ * A work order's job, named as the office names one in Jobber (2026-12-02,
+ * with a visit of theirs beside the form: "make the naming of the job the
+ * same as jobber"):
+ *
+ *   12419 Iris Hollow Way - Zone 4 - General Maintenance - #44833
+ *
+ * The street line, the zone, the work order's category, its number. A part
+ * the work order does not carry is left out, not invented.
+ */
+export function workOrderJobberTitle(input: {
+  address: string | null | undefined;
+  zone: string | null | undefined;
+  category: string | null | undefined;
+  number: number | null | undefined;
+}): string {
+  const street = input.address?.split(',')[0]?.trim() || null;
+  const digits = input.zone?.match(/\d+/)?.[0];
+  const zone = digits ? `Zone ${Number(digits)}` : null;
+  const category = input.category?.trim() || null;
+  const number = input.number === null || input.number === undefined ? null : `#${input.number}`;
+  return [street, zone, category, number].filter(Boolean).join(' - ').slice(0, 255);
+}
+
+/**
+ * Its instructions, as the office writes them on the visit: what is wrong,
+ * then who to ask for and their number --
+ * "Ac works fine but ... - Sample Tenant - 5550100".
+ */
+export function workOrderJobberInstructions(input: {
+  description: string | null | undefined;
+  tenants: ReadonlyArray<{ name: string | null; phone: string | null }>;
+}): string {
+  const tenant = input.tenants.find((person) => person.name?.trim() || person.phone?.trim());
+  return [input.description?.trim(), tenant?.name?.trim(), tenant?.phone?.trim()].filter(Boolean).join(' - ').slice(0, 10_000);
+}
