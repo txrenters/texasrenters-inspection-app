@@ -1,6 +1,9 @@
 import type { JobberDayRow, PropertyPosition } from '@texasrenters/shared';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { createHoverStore, ScheduleHoverContext } from '@/lib/schedule-hover';
 
 import { bearing, dayRuns, pinsOf, runArrows, ScheduleMap } from './schedule-map';
 
@@ -20,18 +23,22 @@ const seen = vi.hoisted(() => ({
     selectedPropertyId?: string | null;
   },
   routesRead: 0,
+  sources: {} as Record<string, { features: { properties: Record<string, unknown>; geometry: { coordinates: unknown } }[] }>,
 }));
 
 vi.mock('@/components/console-map', () => ({
-  ConsoleMap: ({ portfolio }: { portfolio: NonNullable<(typeof seen)['portfolio']> }) => {
+  ConsoleMap: ({ portfolio, children }: { portfolio: NonNullable<(typeof seen)['portfolio']>; children?: ReactNode }) => {
     seen.portfolio = portfolio;
-    return <div>the map</div>;
+    return <div>the map{children}</div>;
   },
 }));
 vi.mock('react-map-gl/mapbox', () => ({
   Layer: () => null,
-  Marker: () => null,
-  Source: () => null,
+  Marker: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+  Source: ({ id, data }: { id: string; data: (typeof seen)['sources'][string] }) => {
+    seen.sources[id] = data;
+    return null;
+  },
   useMap: () => ({ current: null }),
 }));
 
@@ -56,6 +63,7 @@ vi.mock('@/lib/queries', () => ({
 beforeEach(() => {
   seen.portfolio = null;
   seen.routesRead = 0;
+  seen.sources = {};
 });
 
 /** A visit as far as the map reads it: where it is, who is on it, and where it stands. */
@@ -63,6 +71,7 @@ const visit = (buildingId: string | null, over: Partial<JobberDayRow> = {}) =>
   ({
     key: `row-${buildingId}-${Math.random()}`,
     buildingId,
+    property: buildingId ?? 'No place',
     inspectionId: 'insp',
     status: 'SCHEDULED',
     technicianId: 'tech-a',
@@ -71,9 +80,14 @@ const visit = (buildingId: string | null, over: Partial<JobberDayRow> = {}) =>
     ...over,
   }) as unknown as JobberDayRow;
 const shownAt = (...buildingIds: (string | null)[]) => buildingIds.map((buildingId) => visit(buildingId));
+const zoe = { technicianId: 'tech-z', technicianIds: ['tech-z'] };
+const NAMES = new Map([
+  ['tech-a', 'Ada Lane'],
+  ['tech-z', 'Zoe Park'],
+]);
 const NOBODY_HIDDEN: ReadonlySet<string> = new Set();
 const mapOf = (rows = shownAt('b-1', 'b-2', 'b-3'), hidden = NOBODY_HIDDEN) => (
-  <ScheduleMap date="2026-11-02" hiddenTechnicians={hidden} rows={rows} />
+  <ScheduleMap date="2026-11-02" hiddenTechnicians={hidden} names={NAMES} rows={rows} />
 );
 
 describe('the Schedule map', () => {
@@ -90,7 +104,7 @@ describe('the Schedule map', () => {
   });
 
   it("follows the calendar's Team filter: nobody hidden there is named or drawn (2026-11-26)", () => {
-    render(mapOf(shownAt('b-1', 'b-2'), new Set(['tech-z'])));
+    render(mapOf([visit('b-1'), visit('b-3', zoe)], new Set(['tech-z'])));
     expect(screen.getByText('Ada Lane')).toBeTruthy();
     expect(screen.queryByText(/Zoe Park/)).toBeNull();
   });
@@ -99,6 +113,7 @@ describe('the Schedule map', () => {
     render(mapOf());
     expect(seen.routesRead).toBe(0);
     expect(screen.queryByText(/From the office/)).toBeNull();
+    render(mapOf([visit('b-1'), visit('b-3', zoe)]));
     expect(screen.getByText('Ada Lane · Zoe Park')).toBeTruthy();
   });
 
@@ -152,27 +167,141 @@ describe('a property the page points to (2026-12-01)', () => {
     render(pointing('b-far'));
     expect(seen.routesRead).toBe(0);
   });
+
+  it("draws the suggested arrow, dashed, from the technician's stop it would go beside -- pinning that stop too", () => {
+    render(
+      <ScheduleMap
+        date="2026-11-02"
+        focus={{ buildingId: 'b-far', label: '9 Sample Way', fromBuildingId: 'b-3', note: 'Wednesday, December 2 · Ada Lane' }}
+        hiddenTechnicians={NOBODY_HIDDEN}
+        names={NAMES}
+        rows={shownAt('b-1', 'b-2')}
+      />,
+    );
+    const lines = seen.sources['schedule-arrows']!.features;
+    const suggested = lines.filter((line) => line.properties.suggested === true);
+    expect(suggested).toHaveLength(1);
+    // From b-3 to b-far, as [longitude, latitude].
+    expect(suggested[0]?.geometry.coordinates).toEqual([
+      [-95.4, 29.7],
+      [-95.9, 30.4],
+    ]);
+    // The day's own arrow is still there, and not dashed.
+    expect(lines.filter((line) => line.properties.suggested === false)).toHaveLength(1);
+    // The stop it starts from is on another day: pinned as the technician's work still to do.
+    expect(seen.portfolio?.properties.map((property) => property.id).sort()).toEqual(['b-1', 'b-2', 'b-3', 'b-far']);
+    expect(seen.portfolio?.pins?.get('b-3')).toBe('todo');
+    expect(screen.getByRole('status').textContent).toBe('Pointing to 9 Sample Way · Wednesday, December 2 · Ada Lane');
+  });
+
+  it('draws no suggested arrow with nowhere to start it, or nowhere to point it', () => {
+    render(
+      <ScheduleMap
+        date="2026-11-02"
+        focus={{ buildingId: 'b-far', label: '9 Sample Way', fromBuildingId: null }}
+        hiddenTechnicians={NOBODY_HIDDEN}
+        names={NAMES}
+        rows={shownAt('b-1', 'b-2')}
+      />,
+    );
+    expect(seen.sources['schedule-arrows']!.features.some((line) => line.properties.suggested === true)).toBe(false);
+    render(
+      <ScheduleMap
+        date="2026-11-02"
+        focus={{ buildingId: 'b-unknown', label: '9 Sample Way', fromBuildingId: 'b-3' }}
+        hiddenTechnicians={NOBODY_HIDDEN}
+        names={NAMES}
+        rows={shownAt('b-1', 'b-2')}
+      />,
+    );
+    expect(seen.sources['schedule-arrows']!.features.some((line) => line.properties.suggested === true)).toBe(false);
+    // And the stop is not pinned for an arrow that is not drawn.
+    expect(seen.portfolio?.properties.map((property) => property.id).sort()).toEqual(['b-1', 'b-2']);
+  });
 });
 
 describe("a technician's day on the map", () => {
   const positions = new Map(PLACES.map((p) => [p.id, p]));
+  const jobberWork = (buildingId: string, order: number, over: Partial<JobberDayRow> = {}) =>
+    visit(buildingId, {
+      inspectionId: null,
+      status: null,
+      jobberWork: true,
+      jobber: { startAt: null, technician: 'Ada Lane', title: buildingId, completed: false, order } as JobberDayRow['jobber'],
+      ...over,
+    });
 
-  it('is their stops with a place, in the order of the day', () => {
-    expect(dayRuns(DAY, positions)).toEqual([
-      { technicianId: 'tech-a', name: 'Ada Lane', stops: [[29.9, -95.6], [29.8, -95.5]] },
-      { technicianId: 'tech-z', name: 'Zoe Park', stops: [[29.7, -95.4]] },
+  it("is every visit the calendar shows in their column -- Jobber's work orders too, not only inspections (2026-11-30)", () => {
+    // One inspection and two Jobber work orders: the day that drew one pin and no arrow.
+    const runs = dayRuns([visit('b-1'), jobberWork('b-2', 1), jobberWork('b-3', 2)], positions, NAMES);
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toMatchObject({ technicianId: 'tech-a', name: 'Ada Lane' });
+    expect(runs[0]?.stops).toHaveLength(3);
+    expect(runArrows(runs)).toHaveLength(2);
+  });
+
+  it("is in the calendar's order: timed visits by the clock, then Anytime as the office dragged them in Jobber", () => {
+    const timed = visit('b-3', { here: { startAt: '2026-11-02T15:00:00.000Z', technician: 'Ada Lane' } });
+    const runs = dayRuns([jobberWork('b-2', 2), jobberWork('b-1', 1), timed], positions, NAMES);
+    expect(runs[0]?.stops).toEqual([
+      [29.7, -95.4],
+      [29.9, -95.6],
+      [29.8, -95.5],
     ]);
   });
 
-  it('leaves out a stop with no place, and a technician with none at all', () => {
-    const runs = dayRuns(
-      [...DAY, { technicianId: 'tech-x', displayName: 'Nobody placed', stops: [{ buildingId: 'b-unknown' }] }],
-      positions,
-    );
-    expect(runs.map((run) => [run.technicianId, run.stops.length])).toEqual([
-      ['tech-a', 2],
+  it('is a stop for each person on a shared visit', () => {
+    const runs = dayRuns([visit('b-1', { technicianIds: ['tech-a', 'tech-z'] }), visit('b-3', zoe)], positions, NAMES);
+    expect(runs.map((run) => [run.name, run.stops.length])).toEqual([
+      ['Ada Lane', 1],
+      ['Zoe Park', 2],
+    ]);
+  });
+
+  it('leaves out a visit with no place, a cancelled one, nobody at all, and anybody the Team filter hides', () => {
+    const rows = [
+      visit('b-1'),
+      visit('b-unknown'),
+      visit(null),
+      visit('b-2', { status: 'CANCELLED' }),
+      visit('b-3', { technicianId: null, technicianIds: [] }),
+      visit('b-far', zoe),
+    ];
+    expect(dayRuns(rows, positions, NAMES).map((run) => [run.technicianId, run.stops.length])).toEqual([
+      ['tech-a', 1],
       ['tech-z', 1],
     ]);
+    expect(dayRuns(rows, positions, NAMES, new Set(['tech-z'])).map((run) => run.technicianId)).toEqual(['tech-a']);
+  });
+});
+
+describe('the card the pointer is on in the calendar (2026-12-01)', () => {
+  it("marks that property's pin with the day and the time, and lets go when the pointer leaves", () => {
+    const store = createHoverStore();
+    const { container } = render(<ScheduleHoverContext.Provider value={store}>{mapOf()}</ScheduleHoverContext.Provider>);
+    expect(container.querySelector('[data-hover-mark]')).toBeNull();
+
+    act(() => store.set({ key: 'row-1|2026-11-02', buildingId: 'b-2', date: '2026-11-02', time: null, done: false }));
+    expect(container.querySelector('[data-hover-mark]')?.getAttribute('data-hover-mark')).toBe('b-2');
+    expect(screen.getByText('Mon 2 Anytime')).toBeTruthy();
+
+    act(() => store.set({ key: 'row-2|2026-11-02', buildingId: 'b-3', date: '2026-11-02', time: '9:00 AM', done: true }));
+    expect(container.querySelector('[data-hover-mark]')?.getAttribute('data-hover-mark')).toBe('b-3');
+    expect(screen.getByText('Mon 2 9:00 AM')).toBeTruthy();
+
+    // An earlier card leaving does not clear the one the pointer is on now.
+    act(() => store.leave('row-1|2026-11-02'));
+    expect(container.querySelector('[data-hover-mark]')).not.toBeNull();
+    act(() => store.leave('row-2|2026-11-02'));
+    expect(container.querySelector('[data-hover-mark]')).toBeNull();
+  });
+
+  it('marks nothing for a property with no place, and reads no route for a hover', () => {
+    const store = createHoverStore();
+    const { container } = render(<ScheduleHoverContext.Provider value={store}>{mapOf()}</ScheduleHoverContext.Provider>);
+    act(() => store.set({ key: 'k', buildingId: 'b-unknown', date: '2026-11-02', time: null, done: false }));
+    expect(container.querySelector('[data-hover-mark]')).toBeNull();
+    expect(seen.routesRead).toBe(0);
   });
 });
 

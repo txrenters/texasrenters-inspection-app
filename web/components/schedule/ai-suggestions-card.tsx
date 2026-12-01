@@ -2,7 +2,7 @@
 
 import type { WorkOrderSuggestion, WorkOrderSuggestionList } from '@texasrenters/shared';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowRightIcon, MapPinIcon, SparklesIcon, XIcon } from 'lucide-react';
+import { ArrowRightIcon, CalendarIcon, MapPinIcon, SparklesIcon, XIcon } from 'lucide-react';
 import Link from 'next/link';
 
 import { Button } from '@/components/ui/button';
@@ -106,7 +106,7 @@ export function AiSuggestionsCard({
         </button>
       </div>
       <p className="text-muted-foreground border-b px-3 py-2 text-xs">
-        Who the matcher would send to each work order nobody is on. Nothing is assigned from here.
+        Who the matcher would send to each work order nobody is on, and on which day. Nothing is assigned from here.
       </p>
       <div className="min-h-0 flex-1 overflow-y-auto p-2">
         {query.isError ? (
@@ -157,6 +157,20 @@ export function AiSuggestionsCard({
   );
 }
 
+/** Why the suggested day, in the office's words. */
+export function dayWords(item: WorkOrderSuggestion): string {
+  const beside = item.near ? `beside ${item.near.property}, ${item.near.miles} mi away` : null;
+  if (item.emergency)
+    return item.overdue
+      ? `Created ${formatScheduledDate(item.created)}: an emergency is done the same day`
+      : ['An emergency is done the day it is created', beside].filter(Boolean).join(', ');
+  const due = `due by ${formatScheduledDate(item.dueBy)}`;
+  if (item.overdue) return `Was ${due}: the first day now possible`;
+  if (item.dayRule === 'CLUSTER' && item.near)
+    return `${item.technician?.name ?? 'The technician'} is ${item.near.miles} mi away that day, at ${item.near.property} · ${due}`;
+  return `The first day the rules allow, with nothing of theirs nearby · ${due}`;
+}
+
 function Suggestion({
   item,
   picked: onMap = false,
@@ -190,10 +204,25 @@ function Suggestion({
         <WorkOrderTag compact workOrder={{ approved: item.approved, estimate: item.estimate }} />
       </div>
       <p className="text-muted-foreground text-xs">
-        {formatScheduledDate(item.date)}
-        {item.scope ? ` · ${item.scope === 'MAJOR' ? 'Major' : 'Minor'} job` : ''}
+        {item.scope ? `${item.scope === 'MAJOR' ? 'Major' : 'Minor'} job` : 'Job'}
         {item.confidence !== null ? ` · ${item.confidence}% sure` : ''}
       </p>
+      {/* The day to do it, by the office's rules, and why that day. */}
+      <p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs">
+        <CalendarIcon aria-hidden className="text-primary size-3.5 shrink-0" />
+        <span className="text-heading font-medium">{formatScheduledDate(item.suggestedDate)}</span>
+        {item.emergency ? (
+          <span className="border-destructive/50 bg-destructive/10 text-destructive rounded-full border px-1.5 text-[10px] leading-4 font-semibold">
+            Emergency · same day
+          </span>
+        ) : null}
+        {item.overdue ? (
+          <span className="border-destructive/50 bg-destructive/10 text-destructive rounded-full border px-1.5 text-[10px] leading-4 font-semibold">
+            Late
+          </span>
+        ) : null}
+      </p>
+      <p className="text-muted-foreground text-xs">{dayWords(item)}</p>
       {item.summary ? <p className="mt-1 line-clamp-2 text-xs">{item.summary}</p> : null}
       <div className="mt-1.5 flex items-center gap-1.5">
         {picked ? (

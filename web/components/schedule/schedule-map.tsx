@@ -2,7 +2,8 @@
 
 import { OFFICE, type JobberDayRow, type PropertyPosition } from '@texasrenters/shared';
 import { memo, useEffect, useMemo, useRef } from 'react';
-import { Layer, Source, useMap } from 'react-map-gl/mapbox';
+import { CheckIcon } from 'lucide-react';
+import { Layer, Marker, Source, useMap } from 'react-map-gl/mapbox';
 
 import { ConsoleMap } from '@/components/console-map';
 import { fitTo } from '@/components/map-camera';
@@ -11,7 +12,8 @@ import { featureCollection, lineFeature, pointFeature } from '@/components/map-g
 import { visitsByProperty } from '@/lib/day-visits';
 import { formatScheduledDate } from '@/lib/format';
 import { useMapAssignments, usePropertyLocations } from '@/lib/queries';
-import { peopleOf, statusGroup, technicianKey, weekdayOf } from '@/lib/schedule-calendar';
+import { dayOfMonth, peopleOf, sortVisits, statusGroup, technicianKey, visitName, weekdayOf } from '@/lib/schedule-calendar';
+import { useHoveredVisit } from '@/lib/schedule-hover';
 import { cn } from '@/lib/utils';
 
 type Point = [number, number];
@@ -28,24 +30,38 @@ export interface Run {
 }
 
 /**
- * Each technician's day as the map draws it: their stops that have a place, in
- * the order of their day. A stop with no place is left out, and so is a
- * technician with none at all.
+ * Each technician's day as the map draws it: the visits the calendar shows in
+ * their column that have a place, in the calendar's own order -- timed ones by
+ * the clock, then Anytime in the order the office dragged them into in Jobber.
+ *
+ * From the calendar's rows, not from the inspections assigned here. Those are
+ * only part of a day: on 2026-11-30 a technician with three visits on the
+ * calendar had one inspection and two Jobber work orders, so the map drew one
+ * pin's worth of route -- no arrow at all -- and framed that single stop. A
+ * visit with two people on it is a stop for each. A cancelled visit, a visit
+ * with no place, and anybody the Team filter hides are left out.
  */
 export function dayRuns(
-  day: readonly { technicianId: string; displayName: string; stops: readonly { buildingId?: string | null }[] }[],
+  rows: readonly JobberDayRow[],
   positions: ReadonlyMap<string, PropertyPosition>,
+  names: ReadonlyMap<string, string> = new Map(),
+  hidden: ReadonlySet<string> = new Set(),
 ): Run[] {
-  return day
-    .map((entry): Run => ({
-      technicianId: entry.technicianId,
-      name: entry.displayName,
-      stops: entry.stops.flatMap((stop): Path => {
-        const place = stop.buildingId ? positions.get(stop.buildingId) : undefined;
-        return place ? [[place.latitude, place.longitude]] : [];
-      }),
-    }))
-    .filter((run) => run.stops.length > 0);
+  const stopsOf = new Map<string, Path>();
+  for (const row of sortVisits(rows, visitName)) {
+    if (statusGroup(row) === 'cancelled') continue;
+    const place = row.buildingId ? positions.get(row.buildingId) : undefined;
+    if (!place) continue;
+    for (const technicianId of peopleOf(row)) {
+      if (!technicianId || hidden.has(technicianKey(technicianId))) continue;
+      const stops = stopsOf.get(technicianId) ?? [];
+      stops.push([place.latitude, place.longitude]);
+      stopsOf.set(technicianId, stops);
+    }
+  }
+  return [...stopsOf]
+    .map(([technicianId, stops]): Run => ({ technicianId, name: names.get(technicianId) ?? 'Technician', stops }))
+    .sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /** The compass bearing from one place to the next, in degrees clockwise from north. */
@@ -121,6 +137,7 @@ export function ScheduleMap({
   hiddenTechnicians,
   beside = false,
   focus = null,
+  names,
 }: {
   /**
    * A property the page is pointing to -- a suggestion picked on the AI
@@ -128,7 +145,14 @@ export function ScheduleMap({
    * on the day shown, and the map moves to it. Its place comes from the
    * positions the map already has: pointing asks no provider anything.
    */
-  focus?: { buildingId: string | null; label: string } | null;
+  focus?: {
+    buildingId: string | null;
+    label: string;
+    /** The stop its arrow starts from: the technician's work it would go beside on the day suggested. */
+    fromBuildingId?: string | null;
+    /** Said after the label: the day suggested, and who. */
+    note?: string;
+  } | null;
   /** The AI suggestions card is open too: the two share the room beside the calendar, and the map takes what the card leaves. */
   beside?: boolean;
   date: string;
@@ -140,6 +164,8 @@ export function ScheduleMap({
   rows: readonly JobberDayRow[];
   /** The calendar's Team filter: a technician hidden there has no arrows. */
   hiddenTechnicians: ReadonlySet<string>;
+  /** Who each technician is, as the calendar names its columns. */
+  names?: ReadonlyMap<string, string>;
 }) {
   const assignments = useMapAssignments(date);
   const locations = usePropertyLocations();
@@ -148,25 +174,47 @@ export function ScheduleMap({
     [assignments.data, hiddenTechnicians],
   );
 
-  const { dayProperties, highlighted, visits, runs, unplaced, pins, pointed } = useMemo(() => {
+  const { dayProperties, highlighted, visits, runs, unplaced, pins, pointed, pointedFrom, positions } = useMemo(() => {
     const positions = new Map<string, PropertyPosition>((locations.data ?? []).map((place) => [place.id, place]));
     const onDay = new Set(rows.flatMap((row) => (row.buildingId ? [row.buildingId] : [])));
     const pointed = focus?.buildingId ? (positions.get(focus.buildingId) ?? null) : null;
+    // Where the suggested arrow starts: only with somewhere to point it.
+    const pointedFrom = pointed && focus?.fromBuildingId ? (positions.get(focus.fromBuildingId) ?? null) : null;
     const pins = pinsOf(rows);
     // Pointed to from the card and not on the day shown: work nobody is on yet, so that pin.
     if (pointed && !pins.has(pointed.id)) pins.set(pointed.id, 'unassigned');
+    // The stop the arrow starts from, when it is on another day than the one shown: the technician's work, still to do.
+    if (pointedFrom && !pins.has(pointedFrom.id)) pins.set(pointedFrom.id, 'todo');
     return {
-      dayProperties: (locations.data ?? []).filter((place) => onDay.has(place.id) || place.id === pointed?.id),
+      dayProperties: (locations.data ?? []).filter(
+        (place) => onDay.has(place.id) || place.id === pointed?.id || place.id === pointedFrom?.id,
+      ),
       highlighted: onDay,
       pointed,
+      pointedFrom,
+      positions,
+      // The inspections at each property, for its window. The arrows are not drawn from these.
       visits: visitsByProperty(shown),
-      runs: dayRuns(shown, positions),
+      runs: dayRuns(rows, positions, names, hiddenTechnicians),
       pins,
       // On the calendar but with no place to pin: no building, or one not yet placed.
       unplaced: locations.data ? rows.filter((row) => !row.buildingId || !positions.has(row.buildingId)).length : 0,
     };
-  }, [focus?.buildingId, locations.data, rows, shown]);
+  }, [focus?.buildingId, focus?.fromBuildingId, hiddenTechnicians, locations.data, names, rows, shown]);
+  // The suggested arrow: from the technician's stop it would go beside to the work order's property.
+  const suggested = useMemo(
+    () =>
+      pointed && pointedFrom
+        ? { from: [pointedFrom.latitude, pointedFrom.longitude] as Point, to: [pointed.latitude, pointed.longitude] as Point }
+        : null,
+    [pointed, pointedFrom],
+  );
   const ringed = useMemo(() => (pointed ? new Set([pointed.id]) : null), [pointed]);
+  // Everything pinned is framed, not only what an arrow reaches: a visit nobody is on is on the day too.
+  const framed = useMemo(() => dayProperties.map((place): Point => [place.latitude, place.longitude]), [dayProperties]);
+  // The card the pointer is on in the calendar: its property is marked here. Read last, so a hover redraws only the mark.
+  const hovered = useHoveredVisit();
+  const hoveredPlace = hovered ? (positions.get(hovered.buildingId) ?? null) : null;
 
   return (
     <section
@@ -197,7 +245,7 @@ export function ScheduleMap({
         {focus ? (
           <span className={pointed ? 'text-heading font-medium' : 'text-warning'} role="status">
             {pointed
-              ? `Pointing to ${focus.label}`
+              ? `Pointing to ${focus.label}${focus.note ? ` · ${focus.note}` : ''}`
               : locations.data
                 ? `${focus.label} has no place on the map yet`
                 : `Finding ${focus.label}…`}
@@ -215,9 +263,16 @@ export function ScheduleMap({
           // Ringed, drawn over the rest and its window opened, as a property picked from a list is.
           portfolio={{ properties: dayProperties, highlighted, visits, pins, searched: ringed, selectedPropertyId: pointed?.id ?? null }}
         >
-          <ArrowsLayer runs={runs} />
-          <PointTo place={pointed} />
-          <FrameDay date={date} runs={runs} />
+          <ArrowsLayer runs={runs} suggested={suggested} />
+          <PointTo place={pointed} points={framed} />
+          {hovered && hoveredPlace ? (
+            <HoverMark
+              done={hovered.done}
+              label={`${weekdayOf(hovered.date)} ${dayOfMonth(hovered.date)} ${hovered.time ?? 'Anytime'}`}
+              place={hoveredPlace}
+            />
+          ) : null}
+          <FrameDay date={date} points={framed} />
         </ConsoleMap>
       </div>
     </section>
@@ -228,9 +283,8 @@ export function ScheduleMap({
  * Frames the day's stops when the day changes or its stops first arrive --
  * and only then, so the map does not jump while somebody is looking at a street.
  */
-function FrameDay({ date, runs }: { date: string; runs: readonly Run[] }) {
+function FrameDay({ date, points }: { date: string; points: readonly Point[] }) {
   const { current: map } = useMap();
-  const points = runs.flatMap((run) => run.stops);
   const latest = useRef(points);
   latest.current = points;
   const key = `${date}:${points.length > 0}`;
@@ -241,16 +295,47 @@ function FrameDay({ date, runs }: { date: string; runs: readonly Run[] }) {
   return null;
 }
 
-/** Moves the map to a property the page points to, each time a different one is picked. */
-function PointTo({ place }: { place: PropertyPosition | null }) {
+/**
+ * Jobber's mark on the pin of the visit the pointer is on in the calendar: a
+ * ring round it and a small label over it with the day and the time, a tick
+ * once it is done. Drawn over the pins, and never in the pointer's way. The map
+ * does not move for it -- the pointer crosses cards too fast for that.
+ */
+export function HoverMark({ place, label, done }: { place: PropertyPosition; label: string; done: boolean }) {
+  return (
+    <Marker anchor="center" latitude={place.latitude} longitude={place.longitude} style={{ zIndex: 120, pointerEvents: 'none' }}>
+      <span className="pointer-events-none relative block size-9" data-hover-mark={place.id}>
+        {/* The pin's own colours, not the theme's: it is read on the map's ground, light or dark, as the pins are. */}
+        <span className="absolute inset-0 rounded-full" style={{ border: '3px solid #fff', boxShadow: '0 0 0 2px rgba(0,0,0,0.35)' }} />
+        <span
+          className="absolute bottom-full left-1/2 mb-1 flex -translate-x-1/2 items-center gap-1 rounded-sm px-1.5 py-0.5 text-[11px] leading-4 font-medium whitespace-nowrap shadow-md"
+          style={
+            done
+              ? { border: '1px solid #3f6f3c', background: '#d9f5cf', color: '#234a21' }
+              : { border: '1px solid #cbd5e1', background: '#fff', color: '#1e293b' }
+          }
+        >
+          {done ? <CheckIcon aria-hidden className="size-3" /> : null}
+          {label}
+        </span>
+      </span>
+    </Marker>
+  );
+}
+
+/** Brings a property the page points to into view, each time a different one is picked, without zooming in. */
+function PointTo({ place, points }: { place: PropertyPosition | null; points: readonly Point[] }) {
   const { current: map } = useMap();
   const id = place?.id ?? null;
-  const latest = useRef(place);
-  latest.current = place;
+  const latest = useRef({ place, points });
+  latest.current = { place, points };
   useEffect(() => {
-    const to = latest.current;
+    const { place: to, points: all } = latest.current;
     if (!map || !to) return;
-    map.flyTo({ center: [to.longitude, to.latitude], zoom: Math.max(map.getZoom(), 12), duration: 800 });
+    // Never zoomed in (the office, 2026-12-01: "when i click a card ... it should not zoom in"). The map
+    // stays as it is while the pin is in view; out of view, it widens to hold the day and the pin together.
+    if (map.getBounds()?.contains([to.longitude, to.latitude])) return;
+    fitTo(map, all.length ? [...all] : [[to.latitude, to.longitude]], 48);
   }, [map, id]);
   return null;
 }
@@ -286,7 +371,14 @@ function arrowHead(): ImageData | null {
  * again after the base map is changed (Roadmap, Satellite) and its images are
  * gone with the old style.
  */
-const ArrowsLayer = memo(function ArrowsLayer({ runs }: { runs: readonly Run[] }) {
+const ArrowsLayer = memo(function ArrowsLayer({
+  runs,
+  suggested = null,
+}: {
+  runs: readonly Run[];
+  /** A visit that is only suggested: its arrow is dashed, so it is not read as part of anybody's day. */
+  suggested?: { from: Point; to: Point } | null;
+}) {
   const { current: map } = useMap();
   useEffect(() => {
     if (!map) return;
@@ -307,19 +399,33 @@ const ArrowsLayer = memo(function ArrowsLayer({ runs }: { runs: readonly Run[] }
 
   const { lines, heads } = useMemo(() => {
     const arrows = runArrows(runs);
+    const extra = suggested ? [{ ...suggested, bearing: bearing(suggested.from, suggested.to) }] : [];
     return {
-      lines: featureCollection(arrows.map((arrow) => lineFeature([arrow.from, arrow.to]))),
-      heads: featureCollection(arrows.map((arrow) => pointFeature(arrow.to[0], arrow.to[1], { bearing: arrow.bearing }))),
+      lines: featureCollection([
+        ...arrows.map((arrow) => lineFeature([arrow.from, arrow.to], { suggested: false })),
+        ...extra.map((arrow) => lineFeature([arrow.from, arrow.to], { suggested: true })),
+      ]),
+      heads: featureCollection(
+        [...arrows, ...extra].map((arrow) => pointFeature(arrow.to[0], arrow.to[1], { bearing: arrow.bearing })),
+      ),
     };
-  }, [runs]);
+  }, [runs, suggested]);
 
   return (
     <>
       <Source data={lines} id="schedule-arrows" type="geojson">
         <Layer
+          filter={['!=', ['get', 'suggested'], true]}
           id="schedule-arrow-lines"
           layout={{ 'line-cap': 'round', 'line-join': 'round' }}
           paint={{ 'line-color': ARROW_TEAL, 'line-width': 2, 'line-opacity': 0.95 }}
+          type="line"
+        />
+        <Layer
+          filter={['==', ['get', 'suggested'], true]}
+          id="schedule-arrow-suggested"
+          layout={{ 'line-cap': 'butt', 'line-join': 'round' }}
+          paint={{ 'line-color': ARROW_TEAL, 'line-width': 2.5, 'line-opacity': 0.95, 'line-dasharray': [2, 1.5] }}
           type="line"
         />
       </Source>

@@ -38,6 +38,24 @@ export interface WorkOrderSuggestion {
   approved: boolean;
   /** Dollars; null when nobody has estimated it. */
   estimate: number | null;
+  /** The maintenance app marked it an emergency: done the same day it is created. */
+  emergency: boolean;
+  /** The Texas day the work order was created, `YYYY-MM-DD`. */
+  created: string;
+  /**
+   * The day to do it, by the office's rules (2026-12-01): the same day for an
+   * emergency; otherwise once it is 24 hours old, within 4 business days of
+   * being created, on the day the technician already has work nearby.
+   */
+  suggestedDate: string;
+  /** The last day the rule allows. */
+  dueBy: string;
+  /** Today is already past `dueBy`. */
+  overdue: boolean;
+  /** Why that day: an emergency, beside the technician's other work, or the first day allowed. */
+  dayRule: 'EMERGENCY' | 'CLUSTER' | 'EARLIEST';
+  /** The technician's stop it would go beside that day, and how far that is; null with nothing nearby. */
+  near: { buildingId: string; property: string; miles: number } | null;
 }
 
 export interface WorkOrderSuggestionList {
