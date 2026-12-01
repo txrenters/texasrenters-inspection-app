@@ -135,6 +135,12 @@ describe('the Day view’s columns', () => {
     } as unknown as JobberDayComparison;
     expect(dayColumns(day).map((column) => column.name)).toEqual(['Unassigned', 'Ada', 'Zoe']);
     expect(dayColumns(undefined).map((column) => column.name)).toEqual(['Unassigned']);
+    // Everybody has a column, with work on the day or not (2026-12-02).
+    const team = [
+      { technicianId: 't-new', name: 'Milo' },
+      { technicianId: 'tech-a', name: 'Not this name' },
+    ];
+    expect(dayColumns({ ...day, team }).map((column) => column.name)).toEqual(['Unassigned', 'Ada', 'Milo', 'Zoe']);
   });
 
   it('orders a day by the clock first, then Anytime by person and property', () => {

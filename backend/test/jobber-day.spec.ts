@@ -251,6 +251,15 @@ describe('a day against Jobber', () => {
       expect(result.technicians.map((person) => person.name)).toEqual(expect.arrayContaining(['Moses R.', 'Amy W.']));
     });
 
+    it('names everybody as the team, with work on the day or not', () => {
+      const result = day({ inspections: [], visits: [] });
+      expect(result.technicians).toEqual([]);
+      expect(result.team).toEqual([
+        { technicianId: 't-moses', name: 'Moses R.' },
+        { technicianId: 't-amy', name: 'Amy W.' },
+      ]);
+    });
+
     it('is with nobody here when Jobber names nobody this app knows', () => {
       const result = day({ inspections: [], visits: [visit({ inspectionId: null, status: 'UNMATCHED_PROPERTY', payload: { assignedUsers: { nodes: [] } } })] });
 

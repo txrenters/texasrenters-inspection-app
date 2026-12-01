@@ -379,6 +379,8 @@ export function compareJobberDay(input: DayInput): JobberDayComparison {
     scheduleEdits: input.scheduleEdits ?? 'off',
     connected: Boolean(input.connection?.connected),
     technicians,
+    // Everybody, not only who has work: the calendar's columns (2026-12-02).
+    team: input.technicians.map((person) => ({ technicianId: person.id, name: person.displayName })),
     rows,
     otherWork,
   };

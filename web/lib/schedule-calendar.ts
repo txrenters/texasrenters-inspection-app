@@ -189,8 +189,9 @@ export interface DayColumn {
 }
 
 /**
- * The Day view's columns, as Jobber's: "Unassigned" first, always, then each
- * technician with something on the day, by name.
+ * The Day view's columns, as Jobber's: "Unassigned" first, always, then every
+ * technician by name -- with something on the day or not (2026-12-02), so a
+ * person with an empty day can be seen and given work.
  */
 export function dayColumns(day: JobberDayComparison | undefined): DayColumn[] {
   const people = new Map<string, string>();
@@ -199,6 +200,7 @@ export function dayColumns(day: JobberDayComparison | undefined): DayColumn[] {
   for (const work of day?.otherWork ?? [])
     for (const id of work.technicianIds ?? (work.technicianId ? [work.technicianId] : []))
       if (!people.has(id)) people.set(id, work.technician ?? 'Technician');
+  for (const person of day?.team ?? []) if (!people.has(person.technicianId)) people.set(person.technicianId, person.name);
   // And somebody whose only work that day is a task the office gave them (2026-12-01).
   for (const item of day?.items ?? [])
     for (const member of item.team) if (!people.has(member.technicianId)) people.set(member.technicianId, member.name);
