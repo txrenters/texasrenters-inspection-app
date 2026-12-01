@@ -1,5 +1,5 @@
 import type { JobberDayRow, PropertyPosition } from '@texasrenters/shared';
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -130,6 +130,49 @@ describe('the Schedule map', () => {
       ['b-2', 'done'],
       ['b-3', 'unassigned'],
     ]);
+  });
+});
+
+describe('one person picked in the calendar (2026-12-01)', () => {
+  const onClear = vi.fn();
+  const day = [visit('b-1'), visit('b-2'), visit('b-3', zoe), visit('b-far', { technicianId: null, technicianIds: [] })];
+  const onlyOf = (key: string, name: string, rows = day) => (
+    <ScheduleMap date="2026-11-02" hiddenTechnicians={NOBODY_HIDDEN} names={NAMES} only={{ key, name, onClear }} rows={rows} />
+  );
+
+  it('pins only their stops and draws only their arrows', () => {
+    render(onlyOf('tech-z', 'Zoe Park'));
+    expect(seen.portfolio?.properties.map((property) => property.id)).toEqual(['b-3']);
+    expect([...(seen.portfolio?.pins ?? [])]).toEqual([['b-3', 'todo']]);
+    // Ada's leg from b-1 to b-2 is not drawn.
+    expect(seen.sources['schedule-arrows']!.features).toHaveLength(0);
+    expect(screen.queryByText(/Ada Lane/)).toBeNull();
+    expect(screen.getByText('Only Zoe Park')).toBeTruthy();
+  });
+
+  it('keeps a visit they share with somebody else, as their stop alone', () => {
+    render(onlyOf('tech-a', 'Ada Lane', [visit('b-1'), visit('b-3', { technicianId: 'tech-z', technicianIds: ['tech-z', 'tech-a'] })]));
+    expect(seen.portfolio?.properties.map((property) => property.id).sort()).toEqual(['b-1', 'b-3']);
+    // One arrow, Ada's, from b-1 to b-3; Zoe has none.
+    expect(seen.sources['schedule-arrows']!.features).toHaveLength(1);
+    expect(screen.queryByText(/Zoe Park/)).toBeNull();
+  });
+
+  it('shows the work nobody is on, when Unassigned is the one picked', () => {
+    render(onlyOf('nobody', 'Unassigned'));
+    expect(seen.portfolio?.properties.map((property) => property.id)).toEqual(['b-far']);
+    expect(seen.portfolio?.pins?.get('b-far')).toBe('unassigned');
+  });
+
+  it('says who, with the way back to everyone', () => {
+    render(onlyOf('tech-z', 'Zoe Park'));
+    fireEvent.click(screen.getByRole('button', { name: 'Show everyone' }));
+    expect(onClear).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads no route for it', () => {
+    render(onlyOf('tech-z', 'Zoe Park'));
+    expect(seen.routesRead).toBe(0);
   });
 });
 
