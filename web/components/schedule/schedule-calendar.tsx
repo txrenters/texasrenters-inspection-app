@@ -300,14 +300,16 @@ export function ScheduleCalendar({
           (mapOn || cardOn) && 'grid items-start gap-4',
           /*
            * The card sits where Jobber has Unscheduled: between the calendar and
-           * the map. With both open the room is shared by how wide the window is
-           * (2026-12-01: "make it responsive with the map"):
+           * the map. With both open it is three columns, as Jobber's, on any
+           * window a laptop has -- the map is never put under the card (the
+           * office, 2026-12-01: "i dont like the map under, i want the layout the
+           * same as the jobber"). The calendar gives up the room and scrolls
+           * sideways when it has to, as Jobber's does.
            *
            *   narrow       the calendar, then the card and the map side by side under it
-           *   wide         the calendar, and beside it the card over the map
-           *   widest       three columns, as Jobber's
+           *   wide         three columns: the calendar, the card, the map
            */
-          mapOn && cardOn && 'lg:grid-cols-[minmax(0,1fr)_minmax(18rem,34%)] 2xl:grid-cols-[minmax(0,1fr)_18rem_minmax(20rem,32%)]',
+          mapOn && cardOn && 'lg:grid-cols-[minmax(0,1fr)_16rem_minmax(18rem,30%)] 2xl:grid-cols-[minmax(0,1fr)_18rem_minmax(20rem,32%)]',
           mapOn && !cardOn && 'lg:grid-cols-[minmax(0,1fr)_minmax(20rem,38%)]',
           !mapOn && cardOn && 'lg:grid-cols-[minmax(0,1fr)_20rem]',
         )}
@@ -351,11 +353,10 @@ export function ScheduleCalendar({
           )}
         </div>
         {mapOn && cardOn ? (
-          // One cell that holds both until the window is wide enough for a column each, when it steps aside.
-          <div className="grid min-w-0 items-start gap-4 sm:grid-cols-2 lg:sticky lg:top-[calc(var(--app-header-height)+1rem)] lg:grid-cols-1 2xl:contents">
+          // One cell that holds both side by side under the calendar, until the window has a column for each, when it steps aside.
+          <div className="grid min-w-0 items-start gap-4 sm:grid-cols-2 lg:contents">
             <AiSuggestionsCard beside onClose={closeCard} onPick={pick} pickedId={picked?.inspectionId ?? null} />
             <ScheduleMap
-              beside
               date={anchor}
               focus={focus}
               hiddenTechnicians={hidden.technicians}

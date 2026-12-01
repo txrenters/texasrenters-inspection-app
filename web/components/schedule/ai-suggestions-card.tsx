@@ -68,7 +68,7 @@ export function AiSuggestionsCard({
   /** A suggestion was clicked: point the map to it. Absent where there is no map to point. */
   onPick?: (item: WorkOrderSuggestion) => void;
   onClose: () => void;
-  /** The map is open too: the two share the room beside the calendar, and the card takes the smaller part. */
+  /** The map is open too: on a narrow window the two sit side by side under the calendar, the same height. */
   beside?: boolean;
 }) {
   const query = useWorkOrderSuggestions(true);
@@ -81,10 +81,10 @@ export function AiSuggestionsCard({
       aria-label="AI suggestions"
       className={cn(
         'bg-card flex min-h-40 min-w-0 flex-col overflow-hidden rounded-xl border',
-        beside
-          ? // Under the calendar it is as tall as the map beside it; over the map, the smaller part of the screen; in its own column, all of it.
-            'h-[28rem] lg:h-auto lg:max-h-[calc(40svh-var(--app-header-height)/2)] 2xl:sticky 2xl:top-[calc(var(--app-header-height)+1rem)] 2xl:max-h-[calc(100svh-var(--app-header-height)-2rem)]'
-          : 'max-h-[calc(100svh-var(--app-header-height)-2rem)] lg:sticky lg:top-[calc(var(--app-header-height)+1rem)]',
+        // In its own column it is as tall as the screen allows, and stays in view as the calendar scrolls.
+        'max-h-[calc(100svh-var(--app-header-height)-2rem)] lg:sticky lg:top-[calc(var(--app-header-height)+1rem)]',
+        // Under the calendar, with the map beside it, it is as tall as the map.
+        beside && 'h-[28rem] lg:h-auto',
       )}
     >
       <div className="flex items-center gap-2 border-b px-3 py-2">
