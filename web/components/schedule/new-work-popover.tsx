@@ -2,11 +2,15 @@
 
 import {
   scheduleItemCreateSchema,
+  workOrderJobberInstructions,
+  workOrderJobberTitle,
   type AdminProperty,
+  type AdminWorkOrder,
   type JobberLineItemOption,
   type ScheduleItemKind,
 } from '@texasrenters/shared';
-import { CheckIcon, PlusIcon, XIcon } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
+import { CheckIcon, DownloadIcon, PlusIcon, XIcon } from 'lucide-react';
 import { useMemo, useState, type ComponentProps, type MouseEvent } from 'react';
 import { toast } from 'sonner';
 
@@ -24,9 +28,11 @@ import { formatScheduledDate } from '@/lib/format';
 import { jobberJobHref } from '@/lib/jobber-jobs';
 import { useScheduleEdits } from '@/lib/jobber-visit-changes';
 import { propertyOptionLabel } from '@/lib/property-label';
-import { usePropertyOptions, useUnits } from '@/lib/queries';
+import { api } from '@/lib/api';
+import { keys, useInspections, usePropertyOptions, useUnits } from '@/lib/queries';
 import { useCreateScheduleItem, useScheduleAssignees } from '@/lib/schedule-items';
 import { inspectionTypesOfLines, priceLabel, useCreateJobberJob, useJobberLineItems } from '@/lib/schedule-jobber-jobs';
+import { useDebouncedValue } from '@/lib/use-debounced-value';
 import { cn } from '@/lib/utils';
 
 import { COMING_NEXT } from './edit-visit-dialog';
@@ -204,6 +210,44 @@ function JobForm({
   const [lines, setLines] = useState<JobberLineItemOption[]>([]);
   const [technician, setTechnician] = useState<Person | null>(person);
   const [day, setDay] = useState(date);
+  // The work order the form was filled from (2026-12-02), and the unit it is for.
+  const [imported, setImported] = useState<{ number: number | null; unitId: string | null } | null>(null);
+  const client = useQueryClient();
+  const [importProblem, setImportProblem] = useState<string | null>(null);
+
+  /**
+   * Import WO: the property, the job's name as the office names one in Jobber,
+   * and the instructions as they write them. One read of the work order here;
+   * nothing is saved or sent until Save.
+   */
+  const importWorkOrder = async (row: WorkOrderOption) => {
+    setImportProblem(null);
+    try {
+      const order = await client.fetchQuery({
+        queryKey: keys.inspectionWorkOrder(row.id),
+        queryFn: ({ signal }) => api<AdminWorkOrder>(`/api/v1/admin/inspections/${row.id}/work-order`, { signal }),
+        staleTime: 60_000,
+      });
+      const building = row.propertywareBuilding ?? null;
+      if (building) {
+        setPropertyId(building.id);
+        setSelectedProperty(building as AdminProperty);
+      }
+      setTitle(
+        workOrderJobberTitle({
+          address: building?.addressLine1 ?? order.address,
+          zone: order.zone,
+          category: order.category ?? order.type,
+          number: order.number ?? row.workOrderNumber ?? null,
+        }),
+      );
+      setNotes(workOrderJobberInstructions(order) || null);
+      setImported({ number: order.number ?? row.workOrderNumber ?? null, unitId: row.propertywareUnit?.id ?? null });
+      create.reset();
+    } catch (error) {
+      setImportProblem(error instanceof Error ? error.message : 'The work order could not be read.');
+    }
+  };
 
   const properties = usePropertyOptions('', propertySearch);
   const propertyRecords = useMemo(() => properties.data?.pages.flatMap((page) => page.items ?? []) ?? [], [properties.data?.pages]);
@@ -218,15 +262,16 @@ function JobForm({
   );
   const units = useUnits(propertyId);
   const activeUnits = units.data?.items?.filter((unit) => unit.isActive) ?? [];
-  // The one unit is the unit; none is the whole property. More than one is chosen in the New job window.
-  const unitId = activeUnits.length === 1 ? activeUnits[0]!.id : null;
+  // The work order's own unit; else the one unit is the unit, and none is the whole property.
+  // More than one, with no work order to say which, is chosen in the New job window.
+  const unitId = imported?.unitId ?? (activeUnits.length === 1 ? activeUnits[0]!.id : null);
 
   /** The first thing still in the way of saving, said above the buttons. Only the client is required. */
   const blocker = !propertyId
     ? 'Choose the client or address.'
     : units.isLoading
       ? 'Checking the property…'
-      : activeUnits.length > 1
+      : activeUnits.length > 1 && !unitId
         ? 'This property has more than one unit. Choose the unit in More Options.'
         : !day
           ? 'Choose the day.'
@@ -283,6 +328,19 @@ function JobForm({
         save();
       }}
     >
+      <div className="flex flex-wrap items-center gap-2">
+        <WorkOrderPicker onPick={(row) => void importWorkOrder(row)} />
+        {imported ? (
+          <span className="text-muted-foreground text-xs" role="status">
+            From work order {imported.number === null ? '' : `#${imported.number}`}
+          </span>
+        ) : null}
+      </div>
+      {importProblem ? (
+        <p className="text-destructive text-xs" role="alert">
+          {importProblem}
+        </p>
+      ) : null}
       <SearchableSelect
         ariaLabel="Client or address"
         hasMore={Boolean(properties.hasNextPage)}
@@ -291,6 +349,8 @@ function JobForm({
         onChange={(next) => {
           setPropertyId(next);
           setSelectedProperty(propertyRecords.find((item) => item.id === next) ?? null);
+          // Another property is not the work order's any more.
+          setImported(null);
           create.reset();
         }}
         onLoadMore={() => void properties.fetchNextPage()}
@@ -412,6 +472,78 @@ function JobForm({
           : 'Save makes this job in Jobber, and it comes onto the Schedule from there. Only the client is required.'}
       </p>
     </form>
+  );
+}
+
+type WorkOrderOption = NonNullable<ReturnType<typeof useInspections>['data']>['items'][number];
+
+/**
+ * Import WO (the office, 2026-12-02: "can we add import WO button, and the
+ * data came from the work order page"). The same list the Work orders page
+ * reads -- by number or address, newest first -- ten at a time, read only
+ * while this is open. One already booked in Jobber says so, so the office
+ * does not book it twice by accident.
+ */
+function WorkOrderPicker({ onPick }: { onPick: (row: WorkOrderOption) => void }) {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState('');
+  const search = useDebouncedValue(text);
+  const orders = useInspections({ page: 1, pageSize: 10, search: search.trim() || undefined, source: 'WORK_ORDER' }, open);
+  const rows = orders.data?.items ?? [];
+  return (
+    <Popover onOpenChange={setOpen} open={open}>
+      <PopoverTrigger asChild>
+        <Button size="sm" type="button" variant="outline">
+          <DownloadIcon className="size-4" />
+          Import WO
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="start" aria-label="Import a work order" className="w-80 p-0">
+        <div className="border-b p-1.5">
+          <Input
+            aria-label="Search work orders"
+            onChange={(event) => setText(event.target.value)}
+            placeholder="Work order number or address"
+            type="search"
+            value={text}
+          />
+        </div>
+        {rows.length ? (
+          <ul aria-label="Work orders" className="max-h-64 overflow-y-auto py-1" role="listbox">
+            {rows.map((row) => (
+              <li aria-selected={false} key={row.id} role="option">
+                <button
+                  className="hover:bg-muted flex w-full flex-col items-start px-3 py-1.5 text-left text-sm"
+                  onClick={() => {
+                    setOpen(false);
+                    onPick(row);
+                  }}
+                  type="button"
+                >
+                  <span className="font-medium tabular-nums">{row.workOrderNumber ? `#${row.workOrderNumber}` : 'Work order'}</span>
+                  <span className="text-muted-foreground w-full truncate">
+                    {row.propertywareBuilding?.addressLine1 ?? row.propertywareBuilding?.name ?? 'No property'}
+                  </span>
+                  {row.jobberSchedule?.scheduled ? (
+                    <span className="text-warning text-xs">
+                      Already in Jobber{row.jobberSchedule.date ? ` on ${formatScheduledDate(row.jobberSchedule.date)}` : ''}
+                    </span>
+                  ) : null}
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-muted-foreground px-3 py-3 text-xs" role="status">
+            {orders.isLoading || orders.isFetching
+              ? 'Reading the work orders…'
+              : orders.isError
+                ? 'The work orders could not be read.'
+                : 'No work order by that number or address.'}
+          </p>
+        )}
+      </PopoverContent>
+    </Popover>
   );
 }
 
