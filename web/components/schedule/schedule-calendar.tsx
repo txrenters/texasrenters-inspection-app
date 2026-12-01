@@ -151,6 +151,8 @@ export function ScheduleCalendar({
   const names = new Map<string, string>();
   for (const data of byDate.values()) {
     for (const person of data.technicians) if (person.technicianId) names.set(person.technicianId, person.name);
+    // Everybody, with work on the days shown or not (2026-12-02).
+    for (const person of data.team ?? []) if (!names.has(person.technicianId)) names.set(person.technicianId, person.name);
     // Somebody whose only visit that day is Jobber work (2026-11-25).
     for (const work of data.otherWork ?? [])
       if (work.technicianId && work.technician && !names.has(work.technicianId)) names.set(work.technicianId, work.technician);
@@ -399,7 +401,7 @@ export function ScheduleCalendar({
   );
 }
 
-/** The Type and Team pills' choices: what is on the days loaded, so nothing is offered that matches nothing. */
+/** The Type pill's choices are what is on the days loaded; the Team pill's, every technician, as the Day view's columns. */
 function filterOptions(byDate: ReadonlyMap<string, JobberDayComparison>, nameOf: NameOf, names: ReadonlyMap<string, string>) {
   const types = new Map<string, FilterOption>();
   const people = new Map<string, FilterOption>([[NOBODY, { value: NOBODY, label: 'Unassigned' }]]);
@@ -418,6 +420,9 @@ function filterOptions(byDate: ReadonlyMap<string, JobberDayComparison>, nameOf:
         if (!people.has(key)) people.set(key, { value: key, label: label ?? 'Unassigned' });
       }
     }
+  for (const day of byDate.values())
+    for (const person of day.team ?? [])
+      if (!people.has(person.technicianId)) people.set(person.technicianId, { value: person.technicianId, label: person.name });
   const byLabel = (a: FilterOption, b: FilterOption) => a.label.localeCompare(b.label);
   const [nobody, ...rest] = [...people.values()];
   return { types: [...types.values()].sort(byLabel), technicians: [nobody, ...rest.sort(byLabel)] };

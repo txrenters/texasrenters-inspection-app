@@ -304,3 +304,14 @@ since it writes to Jobber. Until then release 1 can be built and used in
 - Dragging a visit to another person or time.
 - Changing how the sync turns visits into inspections.
 - Turning the switch on anywhere.
+
+## A job made in Jobber from the small window (2026-12-02)
+
+The office: "create a job here ... and it should reflect in jobber also, that the main point", and "line item should not be required only the client is required". Asked, they chose: a job with no line item is a Jobber job only; Add Line Item lists Jobber's Products & Services with their prices; Save sends to Jobber.
+
+- **Save makes Jobber's job, not this app's.** `POST .../day/jobs` calls `jobCreate` then `visitCreate`: the property this app's building is linked to, the title, the line items, one visit on the day, Anytime, with the person on it. Nothing is created here by the request; the visit is read back through the sync and filed as any visit typed into Jobber -- an inspection when its title names one.
+- **Only the client is required.** With no title the visit is named by its line items, so a job of "Move In Inspection" alone is still read as a move-in.
+- **A price is Jobber's.** The browser sends a line item's id; the server reads the name and price from Jobber's catalog (read at most once in ten minutes an organization).
+- **One press, one job.** `ScheduleJobberJob` holds the request key, and the job's id as soon as Jobber gives it, so a failure before the visit is finished on the next press.
+- **Switches.** Sends only with `JOBBER_SCHEDULE_EDITS=live`, the sync on and `JOBBER_BOOKING_ENABLED=true`. With `JOBBER_SCHEDULE_EDITS_LIVE_ONLY` set, only a job assigned to somebody named is sent; one for anybody else, or for nobody, is refused.
+- **Not verified against Jobber:** `productOrServices` and its fields, and `lineItems` on `jobCreate`. If the catalog cannot be read the list is empty and a job can still be saved without a line item.

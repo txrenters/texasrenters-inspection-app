@@ -1,0 +1,65 @@
+'use client';
+
+import type {
+  JobInspectionType,
+  JobberLineItemCatalog,
+  ScheduleJobberJobCreate,
+  ScheduleJobberJobResult,
+} from '@texasrenters/shared';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+
+import { api } from './api';
+
+/**
+ * A job made in Jobber from the Schedule's small window (2026-12-02).
+ *
+ * Requests: Jobber's Add Line Item list is read once when the Job form opens
+ * and kept ten minutes -- the server reads Jobber at most that often too --
+ * and Save is one request a press. Jobber's API is not a billed provider.
+ */
+
+const JOBBER = '/api/v1/admin/integrations/jobber';
+
+export const useJobberLineItems = () =>
+  useQuery({
+    queryKey: ['admin', 'jobber', 'line-items'] as const,
+    queryFn: ({ signal }) => api<JobberLineItemCatalog>(`${JOBBER}/day/line-items`, { signal }),
+    staleTime: 10 * 60_000,
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
+
+export const useCreateJobberJob = () => {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (job: ScheduleJobberJobCreate) =>
+      api<ScheduleJobberJobResult>(`${JOBBER}/day/jobs`, { method: 'POST', body: JSON.stringify(job) }),
+    // The visit is read back by the server before it answers: the day has it now.
+    onSuccess: () => void client.invalidateQueries({ queryKey: ['admin', 'jobber', 'day'] }),
+  });
+};
+
+/** A price as Jobber's list shows it: "$39.99". Nothing for a line with no price. */
+export function priceLabel(unitPrice: number | null): string {
+  return unitPrice === null ? '' : `$${unitPrice.toFixed(2)}`;
+}
+
+const LINE_TYPES: Array<[RegExp, JobInspectionType]> = [
+  [/move[\s-]?in/i, 'MOVE_IN'],
+  [/move[\s-]?out/i, 'MOVE_OUT'],
+  [/\bbtm\b|back[\s-]to[\s-]market/i, 'BACK_TO_MARKET'],
+  [/occupied/i, 'OCCUPIED'],
+  [/hvac/i, 'HVAC'],
+  [/roof/i, 'ROOF'],
+];
+
+/**
+ * The inspections of this app that Jobber's line items name, for More Options:
+ * "Move In Inspection" ticks Move-in in the New job window. A line that names
+ * none -- "Winterize House" -- ticks nothing.
+ */
+export function inspectionTypesOfLines(names: readonly string[]): JobInspectionType[] {
+  const found = new Set<JobInspectionType>();
+  for (const name of names) for (const [pattern, type] of LINE_TYPES) if (pattern.test(name)) found.add(type);
+  return [...found];
+}

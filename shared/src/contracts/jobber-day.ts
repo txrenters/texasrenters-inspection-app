@@ -216,6 +216,13 @@ export interface JobberDayComparison {
   scheduleEdits?: JobberScheduleEdits;
   connected: boolean;
   technicians: JobberDayTechnician[];
+  /**
+   * Every technician here, with work on the day or not (the office,
+   * 2026-12-02: "i wanna see john carlo here in calendar"): the Day view gives
+   * each a column, as Jobber's does, so an empty day can be given work.
+   * Absent on a day read before it existed.
+   */
+  team?: { technicianId: string; name: string }[];
   rows: JobberDayRow[];
   /** Jobber work that is not an inspection, listed so the counts add up. */
   otherWork: JobberDayOtherWork[];

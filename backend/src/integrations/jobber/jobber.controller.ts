@@ -46,6 +46,7 @@ import { JobberMappingService } from './jobber.mapping.service';
 import { JobberOAuthService } from './jobber.oauth.service';
 import { JobberService } from './jobber.service';
 import { ScheduleItemService } from './schedule-item.service';
+import { ScheduleJobberJobService } from './schedule-jobber-job.service';
 import { JobberOutboundWorker } from '../../workers/jobber-sync/jobber-outbound.worker';
 import { JobberSyncWorker } from '../../workers/jobber-sync/jobber-sync.worker';
 
@@ -68,6 +69,7 @@ export class JobberIntegrationController {
     private readonly visitChanges: JobberVisitChangeService,
     private readonly scheduleItems: ScheduleItemService,
     private readonly jobs: JobberJobService,
+    private readonly scheduleJobs: ScheduleJobberJobService,
   ) {}
 
   /**
@@ -253,6 +255,26 @@ export class JobberIntegrationController {
   @RequirePermissions('inspections:manage')
   deleteScheduleItem(@Req() request: AuthenticatedRequest, @Param('id', ParseUUIDPipe) id: string) {
     return this.scheduleItems.remove(request.user, id);
+  }
+
+  /*
+   * A job made in Jobber from the Schedule's small window (2026-12-02). The
+   * list reads Jobber's Products & Services, at most once in ten minutes an
+   * organization; Save calls Jobber, once a press, and only while the
+   * Schedule's switch is `live` with booking on. See ScheduleJobberJobService.
+   */
+
+  /** Jobber's Add Line Item list, and whether Save can send now. */
+  @Get('day/line-items')
+  @RequirePermissions('inspections:manage')
+  dayLineItems(@Req() request: AuthenticatedRequest) {
+    return this.scheduleJobs.catalog(request.user.organizationId);
+  }
+
+  @Post('day/jobs')
+  @RequirePermissions('inspections:manage')
+  createJobberJob(@Req() request: AuthenticatedRequest, @Body() body: Record<string, unknown>) {
+    return this.scheduleJobs.create(request.user, body);
   }
 
   /*

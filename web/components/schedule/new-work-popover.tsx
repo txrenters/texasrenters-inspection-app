@@ -1,19 +1,9 @@
 'use client';
 
 import {
-  AreaScope,
-  JOB_INSPECTION_LABEL,
-  JOB_INSPECTION_TYPES,
-  areaScopeFor,
-  booksAnyService,
-  inspectionSeedsStandardLayout,
-  isBookableInspectionType,
-  jobLeadType,
-  layoutAreasFor,
   scheduleItemCreateSchema,
   type AdminProperty,
-  type CreateJobInput,
-  type JobInspectionType,
+  type JobberLineItemOption,
   type ScheduleItemKind,
 } from '@texasrenters/shared';
 import { CheckIcon, PlusIcon, XIcon } from 'lucide-react';
@@ -31,11 +21,12 @@ import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '@/compon
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { formatScheduledDate } from '@/lib/format';
-import { bookingForm, servicesFromForm } from '@/lib/jobber-booking';
+import { jobberJobHref } from '@/lib/jobber-jobs';
 import { useScheduleEdits } from '@/lib/jobber-visit-changes';
 import { propertyOptionLabel } from '@/lib/property-label';
-import { useCreateJob, usePropertyAreas, usePropertyOptions, useUnits } from '@/lib/queries';
+import { usePropertyOptions, useUnits } from '@/lib/queries';
 import { useCreateScheduleItem, useScheduleAssignees } from '@/lib/schedule-items';
+import { inspectionTypesOfLines, priceLabel, useCreateJobberJob, useJobberLineItems } from '@/lib/schedule-jobber-jobs';
 import { cn } from '@/lib/utils';
 
 import { COMING_NEXT } from './edit-visit-dialog';
@@ -177,16 +168,18 @@ function propertyAddress(property: AdminProperty) {
  * the same especially the form"): the address, a title, instructions, line
  * items, who, the day -- then More Options and Save.
  *
- * What it saves is a job of this app, which is not Jobber's: a property, a day,
- * one person, and at least one inspection -- so a line item here is an
- * inspection. A job has no clock time or length yet, so Duration and Anytime
- * are shown as Jobber has them and cannot be changed.
+ * Save makes the job in Jobber (2026-12-02: "create a job here ... and it
+ * should reflect in jobber also, that the main point"), as the office makes
+ * one there: only the client is required, and a line item is one of Jobber's
+ * own Products & Services, at Jobber's price. Nothing is made in this app by
+ * Save itself; the visit comes back through the sync, an inspection here when
+ * its title names one.
  *
- * Save goes through POST /admin/jobs, as the New job window does, with no
- * Jobber booking: nothing is sent to Jobber from here. A property this small
- * form cannot finish -- more than one unit, or no layout for the inspections
- * picked -- is sent to More Options, which opens that window with everything
- * typed here already in it.
+ * It sends only while the server says it can -- the Schedule's switch `live`,
+ * with booking on, and during the first live test only for the person named.
+ * Otherwise Save says why, and More Options still opens the New job window
+ * with everything typed here. A visit has a day and no clock time yet, so
+ * Duration and Anytime are shown as Jobber has them and cannot be changed.
  */
 function JobForm({
   date,
@@ -199,15 +192,16 @@ function JobForm({
   onDone: () => void;
   onMoreOptions: (more: NewJobPrefill) => void;
 }) {
-  const create = useCreateJob();
-  // One key a form: pressing Save twice, or a retry after a dropped reply, makes one job.
+  const catalog = useJobberLineItems();
+  const create = useCreateJobberJob();
+  // One key a form: pressing Save twice, or a retry after a dropped reply, makes one job in Jobber.
   const [requestKey] = useState(() => crypto.randomUUID());
   const [propertyId, setPropertyId] = useState('');
   const [propertySearch, setPropertySearch] = useState('');
   const [selectedProperty, setSelectedProperty] = useState<AdminProperty | null>(null);
   const [title, setTitle] = useState('');
   const [notes, setNotes] = useState<string | null>(null);
-  const [types, setTypes] = useState<ReadonlySet<JobInspectionType>>(new Set());
+  const [lines, setLines] = useState<JobberLineItemOption[]>([]);
   const [technician, setTechnician] = useState<Person | null>(person);
   const [day, setDay] = useState(date);
 
@@ -224,33 +218,22 @@ function JobForm({
   );
   const units = useUnits(propertyId);
   const activeUnits = units.data?.items?.filter((unit) => unit.isActive) ?? [];
-  const areas = usePropertyAreas(propertyId);
-
-  const ordered = JOB_INSPECTION_TYPES.filter((type) => types.has(type));
-  const lead = jobLeadType(ordered);
   // The one unit is the unit; none is the whole property. More than one is chosen in the New job window.
-  const unitId = activeUnits.length === 1 ? activeUnits[0]!.id : '';
-  const approvedAreas = layoutAreasFor(
-    (Array.isArray(areas.data) ? areas.data : []).filter(
-      (area) => area.status === 'APPROVED' && (unitId ? !area.unitId || area.unitId === unitId : !area.unitId),
-    ),
-  );
-  const noLayout = Boolean(propertyId) && !areas.isLoading && !areas.isError && approvedAreas.length === 0;
-  const layoutWillBeSeeded = ordered.every((type) => areaScopeFor(type) === AreaScope.HVAC_SYSTEM || inspectionSeedsStandardLayout(type));
+  const unitId = activeUnits.length === 1 ? activeUnits[0]!.id : null;
 
-  /** The first thing still in the way of saving, said above the buttons. */
+  /** The first thing still in the way of saving, said above the buttons. Only the client is required. */
   const blocker = !propertyId
-    ? 'Choose a property.'
-    : units.isLoading || areas.isLoading
+    ? 'Choose the client or address.'
+    : units.isLoading
       ? 'Checking the property…'
       : activeUnits.length > 1
         ? 'This property has more than one unit. Choose the unit in More Options.'
         : !day
           ? 'Choose the day.'
-          : ordered.length === 0
-            ? 'Add at least one line item.'
-            : noLayout && !layoutWillBeSeeded
-              ? 'This property has no layout for that inspection yet. Finish it in More Options.'
+          : catalog.isLoading
+            ? 'Checking Jobber…'
+            : !catalog.data?.canSend
+              ? (catalog.data?.reason ?? 'Jobber could not be reached. Use More Options.')
               : null;
   const [pressed, setPressed] = useState(false);
 
@@ -258,7 +241,7 @@ function JobForm({
     date: day,
     technicianId: technician?.id,
     propertyId: propertyId || undefined,
-    inspectionTypes: ordered,
+    inspectionTypes: inspectionTypesOfLines(lines.map((line) => line.name)),
     title: title.trim() || undefined,
     notes: notes?.trim() || undefined,
     from: 'from the Schedule',
@@ -267,25 +250,28 @@ function JobForm({
   const save = () => {
     setPressed(true);
     if (blocker || create.isPending) return;
-    // The services an occupied inspection always has, as the New job window starts with them.
-    const services = bookingForm(null, types.has('OCCUPIED') ? 'OCCUPIED' : 'NONE');
-    const input: CreateJobInput = {
-      propertyId,
-      unitId: unitId || undefined,
-      scheduledAt: new Date(day).toISOString(),
-      technicianId: technician?.id,
-      title: title.trim() || undefined,
-      inspectionTypes: ordered,
-      visitServices: isBookableInspectionType(lead) && booksAnyService(services.services) ? servicesFromForm(services) : undefined,
-      internalNotes: notes?.trim() || undefined,
-      requestKey,
-    };
-    create.mutate(input, {
-      onSuccess: (job) => {
-        toast.success(`Job ${job.number} saved`, { description: job.title });
-        onDone();
+    create.mutate(
+      {
+        requestKey,
+        propertywareBuildingId: propertyId,
+        propertywareUnitId: unitId,
+        title: title.trim(),
+        instructions: notes?.trim() ?? '',
+        date: day,
+        technicianId: technician?.id ?? null,
+        // The id alone: the server reads the name and the price from Jobber.
+        lineItems: lines.map((line) => ({ productOrServiceId: line.id, quantity: 1 })),
       },
-    });
+      {
+        onSuccess: (job) => {
+          toast.success(job.jobNumber ? `Job #${job.jobNumber} is in Jobber` : 'The job is in Jobber', {
+            description: 'It is on the Schedule now.',
+            action: { label: 'Open the job', onClick: () => window.location.assign(jobberJobHref(job.jobberJobId)) },
+          });
+          onDone();
+        },
+      },
+    );
   };
 
   return (
@@ -343,16 +329,17 @@ function JobForm({
         />
       )}
       <div className="space-y-1.5">
-        <LineItemPicker onChange={setTypes} selected={types} />
-        {ordered.length ? (
-          <ul aria-label="Line items" className="flex flex-wrap gap-1.5">
-            {ordered.map((type) => (
-              <li className="bg-muted flex min-w-0 items-center gap-1 rounded-full py-0.5 pr-1 pl-2.5" key={type}>
-                <span className="truncate">{JOB_INSPECTION_LABEL[type]}</span>
+        <LineItemPicker loading={catalog.isLoading} onChange={setLines} options={catalog.data?.items ?? []} selected={lines} />
+        {lines.length ? (
+          <ul aria-label="Line items" className="space-y-1">
+            {lines.map((line) => (
+              <li className="bg-muted flex min-w-0 items-center gap-2 rounded-md py-1 pr-1 pl-2.5" key={line.id}>
+                <span className="min-w-0 flex-1 truncate">{line.name}</span>
+                <span className="text-muted-foreground shrink-0 tabular-nums">{priceLabel(line.unitPrice)}</span>
                 <button
-                  aria-label={`Remove ${JOB_INSPECTION_LABEL[type]}`}
+                  aria-label={`Remove ${line.name}`}
                   className="text-muted-foreground hover:text-heading rounded-full p-0.5"
-                  onClick={() => setTypes(new Set(ordered.filter((other) => other !== type)))}
+                  onClick={() => setLines(lines.filter((other) => other.id !== line.id))}
                   type="button"
                 >
                   <XIcon className="size-3.5" />
@@ -390,7 +377,7 @@ function JobForm({
         </div>
         <div className="space-y-1">
           <Label htmlFor="new-job-hours">Duration in hours</Label>
-          {/* A job has a day and no length yet: shown where Jobber has it, and not changed here. */}
+          {/* A visit has a day and no length yet: shown where Jobber has it, and not changed here. */}
           <Input disabled id="new-job-hours" title={COMING_NEXT} value="1" readOnly />
         </div>
       </div>
@@ -408,7 +395,7 @@ function JobForm({
       ) : null}
       {create.isError ? (
         <p className="text-destructive text-xs" role="alert">
-          {create.error instanceof Error ? create.error.message : 'It could not be saved.'}
+          {create.error instanceof Error ? create.error.message : 'It could not be sent to Jobber.'}
         </p>
       ) : null}
       <div className="grid grid-cols-2 gap-2">
@@ -416,25 +403,34 @@ function JobForm({
           More Options
         </Button>
         <Button disabled={create.isPending} type="submit">
-          {create.isPending ? 'Saving…' : 'Save'}
+          {create.isPending ? 'Sending…' : 'Save'}
         </Button>
       </div>
       <p className="bg-muted rounded-md px-2 py-1.5 text-[11px]" role="note">
-        Saved as a job in this app. Nothing is sent to Jobber from here: More Options books it there too.
+        {catalog.data && !catalog.data.canSend
+          ? `${catalog.data.reason ?? 'Nothing is sent to Jobber from here now.'}`
+          : 'Save makes this job in Jobber, and it comes onto the Schedule from there. Only the client is required.'}
       </p>
     </form>
   );
 }
 
-/** Jobber's Add Line Item, for what a job here is made of: its inspections. A tick beside each one on the job. */
+/** Jobber's Add Line Item: its own Products & Services, by name, with its price. A tick beside each one on the job. */
 function LineItemPicker({
+  options,
+  loading,
   selected,
   onChange,
 }: {
-  selected: ReadonlySet<JobInspectionType>;
-  onChange: (types: ReadonlySet<JobInspectionType>) => void;
+  options: JobberLineItemOption[];
+  loading: boolean;
+  selected: JobberLineItemOption[];
+  onChange: (lines: JobberLineItemOption[]) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState('');
+  const words = search.trim().toLowerCase();
+  const shown = words ? options.filter((option) => option.name.toLowerCase().includes(words)) : options;
   return (
     <Popover onOpenChange={setOpen} open={open}>
       <PopoverTrigger asChild>
@@ -443,29 +439,43 @@ function LineItemPicker({
           Add Line Item
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="start" aria-label="Add Line Item" className="w-60 p-0">
-        <ul aria-label="Inspections" className="max-h-56 overflow-y-auto py-1" role="listbox">
-          {JOB_INSPECTION_TYPES.map((type) => {
-            const ticked = selected.has(type);
-            return (
-              <li aria-selected={ticked} key={type} role="option">
-                <button
-                  className="hover:bg-muted flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm"
-                  onClick={() => {
-                    const next = new Set(selected);
-                    if (ticked) next.delete(type);
-                    else next.add(type);
-                    onChange(next);
-                  }}
-                  type="button"
-                >
-                  <span className="min-w-0 flex-1 truncate">{JOB_INSPECTION_LABEL[type]}</span>
-                  <CheckIcon className={cn('size-4 shrink-0', ticked ? 'text-primary' : 'invisible')} />
-                </button>
-              </li>
-            );
-          })}
-        </ul>
+      <PopoverContent align="start" aria-label="Add Line Item" className="w-72 p-0">
+        <div className="border-b p-1.5">
+          <Input aria-label="Search line items" onChange={(event) => setSearch(event.target.value)} placeholder="Name" value={search} />
+        </div>
+        {shown.length ? (
+          <ul aria-label="Jobber's products and services" className="max-h-56 overflow-y-auto py-1" role="listbox">
+            {shown.map((option) => {
+              const ticked = selected.some((line) => line.id === option.id);
+              return (
+                <li aria-selected={ticked} key={option.id} role="option">
+                  <button
+                    className="hover:bg-muted flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm"
+                    onClick={() => onChange(ticked ? selected.filter((line) => line.id !== option.id) : [...selected, option])}
+                    type="button"
+                  >
+                    <CheckIcon className={cn('size-4 shrink-0', ticked ? 'text-primary' : 'invisible')} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate">{option.name}</span>
+                      {option.description ? (
+                        <span className="text-muted-foreground block truncate text-xs">{option.description}</span>
+                      ) : null}
+                    </span>
+                    <span className="text-muted-foreground shrink-0 tabular-nums">{priceLabel(option.unitPrice)}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <p className="text-muted-foreground px-3 py-3 text-xs" role="status">
+            {loading
+              ? "Reading Jobber's products and services…"
+              : options.length
+                ? 'Nothing by that name.'
+                : "Jobber's products and services could not be read. The job can still be saved without a line item."}
+          </p>
+        )}
       </PopoverContent>
     </Popover>
   );
