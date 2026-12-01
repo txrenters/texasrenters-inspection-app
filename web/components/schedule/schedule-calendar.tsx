@@ -725,34 +725,38 @@ function DayView({
           {grid.map((column) =>
             menu(
               column,
-              <div className={cn('flex min-w-0 flex-col items-center gap-1 border-l px-2 py-2.5', only === column.key && 'bg-primary/10')}>
-                {onPickOnly ? (
-                  // Their name is the way to see only them on the map (2026-12-01); pressed while it does.
-                  <button
-                    aria-pressed={only === column.key}
-                    className={cn(
-                      'focus-visible:ring-ring/50 hover:bg-accent flex max-w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-1.5 py-0.5 outline-none focus-visible:ring-[3px]',
-                      only === column.key && 'ring-primary ring-2',
-                    )}
-                    onClick={() => onPickOnly(column.key)}
-                    title={only === column.key ? 'Show everyone on the map' : `Show only ${column.name} on the map`}
-                    type="button"
-                  >
-                    <PersonDisc name={column.technicianId ? column.name : null} />
-                    <span className={cn('truncate text-sm font-semibold', column.technicianId ? 'text-heading' : 'text-warning')}>
-                      {column.name}
-                    </span>
-                  </button>
-                ) : (
+              onPickOnly ? (
+                // The whole head of their column -- the name, the picture, the count -- is the way to see only
+                // them on the map, not the name alone (the office, 2026-12-02); pressed while it does.
+                <button
+                  aria-pressed={only === column.key}
+                  className={cn(
+                    'focus-visible:ring-ring/50 hover:bg-accent flex min-w-0 cursor-pointer flex-col items-center gap-1 border-l px-2 py-2.5 outline-none focus-visible:ring-[3px] focus-visible:ring-inset',
+                    only === column.key && 'bg-primary/10 ring-primary hover:bg-primary/15 ring-2 ring-inset',
+                  )}
+                  onClick={() => onPickOnly(column.key)}
+                  title={only === column.key ? 'Show everyone on the map' : `Show only ${column.name} on the map`}
+                  type="button"
+                >
                   <span className="flex max-w-full min-w-0 items-center gap-2">
                     <PersonDisc name={column.technicianId ? column.name : null} />
                     <span className={cn('truncate text-sm font-semibold', column.technicianId ? 'text-heading' : 'text-warning')}>
                       {column.name}
                     </span>
                   </span>
-                )}
-                <VisitCount count={column.rows.filter(counts).length} />
-              </div>,
+                  <VisitCount count={column.rows.filter(counts).length} />
+                </button>
+              ) : (
+                <div className="flex min-w-0 flex-col items-center gap-1 border-l px-2 py-2.5">
+                  <span className="flex max-w-full min-w-0 items-center gap-2">
+                    <PersonDisc name={column.technicianId ? column.name : null} />
+                    <span className={cn('truncate text-sm font-semibold', column.technicianId ? 'text-heading' : 'text-warning')}>
+                      {column.name}
+                    </span>
+                  </span>
+                  <VisitCount count={column.rows.filter(counts).length} />
+                </div>
+              ),
             ),
           )}
         </div>
