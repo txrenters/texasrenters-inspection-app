@@ -2,10 +2,12 @@
 
 import type { WorkOrderSuggestion, WorkOrderSuggestionList } from '@texasrenters/shared';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowRightIcon, CalendarIcon, MapPinIcon, SparklesIcon, XIcon } from 'lucide-react';
+import { ArrowRightIcon, CalendarIcon, MapPinIcon, SearchIcon, SparklesIcon, XIcon } from 'lucide-react';
 import Link from 'next/link';
+import { useState } from 'react';
 
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { api } from '@/lib/api';
 import { formatScheduledDate } from '@/lib/format';
@@ -57,6 +59,23 @@ export function AiSuggestionsButton({ open, onToggle }: { open: boolean; onToggl
  * office, 2026-12-01: "it should show there, like point it to map"). Picking
  * one asks the server nothing: the card only says which was picked.
  */
+/**
+ * Whether a suggestion is one the search is looking for (the office,
+ * 2026-12-02: "add a search box in ... ai suggestion"): every word typed is
+ * somewhere in its address, its work order number, who is suggested, or what
+ * the problem is. Done in the browser over the suggestions already read --
+ * typing asks the server nothing.
+ */
+export function matchesSearch(item: WorkOrderSuggestion, search: string): boolean {
+  const words = search.toLowerCase().replace(/#/g, ' ').split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const text = [item.property, item.workOrderNumber ? `wo${item.workOrderNumber} ${item.workOrderNumber}` : '', item.technician?.name, item.summary]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+  return words.every((word) => text.includes(word));
+}
+
 export function AiSuggestionsCard({
   onClose,
   beside = false,
@@ -73,8 +92,10 @@ export function AiSuggestionsCard({
 }) {
   const query = useWorkOrderSuggestions(true);
   const items = query.data?.items ?? [];
-  const picks = items.filter((item) => item.kind === 'SUGGESTED');
-  const stuck = items.filter((item) => item.kind !== 'SUGGESTED');
+  const [search, setSearch] = useState('');
+  const found = items.filter((item) => matchesSearch(item, search));
+  const picks = found.filter((item) => item.kind === 'SUGGESTED');
+  const stuck = found.filter((item) => item.kind !== 'SUGGESTED');
 
   return (
     <section
@@ -108,6 +129,19 @@ export function AiSuggestionsCard({
       <p className="text-muted-foreground border-b px-3 py-2 text-xs">
         Who the matcher would send to each work order nobody is on, and on which day. Nothing is assigned from here.
       </p>
+      {items.length ? (
+        <div className="relative border-b px-2 py-1.5">
+          <SearchIcon aria-hidden className="text-muted-foreground pointer-events-none absolute top-1/2 left-4 size-3.5 -translate-y-1/2" />
+          <Input
+            aria-label="Search AI suggestions"
+            className="h-8 pl-7 text-sm"
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Address, WO number or technician"
+            type="search"
+            value={search}
+          />
+        </div>
+      ) : null}
       <div className="min-h-0 flex-1 overflow-y-auto p-2">
         {query.isError ? (
           <p className="text-destructive px-1 py-2 text-sm" role="alert">
@@ -121,6 +155,11 @@ export function AiSuggestionsCard({
           </div>
         ) : !items.length ? (
           <p className="text-muted-foreground px-1 py-4 text-sm">No work order is waiting for somebody.</p>
+        ) : !found.length ? (
+          <p className="text-muted-foreground px-1 py-4 text-sm" role="status">
+            No suggestion matches “{search.trim()}”.
+            {query.data?.more ? ' Only the first of those waiting are listed here: Work orders has them all.' : ''}
+          </p>
         ) : (
           <>
             {picks.length ? (
@@ -209,21 +248,31 @@ function Suggestion({
         {item.scope ? `${item.scope === 'MAJOR' ? 'Major' : 'Minor'} job` : 'Job'}
         {item.confidence !== null ? ` · ${item.confidence}% sure` : ''}
       </p>
-      {/* The day to do it, by the office's rules, and why that day. */}
-      <p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs">
-        <CalendarIcon aria-hidden className="text-primary size-3.5 shrink-0" />
-        <span className="text-heading font-medium">{formatScheduledDate(item.suggestedDate)}</span>
-        {item.emergency ? (
-          <span className="border-destructive/50 bg-destructive/10 text-destructive rounded-full border px-1.5 text-[10px] leading-4 font-semibold">
-            Emergency · same day
-          </span>
-        ) : null}
-        {item.overdue ? (
-          <span className="border-destructive/50 bg-destructive/10 text-destructive rounded-full border px-1.5 text-[10px] leading-4 font-semibold">
-            Late
-          </span>
-        ) : null}
-      </p>
+      {/*
+        The two days, each said for what it is (the office, 2026-12-02: "there should be label like created:
+        suggested:"): when the work order was created, and the day to do it by the office's rules.
+      */}
+      <dl className="mt-1 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-0.5 text-xs">
+        <dt className="text-muted-foreground">Created:</dt>
+        <dd>{formatScheduledDate(item.created)}</dd>
+        <dt className="text-muted-foreground flex items-center gap-1">
+          <CalendarIcon aria-hidden className="text-primary size-3.5 shrink-0" />
+          Suggested:
+        </dt>
+        <dd className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+          <span className="text-heading font-medium">{formatScheduledDate(item.suggestedDate)}</span>
+          {item.emergency ? (
+            <span className="border-destructive/50 bg-destructive/10 text-destructive rounded-full border px-1.5 text-[10px] leading-4 font-semibold">
+              Emergency · same day
+            </span>
+          ) : null}
+          {item.overdue ? (
+            <span className="border-destructive/50 bg-destructive/10 text-destructive rounded-full border px-1.5 text-[10px] leading-4 font-semibold">
+              Late
+            </span>
+          ) : null}
+        </dd>
+      </dl>
       <p className="text-muted-foreground text-xs">{dayWords(item)}</p>
       {item.summary ? <p className="mt-1 line-clamp-2 text-xs">{item.summary}</p> : null}
       <div className="mt-1.5 flex items-center gap-1.5">
@@ -240,21 +289,24 @@ function Suggestion({
         )}
       </div>
       <p className="text-muted-foreground mt-0.5 text-xs">{item.reason}</p>
-      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+      {/* Buttons, not underlined words (the office, 2026-12-02): the two things to do with a suggestion. */}
+      <div className="mt-2 flex flex-wrap items-center gap-1.5">
         {onPick ? (
-          <button
+          <Button
             aria-pressed={onMap}
-            className="text-primary inline-flex items-center gap-1 text-xs font-medium underline underline-offset-2"
+            className="h-7 px-2 text-xs"
             onClick={() => onPick(item)}
+            size="sm"
             type="button"
+            variant={onMap ? 'default' : 'outline'}
           >
             <MapPinIcon aria-hidden className="size-3.5" />
             Show on the map
-          </button>
+          </Button>
         ) : null}
-        <Link className="text-primary text-xs font-medium underline underline-offset-2" href={`/inspections/${item.inspectionId}`}>
-          Open the work order
-        </Link>
+        <Button asChild className="h-7 px-2 text-xs" size="sm" variant="outline">
+          <Link href={`/inspections/${item.inspectionId}`}>Open the work order</Link>
+        </Button>
       </div>
     </li>
   );
