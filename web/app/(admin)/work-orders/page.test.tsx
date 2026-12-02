@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { toast } from 'sonner';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import WorkOrdersPage from './page';
@@ -24,6 +25,15 @@ vi.mock('@/lib/url-state', () => ({ useUrlState: () => [url.state, url.set, vi.f
 // The skill-matching buttons have their own test; here they would need a
 // signed-in session and a query client the page's tests do not set up.
 vi.mock('@/components/work-order-matching-actions', () => ({ WorkOrderMatchingActions: () => null }));
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+/** The file is made and saved by the export module, tested on its own; here it records what it was asked for. */
+const exporter = vi.hoisted(() => ({
+  WORK_ORDERS_TITLE: 'Work orders',
+  fetchWorkOrdersForExport: vi.fn(),
+  downloadWorkOrdersCsv: vi.fn(),
+  downloadWorkOrdersPdf: vi.fn(),
+}));
+vi.mock('@/lib/work-order-export/work-order-export', () => exporter);
 
 const DEFAULTS = { page: 1, q: '' };
 
@@ -59,6 +69,72 @@ const asked = () => hooks.useInspections.mock.calls.at(-1)![0] as Record<string,
 beforeEach(() => {
   hooks.useInspections.mockReset();
   url.set.mockReset();
+  vi.mocked(toast.error).mockReset();
+  exporter.fetchWorkOrdersForExport.mockReset();
+  exporter.downloadWorkOrdersCsv.mockReset();
+  exporter.downloadWorkOrdersPdf.mockReset();
+});
+
+/** Opens a menu as a pointer does: Radix opens on pointer-down, not on click. */
+const openMenu = (name: string) =>
+  fireEvent.pointerDown(screen.getByRole('button', { name }), { button: 0, pointerId: 1, pointerType: 'mouse' });
+
+/** Exporting the list, as on Properties and Tenants: the search on screen, every page of it. */
+describe('exporting the list', () => {
+  it('saves every work order the search matches as a CSV, not just the page on screen', async () => {
+    const rows = [row()];
+    exporter.fetchWorkOrdersForExport.mockResolvedValue(rows);
+    mount({ page: 3, q: '44781' });
+
+    openMenu('Export');
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'CSV (spreadsheet)' }));
+
+    await waitFor(() => expect(exporter.downloadWorkOrdersCsv).toHaveBeenCalledWith(rows));
+    expect(exporter.fetchWorkOrdersForExport).toHaveBeenCalledWith({ search: '44781' });
+    expect(exporter.downloadWorkOrdersPdf).not.toHaveBeenCalled();
+  });
+
+  it('prints a PDF headed by the list and the search', async () => {
+    const rows = [row()];
+    exporter.fetchWorkOrdersForExport.mockResolvedValue(rows);
+    mount({ q: 'Demo' });
+
+    openMenu('Export');
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'PDF' }));
+
+    await waitFor(() => expect(exporter.downloadWorkOrdersPdf).toHaveBeenCalledTimes(1));
+    const [sent, heading] = exporter.downloadWorkOrdersPdf.mock.calls[0]!;
+    expect(sent).toBe(rows);
+    expect(heading).toMatchObject({ title: 'Work orders', filters: ['Search: “Demo”'] });
+  });
+
+  it('names no filter when there is no search', async () => {
+    exporter.fetchWorkOrdersForExport.mockResolvedValue([row()]);
+    mount();
+
+    openMenu('Export');
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'PDF' }));
+
+    await waitFor(() => expect(exporter.downloadWorkOrdersPdf).toHaveBeenCalled());
+    expect(exporter.fetchWorkOrdersForExport).toHaveBeenCalledWith({ search: '' });
+    expect(exporter.downloadWorkOrdersPdf.mock.calls[0]![1]).toMatchObject({ filters: [] });
+  });
+
+  it('says why when the list could not be read', async () => {
+    exporter.fetchWorkOrdersForExport.mockRejectedValue(new Error('You do not have permission to read inspections.'));
+    mount();
+
+    openMenu('Export');
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'CSV (spreadsheet)' }));
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('You do not have permission to read inspections.'));
+    expect(exporter.downloadWorkOrdersCsv).not.toHaveBeenCalled();
+  });
+
+  it('cannot be pressed on an empty list', () => {
+    mount({}, []);
+    expect(screen.getByRole('button', { name: 'Export' }).hasAttribute('disabled')).toBe(true);
+  });
 });
 
 describe('what the page asks for', () => {
