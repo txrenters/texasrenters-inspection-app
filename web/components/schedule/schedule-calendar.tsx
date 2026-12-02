@@ -3,7 +3,8 @@
 import type { JobberDayComparison, JobberDayRow, WorkOrderSuggestion } from '@texasrenters/shared';
 import { useQueries } from '@tanstack/react-query';
 import { ArrowLeftIcon, ArrowRightIcon, ChevronDownIcon, MapIcon, PlusIcon } from 'lucide-react';
-import { Fragment, useMemo, useState, type MouseEvent, type ReactElement, type ReactNode } from 'react';
+import { Fragment, useMemo, useState, type DragEvent, type MouseEvent, type ReactElement, type ReactNode } from 'react';
+import { toast } from 'sonner';
 
 import { useNewJob, type NewJobPrefill } from '@/components/jobs/new-job-context';
 import { FilterPill, type FilterOption } from '@/components/planning/filter-pill';
@@ -26,7 +27,8 @@ import { businessToday } from '@/lib/clock';
 import { fromDateValue, toDateValue } from '@/lib/date-range';
 import { formatDay } from '@/lib/format';
 import { typeTitle } from '@/lib/inspection-type-tone';
-import { ScheduleEditsContext } from '@/lib/jobber-visit-changes';
+import { ScheduleEditsContext, useJobberVisitDrop, useScheduleEdits } from '@/lib/jobber-visit-changes';
+import { droppedClock } from '@/lib/schedule-drag';
 import { createHoverStore, ScheduleHoverContext } from '@/lib/schedule-hover';
 import { jobberDayQuery } from '@/lib/queries';
 import {
@@ -547,15 +549,20 @@ function DayMenu({
   );
 }
 
+/** What makes a card draggable on the Day view; undefined for one that cannot be moved. */
+type DragOf = (row: JobberDayRow) => { onStart: () => void; onEnd: () => void; moving: boolean } | undefined;
+
 /** A stack of Anytime visits, the first few showing and the rest a click away. */
 function VisitStack({
   date,
+  dragOf,
   nameOf,
   rows,
   shown,
   showPerson,
 }: {
   date: string;
+  dragOf?: DragOf;
   nameOf: NameOf;
   rows: readonly JobberDayRow[];
   shown: number;
@@ -566,7 +573,7 @@ function VisitStack({
   return (
     <div className="flex min-w-0 flex-col gap-1">
       {visible.map((row) => (
-        <CalendarVisit date={date} key={row.key} person={nameOf(row)} row={row} showPerson={showPerson} />
+        <CalendarVisit date={date} drag={dragOf?.(row)} key={row.key} person={nameOf(row)} row={row} showPerson={showPerson} />
       ))}
       {rows.length > shown ? (
         <button
@@ -594,6 +601,8 @@ interface GridColumn {
  */
 function TimeGrid({
   columns,
+  dragOf,
+  drop,
   mapDay = null,
   menu,
   nameOf,
@@ -602,6 +611,14 @@ function TimeGrid({
   today,
 }: {
   columns: GridColumn[];
+  /** The Day view's: its cards can be dragged, and dropped on a column's hours. */
+  dragOf?: (row: JobberDayRow, column: GridColumn) => ReturnType<DragOf>;
+  drop?: {
+    /** The column and hour a dragged card is over now, for the mark under it. */
+    over: { key: string; start: string } | null;
+    onOver: (column: GridColumn, start: string) => void;
+    onDrop: (column: GridColumn, start: string) => void;
+  };
   /** The Week view's: a click on a day's hours picks it for the map. */
   mapDay?: string | null;
   /** Gives each column its day menu, as the view above it does. */
@@ -623,6 +640,9 @@ function TimeGrid({
   const height = hours.length * HOUR_PX;
   const now = texasMinutes(new Date());
   const offset = (minutes: number) => ((minutes - span.from * 60) / 60) * HOUR_PX;
+  /** The clock time under the pointer in a column's hours. */
+  const clockAt = (event: DragEvent<HTMLElement>) =>
+    droppedClock(span.from * 60 + ((event.clientY - event.currentTarget.getBoundingClientRect().top) / HOUR_PX) * 60);
 
   return (
     <div className="grid border-t" style={{ gridTemplateColumns: template }}>
@@ -650,10 +670,41 @@ function TimeGrid({
               onPickDay && mapDay !== null && 'cursor-pointer',
               onPickDay && mapDay === column.date && 'bg-primary/10',
             )}
+            data-drop-hours={drop ? column.key : undefined}
             key={column.key}
             onClick={onPickDay ? pickOnGround(mapDay, column.date, onPickDay) : undefined}
+            onDragOver={
+              drop
+                ? (event) => {
+                    event.preventDefault();
+                    event.dataTransfer.dropEffect = 'move';
+                    drop.onOver(column, clockAt(event));
+                  }
+                : undefined
+            }
+            onDrop={
+              drop
+                ? (event) => {
+                    event.preventDefault();
+                    drop.onDrop(column, clockAt(event));
+                  }
+                : undefined
+            }
             style={{ height }}
           >
+            {drop?.over?.key === column.key ? (
+              // Where the card would start if let go now.
+              <span
+                aria-hidden
+                className="bg-primary/15 border-primary pointer-events-none absolute inset-x-1 z-10 rounded-md border border-dashed px-1 font-mono text-[10.5px]"
+                style={{
+                  top: offset(Number(drop.over.start.slice(0, 2)) * 60 + Number(drop.over.start.slice(3))),
+                  height: HOUR_PX,
+                }}
+              >
+                {drop.over.start}
+              </span>
+            ) : null}
             {hours.map((hour) => (
               <span
                 aria-hidden
@@ -679,6 +730,7 @@ function TimeGrid({
                 <CalendarVisit
                   className="absolute w-auto shadow-xs"
                   date={column.date}
+                  drag={dragOf?.(row, column)}
                   key={row.key}
                   person={nameOf(row)}
                   row={row}
@@ -719,6 +771,58 @@ function DayView({
 }) {
   const columns = dayColumns(day).filter((column) => !hidden.technicians.has(technicianKey(column.technicianId)));
   const template = `3.5rem repeat(${columns.length}, minmax(12rem, 1fr))`;
+  /**
+   * A card dragged to another column or hour, as Jobber's are (the office,
+   * 2026-12-03). Only a visit Jobber has, not done or deleted, for somebody who
+   * may change work, while the Schedule's windows change anything: the drop is
+   * the same change the visit's Edit window makes. A task, an event and a visit
+   * only here stay where they are.
+   */
+  const edits = useScheduleEdits();
+  const moveVisit = useJobberVisitDrop();
+  const [dragging, setDragging] = useState<{ row: JobberDayRow; from: { technicianId: string | null; name: string } } | null>(null);
+  const [over, setOver] = useState<{ key: string; start: string | null } | null>(null);
+  const canDrag = (row: JobberDayRow) =>
+    edits !== 'off' &&
+    dayMenu.canCreate &&
+    Boolean(row.jobberVisitId) &&
+    !row.item &&
+    !row.change?.deleted &&
+    !row.jobber?.completed &&
+    row.status !== 'COMPLETED' &&
+    row.status !== 'CANCELLED';
+  const dragFrom =
+    (from: { technicianId: string | null; name: string }): DragOf =>
+    (row) =>
+      canDrag(row)
+        ? {
+            moving: dragging?.row.key === row.key || (moveVisit.isPending && moveVisit.variables?.jobberVisitId === row.jobberVisitId),
+            onStart: () => setDragging({ row, from }),
+            onEnd: () => {
+              setDragging(null);
+              setOver(null);
+            },
+          }
+        : undefined;
+  const dropOn = (to: { technicianId: string | null; name: string }, start: string | null) => {
+    const moved = dragging;
+    setDragging(null);
+    setOver(null);
+    if (!moved?.row.jobberVisitId) return;
+    // Let go where it already was: nothing is read and nothing is sent.
+    if (moved.from.technicianId === to.technicianId && start === null && !visitStart(moved.row)) return;
+    moveVisit.mutate(
+      { jobberVisitId: moved.row.jobberVisitId, from: moved.from, to, start },
+      {
+        onSuccess: (changed) => {
+          if (!changed.team && !changed.schedule) return;
+          const where = changed.team ? (to.technicianId ? `Moved to ${to.name}` : 'Moved to Unassigned') : 'Time changed';
+          toast.success(where, { description: edits === 'test' ? 'Test: saved in this app only.' : 'Sending to Jobber.' });
+        },
+        onError: (error) => toast.error(error instanceof Error ? error.message : 'The visit could not be moved.'),
+      },
+    );
+  };
   const grid = columns.map((column) => ({
     key: technicianKey(column.technicianId),
     date,
@@ -798,14 +902,36 @@ function DayView({
               column,
               // A click on its empty ground opens Jobber's small window there: Job, Request, Task, Event (2026-12-01).
               <NewWorkGround
-                className="min-w-0 border-l p-1.5"
+                className={cn(
+                  'min-w-0 border-l p-1.5',
+                  dragging && over?.key === column.key && over.start === null && 'bg-primary/10 ring-primary ring-2 ring-inset',
+                )}
+                data-drop-anytime={dragging ? column.key : undefined}
                 date={date}
                 enabled={dayMenu.canCreate}
+                onDragOver={
+                  dragging
+                    ? (event) => {
+                        event.preventDefault();
+                        event.dataTransfer.dropEffect = 'move';
+                        if (over?.key !== column.key || over.start !== null) setOver({ key: column.key, start: null });
+                      }
+                    : undefined
+                }
+                onDrop={
+                  dragging
+                    ? (event) => {
+                        event.preventDefault();
+                        dropOn({ technicianId: column.technicianId, name: column.name }, null);
+                      }
+                    : undefined
+                }
                 onNewJob={dayMenu.onNewJob}
                 technician={{ id: column.technicianId, name: column.name }}
               >
                 <VisitStack
                   date={date}
+                  dragOf={dragFrom({ technicianId: column.technicianId, name: column.name })}
                   nameOf={nameOf}
                   rows={column.rows.filter((row) => !visitStart(row))}
                   // Jobber draws who on every card, in their own column too (2026-12-02).
@@ -816,7 +942,32 @@ function DayView({
             ),
           )}
         </div>
-        <TimeGrid columns={grid} menu={menu} nameOf={nameOf} template={template} today={today} />
+        <TimeGrid
+          columns={grid}
+          // A card on the hours is dragged from the column it is drawn in.
+          dragOf={(row, column) => {
+            const person = grid.find((entry) => entry.key === column.key);
+            return person ? dragFrom({ technicianId: person.technicianId, name: person.name })(row) : undefined;
+          }}
+          drop={
+            dragging
+              ? {
+                  over: over && over.start !== null ? { key: over.key, start: over.start } : null,
+                  onOver: (column, start) => {
+                    if (over?.key !== column.key || over.start !== start) setOver({ key: column.key, start });
+                  },
+                  onDrop: (column, start) => {
+                    const person = grid.find((entry) => entry.key === column.key);
+                    if (person) dropOn({ technicianId: person.technicianId, name: person.name }, start);
+                  },
+                }
+              : undefined
+          }
+          menu={menu}
+          nameOf={nameOf}
+          template={template}
+          today={today}
+        />
       </div>
     </div>
   );
