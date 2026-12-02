@@ -18,7 +18,8 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { businessTimeOfDay, businessToday, shiftDay } from '@/lib/clock';
 import { formatRelative, formatScheduledDate } from '@/lib/format';
 import { JOBBER_DAY_LABEL, TYPE_MARK, isOneSided, jobberDayTone } from '@/lib/jobber-day';
-import { jobberDayQuery } from '@/lib/queries';
+import { PendingWorkOrderProvider } from '@/lib/pending-work-order';
+import { jobberDayQuery, useInspection } from '@/lib/queries';
 import { parseCalendarView } from '@/lib/schedule-calendar';
 import { useScheduleMemory } from '@/lib/schedule-memory';
 import { useUrlState } from '@/lib/url-state';
@@ -51,8 +52,14 @@ const isDay = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value);
 export default function SchedulePage() {
   const today = businessToday();
   // No view and no map in the address is "as I left it" (2026-12-02); a link that names one is followed.
-  const [state, setState] = useUrlState({ date: '', view: '', mode: '', map: '' });
+  const [state, setState] = useUrlState({ date: '', view: '', mode: '', map: '', wo: '' });
   const [memory, remember] = useScheduleMemory();
+  // The work order "Create job" was pressed for on the Work orders page (2026-12-03): one read of it, by its id.
+  const chosen = useInspection(state.wo);
+  const pending = useMemo(
+    () => ({ order: state.wo ? (chosen.data ?? null) : null, clear: () => setState({ wo: '' }) }),
+    [state.wo, chosen.data, setState],
+  );
   // Calendar first in both shells (the office, 2026-11-19); it was the
   // comparison in the classic console before that.
   const preferred: Mode = 'calendar';
@@ -69,6 +76,31 @@ export default function SchedulePage() {
 
   if (mode === 'calendar')
     return (
+      <PendingWorkOrderProvider value={pending}>
+        {state.wo ? (
+          <div
+            className="border-primary/40 bg-primary/5 mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border px-3 py-2 text-sm"
+            role="status"
+          >
+            {chosen.isError ? (
+              <span className="text-destructive">That work order could not be read.</span>
+            ) : !chosen.data ? (
+              <span className="text-muted-foreground">Reading the work order…</span>
+            ) : (
+              <span>
+                <span className="font-semibold">
+                  Creating a job for work order {chosen.data.workOrderNumber ? `#${chosen.data.workOrderNumber}` : ''}
+                  {chosen.data.propertywareBuilding?.name ? ` · ${chosen.data.propertywareBuilding.name}` : ''}.
+                </span>{' '}
+                Go to the day you want, then click an empty space in a technician&apos;s column: the Job form opens filled in
+                from it. Nothing is made until you press Save.
+              </span>
+            )}
+            <Button className="ml-auto" onClick={pending.clear} size="sm" variant="outline">
+              Cancel
+            </Button>
+          </div>
+        ) : null}
       <ScheduleCalendar
         modeSwitch={modeSwitch}
         onChange={(next) => {
@@ -87,6 +119,7 @@ export default function SchedulePage() {
           map: state.map === '1' || (state.map !== '0' && memory.map === true),
         }}
       />
+      </PendingWorkOrderProvider>
     );
 
   return <JobberComparison modeSwitch={modeSwitch} setState={setState} state={state} />;
