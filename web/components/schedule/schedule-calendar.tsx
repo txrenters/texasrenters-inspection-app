@@ -41,7 +41,6 @@ import {
   monthOf,
   monthTitle,
   NOBODY,
-  NO_FILTERS,
   oneCardPerJob,
   peopleOf,
   sortVisits,
@@ -56,6 +55,7 @@ import {
   type CalendarFilters,
   type CalendarView,
 } from '@/lib/schedule-calendar';
+import { useScheduleMemory } from '@/lib/schedule-memory';
 import { cn } from '@/lib/utils';
 
 import { AiSuggestionsButton, AiSuggestionsCard } from './ai-suggestions-card';
@@ -113,7 +113,10 @@ export function ScheduleCalendar({
   const { anchor, view, map } = state;
   const { has } = usePermissions();
   const canMap = has('technicians:read') && has('properties:read');
-  const [hidden, setHidden] = useState<CalendarFilters>(NO_FILTERS);
+  // What is unticked on Type, Team and Status is as this person left it (2026-12-02), in this browser.
+  const [memory, remember] = useScheduleMemory();
+  const hidden = memory.hidden;
+  const setHidden = (next: CalendarFilters) => remember({ hidden: next });
   // The AI suggestions card beside the calendar (2026-12-01). Closed until asked for: nothing is read while it is.
   const [suggestions, setSuggestions] = useState(false);
   const canSuggest = has('inspections:read');

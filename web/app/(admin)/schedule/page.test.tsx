@@ -18,7 +18,7 @@ const url = vi.hoisted(() => ({
   set: vi.fn(),
 }));
 vi.mock('@/lib/url-state', () => ({ useUrlState: () => [url.state, url.set] }));
-vi.mock('@/lib/auth', () => ({ usePermissions: () => ({ has: () => true }) }));
+vi.mock('@/lib/auth', () => ({ usePermissions: () => ({ has: () => true }), useAuth: () => ({ profile: { id: 'user-1' } }) }));
 // The calendar's map is its own test's business.
 vi.mock('@/components/schedule/schedule-map', () => ({ ScheduleMap: () => null }));
 // The New job panel is the shell's; the calendar only asks it to open.
@@ -183,5 +183,64 @@ describe('the two ways of reading it', () => {
     url.state = { date: '2026-10-07', view: 'day', mode: 'compare' };
     mountIn('jobber');
     expect(await screen.findByRole('link', { name: /1 difference/ })).toBeTruthy();
+  });
+});
+
+/** The office, 2026-12-02: "he select day instead of week, but when he return again to schedule page it goes back to week". */
+describe('the Schedule as it was left', () => {
+  const open = (state: Record<string, string>) => {
+    url.state = state;
+    return render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <ConsoleShellProvider shell="jobber">
+          <SchedulePage />
+        </ConsoleShellProvider>
+      </QueryClientProvider>,
+    );
+  };
+  const view = (name: string) => within(screen.getByRole('group', { name: 'View' })).getByRole('button', { name });
+  const stored = () => JSON.parse(window.localStorage.getItem('tr.schedule.v1:user-1') ?? '{}');
+
+  it('opens on the week the first time, and on the view chosen last after that', () => {
+    const first = open({ date: '2026-10-07' });
+    expect(view('Week').getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(view('Day'));
+    expect(url.set).toHaveBeenCalledWith({ view: 'day' });
+    expect(stored().view).toBe('day');
+    first.unmount();
+
+    // Back from another page: nothing about the view in the address.
+    open({});
+    expect(view('Day').getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('follows a link that names a view, whatever was left', () => {
+    window.localStorage.setItem('tr.schedule.v1:user-1', JSON.stringify({ view: 'day' }));
+    open({ view: 'month' });
+    expect(view('Month').getAttribute('aria-pressed')).toBe('true');
+    // Following a link is not choosing: what was left is still there.
+    expect(stored().view).toBe('day');
+  });
+
+  it('keeps the map on or off, and an address that says off is off', () => {
+    const first = open({ date: '2026-10-07', view: 'day' });
+    const map = () => screen.getByRole('button', { name: /map/i, pressed: false });
+    fireEvent.click(map());
+    expect(url.set).toHaveBeenCalledWith({ map: '1' });
+    expect(stored().map).toBe(true);
+    first.unmount();
+
+    const back = open({ view: 'day' });
+    expect(screen.getByRole('button', { name: /map/i, pressed: true })).toBeTruthy();
+    back.unmount();
+
+    open({ view: 'day', map: '0' });
+    expect(screen.getByRole('button', { name: /map/i, pressed: false })).toBeTruthy();
+  });
+
+  it('does not keep the day: the address carries it, and nothing else does', () => {
+    open({ date: '2026-10-07', view: 'day' });
+    fireEvent.click(view('Week'));
+    expect(Object.keys(stored()).sort()).toEqual(['hidden', 'map', 'view']);
   });
 });

@@ -70,7 +70,8 @@ vi.mock('@/lib/queries', () => ({
     };
   },
 }));
-vi.mock('@/lib/auth', () => ({ usePermissions: () => ({ has: () => true }) }));
+const who = vi.hoisted(() => ({ id: 'user-1' }));
+vi.mock('@/lib/auth', () => ({ usePermissions: () => ({ has: () => true }), useAuth: () => ({ profile: { id: who.id } }) }));
 // The New job panel is the shell's; here only whether it is asked to open, and with what.
 const openNewJob = vi.hoisted(() => vi.fn());
 vi.mock('@/components/jobs/new-job-context', () => ({ useNewJob: () => openNewJob }));
@@ -137,6 +138,9 @@ function mount(state: Partial<ScheduleCalendarState> = {}) {
 }
 
 beforeEach(() => {
+  // What one test unticks is not how the next finds the Schedule.
+  window.localStorage.clear();
+  who.id = 'user-1';
   asked.dates = [];
   lists.calls = [];
   onChange.mockReset();
@@ -605,5 +609,48 @@ describe('a work order not approved yet (2026-11-26)', () => {
     const ready = await screen.findByRole('button', { name: /3 Pine Rd/ });
     expect(within(ready).queryByText(/Not approved|No estimate/)).toBeNull();
     expect(screen.queryByRole('button', { name: /12 Elm Ct/ })).toBeNull();
+  });
+});
+
+/** The office, 2026-12-02: "the team should also be save based on what selectes last session ... also the type and status". */
+describe('what is unticked is as this person left it', () => {
+  const untickZoe = async () => {
+    await screen.findByText('Zoe Park');
+    fireEvent.click(screen.getByRole('button', { name: 'Team: All' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Zoe Park/ }));
+    expect(screen.queryByRole('button', { name: /9 Oak Ln/ })).toBeNull();
+  };
+
+  it('finds the Team as it was left on coming back, and asks the server nothing more for it', async () => {
+    const first = mount();
+    await untickZoe();
+    first.unmount();
+    const reads = asked.dates.length;
+
+    mount();
+    expect(await screen.findByRole('button', { name: /12 Elm Ct/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /9 Oak Ln/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Team: All' })).toBeNull();
+    // Remembering is the browser's: no request made it, and none restores it.
+    expect(asked.dates.length).toBeLessThanOrEqual(reads + 1);
+  });
+
+  it('is one person’s: somebody else at the same computer finds everybody ticked', async () => {
+    const first = mount();
+    await untickZoe();
+    first.unmount();
+
+    who.id = 'user-2';
+    mount();
+    expect(await screen.findByRole('button', { name: /9 Oak Ln/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Team: All' })).toBeTruthy();
+  });
+
+  it('shows everything when what was stored is not what this wrote', async () => {
+    window.localStorage.setItem('tr.schedule.v1:user-1', '{"hidden":{"technicians":"everyone"},"view":7}');
+    mount();
+    expect(await screen.findByRole('button', { name: /9 Oak Ln/ })).toBeTruthy();
+    window.localStorage.setItem('tr.schedule.v1:user-1', 'not json');
+    expect(await screen.findByRole('button', { name: 'Team: All' })).toBeTruthy();
   });
 });

@@ -20,6 +20,7 @@ import { formatRelative, formatScheduledDate } from '@/lib/format';
 import { JOBBER_DAY_LABEL, TYPE_MARK, isOneSided, jobberDayTone } from '@/lib/jobber-day';
 import { jobberDayQuery } from '@/lib/queries';
 import { parseCalendarView } from '@/lib/schedule-calendar';
+import { useScheduleMemory } from '@/lib/schedule-memory';
 import { useUrlState } from '@/lib/url-state';
 import { cn } from '@/lib/utils';
 
@@ -49,7 +50,9 @@ const isDay = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value);
 
 export default function SchedulePage() {
   const today = businessToday();
-  const [state, setState] = useUrlState({ date: '', view: 'week', mode: '', map: '' });
+  // No view and no map in the address is "as I left it" (2026-12-02); a link that names one is followed.
+  const [state, setState] = useUrlState({ date: '', view: '', mode: '', map: '' });
+  const [memory, remember] = useScheduleMemory();
   // Calendar first in both shells (the office, 2026-11-19); it was the
   // comparison in the classic console before that.
   const preferred: Mode = 'calendar';
@@ -68,17 +71,20 @@ export default function SchedulePage() {
     return (
       <ScheduleCalendar
         modeSwitch={modeSwitch}
-        onChange={(next) =>
+        onChange={(next) => {
+          // The view and the map are kept for next time; the day is not -- the Schedule opens on today.
+          if (next.view !== undefined || next.map !== undefined)
+            remember({ ...(next.view !== undefined ? { view: next.view } : {}), ...(next.map !== undefined ? { map: next.map } : {}) });
           setState({
             ...(next.anchor !== undefined ? { date: next.anchor === today ? '' : next.anchor } : {}),
             ...(next.view !== undefined ? { view: next.view } : {}),
-            ...(next.map !== undefined ? { map: next.map ? '1' : '' } : {}),
-          })
-        }
+            ...(next.map !== undefined ? { map: next.map ? '1' : '0' } : {}),
+          });
+        }}
         state={{
           anchor: isDay(state.date) ? state.date : today,
-          view: parseCalendarView(state.view),
-          map: state.map === '1',
+          view: state.view ? parseCalendarView(state.view) : (memory.view ?? 'week'),
+          map: state.map === '1' || (state.map !== '0' && memory.map === true),
         }}
       />
     );
