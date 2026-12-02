@@ -57,6 +57,8 @@ const stored = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+const BUILDING = '60000000-0000-4000-8000-000000000001';
+
 function setup({ existing = null as Record<string, unknown> | null, rows = [] as Array<Record<string, unknown>> } = {}) {
   const prisma: Record<string, any> = {
     scheduleItem: {
@@ -73,6 +75,17 @@ function setup({ existing = null as Record<string, unknown> | null, rows = [] as
       ]),
     },
     auditLog: { create: jest.fn().mockResolvedValue({}) },
+    propertywareBuilding: {
+      findFirst: jest.fn().mockResolvedValue({
+        id: BUILDING,
+        name: '12 Sample St',
+        addressLine1: '12 Sample St',
+        addressLine2: null,
+        city: 'Testville',
+        state: 'TX',
+        postalCode: '00000',
+      }),
+    },
     inspection: { create: jest.fn(), update: jest.fn() },
     jobberOutboundTask: { create: jest.fn(), upsert: jest.fn() },
     jobberVisitChange: { upsert: jest.fn() },
@@ -137,6 +150,44 @@ describe('making a task', () => {
       mode: 'test',
     });
     expect(audits()[0]).toMatchObject({ action: 'SCHEDULE_ITEM_CREATED', entityType: 'ScheduleItem', actorUserId: user().id });
+  });
+
+  /** The office, 2026-12-03, of the Task tab: "add address here". */
+  it("keeps where it is: this organization's property, and its address as the server reads it -- never one from the browser", async () => {
+    edits('test');
+    const { service, prisma, audits } = setup();
+    const made = await service.create(user(), task({ propertywareBuildingId: BUILDING, address: '1 Made Up Rd' }));
+
+    expect(prisma.propertywareBuilding.findFirst.mock.calls[0][0].where).toEqual({ id: BUILDING, organizationId: ORG });
+    expect(prisma.scheduleItem.create.mock.calls[0][0].data).toMatchObject({
+      propertywareBuildingId: BUILDING,
+      address: '12 Sample St, Testville, TX 00000',
+    });
+    expect(made).toMatchObject({ address: '12 Sample St, Testville, TX 00000', buildingId: BUILDING });
+    expect(audits()[0].metadata).toMatchObject({ propertywareBuildingId: BUILDING });
+  });
+
+  it('needs no address, and reads no property for a task without one', async () => {
+    edits('test');
+    const { service, prisma } = setup();
+    const made = await service.create(user(), task());
+    expect(prisma.propertywareBuilding.findFirst).not.toHaveBeenCalled();
+    expect(prisma.scheduleItem.create.mock.calls[0][0].data).toMatchObject({ propertywareBuildingId: null, address: null });
+    expect(made.address).toBeNull();
+  });
+
+  it("refuses a property that is not this organization's, and an address on an event, and saves nothing", async () => {
+    edits('test');
+    const foreign = setup();
+    foreign.prisma.propertywareBuilding.findFirst.mockResolvedValue(null);
+    await expect(foreign.service.create(user(), task({ propertywareBuildingId: BUILDING }))).rejects.toMatchObject({ code: 'PROPERTY_NOT_FOUND' });
+    expect(foreign.prisma.scheduleItem.create).not.toHaveBeenCalled();
+
+    const event = setup();
+    await expect(
+      event.service.create(user(), task({ kind: 'EVENT', technicianIds: [], propertywareBuildingId: BUILDING })),
+    ).rejects.toMatchObject({ code: 'SCHEDULE_ITEM_INVALID' });
+    expect(event.prisma.scheduleItem.create).not.toHaveBeenCalled();
   });
 
   it('makes one item for one press of Save: the same key again returns the first', async () => {
@@ -255,6 +306,8 @@ describe("a day's tasks and events", () => {
         durationMinutes: 60,
         team: [{ technicianId: ADA, name: 'Ada Example' }],
         completed: false,
+        address: null,
+        buildingId: null,
         mode: 'live',
       },
     ]);

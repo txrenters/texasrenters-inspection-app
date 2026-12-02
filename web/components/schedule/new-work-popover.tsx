@@ -540,11 +540,18 @@ function ClientPicker({
   value,
   selected,
   onChange,
+  ariaLabel = 'Client or address',
+  placeholder = 'Search client or address',
+  clearLabel,
 }: {
   id: string;
   value: string;
   selected: AdminProperty | null;
   onChange: (propertyId: string, property: AdminProperty | null) => void;
+  ariaLabel?: string;
+  placeholder?: string;
+  /** Where the address is not required: the choice that takes it off again. */
+  clearLabel?: string;
 }) {
   const [search, setSearch] = useState('');
   const properties = usePropertyOptions('', search);
@@ -560,7 +567,8 @@ function ClientPicker({
   );
   return (
     <SearchableSelect
-      ariaLabel="Client or address"
+      ariaLabel={ariaLabel}
+      clearLabel={clearLabel}
       hasMore={Boolean(properties.hasNextPage)}
       id={id}
       loadingMore={properties.isFetchingNextPage}
@@ -569,7 +577,7 @@ function ClientPicker({
       onSearch={setSearch}
       options={options}
       optionsLabel="Property options"
-      placeholder="Search client or address"
+      placeholder={placeholder}
       searchPlaceholder="Search name, address, or city…"
       selectedOption={selected ? { value: selected.id, label: propertyOptionLabel(selected.name, propertyAddress(selected)) } : undefined}
       value={value}
@@ -1044,6 +1052,8 @@ function ItemForm({
   const [day, setDay] = useState(date);
   const [hours, setHours] = useState('1');
   const [startTime, setStartTime] = useState<string | null>(null);
+  // Where a task is, when it is somewhere (the office, 2026-12-03: "add address here"). Not asked of an event.
+  const [place, setPlace] = useState<AdminProperty | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const task = kind === 'TASK';
   const words = task ? 'Instructions' : 'Details';
@@ -1058,6 +1068,7 @@ function ItemForm({
       date: day,
       startTime,
       durationHours: Number(hours),
+      propertywareBuildingId: task ? (place?.id ?? null) : null,
       technicianIds: task ? team.map((member) => member.id) : [],
     });
     if (!parsed.success) return setProblem(parsed.error.issues[0]?.message ?? 'That is not valid.');
@@ -1085,6 +1096,17 @@ function ItemForm({
         placeholder="Title"
         value={title}
       />
+      {task ? (
+        <ClientPicker
+          ariaLabel="Address"
+          clearLabel={place ? 'No address' : undefined}
+          id="new-task-property"
+          onChange={(_, record) => setPlace(record)}
+          placeholder="Search address (optional)"
+          selected={place}
+          value={place?.id ?? ''}
+        />
+      ) : null}
       {details === null ? (
         <Button onClick={() => setDetails('')} size="sm" type="button" variant="outline">
           <PlusIcon className="size-4" />

@@ -29,6 +29,8 @@ const BEN = '30000000-0000-4000-8000-000000000002';
 const calls = vi.hoisted(() => ({ made: [] as Array<{ path: string; method: string; body: any }> }));
 const server = vi.hoisted(() => ({
   refuse: null as string | null,
+  /** The one property the search finds. A task's address is checked as an id before it is sent. */
+  propertyId: 'p1',
   /** The picked property's active units, and its approved rooms. */
   units: [] as Array<{ id: string; isActive: boolean; name?: string }>,
   areas: [{ id: 'a1', name: 'Kitchen', status: 'APPROVED', unitId: null, source: 'IMPORTED' }] as unknown[],
@@ -50,7 +52,7 @@ vi.mock('@/lib/api', async (original) => ({
       return {
         page: 1,
         totalPages: 1,
-        items: [{ id: 'p1', name: '12 Sample St', addressLine1: '12 Sample St', city: 'Testville', state: 'TX', postalCode: '00000' }],
+        items: [{ id: server.propertyId, name: '12 Sample St', addressLine1: '12 Sample St', city: 'Testville', state: 'TX', postalCode: '00000' }],
       };
     if (path.endsWith('/units?page=1&pageSize=100')) return { items: server.units };
     if (path.endsWith('/areas')) return server.areas;
@@ -124,6 +126,7 @@ beforeEach(() => {
   server.refuse = null;
   holding.order = null;
   holding.clear.mockReset();
+  server.propertyId = 'p1';
   server.units = [];
   server.areas = [{ id: 'a1', name: 'Kitchen', status: 'APPROVED', unitId: null, source: 'IMPORTED' }];
   server.catalog = {
@@ -740,6 +743,45 @@ describe('a task', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New work' })).toBeNull());
   });
 
+  /** The office, 2026-12-03, of the Task tab: "add address here". */
+  it('takes an address from the properties, sends which property it is, and can take it off again', async () => {
+    server.propertyId = '60000000-0000-4000-8000-000000000001';
+    mountGround('test');
+    const window_ = await openOn('Task');
+    fireEvent.change(within(window_).getByRole('textbox', { name: 'Title' }), { target: { value: 'Pick up the keys' } });
+    const address = () => within(window_).getByRole('combobox', { name: 'Address' });
+    expect(address().textContent).toContain('Search address (optional)');
+
+    fireEvent.click(address());
+    fireEvent.click(await screen.findByRole('option', { name: /12 Sample St/ }));
+    await waitFor(() => expect(address().textContent).toContain('12 Sample St'));
+    await waitFor(() => expect(screen.queryByRole('option', { name: /12 Sample St/ })).toBeNull());
+
+    // Taken off again, and put back.
+    fireEvent.click(address());
+    fireEvent.click(await screen.findByRole('option', { name: 'No address' }));
+    await waitFor(() => expect(address().textContent).toContain('Search address (optional)'));
+    await waitFor(() => expect(screen.queryByRole('option', { name: 'No address' })).toBeNull());
+    fireEvent.click(address());
+    fireEvent.click(await screen.findByRole('option', { name: /12 Sample St/ }));
+    await waitFor(() => expect(address().textContent).toContain('12 Sample St'));
+
+    fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0]!.body).toMatchObject({ kind: 'TASK', title: 'Pick up the keys', propertywareBuildingId: '60000000-0000-4000-8000-000000000001' });
+    // The property is named; its address is the server's to write.
+    expect(writes()[0]!.body.address).toBeUndefined();
+  });
+
+  it('needs no address: a task without one says so to the server, and an event is never asked for one', async () => {
+    mountGround('test');
+    const window_ = await openOn('Task');
+    fireEvent.change(within(window_).getByRole('textbox', { name: 'Title' }), { target: { value: 'Call the vendor' } });
+    fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0]!.body.propertywareBuildingId).toBeNull();
+  });
+
   it('takes a time, a length and more people', async () => {
     mountGround('test');
     const window_ = await openOn('Task');
@@ -782,6 +824,12 @@ describe('a task', () => {
 });
 
 describe('an event', () => {
+  it('has no address to give: it is nowhere in particular', async () => {
+    mountGround('test');
+    const window_ = await openOn('Event');
+    expect(within(window_).queryByRole('combobox', { name: 'Address' })).toBeNull();
+  });
+
   it('has no Assign: it is for everyone', async () => {
     mountGround('test');
     const window_ = await openOn('Event');
@@ -876,6 +924,14 @@ describe('a task’s popup', () => {
     expect(screen.getByRole('status').textContent).toContain('saved in this app only');
     expect(durationWords(45)).toBe('45 minutes');
     expect(durationWords(60)).toBe('1 hour');
+    // One with no address has no Address heading.
+    expect(screen.queryByText('Address')).toBeNull();
+  });
+
+  it('says where it is, when it is somewhere', () => {
+    mountPopup({ ...item(), address: '12 Sample St, Testville, TX 00000', buildingId: 'p1' });
+    expect(screen.getByText('Address')).toBeTruthy();
+    expect(screen.getByText('12 Sample St, Testville, TX 00000')).toBeTruthy();
   });
 
   it('ticks it done with one request', async () => {
