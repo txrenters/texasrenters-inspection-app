@@ -251,6 +251,23 @@ describe('a day against Jobber', () => {
       expect(result.technicians.map((person) => person.name)).toEqual(expect.arrayContaining(['Moses R.', 'Amy W.']));
     });
 
+    /** The office, 2026-12-03, after a visit was dragged in Jobber from Amy to Moses: "it duplicates here, there are two sitella now". */
+    it("is in Jobber's column only when Jobber names somebody else, and still says the two differ", () => {
+      const result = day({ inspections: [inspection({ technician: AMY })] });
+
+      expect(result.rows).toHaveLength(1);
+      // Who this app has is unchanged; where the card is drawn is Jobber's.
+      expect(result.rows[0]).toMatchObject({ technicianId: 't-amy', technicianIds: ['t-moses'], state: 'TECHNICIAN_DIFFERS' });
+    });
+
+    it('stays with the person here when Jobber names nobody, or has the visit on another day', () => {
+      const nobody = day({ inspections: [inspection({ technician: AMY })], visits: [visit({ payload: { assignedUsers: { nodes: [] } } })] });
+      expect(nobody.rows[0]).toMatchObject({ technicianIds: ['t-amy'] });
+
+      const moved = day({ inspections: [inspection({ technician: AMY })], visits: [visit({ payload: { startAt: '2026-11-09T19:00:00.000Z' } })] });
+      expect(moved.rows[0]).toMatchObject({ state: 'DAY_DIFFERS', technicianIds: ['t-amy'] });
+    });
+
     it('names everybody as the team, with work on the day or not', () => {
       const result = day({ inspections: [], visits: [] });
       expect(result.technicians).toEqual([]);

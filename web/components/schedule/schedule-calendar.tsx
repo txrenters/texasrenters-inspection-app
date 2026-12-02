@@ -180,7 +180,14 @@ export function ScheduleCalendar({
     for (const item of data.items ?? [])
       for (const member of item.team) if (!names.has(member.technicianId)) names.set(member.technicianId, member.name);
   }
-  const nameOf: NameOf = (row) => (row.technicianId ? (names.get(row.technicianId) ?? personOf(row)) : null);
+  // Who a card says it is with: the person this app has, unless its columns are Jobber's and they are not
+  // one of them (2026-12-03: reassigned in Jobber, and the sync has not moved it) -- then the first of Jobber's.
+  const nameOf: NameOf = (row) => {
+    const people = peopleOf(row);
+    const lead = people.includes(row.technicianId) ? row.technicianId : (people[0] ?? row.technicianId);
+    if (!lead) return null;
+    return names.get(lead) ?? (lead === row.technicianId ? personOf(row) : (row.jobber?.technician ?? personOf(row)));
+  };
 
   const options = filterOptions(byDate, nameOf, names);
   // One card a job: its inspections on the day are one visit (2026-11-20).

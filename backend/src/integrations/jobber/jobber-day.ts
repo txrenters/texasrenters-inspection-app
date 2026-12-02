@@ -149,6 +149,25 @@ function streetOf(payload: JobberVisit | null) {
   return payload?.property?.address?.street1?.trim() || payload?.client?.name?.trim() || 'Jobber visit';
 }
 
+/**
+ * Whose columns an inspection's card is drawn in on the Day view.
+ *
+ * Everyone Jobber has on its visit who is a technician here, as Jobber's
+ * calendar draws a shared visit in each of their columns -- the person this
+ * app has first when they are one of them. When Jobber names a different
+ * person, the card is in Jobber's column only: it used to be drawn under the
+ * person here as well, so a visit dragged in Jobber from one person to another
+ * showed twice until the sync moved the inspection -- and for good once the
+ * inspection had been started, which the sync never reassigns (the office,
+ * 2026-12-03: "it duplicates here, there are two sitella now"). The row still
+ * says the two differ. With nobody Jobber names known here, it is the person
+ * this app has.
+ */
+export function columnsOf(here: string | null, inJobber: readonly string[]): string[] {
+  if (!inJobber.length) return here ? [here] : [];
+  return inJobber.includes(here ?? '') ? [here!, ...inJobber.filter((id) => id !== here)] : [...inJobber];
+}
+
 export function compareJobberDay(input: DayInput): JobberDayComparison {
   const byEmail = new Map(
     input.technicians
@@ -259,6 +278,10 @@ export function compareJobberDay(input: DayInput): JobberDayComparison {
     }
     if (payload?.startAt && businessDate(new Date(payload.startAt)) === input.date && !cancelled) countJobber(payload);
 
+    // Whether Jobber has it on this day now: only then does Jobber say whose column it is in.
+    const onDayInJobber = Boolean(
+      payload?.startAt && businessDate(new Date(payload.startAt)) === input.date && !(visit && unseen(visit)),
+    );
     states.sort((a, b) => ORDER.indexOf(a[0]) - ORDER.indexOf(b[0]));
     rows.push({
       key: inspection.id,
@@ -269,10 +292,7 @@ export function compareJobberDay(input: DayInput): JobberDayComparison {
       inspectionType: inspection.inspectionType,
       status: inspection.status,
       technicianId: chosenTeam ? (chosenTeam[0] ?? null) : (inspection.technician?.id ?? null),
-      technicianIds:
-        chosenTeam ?? [
-          ...new Set([...(inspection.technician ? [inspection.technician.id] : []), ...peopleHere(payload)]),
-        ],
+      technicianIds: chosenTeam ?? columnsOf(inspection.technician?.id ?? null, onDayInJobber ? peopleHere(payload) : []),
       here: {
         startAt: inspection.scheduledStartAt?.toISOString() ?? null,
         technician: inspection.technician?.displayName ?? null,
