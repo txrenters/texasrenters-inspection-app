@@ -1736,6 +1736,7 @@ model PropertywarePortfolioOwner {
 }
 
 model PropertywareBuilding {
+  scheduleItems ScheduleItem[]
   invoices Invoice[]
   statements InvoiceDelivery[]
   geofence PropertyGeofence?
@@ -3304,6 +3305,11 @@ model ScheduleItem {
   durationMinutes Int
   /// Who a task is for. Empty for nobody yet, and always for an event.
   technicianIds   String[]              @db.Uuid
+  /// Where a task is, when it is somewhere (2026-12-03). Never for an event.
+  propertywareBuildingId String?        @db.Uuid
+  /// The address as it read when the task was saved, so the task still says
+  /// where after the property is renamed or gone.
+  address         String?
   completedAt     DateTime?
   /// One press of Save makes one item: a retry returns the one it made.
   requestKey      String
@@ -3311,6 +3317,7 @@ model ScheduleItem {
   createdAt       DateTime              @default(now())
   updatedAt       DateTime              @updatedAt
   organization    Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  building        PropertywareBuilding? @relation(fields: [propertywareBuildingId], references: [id], onDelete: SetNull)
 
   @@unique([organizationId, requestKey])
   @@index([organizationId, mode, day])

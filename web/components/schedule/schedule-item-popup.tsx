@@ -60,6 +60,12 @@ export function ScheduleItemPopup({ item, onClose }: { item: ScheduleDayItem; on
             Completed
           </label>
         ) : null}
+        {item.address ? (
+          <section>
+            <h3 className="font-semibold">Address</h3>
+            <p className="text-muted-foreground mt-0.5">{item.address}</p>
+          </section>
+        ) : null}
         {item.details ? (
           <section>
             <h3 className="font-semibold">{task ? 'Instructions' : 'Details'}</h3>
