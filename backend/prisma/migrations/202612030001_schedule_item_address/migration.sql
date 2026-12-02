@@ -6,7 +6,7 @@ ALTER TABLE "ScheduleItem"
   ADD COLUMN "address" TEXT;
 
 ALTER TABLE "ScheduleItem" ADD CONSTRAINT "ScheduleItem_propertywareBuildingId_fkey"
-  FOREIGN KEY ("propertywareBuildingId") REFERENCES "PropertywareBuilding"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+  FOREIGN KEY ("propertywareBuildingId") REFERENCES "propertyware_buildings"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 -- An event is for everyone and is nowhere in particular.
 ALTER TABLE "ScheduleItem" ADD CONSTRAINT "ScheduleItem_event_has_no_address"
