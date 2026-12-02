@@ -785,7 +785,8 @@ function DayView({
                   date={date}
                   nameOf={nameOf}
                   rows={column.rows.filter((row) => !visitStart(row))}
-                  showPerson={false}
+                  // Jobber draws who on every card, in their own column too (2026-12-02).
+                  showPerson
                   shown={DAY_SHOWN}
                 />
               </NewWorkGround>,

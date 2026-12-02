@@ -26,6 +26,15 @@ export const personOf = (row: JobberDayRow) => row.here?.technician ?? row.jobbe
 
 export { PersonDisc };
 
+/**
+ * Jobber's own visit card (the office, 2026-12-02, with a column of Jobber's
+ * beside one of ours: "the ui in card calendar should be the same as the
+ * jobber"): filled green with white words, in every theme, where ours was a
+ * grey dashed outline. For Jobber's work that is not an inspection -- an
+ * inspection keeps its type's colour, which Jobber has no word for.
+ */
+export const JOBBER_WORK_CARD = 'border-l-jobber-visit-edge bg-jobber-visit text-jobber-visit-foreground hover:bg-jobber-visit/85';
+
 const STATUS_WORDS: Record<string, string> = {
   upcoming: 'To do',
   active: 'In progress',
@@ -39,7 +48,9 @@ const STATUS_WORDS: Record<string, string> = {
  * One visit on the calendar, as Jobber draws one: a tinted card in its type's
  * colour with who is on it, a tick once it is done, and its time when it has
  * one. A visit that differs from Jobber carries a dot; one that exists on only
- * one side is dashed, as on the comparison.
+ * one side is dashed, as on the comparison. Jobber's work that is not an
+ * inspection is Jobber's green card. A name too long for the card goes on to a
+ * second line, as Jobber's does, and no further.
  *
  * A click on a visit Jobber has opens Jobber's own popup (JobberVisitPopup):
  * the same size, moved by its handle, with its buttons -- none of which change
@@ -110,12 +121,12 @@ export function CalendarVisit({
           onMouseEnter={mark}
           onMouseLeave={unmark}
           className={cn(
-            'focus-visible:ring-ring/50 flex w-full min-w-0 items-center gap-1.5 rounded-md border-l-[3px] px-1.5 py-1 text-left text-xs leading-tight outline-none focus-visible:ring-[3px]',
+            'focus-visible:ring-ring/50 flex w-full min-w-0 items-start gap-1.5 rounded-md border-l-[3px] px-1.5 py-1 text-left text-xs leading-tight outline-none focus-visible:ring-[3px]',
             tone.bar,
             tone.tint,
-            (isOneSided(row.state) || work) && !item && 'border border-l-[3px] border-dashed',
+            isOneSided(row.state) && !work && !item && 'border border-l-[3px] border-dashed',
             item && 'border-primary/60 bg-primary/5',
-            work && 'border-muted-foreground/40 bg-muted/40',
+            work && JOBBER_WORK_CARD,
             emergency && EMERGENCY_CARD,
             (done || group === 'cancelled') && 'opacity-70',
             className,
@@ -123,15 +134,18 @@ export function CalendarVisit({
           style={style}
           type="button"
         >
-          {showPerson ? <PersonDisc className="size-4 text-[8px]" name={person} /> : null}
-          {done ? <CheckIcon aria-label="Done" className="text-success size-3 shrink-0" /> : null}
+          {showPerson ? (
+            <PersonDisc className={cn('size-4 text-[8px]', work && (person ? 'bg-jobber-visit-foreground text-jobber-visit' : 'border-jobber-visit-foreground/70 text-jobber-visit-foreground'))} name={person} />
+          ) : null}
+          {done ? <CheckIcon aria-label="Done" className={cn('mt-px size-3 shrink-0', work ? 'text-jobber-visit-foreground' : 'text-success')} /> : null}
           {emergency ? <SirenIcon aria-label="Emergency" className="text-destructive size-3 shrink-0" /> : null}
           {time ? (
-            <span className="text-muted-foreground shrink-0 font-mono text-[10.5px]">{time.replace(' ', '')}</span>
+            <span className={cn('shrink-0 font-mono text-[10.5px]', work ? 'text-jobber-visit-foreground/80' : 'text-muted-foreground')}>{time.replace(' ', '')}</span>
           ) : null}
           <span
             className={cn(
-              'text-heading min-w-0 truncate font-medium',
+              'line-clamp-2 min-w-0 font-medium break-all',
+              work ? 'text-jobber-visit-foreground' : 'text-heading',
               (group === 'cancelled' || row.change?.deleted) && 'line-through',
             )}
           >

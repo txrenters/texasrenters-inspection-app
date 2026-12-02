@@ -59,6 +59,9 @@
      rather than each status owning a second hard-coded token, which is what let
      "approved" and "completed" drift apart in the old app. */
   --color-success: var(--success);
+  --color-jobber-visit: var(--jobber-visit);
+  --color-jobber-visit-edge: var(--jobber-visit-edge);
+  --color-jobber-visit-foreground: var(--jobber-visit-foreground);
   --color-map-property: var(--map-property);
   --color-map-technician: var(--map-technician);
   --color-map-technician-stale: var(--map-technician-stale);
@@ -227,6 +230,12 @@
   --destructive: oklch(0.52 0.15 28);
   --destructive-foreground: oklch(0.985 0.002 250);
   --success: oklch(0.49 0.09 140);
+  /* Jobber's own visit card on the Schedule (2026-12-02): its dark green with
+     white words, the same in every theme, as it is in Jobber's. White on it
+     is 6.6:1. */
+  --jobber-visit: oklch(0.46 0.12 141);
+  --jobber-visit-edge: oklch(0.74 0.17 131);
+  --jobber-visit-foreground: oklch(1 0 0);
   --warning: oklch(0.52 0.1 70);
   --info: oklch(0.45 0.08 262);
   /* A distance along the roads, from Mapbox, on the Groups map's lists: a

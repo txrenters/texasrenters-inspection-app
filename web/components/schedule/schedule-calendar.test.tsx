@@ -236,6 +236,23 @@ describe('Jobber work that is not an inspection (2026-11-25)', () => {
     expect(screen.getByText('2 visits')).toBeTruthy();
   });
 
+  /** The office, 2026-12-02, with a column of Jobber's beside one of ours: "the ui in card calendar should be the same as the jobber". */
+  it("is drawn as Jobber's card: filled green and not a dashed outline, who is on it in their own column, its name on two lines at most", async () => {
+    mount();
+    const card = await screen.findByRole('button', { name: /General Maintenance - WO#44805/ });
+    expect(card.className).toContain('bg-jobber-visit');
+    expect(card.className).not.toContain('border-dashed');
+    expect(within(card).getByText('AL')).toBeTruthy();
+    const name = within(card).getByText(/General Maintenance - WO#44805/);
+    expect(name.className).toContain('line-clamp-2');
+    expect(name.className).not.toContain('truncate');
+
+    // An inspection keeps its type's colour: Jobber has no word for a type.
+    const inspection = screen.getByRole('button', { name: /12 Elm Ct/ });
+    expect(inspection.className).not.toContain('bg-jobber-visit');
+    expect(within(inspection).getByText(/12 Elm Ct/).className).toContain('line-clamp-2');
+  });
+
   it("shows what Jobber's popup does: the job, its Details, the whole address and the team (2026-11-25)", async () => {
     asked.days['2026-11-04'] = {
       ...day('2026-11-04', []),
