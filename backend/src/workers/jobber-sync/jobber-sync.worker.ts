@@ -13,7 +13,7 @@ import {
   TbpStopStatus,
 } from '@prisma/client';
 import { InspectionType } from '@prisma/client';
-import { managementPlanExcludesHvac, withoutVisitServices } from '@texasrenters/shared';
+import { managementPlanExcludesHvac, NOTHING_FROM_APP_REASON, withoutVisitServices } from '@texasrenters/shared';
 
 import {
   insertInspection,
@@ -105,6 +105,14 @@ const MAX_WITHDRAWN_PER_RUN = 15;
 
 /** Inspections the old withdrawal cancelled, removed per run (`sweepJobberCancellations`). */
 const SWEEP_BATCH = 50;
+
+/**
+ * The types walked room by room on video, whose Jobber completion is flagged
+ * when nothing came from the app (`completeFromJobber`). Not
+ * `inspectionRequiresAreaRecording`: that also takes in roof, lockbox, filter
+ * and work-order visits, which are often finished in Jobber alone.
+ */
+const WALKED_ON_VIDEO: ReadonlySet<InspectionType> = new Set([InspectionType.MOVE_IN, InspectionType.MOVE_OUT]);
 
 /**
  * On a visit's import row while the inspection is off its day because Jobber
@@ -1342,6 +1350,8 @@ export class JobberSyncWorker {
         jobberVisitTitle: true,
         jobberVisitDetails: true,
         jobberJobNumber: true,
+        // A move-in or move-out Jobber closes with nothing from the app is flagged (`completeFromJobber`).
+        inspectionType: true,
       },
     });
     if (!inspection) {
@@ -1906,11 +1916,27 @@ export class JobberSyncWorker {
    * administrator finalizes it. That guard is also what stops a loop: our own
    * completion push makes Jobber fire VISIT_COMPLETE straight back at us, and
    * by then the inspection is submitted or finalized, so it is left alone.
+   *
+   * **A move-in or move-out with nothing from the app is flagged** (2026-12-02).
+   * Both are walked on video, so when Jobber closes one the phone never
+   * started, and no video or photo is on the server, the completion has no
+   * report behind it. It still reads COMPLETED, because Jobber is right that
+   * the visit is finished. `completionBlockedReason` says nothing arrived,
+   * which is what the console flags on the list and the inspection page. On
+   * 11-30 one property's move-in was walked, nothing reached the server,
+   * Jobber's completion closed it, and nobody knew until the office opened an
+   * empty report the next day. Other types are closed as before:
+   * HVAC, occupied and filter visits are often finished in Jobber alone.
    */
   private async completeFromJobber(
     organizationId: string,
     visit: JobberVisit,
-    inspection: { id: string; status: InspectionStatus; startedAt: Date | null },
+    inspection: {
+      id: string;
+      status: InspectionStatus;
+      startedAt: Date | null;
+      inspectionType: InspectionType;
+    },
     result: JobberSyncResult,
   ) {
     if (inspection.startedAt || inspection.status !== InspectionStatus.SCHEDULED) {
@@ -1919,7 +1945,18 @@ export class JobberSyncWorker {
     }
 
     const completedAt = visit.completedAt ? new Date(visit.completedAt) : new Date();
+    const walkedOnVideo = WALKED_ON_VIDEO.has(inspection.inspectionType);
+    let nothingFromApp = false;
     await this.prisma.$transaction(async (tx) => {
+      // Any row counts, even an upload still pending: it means the phone got
+      // through to the server. Asked only of the types walked on video.
+      const appEvidence = walkedOnVideo
+        ? Boolean(
+            (await tx.inspectionMedia.findFirst({ where: { inspectionId: inspection.id }, select: { id: true } })) ??
+              (await tx.inspectionPhoto.findFirst({ where: { inspectionId: inspection.id }, select: { id: true } })),
+          )
+        : null;
+      const flagged = appEvidence === false;
       /**
        * The status is re-asserted in the WHERE clause.
        *
@@ -1929,7 +1966,11 @@ export class JobberSyncWorker {
        */
       const { count } = await tx.inspection.updateMany({
         where: { id: inspection.id, organizationId, status: InspectionStatus.SCHEDULED, startedAt: null },
-        data: { status: InspectionStatus.COMPLETED, completedAt },
+        data: {
+          status: InspectionStatus.COMPLETED,
+          completedAt,
+          ...(flagged ? { completionBlockedReason: NOTHING_FROM_APP_REASON } : {}),
+        },
       });
       if (count === 0) return;
       await tx.auditLog.create({
@@ -1944,11 +1985,22 @@ export class JobberSyncWorker {
             // Recorded because it is the whole point: no inspection was carried
             // out in this app, so there is no report behind this completion.
             capturedInApp: false,
+            // For a move-in or move-out: whether any video or photo had reached
+            // the server, and so whether the completion was flagged.
+            ...(appEvidence === null ? {} : { appEvidence, flaggedNothingFromApp: flagged }),
           },
         },
       });
       result.completedFromJobber += 1;
+      nothingFromApp = flagged;
     });
+    if (nothingFromApp)
+      this.logger.warn({
+        event: 'jobber_completed_with_nothing_from_app',
+        inspectionId: inspection.id,
+        jobberVisitId: visit.id,
+        inspectionType: inspection.inspectionType,
+      });
   }
 
   private async applyAssignment(

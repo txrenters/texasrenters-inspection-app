@@ -132,12 +132,32 @@ export async function recordAttempt(id: string): Promise<QueuedMutation[]> {
  * `isWaiting` is the third answer: not sent, not failed, not yet due -- an
  * area's submission waiting for its video to finish uploading. The entry stays
  * as it is, with its attempts untouched, and the drain carries on past it.
+ *
+ * `onDropped` is told about every entry the drain lets go of without sending
+ * it: refused, or out of attempts. Both used to vanish without a word, which
+ * is how a technician's Start job and Submit Evidence could be thrown away
+ * after Jobber closed the job, with nothing on the phone or the server to say
+ * so (2026-11-30). It is told before the entry goes, and a failure of its own
+ * never stops the drain: the note is worth less than the queue behind it.
+ * A refusal is told before the entry goes; one out of attempts, once
+ * `recordAttempt` has let it go.
  */
+export type DroppedBecause = 'refused' | 'gave-up';
+
 export async function drainQueue(
   send: (entry: QueuedMutation) => Promise<void>,
   isRetryable: (error: unknown) => boolean = () => true,
   isWaiting: (error: unknown) => boolean = () => false,
+  onDropped: (entry: QueuedMutation, error: unknown, because: DroppedBecause) => Promise<void> | void = () =>
+    undefined,
 ): Promise<{ sent: number; remaining: number }> {
+  const tell = async (entry: QueuedMutation, error: unknown, because: DroppedBecause) => {
+    try {
+      await onDropped(entry, error, because);
+    } catch {
+      // See above: never the reason the rest of the queue does not go.
+    }
+  };
   let sent = 0;
   for (const entry of await readQueue()) {
     try {
@@ -147,10 +167,16 @@ export async function drainQueue(
     } catch (error) {
       if (isWaiting(error)) continue;
       if (!isRetryable(error)) {
+        await tell(entry, error, 'refused');
         await removeMutation(entry.id, entry.queuedAt);
         continue;
       }
-      await recordAttempt(entry.id);
+      // The last attempt drops the entry inside `recordAttempt`. Asked of the
+      // queue afterwards rather than worked out from `entry.attempts`: a copy
+      // saved again while this one was being sent starts its own count, and
+      // is still waiting.
+      const after = await recordAttempt(entry.id);
+      if (!after.some((kept) => kept.id === entry.id)) await tell(entry, error, 'gave-up');
       break;
     }
   }

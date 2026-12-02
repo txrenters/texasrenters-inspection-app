@@ -17,6 +17,7 @@ import { ReorderableAreaList } from '@/src/areas/ReorderableAreaList';
 import { AddAreaSheet } from '@/src/components/AddAreaSheet';
 import { HomeButton } from '@/src/components/HomeButton';
 import { PriorityAuditList } from '@/src/components/PriorityAuditList';
+import { RefusedWritesCard } from '@/src/components/RefusedWritesCard';
 import { DetailSkeleton } from '@/src/components/ui/Skeleton';
 import type { Finding, InspectionRoom } from '@/src/domain/models';
 import { useFindings, useInspection, useRooms, useSkipAreas } from '@/src/features/queries';
@@ -279,6 +280,9 @@ export default function JobInspectionScreen() {
         <Text numberOfLines={1} className="px-5 pb-3 pt-1 text-sm text-muted-foreground">
           {item.property.address}
         </Text>
+
+        {/* An area's Submit Evidence the server refused after the phone had kept it. */}
+        <RefusedWritesCard className="mx-5 mb-3" inspectionId={item.id} />
 
         <View className="mx-5 gap-3 rounded-2xl bg-card p-5">
           <View className="flex-row items-center justify-between">

@@ -1,6 +1,12 @@
 'use client';
 
-import { isJobInspectionType, isUpcomingVisit, VISIT_STATES, visitStateOf } from '@texasrenters/shared';
+import {
+  completedWithNothingFromApp,
+  isJobInspectionType,
+  isUpcomingVisit,
+  VISIT_STATES,
+  visitStateOf,
+} from '@texasrenters/shared';
 import type { JobberDayRow, JobberDayState } from '@texasrenters/shared';
 import { ClipboardCheckIcon, TriangleAlertIcon } from 'lucide-react';
 import Link from 'next/link';
@@ -29,7 +35,7 @@ import { INSPECTION_TYPE_CHILDREN } from '@/lib/admin-navigation';
 import { usePermissions } from '@/lib/auth';
 import { businessToday } from '@/lib/clock';
 import { EMPTY, formatCount, formatScheduledDate, humanize } from '@/lib/format';
-import { openWorkWords } from '@/lib/job-page';
+import { NOTHING_FROM_APP_WORDS, openWorkWords } from '@/lib/job-page';
 import { quarterOf, recentQuarters } from '@/lib/planning';
 import { useInspections, useJobberDay, useTechnicians } from '@/lib/queries';
 import { useNewJob } from '@/components/jobs/new-job-context';
@@ -228,6 +234,20 @@ function columnsFor(type: string, jobber?: Map<string, JobberDayRow>): Array<Col
           <StatusBadge value={visitStateOf(row)} />
           {visitStateOf(row) === 'PARTIALLY_COMPLETE' ? (
             <div className="text-muted-foreground text-xs">{openWorkWords(row.openWork)}</div>
+          ) : null}
+          {/* Closed in Jobber with no report behind it (2026-12-02): said on the
+              row, so the office need not open each one to find out. `relative
+              z-10` lifts it above the row's link, or the tooltip never opens. */}
+          {completedWithNothingFromApp(row) ? (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <div className="text-warning relative z-10 flex w-fit items-center gap-1 text-xs whitespace-nowrap">
+                  <TriangleAlertIcon aria-hidden className="size-3 shrink-0" />
+                  Nothing from the app
+                </div>
+              </TooltipTrigger>
+              <TooltipContent className="max-w-xs text-pretty">{NOTHING_FROM_APP_WORDS}</TooltipContent>
+            </Tooltip>
           ) : null}
         </div>
       ),

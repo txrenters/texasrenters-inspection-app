@@ -104,3 +104,100 @@ describe('mutation queue', () => {
     expect(queue[0]!.id).toBe('room-2');
   });
 });
+
+/**
+ * What the drain lets go of without sending (2026-12-02): told to the caller,
+ * so a refused Start job or Submit Evidence is written down and reported
+ * instead of vanishing.
+ */
+describe('mutation queue, entries let go of', () => {
+  const refusal = new Error('refused');
+  const offline = new Error('offline');
+  const isRetryable = (error: unknown) => error === offline;
+
+  it('tells the caller about a refused entry before it goes, and carries on', async () => {
+    await enqueueMutation(note('room-1', 'first'));
+    await enqueueMutation(note('room-2', 'second'));
+    const dropped: { id: string; because: string; stillQueued: boolean }[] = [];
+
+    const result = await drainQueue(
+      async (entry) => {
+        if (entry.id === 'room-1') throw refusal;
+      },
+      isRetryable,
+      undefined,
+      async (entry, error, because) => {
+        expect(error).toBe(refusal);
+        dropped.push({ id: entry.id, because, stillQueued: (await readQueue()).some((kept) => kept.id === entry.id) });
+      },
+    );
+
+    expect(dropped).toEqual([{ id: 'room-1', because: 'refused', stillQueued: true }]);
+    expect(result).toEqual({ sent: 1, remaining: 0 });
+  });
+
+  it('tells the caller once an entry runs out of attempts, and not before', async () => {
+    await enqueueMutation(note('room-1', 'first'));
+    const dropped: string[] = [];
+
+    for (let attempt = 0; attempt < QUEUE_ENTRY_MAX_ATTEMPTS; attempt += 1) {
+      expect(dropped).toEqual([]);
+      await drainQueue(
+        async () => {
+          throw offline;
+        },
+        isRetryable,
+        undefined,
+        (entry, _error, because) => {
+          dropped.push(`${entry.id}:${because}`);
+        },
+      );
+    }
+
+    expect(dropped).toEqual(['room-1:gave-up']);
+    expect(await readQueue()).toEqual([]);
+  });
+
+  it('does not count a copy saved again while the last attempt was out', async () => {
+    await enqueueMutation(note('room-1', 'first'));
+    for (let attempt = 0; attempt < QUEUE_ENTRY_MAX_ATTEMPTS - 1; attempt += 1) await recordAttempt('room-1');
+    const dropped: string[] = [];
+
+    await drainQueue(
+      async () => {
+        // The technician edits the note again while this copy is being sent.
+        await enqueueMutation(note('room-1', 'second'));
+        throw offline;
+      },
+      isRetryable,
+      undefined,
+      (entry) => {
+        dropped.push(entry.id);
+      },
+    );
+
+    expect(dropped).toEqual([]);
+    expect(await readQueue()).toEqual([expect.objectContaining({ id: 'room-1', payload: { text: 'second' } })]);
+  });
+
+  it('never lets a failing note stop the rest of the queue', async () => {
+    await enqueueMutation(note('room-1', 'first'));
+    await enqueueMutation(note('room-2', 'second'));
+    const sent: string[] = [];
+
+    const result = await drainQueue(
+      async (entry) => {
+        if (entry.id === 'room-1') throw refusal;
+        sent.push(entry.id);
+      },
+      isRetryable,
+      undefined,
+      async () => {
+        throw new Error('storage full');
+      },
+    );
+
+    expect(sent).toEqual(['room-2']);
+    expect(result).toEqual({ sent: 1, remaining: 0 });
+  });
+});

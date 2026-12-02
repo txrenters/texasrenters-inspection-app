@@ -1,6 +1,6 @@
 import { useIsFocused } from '@react-navigation/native';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback } from 'react';
+import { useCallback, useEffect } from 'react';
 import { Alert } from 'react-native';
 import type { ReportableVisitService, VisitServicesReport } from '@texasrenters/shared';
 
@@ -38,6 +38,7 @@ import type {
 // `demo-storage`, both of which `offline-record-cache` already loads on the way
 // into `repositories`, so nothing new joins the cycle.
 import { clearQueryCache } from '../storage/query-cache-persistence';
+import { dismissWriteRefusals, readWriteRefusals, subscribeToWriteRefusals } from '../storage/write-refusals';
 
 import {
   beginIntent,
@@ -134,6 +135,8 @@ export const queryKeys = {
   jobStock: (inspectionId: string) => ['jobStock', inspectionId] as const,
   /** What this phone itself holds for the job: slips not yet sent, and ones the server refused. */
   jobStockLocal: (inspectionId: string) => ['jobStockLocal', inspectionId] as const,
+  refusedWritesRoot: ['refusedWrites'] as const,
+  refusedWrites: (inspectionId: string) => ['refusedWrites', inspectionId] as const,
   truckCounts: ['truckCounts'] as const,
   truckCountLocal: (countId: string) => ['truckCountLocal', countId] as const,
   truckCountRefusals: ['truckCountLocal', 'refusals'] as const,
@@ -1241,6 +1244,36 @@ export function useJobStockLocal(inspectionId: string) {
     enabled: Boolean(inspectionId),
     staleTime: 0,
     gcTime: 0,
+  });
+}
+
+/**
+ * A job's held writes the server refused, or the phone gave up on, after it
+ * had kept them (2026-12-02): see `write-refusals`. Read from the phone alone,
+ * and read again the moment the queue notes one -- the drain runs with nobody
+ * watching, often while this job is on screen -- so nothing polls.
+ */
+export function useRefusedWrites(inspectionId: string) {
+  const client = useQueryClient();
+  useEffect(
+    () => subscribeToWriteRefusals(() => void client.invalidateQueries({ queryKey: queryKeys.refusedWritesRoot })),
+    [client],
+  );
+  return useQuery({
+    queryKey: queryKeys.refusedWrites(inspectionId),
+    queryFn: async () => (await readWriteRefusals()).filter((row) => row.inspectionId === inspectionId),
+    enabled: Boolean(inspectionId),
+    staleTime: 0,
+    gcTime: 0,
+  });
+}
+
+/** "OK, I have read this": a job's refusals are put away together. */
+export function useDismissRefusedWrites(inspectionId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (ids: string[]) => dismissWriteRefusals(ids),
+    onSettled: () => void client.invalidateQueries({ queryKey: queryKeys.refusedWrites(inspectionId) }),
   });
 }
 

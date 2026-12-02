@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { InspectionStatus } from '@prisma/client';
+import { InspectionStatus, InspectionType } from '@prisma/client';
+import { NOTHING_FROM_APP_PREFIX, NOTHING_FROM_APP_REASON } from '@texasrenters/shared';
 
 import {
   JobberSyncWorker,
@@ -40,11 +41,21 @@ const emptyResult = (): JobberSyncResult => ({
   truncated: false,
 });
 
-type InspectionRow = { id: string; status: InspectionStatus; startedAt: Date | null };
+type InspectionRow = {
+  id: string;
+  status: InspectionStatus;
+  startedAt: Date | null;
+  inspectionType: InspectionType;
+};
 
-function workerWith(updatedCount = 1) {
+/** What is already on the server for the inspection: a video and/or a photo. */
+type Evidence = { media?: boolean; photo?: boolean };
+
+function workerWith(updatedCount = 1, evidence: Evidence = {}) {
   const tx = {
     inspection: { updateMany: jest.fn().mockResolvedValue({ count: updatedCount }) },
+    inspectionMedia: { findFirst: jest.fn().mockResolvedValue(evidence.media ? { id: 'media-1' } : null) },
+    inspectionPhoto: { findFirst: jest.fn().mockResolvedValue(evidence.photo ? { id: 'photo-1' } : null) },
     auditLog: { create: jest.fn().mockResolvedValue({}) },
   };
   const prisma = {
@@ -52,6 +63,7 @@ function workerWith(updatedCount = 1) {
     jobberOutboundTask: { findMany: jest.fn().mockResolvedValue([]) },
   };
   const worker = new JobberSyncWorker(prisma as never, {} as never, {} as never);
+  const warn = jest.spyOn((worker as unknown as { logger: { warn: () => void } }).logger, 'warn').mockImplementation(() => undefined);
   // Reached directly: it is private, and the alternative is standing up the
   // whole paged run to exercise nine lines of branch.
   const invoke = (
@@ -73,17 +85,22 @@ function workerWith(updatedCount = 1) {
     await invoke('org-1', v, inspection, result);
     return result;
   };
-  return { tx, complete };
+  return { tx, complete, warn };
 }
 
 const updateData = (tx: { inspection: { updateMany: jest.Mock } }) =>
   tx.inspection.updateMany.mock.calls[0][0].data as Record<string, unknown>;
 
+// An occupied inspection: the types not walked on video are closed as they always were.
 const scheduled: InspectionRow = {
   id: 'insp-1',
   status: InspectionStatus.SCHEDULED,
   startedAt: null,
+  inspectionType: InspectionType.OCCUPIED,
 };
+
+const auditMetadata = (tx: { auditLog: { create: jest.Mock } }) =>
+  (tx.auditLog.create.mock.calls[0][0].data as { metadata: Record<string, unknown> }).metadata;
 
 describe('closing an inspection because Jobber finished the visit', () => {
   it('marks it COMPLETED without finalizing it', async () => {
@@ -112,7 +129,7 @@ describe('closing an inspection because Jobber finished the visit', () => {
     // lifecycle owns the outcome — an administrator finalizes it.
     const { tx, complete } = workerWith();
     const result = await complete({
-      id: 'insp-1',
+      ...scheduled,
       status: InspectionStatus.IN_PROGRESS,
       startedAt: new Date('2026-09-01T14:00:00Z'),
     });
@@ -131,7 +148,7 @@ describe('closing an inspection because Jobber finished the visit', () => {
       InspectionStatus.REVIEW_REQUIRED,
       InspectionStatus.COMPLETED,
     ])
-      await complete({ id: 'insp-1', status, startedAt: new Date() });
+      await complete({ ...scheduled, status, startedAt: new Date() });
     expect(tx.inspection.updateMany).not.toHaveBeenCalled();
   });
 
@@ -179,6 +196,138 @@ describe('closing an inspection because Jobber finished the visit', () => {
     const { tx, complete } = workerWith();
     await complete(scheduled, visit(null, 'COMPLETED'));
     expect(updateData(tx).completedAt).toBeInstanceOf(Date);
+  });
+});
+
+/**
+ * A move-in or move-out is walked on video. When Jobber closes one the phone
+ * never started, with no video or photo on the server, the completion has no
+ * report behind it. One property's move-in was closed like that on 11-30, and
+ * nobody knew until the office opened an empty report the next day.
+ */
+describe('a move-in or move-out Jobber closes with nothing from the app', () => {
+  const moveIn: InspectionRow = { ...scheduled, inspectionType: InspectionType.MOVE_IN };
+  const moveOut: InspectionRow = { ...scheduled, inspectionType: InspectionType.MOVE_OUT };
+
+  it.each([moveIn, moveOut])('is flagged, still COMPLETED, when nothing arrived ($inspectionType)', async (row) => {
+    const { tx, complete, warn } = workerWith();
+    const result = await complete(row);
+
+    // Jobber is right that the visit is finished: the status says so, and the
+    // reason says there is nothing behind it.
+    expect(updateData(tx).status).toBe(InspectionStatus.COMPLETED);
+    expect(updateData(tx).completionBlockedReason).toBe(NOTHING_FROM_APP_REASON);
+    expect(updateData(tx)).not.toHaveProperty('finalizedAt');
+    expect(result.completedFromJobber).toBe(1);
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ event: 'jobber_completed_with_nothing_from_app', inspectionId: 'insp-1' }),
+    );
+  });
+
+  it('records in the audit row that no video or photo had arrived', async () => {
+    const { tx, complete } = workerWith();
+    await complete(moveIn);
+    expect(auditMetadata(tx)).toMatchObject({
+      capturedInApp: false,
+      appEvidence: false,
+      flaggedNothingFromApp: true,
+    });
+  });
+
+  it('looks for the evidence inside the transaction, for this inspection only', async () => {
+    const { tx, complete } = workerWith();
+    await complete(moveIn);
+    expect(tx.inspectionMedia.findFirst.mock.calls[0][0].where).toEqual({ inspectionId: 'insp-1' });
+    expect(tx.inspectionPhoto.findFirst.mock.calls[0][0].where).toEqual({ inspectionId: 'insp-1' });
+  });
+
+  it.each([
+    ['a video', { media: true }],
+    ['a photo', { photo: true }],
+    ['both', { media: true, photo: true }],
+  ] as const)('is closed as before when %s had arrived', async (_, evidence) => {
+    const { tx, complete, warn } = workerWith(1, evidence);
+    const result = await complete(moveIn);
+
+    expect(updateData(tx).status).toBe(InspectionStatus.COMPLETED);
+    expect(updateData(tx)).not.toHaveProperty('completionBlockedReason');
+    expect(result.completedFromJobber).toBe(1);
+    expect(auditMetadata(tx)).toMatchObject({ appEvidence: true, flaggedNothingFromApp: false });
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('flags nothing, and logs nothing, when the race with the technician is lost', async () => {
+    const { tx, complete, warn } = workerWith(0);
+    const result = await complete(moveIn);
+    expect(tx.auditLog.create).not.toHaveBeenCalled();
+    expect(result.completedFromJobber).toBe(0);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('leaves a move-in the technician started alone, as before', async () => {
+    const { tx, complete } = workerWith();
+    const result = await complete({ ...moveIn, status: InspectionStatus.IN_PROGRESS, startedAt: new Date() });
+    expect(tx.inspection.updateMany).not.toHaveBeenCalled();
+    expect(result.skipped).toBe(1);
+  });
+
+  it.each([
+    InspectionType.OCCUPIED,
+    InspectionType.BACK_TO_MARKET,
+    InspectionType.HVAC,
+    InspectionType.AC_FILTER_DELIVERY,
+    InspectionType.ROOF,
+    InspectionType.MAINTENANCE,
+  ])('closes %s exactly as before, evidence or not', async (inspectionType) => {
+    // Often finished in Jobber alone while the app is rolled out: flagging
+    // them would bury the move-ins that matter.
+    const { tx, complete, warn } = workerWith();
+    await complete({ ...scheduled, inspectionType });
+
+    expect(updateData(tx)).toEqual({ status: InspectionStatus.COMPLETED, completedAt: expect.any(Date) });
+    expect(tx.inspectionMedia.findFirst).not.toHaveBeenCalled();
+    expect(tx.inspectionPhoto.findFirst).not.toHaveBeenCalled();
+    expect(auditMetadata(tx)).not.toHaveProperty('appEvidence');
+    expect(auditMetadata(tx)).not.toHaveProperty('flaggedNothingFromApp');
+    expect(warn).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * The completions made before this release, flagged by a migration (8 in
+ * production on 12-02). Read as text, as the job-number backfill is: the
+ * tests mock Prisma, so no spec here runs SQL.
+ */
+describe('the backfill of earlier completions', () => {
+  const sql = readFileSync(
+    join(__dirname, '../prisma/migrations/202612020002_flag_empty_jobber_completions/migration.sql'),
+    'utf8',
+  );
+
+  it('writes a reason the console recognises', () => {
+    // The console matches the prefix (`completedWithNothingFromApp`): one that
+    // drifted from it would flag nothing on the list.
+    expect(sql).toContain(`"completionBlockedReason" = '${NOTHING_FROM_APP_PREFIX}`);
+  });
+
+  it('flags only move-ins and move-outs the sync closed, still as it left them, with nothing on the server', () => {
+    expect(sql).toContain(`i."inspectionType" IN ('MOVE_IN', 'MOVE_OUT')`);
+    expect(sql).toContain(`i."status" = 'COMPLETED'`);
+    expect(sql).toContain('i."startedAt" IS NULL');
+    expect(sql).toContain('i."finalizedAt" IS NULL');
+    // Never overwrites a reason somebody gave, "Could not get in" among them.
+    expect(sql).toContain('i."completionBlockedReason" IS NULL');
+    // Not the visits the sync created already finished: those were walked elsewhere.
+    expect(sql).toContain(`a."action" = 'INSPECTION_COMPLETED_FROM_JOBBER'`);
+    expect(sql).toMatch(/a\."organizationId" = i\."organizationId"/);
+    expect(sql).toContain('NOT EXISTS (SELECT 1 FROM "InspectionMedia" AS m WHERE m."inspectionId" = i."id")');
+    expect(sql).toContain('NOT EXISTS (SELECT 1 FROM "InspectionPhoto" AS p WHERE p."inspectionId" = i."id")');
+  });
+
+  it('records each one it flags in the audit log, in its own organization', () => {
+    expect(sql).toContain(`'INSPECTION_FLAGGED_NOTHING_FROM_APP'`);
+    expect(sql).toMatch(/RETURNING i\."id", i\."organizationId"/);
+    expect(sql).toContain(`'backfill', true`);
   });
 });
 

@@ -65,7 +65,9 @@ import {
 } from './offline-writes';
 import { technicianRouteSchema } from './technician-route-schema';
 import { mapAttributionSchema, navigationLegSchema } from './navigation-schema';
+import { reportError } from '../../lib/error-log';
 import { noteUploading } from '../../lib/session-breadcrumb';
+import { reportVideoProblem, VIDEO_STUCK_AFTER_ATTEMPTS } from '../../lib/work-reports';
 import { isCaptureActive } from '../../media/capture-activity';
 import { createUploadSlots, platformStartsTransfersNow, uploadPlan } from '../../media/upload-slots';
 import { videoGate } from '../../media/video-hold';
@@ -1172,7 +1174,7 @@ export class ApiInspectionRepository implements InspectionRepository {
      * has not been told about. Best effort -- with no signal the job cannot be
      * submitted either, and says so below.
      */
-    await drainOfflineWrites(sendQueuedWrite).catch(() => undefined);
+    await drainOfflineWrites(sendQueuedWrite).catch((error: unknown) => reportError(error, { source: 'offline-drain' }));
     // The videos this phone is still sending, each with an upload the server
     // knows of (2026-11-14): their rooms count as done, and the server waits
     // for them before the job goes to review.
@@ -1914,18 +1916,12 @@ export class ApiUploadRepository implements UploadRepository {
     try {
       const media = store.media.find((item) => item.id === pending.mediaId);
       if (!media?.uri) {
-        store.updateUpload(pending.id, {
-          status: 'FAILED',
-          lastError: 'The recording file is no longer on this device. Record the room again.',
-        });
+        failUpload(pending, 'The recording file is no longer on this device. Record the room again.');
         return true;
       }
       const fileInfo = await LegacyFileSystem.getInfoAsync(media.uri);
       if (!fileInfo.exists) {
-        store.updateUpload(pending.id, {
-          status: 'FAILED',
-          lastError: 'The recording file is no longer on this device. Record the room again.',
-        });
+        failUpload(pending, 'The recording file is no longer on this device. Record the room again.');
         return true;
       }
       /**
@@ -2007,10 +2003,14 @@ export class ApiUploadRepository implements UploadRepository {
         return false;
       }
       if (streamOutcome.kind === 'failed') {
+        const attemptCount = (pending.attemptCount ?? 0) + 1;
+        if (!streamOutcome.retryable) reportVideoProblem({ ...pending, attemptCount }, streamOutcome.message, 'failed');
+        else if (attemptCount === VIDEO_STUCK_AFTER_ATTEMPTS)
+          reportVideoProblem({ ...pending, attemptCount }, streamOutcome.message, 'stuck');
         store.updateUpload(pending.id, {
           status: streamOutcome.retryable ? 'PENDING' : 'FAILED',
           lastError: streamOutcome.message,
-          attemptCount: (pending.attemptCount ?? 0) + 1,
+          attemptCount,
           // Same curve as `deferForRetry`, but progress is deliberately not
           // reset: the bytes Cloudflare confirmed are still there, and showing
           // 0% would tell a technician a 40-minute upload had been thrown away.
@@ -2110,10 +2110,7 @@ export class ApiUploadRepository implements UploadRepository {
             message ?? 'The server is temporarily unavailable. Upload will retry automatically.',
           );
         } else {
-          store.updateUpload(pending.id, {
-            status: 'FAILED',
-            lastError: message ?? `Upload failed (${result.status}). Tap retry to resend.`,
-          });
+          failUpload(pending, message ?? `Upload failed (${result.status}). Tap retry to resend.`);
         }
         return true;
       }
@@ -2143,6 +2140,9 @@ export class ApiUploadRepository implements UploadRepository {
 
   private deferForRetry(item: UploadItem, message: string) {
     const attemptCount = (item.attemptCount ?? 0) + 1;
+    // A video retries for as long as it takes, so it never turns FAILED by
+    // itself; one still not sent after this many tries is reported, once.
+    if (attemptCount === VIDEO_STUCK_AFTER_ATTEMPTS) reportVideoProblem({ ...item, attemptCount }, message, 'stuck');
     const delaySeconds = Math.min(60, 2 ** Math.min(attemptCount, 6));
     useDemoStore.getState().updateUpload(item.id, {
       status: 'PENDING',
@@ -2152,6 +2152,16 @@ export class ApiUploadRepository implements UploadRepository {
       lastError: `${message} Saved safely on this device; retrying automatically.`,
     });
   }
+}
+
+/**
+ * A recording that will not be sent again by itself, marked so and reported
+ * with its job and area (2026-12-02). Until then a FAILED video said so on the
+ * phone alone, and the office learned of it only when the visit came in short.
+ */
+function failUpload(item: UploadItem, lastError: string) {
+  useDemoStore.getState().updateUpload(item.id, { status: 'FAILED', lastError });
+  reportVideoProblem(item, lastError, 'failed');
 }
 
 function localUploads() {
