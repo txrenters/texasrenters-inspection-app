@@ -226,6 +226,34 @@ export const JOB_CREATE_MUTATION = `
 `;
 
 /**
+ * A request, with its assessment on a day, for the Schedule's Request tab
+ * (2026-12-02).
+ *
+ * NOT verified against the live schema by this app: nothing here holds
+ * Jobber's credentials outside production. Written from Jobber's published
+ * API as another integration checked it by introspection at 2025-01-20:
+ * `RequestCreateInput` takes `clientId` (required), `propertyId`, `title` and
+ * `assessment`; `AssessmentCreateInput` is `instructions` and `schedule`, and
+ * the schedule is the same `ScheduledItemAttributes` `visitCreate` above
+ * already sends -- a date with no time is a whole day. The assessment has no
+ * title of its own. If Jobber refuses a name here it creates nothing and Save
+ * says so; the first Save on the live account is what settles it.
+ */
+export const REQUEST_CREATE_MUTATION = `
+  mutation CreateRequest($input: RequestCreateInput!) {
+    requestCreate(input: $input) {
+      request {
+        id
+      }
+      userErrors {
+        message
+        path
+      }
+    }
+  }
+`;
+
+/**
  * Jobber's Products & Services, for the Schedule's Add Line Item (2026-12-02).
  *
  * NOT verified against the live schema: written from Jobber's published API

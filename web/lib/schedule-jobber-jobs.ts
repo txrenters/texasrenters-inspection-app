@@ -5,6 +5,8 @@ import type {
   JobberLineItemCatalog,
   ScheduleJobberJobCreate,
   ScheduleJobberJobResult,
+  ScheduleJobberRequestCreate,
+  ScheduleJobberRequestResult,
 } from '@texasrenters/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
@@ -38,6 +40,17 @@ export const useCreateJobberJob = () => {
     onSuccess: () => void client.invalidateQueries({ queryKey: ['admin', 'jobber', 'day'] }),
   });
 };
+
+/**
+ * A request made in Jobber from the same window (2026-12-02): one request a
+ * press of Save. Nothing on the Schedule changes -- it does not draw
+ * assessments -- so nothing is read again afterwards.
+ */
+export const useCreateJobberRequest = () =>
+  useMutation({
+    mutationFn: (request: ScheduleJobberRequestCreate) =>
+      api<ScheduleJobberRequestResult>(`${JOBBER}/day/requests`, { method: 'POST', body: JSON.stringify(request) }),
+  });
 
 /** A price as Jobber's list shows it: "$39.99". Nothing for a line with no price. */
 export function priceLabel(unitPrice: number | null): string {

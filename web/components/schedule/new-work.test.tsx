@@ -29,7 +29,7 @@ const calls = vi.hoisted(() => ({ made: [] as Array<{ path: string; method: stri
 const server = vi.hoisted(() => ({
   refuse: null as string | null,
   /** The picked property's active units, and its approved rooms. */
-  units: [] as Array<{ id: string; isActive: boolean }>,
+  units: [] as Array<{ id: string; isActive: boolean; name?: string }>,
   areas: [{ id: 'a1', name: 'Kitchen', status: 'APPROVED', unitId: null, source: 'IMPORTED' }] as unknown[],
   /** The Work orders page's rows, and one work order in full. Invented. */
   workOrders: [] as unknown[],
@@ -59,6 +59,7 @@ vi.mock('@/lib/api', async (original) => ({
       return server.workOrder;
     }
     if (path.includes('/admin/inspections?')) return { page: 1, totalPages: 1, total: server.workOrders.length, items: server.workOrders };
+    if (path.endsWith('/day/requests')) return { jobberRequestId: 'request-1' };
     if (path.endsWith('/day/jobs')) return { jobberJobId: 'job-1', jobberVisitId: 'visit-1', jobNumber: 501 };
     if (path.endsWith('/day/assignees'))
       return [
@@ -439,10 +440,122 @@ describe('the ground of a column', () => {
     expect((within(window_).getByPlaceholderText('Title') as HTMLInputElement).value).toBe('Mine');
   });
 
-  it('says requests are still to come', async () => {
+  /** The Request tab (the office, 2026-12-02, of the tab that only said "coming next": "build this"). */
+  const requestSaves = () => writes().filter((call) => call.path.endsWith('/day/requests'));
+
+  it("has Jobber's Request form on the column's person and day: no line items and no Import WO", async () => {
+    mountGround('live');
+    const window_ = await openOn('Request');
+    expect(within(window_).getByRole('combobox', { name: 'Client or address' }).textContent).toContain('Search client or address');
+    expect(within(window_).getByPlaceholderText('Title')).toBeTruthy();
+    for (const name of ['Add Instructions', 'Assign', 'Save']) expect(within(window_).getByRole('button', { name })).toBeTruthy();
+    for (const name of ['Add Line Item', 'Import WO']) expect(within(window_).queryByRole('button', { name })).toBeNull();
+    expect(within(window_).getByText('Ada Lane')).toBeTruthy();
+    expect(within(window_).getByLabelText('Start Date').textContent).toContain('December 1, 2026');
+    expect((within(window_).getByLabelText('Duration in hours') as HTMLInputElement).disabled).toBe(true);
+    // There is no bigger window for a request yet.
+    expect((within(window_).getByRole('button', { name: 'More Options' }) as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect(within(window_).getByRole('note').textContent).toMatch(/does not show assessments yet/));
+  });
+
+  it('needs only the client: saves a request in one request to Jobber, and makes no job', async () => {
+    mountGround('live');
+    const window_ = await openOn('Request');
+    await pickProperty(window_);
+    await catalogRead();
+    await waitFor(() => expect(within(window_).getByRole('note').textContent).toMatch(/Only the client is required/));
+
+    fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(requestSaves()).toHaveLength(1));
+    expect(requestSaves()[0]!.body).toMatchObject({
+      propertywareBuildingId: 'p1',
+      propertywareUnitId: null,
+      title: '',
+      instructions: '',
+      date: '2026-12-01',
+      technicianId: ADA,
+    });
+    expect(requestSaves()[0]!.body.lineItems).toBeUndefined();
+    expect(writes()).toHaveLength(1);
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New work' })).toBeNull());
+  });
+
+  it('sends the title and the instructions typed, and nobody when the person is taken off', async () => {
+    mountGround('live');
+    const window_ = await openOn('Request');
+    await pickProperty(window_);
+    await catalogRead();
+    fireEvent.change(within(window_).getByPlaceholderText('Title'), { target: { value: ' Leak under the sink ' } });
+    fireEvent.click(within(window_).getByRole('button', { name: 'Add Instructions' }));
+    fireEvent.change(within(window_).getByLabelText('Instructions'), { target: { value: 'Gate code on file' } });
+    fireEvent.click(within(window_).getByRole('button', { name: 'Remove Ada Lane' }));
+    await waitFor(() => expect(within(window_).getByRole('note').textContent).toMatch(/Only the client is required/));
+
+    fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(requestSaves()).toHaveLength(1));
+    expect(requestSaves()[0]!.body).toMatchObject({ title: 'Leak under the sink', instructions: 'Gate code on file', technicianId: null });
+  });
+
+  it('says what is missing instead of asking the server, and asks which unit of several', async () => {
+    server.units = [
+      { id: 'u1', isActive: true, name: 'Unit A' },
+      { id: 'u2', isActive: true, name: 'Unit B' },
+    ];
+    mountGround('live');
+    const window_ = await openOn('Request');
+    fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+    expect((await within(window_).findByRole('alert')).textContent).toBe('Choose the client or address.');
+
+    await pickProperty(window_);
+    await catalogRead();
+    const unit = await within(window_).findByRole('combobox', { name: 'Unit' });
+    fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(within(window_).getByRole('alert').textContent).toBe('This property has more than one unit. Choose the unit.'));
+    expect(writes()).toEqual([]);
+
+    fireEvent.click(unit);
+    fireEvent.click(await screen.findByRole('option', { name: 'Unit B' }));
+    await waitFor(() => expect(within(window_).queryByRole('alert')).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('option', { name: 'Unit B' })).toBeNull());
+    fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(requestSaves()).toHaveLength(1));
+    expect(requestSaves()[0]!.body.propertywareUnitId).toBe('u2');
+  });
+
+  it('sends nothing while the server says it cannot, and says why', async () => {
+    server.catalog = { items: [], canSend: false, reason: 'Sending a job to Jobber from here is switched off on this server. Use More Options.' };
     mountGround('test');
     const window_ = await openOn('Request');
-    expect(window_.textContent).toContain('Make one in Jobber for now');
+    await pickProperty(window_);
+    // In `test` the window has its own note as well, about tasks and events.
+    await waitFor(() =>
+      expect(
+        within(window_)
+          .getAllByRole('note')
+          .some((note) => /Sending a request to Jobber from here is switched off/.test(note.textContent ?? '')),
+      ).toBe(true),
+    );
+    fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+    expect((await within(window_).findByRole('alert')).textContent).toMatch(/Make it in Jobber/);
+    expect(writes()).toEqual([]);
+  });
+
+  it('keeps one key for the request, so a second Save after a refusal cannot make a second one in Jobber', async () => {
+    server.refuse = 'This property is not linked to a property in Jobber yet. Make the request in Jobber, or link it first.';
+    mountGround('live');
+    const window_ = await openOn('Request');
+    await pickProperty(window_);
+    await catalogRead();
+    await waitFor(() => expect(within(window_).getByRole('note').textContent).toMatch(/Only the client is required/));
+    fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+    expect((await within(window_).findByRole('alert')).textContent).toMatch(/not linked to a property in Jobber/);
+    // Refused: the window stays, with what was typed.
+    expect(screen.getByRole('dialog', { name: 'New work' })).toBeTruthy();
+
+    server.refuse = null;
+    fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(requestSaves()).toHaveLength(2));
+    expect(requestSaves()[1]!.body.requestKey).toBe(requestSaves()[0]!.body.requestKey);
   });
 });
 

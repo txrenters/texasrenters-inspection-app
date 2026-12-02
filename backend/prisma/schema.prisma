@@ -478,6 +478,7 @@ model Organization {
   jobberVisitChanges   JobberVisitChange[]
   scheduleItems        ScheduleItem[]
   scheduleJobberJobs   ScheduleJobberJob[]
+  scheduleJobberRequests ScheduleJobberRequest[]
   jobberOutboundTasks  JobberOutboundTask[]
   workOrderImports     WorkOrderImport[]
   workOrderTriages     WorkOrderTriage[]
@@ -3335,6 +3336,26 @@ model ScheduleJobberJob {
   jobberJobId     String?
   jobberJobNumber Int?
   jobberVisitId   String?
+  /// Sanitized. Never the provider body.
+  lastError       String?
+  requestedById   String?                 @db.Uuid
+  createdAt       DateTime                @default(now())
+  updatedAt       DateTime                @updatedAt
+  organization    Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, requestKey])
+}
+
+/// A request made in Jobber from the Schedule's small window (2026-12-02). One
+/// row a press of Save: the same `requestKey` never makes a second request.
+model ScheduleJobberRequest {
+  id              String                  @id @default(uuid()) @db.Uuid
+  organizationId  String                  @db.Uuid
+  requestKey      String
+  status          ScheduleJobberJobStatus @default(SENDING)
+  /// What was asked for, as validated.
+  request         Json
+  jobberRequestId String?
   /// Sanitized. Never the provider body.
   lastError       String?
   requestedById   String?                 @db.Uuid

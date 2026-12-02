@@ -47,6 +47,7 @@ import { JobberOAuthService } from './jobber.oauth.service';
 import { JobberService } from './jobber.service';
 import { ScheduleItemService } from './schedule-item.service';
 import { ScheduleJobberJobService } from './schedule-jobber-job.service';
+import { ScheduleJobberRequestService } from './schedule-jobber-request.service';
 import { JobberOutboundWorker } from '../../workers/jobber-sync/jobber-outbound.worker';
 import { JobberSyncWorker } from '../../workers/jobber-sync/jobber-sync.worker';
 
@@ -70,6 +71,7 @@ export class JobberIntegrationController {
     private readonly scheduleItems: ScheduleItemService,
     private readonly jobs: JobberJobService,
     private readonly scheduleJobs: ScheduleJobberJobService,
+    private readonly scheduleRequests: ScheduleJobberRequestService,
   ) {}
 
   /**
@@ -275,6 +277,17 @@ export class JobberIntegrationController {
   @RequirePermissions('inspections:manage')
   createJobberJob(@Req() request: AuthenticatedRequest, @Body() body: Record<string, unknown>) {
     return this.scheduleJobs.create(request.user, body);
+  }
+
+  /**
+   * A request made in Jobber from the same window (2026-12-02): one call to
+   * Jobber a press of Save, under the same switches as a job. See
+   * ScheduleJobberRequestService.
+   */
+  @Post('day/requests')
+  @RequirePermissions('inspections:manage')
+  createJobberRequest(@Req() request: AuthenticatedRequest, @Body() body: Record<string, unknown>) {
+    return this.scheduleRequests.create(request.user, body);
   }
 
   /*
