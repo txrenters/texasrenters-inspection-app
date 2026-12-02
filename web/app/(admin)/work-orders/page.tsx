@@ -1,7 +1,8 @@
 'use client';
 
 import { isUpcomingVisit, visitStateOf } from '@texasrenters/shared';
-import { HammerIcon } from 'lucide-react';
+import { CalendarPlusIcon, HammerIcon } from 'lucide-react';
+import Link from 'next/link';
 import { useMemo, useState } from 'react';
 
 import { DataTable, DataTableSkeleton, type Column } from '@/components/data-table';
@@ -10,6 +11,7 @@ import { PageHeader } from '@/components/page-header';
 import { Pagination } from '@/components/pagination';
 import { EmptyState, ErrorState } from '@/components/states';
 import { StatusBadge } from '@/components/status-badge';
+import { Button } from '@/components/ui/button';
 import { WorkOrderDialog } from '@/components/work-order-dialog';
 import { WorkOrderMatchingActions } from '@/components/work-order-matching-actions';
 import { EMERGENCY_ROW, EmergencyTag, workOrderGaps, WorkOrderTag } from '@/components/schedule/work-order-tag';
@@ -124,7 +126,34 @@ const columns: Array<Column<WorkOrderRow>> = [
     hideBelow: 'lg',
     cell: (row) => formatScheduledDate(row.createdAt),
   },
+  {
+    // The office, 2026-12-03: "create a job button then it goes to calendar make it manual first".
+    key: 'createJob',
+    header: 'Job',
+    cell: (row) =>
+      canCreateJob(row) ? (
+        <Button asChild size="sm" variant="outline">
+          {/* The row itself opens the work order; this goes to the Schedule instead. */}
+          <Link href={createJobHref(row.id)} onClick={(event) => event.stopPropagation()}>
+            <CalendarPlusIcon className="size-4" />
+            Create job
+          </Link>
+        </Button>
+      ) : (
+        <span className="text-muted-foreground text-xs">{EMPTY}</span>
+      ),
+  },
 ];
+
+/**
+ * A job can be made for a work order still to be done that Jobber has no visit
+ * for yet. One cancelled or finished, or already on Jobber's calendar, is not
+ * offered: the button would book it twice.
+ */
+const canCreateJob = (row: WorkOrderRow) => isUpcomingVisit(visitStateOf(row)) && !row.jobberSchedule?.scheduled;
+
+/** The Schedule's Day view, holding this work order until a person and a day are chosen by hand. */
+const createJobHref = (inspectionId: string) => `/schedule?view=day&wo=${inspectionId}`;
 
 /** Booked in Jobber: the day and who; or done there; or not booked; or no Jobber job at all. */
 function InJobber({ schedule }: { schedule: WorkOrderRow['jobberSchedule'] }) {

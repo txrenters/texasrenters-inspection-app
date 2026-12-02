@@ -10,6 +10,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ScheduleEditsContext } from '@/lib/jobber-visit-changes';
+import { PendingWorkOrderProvider } from '@/lib/pending-work-order';
 import { ITEM_TYPE, calendarRows, dayColumns, statusGroup, typeKeyOf } from '@/lib/schedule-calendar';
 
 import { NewWorkGround } from './new-work-popover';
@@ -28,6 +29,8 @@ const BEN = '30000000-0000-4000-8000-000000000002';
 const calls = vi.hoisted(() => ({ made: [] as Array<{ path: string; method: string; body: any }> }));
 const server = vi.hoisted(() => ({
   refuse: null as string | null,
+  /** The one property the search finds. A task's address is checked as an id before it is sent. */
+  propertyId: 'p1',
   /** The picked property's active units, and its approved rooms. */
   units: [] as Array<{ id: string; isActive: boolean; name?: string }>,
   areas: [{ id: 'a1', name: 'Kitchen', status: 'APPROVED', unitId: null, source: 'IMPORTED' }] as unknown[],
@@ -49,7 +52,7 @@ vi.mock('@/lib/api', async (original) => ({
       return {
         page: 1,
         totalPages: 1,
-        items: [{ id: 'p1', name: '12 Sample St', addressLine1: '12 Sample St', city: 'Testville', state: 'TX', postalCode: '00000' }],
+        items: [{ id: server.propertyId, name: '12 Sample St', addressLine1: '12 Sample St', city: 'Testville', state: 'TX', postalCode: '00000' }],
       };
     if (path.endsWith('/units?page=1&pageSize=100')) return { items: server.units };
     if (path.endsWith('/areas')) return server.areas;
@@ -84,10 +87,14 @@ vi.mock('@/lib/api', async (original) => ({
 const writes = () => calls.made.filter((call) => call.method !== 'GET');
 const newJob = vi.fn();
 
+/** The work order the Schedule is holding for "Create job", if any, and its letting go. */
+const holding = { order: null as unknown, clear: vi.fn() };
+
 function mountGround(mode: JobberScheduleEdits, enabled = true) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
+      <PendingWorkOrderProvider value={holding as never}>
       <ScheduleEditsContext.Provider value={mode}>
         <NewWorkGround
           data-testid="ground"
@@ -99,6 +106,7 @@ function mountGround(mode: JobberScheduleEdits, enabled = true) {
           <button type="button">A visit card</button>
         </NewWorkGround>
       </ScheduleEditsContext.Provider>
+      </PendingWorkOrderProvider>
     </QueryClientProvider>,
   );
 }
@@ -116,6 +124,9 @@ const openOn = async (tab: 'Job' | 'Request' | 'Task' | 'Event') => {
 beforeEach(() => {
   calls.made = [];
   server.refuse = null;
+  holding.order = null;
+  holding.clear.mockReset();
+  server.propertyId = 'p1';
   server.units = [];
   server.areas = [{ id: 'a1', name: 'Kitchen', status: 'APPROVED', unitId: null, source: 'IMPORTED' }];
   server.catalog = {
@@ -516,6 +527,46 @@ describe('the ground of a column', () => {
     });
   });
 
+  /** The office, 2026-12-03: "create a job button then it goes to calendar make it manual first". */
+  it('opens filled from the work order the Schedule is holding, with one read of it, and lets it go once its job is saved', async () => {
+    holding.order = server.workOrders[0];
+    mountGround('live');
+    const window_ = await openOn('Job');
+
+    await waitFor(() =>
+      expect((within(window_).getByPlaceholderText('Title') as HTMLInputElement).value).toBe('12 Sample St - Zone 4 - General Maintenance - #44833'),
+    );
+    expect((within(window_).getByLabelText('Instructions') as HTMLTextAreaElement).value).toBe('The unit will not kick on. - Sample Tenant - 5550100');
+    expect(within(window_).getByText('From work order #44833')).toBeTruthy();
+    // The person and the day are the column that was clicked: chosen by hand.
+    expect(within(window_).getByText('Ada Lane')).toBeTruthy();
+    expect(calls.made.filter((call) => call.path.endsWith('/work-order'))).toHaveLength(1);
+    // The work orders' list was never opened, so it was never read; and nothing is sent by opening.
+    expect(calls.made.some((call) => call.path.includes('/admin/inspections?'))).toBe(false);
+    expect(writes()).toEqual([]);
+    expect(holding.clear).not.toHaveBeenCalled();
+
+    await catalogRead();
+    await waitFor(() => expect(within(window_).getByRole('note').textContent).toMatch(/Only the client is required/));
+    fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(jobSaves()).toHaveLength(1));
+    expect(jobSaves()[0]!.body).toMatchObject({ propertywareBuildingId: 'p-wo', propertywareUnitId: 'u-wo', technicianId: ADA, date: '2026-12-01' });
+    await waitFor(() => expect(holding.clear).toHaveBeenCalledTimes(1));
+  });
+
+  it('keeps holding the work order when Save is refused', async () => {
+    holding.order = server.workOrders[0];
+    server.refuse = 'This property is not linked to a property in Jobber yet. Make the job in Jobber, or link it first.';
+    mountGround('live');
+    const window_ = await openOn('Job');
+    await waitFor(() => expect(within(window_).getByText('From work order #44833')).toBeTruthy());
+    await catalogRead();
+    await waitFor(() => expect(within(window_).getByRole('note').textContent).toMatch(/Only the client is required/));
+    fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+    expect((await within(window_).findByRole('alert')).textContent).toMatch(/not linked to a property in Jobber/);
+    expect(holding.clear).not.toHaveBeenCalled();
+  });
+
   it('says so when the work order cannot be read, and leaves the form as it was', async () => {
     server.workOrderRefused = 'This inspection did not come from a work order.';
     mountGround('live');
@@ -692,6 +743,45 @@ describe('a task', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New work' })).toBeNull());
   });
 
+  /** The office, 2026-12-03, of the Task tab: "add address here". */
+  it('takes an address from the properties, sends which property it is, and can take it off again', async () => {
+    server.propertyId = '60000000-0000-4000-8000-000000000001';
+    mountGround('test');
+    const window_ = await openOn('Task');
+    fireEvent.change(within(window_).getByRole('textbox', { name: 'Title' }), { target: { value: 'Pick up the keys' } });
+    const address = () => within(window_).getByRole('combobox', { name: 'Address' });
+    expect(address().textContent).toContain('Search address (optional)');
+
+    fireEvent.click(address());
+    fireEvent.click(await screen.findByRole('option', { name: /12 Sample St/ }));
+    await waitFor(() => expect(address().textContent).toContain('12 Sample St'));
+    await waitFor(() => expect(screen.queryByRole('option', { name: /12 Sample St/ })).toBeNull());
+
+    // Taken off again, and put back.
+    fireEvent.click(address());
+    fireEvent.click(await screen.findByRole('option', { name: 'No address' }));
+    await waitFor(() => expect(address().textContent).toContain('Search address (optional)'));
+    await waitFor(() => expect(screen.queryByRole('option', { name: 'No address' })).toBeNull());
+    fireEvent.click(address());
+    fireEvent.click(await screen.findByRole('option', { name: /12 Sample St/ }));
+    await waitFor(() => expect(address().textContent).toContain('12 Sample St'));
+
+    fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0]!.body).toMatchObject({ kind: 'TASK', title: 'Pick up the keys', propertywareBuildingId: '60000000-0000-4000-8000-000000000001' });
+    // The property is named; its address is the server's to write.
+    expect(writes()[0]!.body.address).toBeUndefined();
+  });
+
+  it('needs no address: a task without one says so to the server, and an event is never asked for one', async () => {
+    mountGround('test');
+    const window_ = await openOn('Task');
+    fireEvent.change(within(window_).getByRole('textbox', { name: 'Title' }), { target: { value: 'Call the vendor' } });
+    fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0]!.body.propertywareBuildingId).toBeNull();
+  });
+
   it('takes a time, a length and more people', async () => {
     mountGround('test');
     const window_ = await openOn('Task');
@@ -734,6 +824,12 @@ describe('a task', () => {
 });
 
 describe('an event', () => {
+  it('has no address to give: it is nowhere in particular', async () => {
+    mountGround('test');
+    const window_ = await openOn('Event');
+    expect(within(window_).queryByRole('combobox', { name: 'Address' })).toBeNull();
+  });
+
   it('has no Assign: it is for everyone', async () => {
     mountGround('test');
     const window_ = await openOn('Event');
@@ -828,6 +924,14 @@ describe('a task’s popup', () => {
     expect(screen.getByRole('status').textContent).toContain('saved in this app only');
     expect(durationWords(45)).toBe('45 minutes');
     expect(durationWords(60)).toBe('1 hour');
+    // One with no address has no Address heading.
+    expect(screen.queryByText('Address')).toBeNull();
+  });
+
+  it('says where it is, when it is somewhere', () => {
+    mountPopup({ ...item(), address: '12 Sample St, Testville, TX 00000', buildingId: 'p1' });
+    expect(screen.getByText('Address')).toBeTruthy();
+    expect(screen.getByText('12 Sample St, Testville, TX 00000')).toBeTruthy();
   });
 
   it('ticks it done with one request', async () => {

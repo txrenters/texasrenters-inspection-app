@@ -24,7 +24,11 @@ vi.mock('@/components/schedule/schedule-map', () => ({ ScheduleMap: () => null }
 // The New job panel is the shell's; the calendar only asks it to open.
 vi.mock('@/components/jobs/new-job-context', () => ({ useNewJob: () => () => undefined }));
 
-const held = vi.hoisted(() => ({ comparison: null as unknown }));
+const held = vi.hoisted(() => ({
+  comparison: null as unknown,
+  /** The work order "Create job" was pressed for, as its one read answers. */
+  chosen: (() => ({ data: undefined })) as (id: string) => { data?: unknown; isError?: boolean },
+}));
 vi.mock('@/lib/queries', () => ({
   jobberDayQuery: (date: string) => ({
     queryKey: ['jobber-day', date],
@@ -33,6 +37,7 @@ vi.mock('@/lib/queries', () => ({
   useJobberDayAction: () => ({ mutate: vi.fn(), isPending: false }),
   useUnassignedCount: () => ({ data: 0 }),
   useInspections: () => ({ isError: false, isLoading: false, data: { items: [] } }),
+  useInspection: (id: string) => held.chosen(id),
 }));
 
 function row(over: Partial<JobberDayRow> = {}): JobberDayRow {
@@ -242,5 +247,54 @@ describe('the Schedule as it was left', () => {
     open({ date: '2026-10-07', view: 'day' });
     fireEvent.click(view('Week'));
     expect(Object.keys(stored()).sort()).toEqual(['hidden', 'map', 'view']);
+  });
+});
+
+/** The office, 2026-12-03: "create a job button then it goes to calendar make it manual first". */
+describe('a work order held for a job', () => {
+  const open = (state: Record<string, string>) => {
+    url.state = state;
+    return render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <ConsoleShellProvider shell="jobber">
+          <SchedulePage />
+        </ConsoleShellProvider>
+      </QueryClientProvider>,
+    );
+  };
+  const asked: string[] = [];
+  beforeEach(() => {
+    asked.length = 0;
+    held.chosen = (id) => {
+      asked.push(id);
+      return id ? { data: { id, workOrderNumber: 44829, propertywareBuilding: { id: 'b-1', name: '409 Invented Creek Ln' } } } : { data: undefined };
+    };
+  });
+
+  it('says which one and what to do, reads it by its id, and lets it go on Cancel', () => {
+    open({ view: 'day', wo: 'insp-9' });
+    const banner = screen.getByRole('status');
+    expect(banner.textContent).toContain('Creating a job for work order #44829 · 409 Invented Creek Ln.');
+    expect(banner.textContent).toContain("click an empty space in a technician's column");
+    expect(banner.textContent).toContain('Nothing is made until you press Save');
+    expect(asked.every((id) => id === 'insp-9')).toBe(true);
+
+    fireEvent.click(within(banner).getByRole('button', { name: 'Cancel' }));
+    expect(url.set).toHaveBeenCalledWith({ wo: '' });
+  });
+
+  it('says nothing, and asks for no work order, when none is held', () => {
+    open({ view: 'day' });
+    expect(screen.queryByText(/Creating a job for work order/)).toBeNull();
+    // The hook is asked with no id, which reads nothing.
+    expect(asked.every((id) => !id)).toBe(true);
+  });
+
+  it('says so when it cannot be read, and can still be let go', () => {
+    held.chosen = () => ({ data: undefined, isError: true });
+    open({ view: 'day', wo: 'gone' });
+    expect(screen.getByRole('status').textContent).toContain('That work order could not be read.');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(url.set).toHaveBeenCalledWith({ wo: '' });
   });
 });

@@ -43,6 +43,14 @@ export class ScheduleItemService {
     const known = new Set(assignees.map((person) => person.technicianId));
     if (input.technicianIds.some((id) => !known.has(id)))
       throw new ApplicationError(400, 'SCHEDULE_ITEM_PERSON_UNKNOWN', 'Somebody chosen is not an active technician here.');
+    // Where it is, read from this organization's own property: the browser names one, and never writes an address.
+    const place = input.propertywareBuildingId
+      ? await this.prisma.propertywareBuilding.findFirst({
+          where: { id: input.propertywareBuildingId, organizationId: user.organizationId },
+          select: { id: true, name: true, addressLine1: true, addressLine2: true, city: true, state: true, postalCode: true },
+        })
+      : null;
+    if (input.propertywareBuildingId && !place) throw new ApplicationError(404, 'PROPERTY_NOT_FOUND', 'That property is not one of yours.');
 
     const existing = () =>
       this.prisma.scheduleItem.findFirst({ where: { organizationId: user.organizationId, requestKey: input.requestKey } });
@@ -61,6 +69,8 @@ export class ScheduleItemService {
               startTime: input.startTime,
               durationMinutes: Math.round(input.durationHours * 60),
               technicianIds: input.technicianIds,
+              propertywareBuildingId: place?.id ?? null,
+              address: place ? addressOf(place) : null,
               requestKey: input.requestKey,
               createdById: user.id,
             },
@@ -80,6 +90,7 @@ export class ScheduleItemService {
                 startTime: made.startTime,
                 durationMinutes: made.durationMinutes,
                 technicianIds: made.technicianIds,
+                propertywareBuildingId: made.propertywareBuildingId,
               },
             },
           });
@@ -196,6 +207,20 @@ export class ScheduleItemService {
   }
 }
 
+/** A property's address on one line, as the console writes one; its name when it has no street. */
+function addressOf(place: {
+  name: string;
+  addressLine1: string | null;
+  addressLine2: string | null;
+  city: string | null;
+  state: string | null;
+  postalCode: string | null;
+}): string {
+  const cityState = [place.city, place.state].filter(Boolean).join(', ');
+  const locality = [cityState, place.postalCode].filter(Boolean).join(' ');
+  return [place.addressLine1, place.addressLine2, locality].filter(Boolean).join(', ') || place.name;
+}
+
 function toDayItem(item: ScheduleItem, names: ReadonlyMap<string, string>): ScheduleDayItem {
   const date = item.day.toISOString().slice(0, 10);
   return {
@@ -208,6 +233,8 @@ function toDayItem(item: ScheduleItem, names: ReadonlyMap<string, string>): Sche
     durationMinutes: item.durationMinutes,
     team: item.technicianIds.map((technicianId) => ({ technicianId, name: names.get(technicianId) ?? 'Technician' })),
     completed: Boolean(item.completedAt),
+    address: item.address ?? null,
+    buildingId: item.propertywareBuildingId ?? null,
     mode: item.mode === JobberVisitChangeMode.TEST ? 'test' : 'live',
   };
 }

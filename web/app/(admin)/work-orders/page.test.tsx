@@ -263,3 +263,27 @@ describe('opening a work order', () => {
     expect(within(dialog).getByText(/Kitchen sink drips/)).toBeInTheDocument();
   });
 });
+
+/** The office, 2026-12-03: "create a job button then it goes to calendar make it manual first". */
+describe('Create job', () => {
+  it("goes to the Schedule's Day view holding the work order, and does not open the work order instead", () => {
+    mount({}, [row({ jobberSchedule: null })]);
+    const link = screen.getByRole('link', { name: 'Create job' });
+    expect(link.getAttribute('href')).toBe('/schedule?view=day&wo=inspection-1');
+
+    fireEvent.click(link);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('is offered for a Jobber job with no visit yet, and not once Jobber has one, nor for one cancelled or done', () => {
+    mount({}, [
+      row({ id: 'a', workOrderNumber: 1, jobberSchedule: { scheduled: false, date: null, startAt: null, completed: false, team: [] } }),
+      row({ id: 'b', workOrderNumber: 2, jobberSchedule: { scheduled: true, date: '2026-12-02', startAt: null, completed: false, team: [] } }),
+      row({ id: 'c', workOrderNumber: 3, status: 'CANCELLED', jobberSchedule: null }),
+      row({ id: 'd', workOrderNumber: 4, status: 'COMPLETED', jobberSchedule: null }),
+    ]);
+    expect(screen.getAllByRole('link', { name: 'Create job' }).map((link) => link.getAttribute('href'))).toEqual([
+      '/schedule?view=day&wo=a',
+    ]);
+  });
+});

@@ -11,7 +11,7 @@ import {
 } from '@texasrenters/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { CheckIcon, DownloadIcon, GripHorizontalIcon, PlusIcon, XIcon } from 'lucide-react';
-import { useMemo, useRef, useState, type ComponentProps, type MouseEvent, type PointerEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ComponentProps, type MouseEvent, type PointerEvent } from 'react';
 import { toast } from 'sonner';
 
 import type { NewJobPrefill } from '@/components/jobs/new-job-context';
@@ -26,6 +26,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { formatScheduledDate } from '@/lib/format';
 import { jobberJobHref } from '@/lib/jobber-jobs';
+import { usePendingWorkOrder } from '@/lib/pending-work-order';
 import { useScheduleEdits } from '@/lib/jobber-visit-changes';
 import { propertyOptionLabel } from '@/lib/property-label';
 import { api } from '@/lib/api';
@@ -322,6 +323,15 @@ function JobForm({
     }
   };
 
+  // "Create job" on the Work orders page (2026-12-03): the form opens filled from that work order, once.
+  const pending = usePendingWorkOrder();
+  const taken = useRef<string | null>(null);
+  useEffect(() => {
+    if (!pending.order || taken.current === pending.order.id) return;
+    taken.current = pending.order.id;
+    void importWorkOrder(pending.order);
+  });
+
   const units = useUnits(propertyId);
   const activeUnits = units.data?.items?.filter((unit) => unit.isActive) ?? [];
   // The work order's own unit; else the one unit is the unit, and none is the whole property.
@@ -380,6 +390,8 @@ function JobForm({
             action: { label: 'Open the job', onClick: () => window.location.assign(jobberJobHref(job.jobberJobId)) },
           });
           onDone();
+          // The work order the Schedule was holding has its job: it is let go.
+          if (pending.order) pending.clear();
         },
       },
     );
@@ -528,11 +540,18 @@ function ClientPicker({
   value,
   selected,
   onChange,
+  ariaLabel = 'Client or address',
+  placeholder = 'Search client or address',
+  clearLabel,
 }: {
   id: string;
   value: string;
   selected: AdminProperty | null;
   onChange: (propertyId: string, property: AdminProperty | null) => void;
+  ariaLabel?: string;
+  placeholder?: string;
+  /** Where the address is not required: the choice that takes it off again. */
+  clearLabel?: string;
 }) {
   const [search, setSearch] = useState('');
   const properties = usePropertyOptions('', search);
@@ -548,7 +567,8 @@ function ClientPicker({
   );
   return (
     <SearchableSelect
-      ariaLabel="Client or address"
+      ariaLabel={ariaLabel}
+      clearLabel={clearLabel}
       hasMore={Boolean(properties.hasNextPage)}
       id={id}
       loadingMore={properties.isFetchingNextPage}
@@ -557,7 +577,7 @@ function ClientPicker({
       onSearch={setSearch}
       options={options}
       optionsLabel="Property options"
-      placeholder="Search client or address"
+      placeholder={placeholder}
       searchPlaceholder="Search name, address, or city…"
       selectedOption={selected ? { value: selected.id, label: propertyOptionLabel(selected.name, propertyAddress(selected)) } : undefined}
       value={value}
@@ -1032,6 +1052,8 @@ function ItemForm({
   const [day, setDay] = useState(date);
   const [hours, setHours] = useState('1');
   const [startTime, setStartTime] = useState<string | null>(null);
+  // Where a task is, when it is somewhere (the office, 2026-12-03: "add address here"). Not asked of an event.
+  const [place, setPlace] = useState<AdminProperty | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const task = kind === 'TASK';
   const words = task ? 'Instructions' : 'Details';
@@ -1046,6 +1068,7 @@ function ItemForm({
       date: day,
       startTime,
       durationHours: Number(hours),
+      propertywareBuildingId: task ? (place?.id ?? null) : null,
       technicianIds: task ? team.map((member) => member.id) : [],
     });
     if (!parsed.success) return setProblem(parsed.error.issues[0]?.message ?? 'That is not valid.');
@@ -1073,6 +1096,17 @@ function ItemForm({
         placeholder="Title"
         value={title}
       />
+      {task ? (
+        <ClientPicker
+          ariaLabel="Address"
+          clearLabel={place ? 'No address' : undefined}
+          id="new-task-property"
+          onChange={(_, record) => setPlace(record)}
+          placeholder="Search address (optional)"
+          selected={place}
+          value={place?.id ?? ''}
+        />
+      ) : null}
       {details === null ? (
         <Button onClick={() => setDetails('')} size="sm" type="button" variant="outline">
           <PlusIcon className="size-4" />
