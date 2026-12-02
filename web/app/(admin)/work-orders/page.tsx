@@ -6,6 +6,8 @@ import Link from 'next/link';
 import { useMemo, useState } from 'react';
 
 import { DataTable, DataTableSkeleton, type Column } from '@/components/data-table';
+import { useConsoleShell } from '@/components/console-shell-context';
+import { ExportMenu, type ExportFormat } from '@/components/export-menu';
 import { ListToolbar } from '@/components/list-toolbar';
 import { PageHeader } from '@/components/page-header';
 import { Pagination } from '@/components/pagination';
@@ -20,6 +22,12 @@ import { EMPTY, formatScheduledDate, humanize } from '@/lib/format';
 import { useInspections } from '@/lib/queries';
 import { useUrlState } from '@/lib/url-state';
 import { useDebouncedValue } from '@/lib/use-debounced-value';
+import {
+  WORK_ORDERS_TITLE,
+  downloadWorkOrdersCsv,
+  downloadWorkOrdersPdf,
+  fetchWorkOrdersForExport,
+} from '@/lib/work-order-export/work-order-export';
 
 /**
  * The work orders the maintenance app handed over for the in-house crews, by
@@ -194,6 +202,24 @@ export default function WorkOrdersPage() {
   const rows = useMemo(() => inspections.data?.items ?? [], [inspections.data?.items]);
   const total = inspections.data?.total ?? 0;
   const searching = debouncedSearch.trim() !== '';
+  const jobber = useConsoleShell() === 'jobber';
+
+  /**
+   * The list as a file, as on Properties and Tenants: the search in force,
+   * every page of it rather than the twenty on screen.
+   *
+   * Read on the click from the same endpoint the list uses, 100 at a time —
+   * our own database, nothing billed — and made into the file in the browser.
+   */
+  const exportList = async (format: ExportFormat) => {
+    const rows = await fetchWorkOrdersForExport({ search: debouncedSearch });
+    if (format === 'csv') return downloadWorkOrdersCsv(rows);
+    await downloadWorkOrdersPdf(rows, {
+      title: WORK_ORDERS_TITLE,
+      filters: searching ? [`Search: “${debouncedSearch.trim()}”`] : [],
+      printedAt: new Date(),
+    });
+  };
 
   return (
     <div className="space-y-6">
@@ -211,7 +237,15 @@ export default function WorkOrdersPage() {
         search={state.q}
         searchLabel="Search work orders"
         searchPlaceholder="Work order number or address"
-      />
+      >
+        {/* At the row's end in the classic shell; in the Jobber-style one the
+            search field already takes the right-hand side. */}
+        <ExportMenu
+          className={jobber ? undefined : 'ml-auto'}
+          disabled={inspections.isLoading || isSearchPending || inspections.isPlaceholderData || !total}
+          onExport={exportList}
+        />
+      </ListToolbar>
 
       {inspections.isLoading ? (
         <DataTableSkeleton columns={columns} label="Loading work orders" rows={8} />
