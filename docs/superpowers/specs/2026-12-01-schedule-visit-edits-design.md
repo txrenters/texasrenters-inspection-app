@@ -328,3 +328,11 @@ The office, of the Request tab that only said "coming next": "build this".
 - **Not on this Schedule.** The Schedule does not draw assessments, so the request is on Jobber's calendar and in its Requests, and the form and the toast say so. Drawing assessments here is a later piece.
 - **Not verified against Jobber:** `RequestCreateInput` (`clientId`, `propertyId`, `title`, `assessment`) and `AssessmentCreateInput` (`instructions`, `schedule`). Nothing outside production holds Jobber's credentials, so they are written from another integration's introspection at API version 2025-01-20. A name Jobber refuses creates nothing and Save says so; the first Save on the live account settles it.
 - **More Options** is disabled: there is no bigger window for a request yet.
+
+## A start time and a length on the small window (2026-12-03)
+
+The office: "the duration in hours, why it is not changeable?"
+
+- **Anytime, as the form opens**: the day with no clock time. Jobber keeps no length for an Anytime visit, so Duration is not asked for then and nothing about it is sent.
+- **Anytime unticked**: a Start time (the Texas clock) and Duration in hours, to the quarter hour, a day at most. The server sends `startAt` and `endAt` with a `time`, the end being the start plus the length -- on the next day when it runs past midnight. The same `{ date, time, timezone }` the Edit visit window already sends.
+- For a job's visit and a request's assessment alike (`visitClockFields`, `jobberScheduleOf`). No new call to Jobber.

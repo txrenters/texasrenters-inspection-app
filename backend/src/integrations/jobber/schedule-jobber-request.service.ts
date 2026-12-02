@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { JobberRecordKind, Prisma, ScheduleJobberJobStatus, UserRole } from '@prisma/client';
 import {
+  jobberScheduleOf,
   scheduleJobberRequestCreateSchema,
   type ScheduleJobberRequestCreate,
   type ScheduleJobberRequestResult,
@@ -103,9 +104,8 @@ export class ScheduleJobberRequestService {
           assessment: {
             ...(input.instructions.trim() ? { instructions: input.instructions } : {}),
             schedule: {
-              // A whole day, no clock time: Anytime, as the form says.
-              startAt: { date: input.date, timezone: ASSESSMENT_TIMEZONE },
-              endAt: { date: input.date, timezone: ASSESSMENT_TIMEZONE },
+              // Anytime is the day with no clock time; else the start time and where the length ends.
+              ...jobberScheduleOf(input.date, input.startTime, input.durationHours, ASSESSMENT_TIMEZONE),
               // Nobody is notified by Jobber, as for every visit this app books.
               notifyTeam: false,
               ...(person?.jobberUserId ? { teamMemberIdsToAssign: [person.jobberUserId] } : {}),
@@ -131,7 +131,14 @@ export class ScheduleJobberRequestService {
             action: 'SCHEDULE_JOBBER_REQUEST_CREATED',
             entityType: 'JobberRequest',
             entityId: requestId,
-            metadata: { title, date: input.date, technicianId: input.technicianId, propertywareBuildingId: building.id },
+            metadata: {
+              title,
+              date: input.date,
+              startTime: input.startTime,
+              durationHours: input.startTime === null ? null : input.durationHours,
+              technicianId: input.technicianId,
+              propertywareBuildingId: building.id,
+            },
           },
         }),
       ]);

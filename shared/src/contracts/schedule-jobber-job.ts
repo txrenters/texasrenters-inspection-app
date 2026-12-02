@@ -14,6 +14,62 @@ import { z } from 'zod';
  */
 export const SCHEDULE_JOBBER_JOB_MAX_LINES = 20;
 
+/**
+ * When on its day a visit is (the office, 2026-12-02: "the duration in hours,
+ * why it is not changeable?"). As Jobber's small window has it: Anytime is a
+ * whole day with no clock time, and Jobber keeps no length for one; with
+ * Anytime unticked there is a start time, and the length in hours says when it
+ * ends. The Texas clock, to the quarter hour, a day at most.
+ */
+export const visitClockFields = {
+  /** The Texas clock, HH:MM; null for Anytime. */
+  startTime: z
+    .string()
+    .regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'A time as HH:MM.')
+    .nullable()
+    .default(null),
+  /** Read only with a start time: an Anytime visit has no length in Jobber. */
+  durationHours: z
+    .number({ message: 'How long, in hours.' })
+    .gt(0, 'How long, in hours.')
+    .max(24, 'A day at most.')
+    .refine((hours) => Number.isInteger(hours * 4), 'To the quarter hour.')
+    .default(1),
+};
+
+export interface JobberScheduleMoment {
+  date: string;
+  /** HH:MM:SS; left out for a whole day. */
+  time?: string;
+  timezone: string;
+}
+
+/**
+ * A visit's start and end as Jobber's schedule takes them: the day alone for
+ * Anytime, else the start time and the time the length ends at -- on the next
+ * day when it runs past midnight.
+ */
+export function jobberScheduleOf(
+  date: string,
+  startTime: string | null,
+  durationHours: number,
+  timezone: string,
+): { startAt: JobberScheduleMoment; endAt: JobberScheduleMoment } {
+  if (startTime === null) return { startAt: { date, timezone }, endAt: { date, timezone } };
+  const [hour, minute] = startTime.split(':').map(Number) as [number, number];
+  const end = hour * 60 + minute + Math.round(durationHours * 60);
+  const daysOn = Math.floor(end / 1440);
+  const two = (value: number) => String(value).padStart(2, '0');
+  // A YYYY-MM-DD is a date: noon UTC is that date everywhere.
+  const endDate = daysOn
+    ? new Date(Date.parse(`${date}T12:00:00.000Z`) + daysOn * 86_400_000).toISOString().slice(0, 10)
+    : date;
+  return {
+    startAt: { date, time: `${startTime}:00`, timezone },
+    endAt: { date: endDate, time: `${two(Math.floor((end % 1440) / 60))}:${two(end % 60)}:00`, timezone },
+  };
+}
+
 export const scheduleJobberJobCreateSchema = z.object({
   /** Made once by the form: a retried Save never makes a second job. */
   requestKey: z.string().uuid(),
@@ -22,6 +78,7 @@ export const scheduleJobberJobCreateSchema = z.object({
   title: z.string().trim().max(255).default(''),
   instructions: z.string().max(10_000).default(''),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'A day as YYYY-MM-DD.'),
+  ...visitClockFields,
   /** Who the visit is for; null for nobody yet. */
   technicianId: z.string().uuid().nullable().default(null),
   /**
