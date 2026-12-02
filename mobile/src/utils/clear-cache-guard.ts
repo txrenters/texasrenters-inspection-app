@@ -13,9 +13,12 @@ export function unsentLocalEvidence(input: {
   uploads: readonly { status: UploadStatus }[];
   /** Absent on one never tried yet, which is as unsent as it gets. */
   snapshots: readonly { uploadStatus?: PhotoUploadStatus }[];
+  /** Takes filmed and not submitted, not yet in the queue at all; see `unsent-takes`. */
+  waitingTakes?: readonly unknown[];
 }): { videos: number; photos: number } {
   return {
-    videos: input.uploads.filter((item) => item.status !== 'COMPLETED').length,
+    videos:
+      input.uploads.filter((item) => item.status !== 'COMPLETED').length + (input.waitingTakes?.length ?? 0),
     photos: input.snapshots.filter((snapshot) => snapshot.uploadStatus !== 'UPLOADED').length,
   };
 }

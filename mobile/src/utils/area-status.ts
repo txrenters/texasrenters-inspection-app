@@ -14,6 +14,7 @@ export type AreaStatus =
   | 'IN_PROGRESS'
   | 'RECORDING_SAVED'
   | 'PENDING_UPLOAD'
+  | 'NOT_SUBMITTED'
   | 'UPLOADING'
   | 'UPLOAD_FAILED'
   | 'PROCESSING'
@@ -120,6 +121,27 @@ export function deriveAreaStatus(room: InspectionRoom): AreaStatusDescriptor {
       needsAttention: true,
     };
 
+  /**
+   * Filmed here and left on the review screen (2026-12-02).
+   *
+   * Such an area read "Not started", the same as one never entered, and the
+   * take behind it was never sent: a whole move-in was lost that way. It is
+   * sent on its own now (`unsent-takes`), but the technician can still review
+   * and submit it, which is what this says.
+   */
+  if ((room.unsentTakes ?? 0) > 0)
+    return {
+      status: 'NOT_SUBMITTED',
+      label: 'Video not sent',
+      detail:
+        room.unsentTakes === 1
+          ? 'Filmed, not submitted — review it, or it is sent on its own when you leave the app'
+          : `${room.unsentTakes} videos filmed, not submitted — review them, or they are sent on their own when you leave the app`,
+      tone: 'warning',
+      icon: 'video',
+      needsAttention: true,
+    };
+
   // Upload state only means something once a recording exists. Without this
   // guard an untouched area reports "Waiting to upload", because rooms carry a
   // default uploadStatus of PENDING before anything has been captured.
@@ -211,6 +233,8 @@ export function areaActionLabel(status: AreaStatus): string {
       return 'Start area';
     case 'READY_TO_COMPLETE':
       return 'Review evidence';
+    case 'NOT_SUBMITTED':
+      return 'Review video';
     case 'UPLOAD_FAILED':
     case 'PROCESSING_FAILED':
       return 'Resolve issue';
@@ -242,7 +266,7 @@ export function pickUpNextArea(rooms: readonly InspectionRoom[]): InspectionRoom
   const rank = (room: InspectionRoom) => {
     const { status } = deriveAreaStatus(room);
     if (status === 'UPLOAD_FAILED' || status === 'PROCESSING_FAILED') return 0;
-    if (status === 'READY_TO_COMPLETE') return 1;
+    if (status === 'READY_TO_COMPLETE' || status === 'NOT_SUBMITTED') return 1;
     if (room.isRequired) return 2;
     return 3;
   };

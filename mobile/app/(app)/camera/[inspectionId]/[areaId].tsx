@@ -389,7 +389,7 @@ export default function RoomCameraScreen() {
    * captures.
    */
   const [error, setError] = useState<string | null>(null);
-  const setDraft = useDemoStore((state) => state.setDraftRecording);
+  const addDraft = useDemoStore((state) => state.addDraftRecording);
   const addSnapshot = useDemoStore((state) => state.addSnapshot);
   const removeSnapshots = useDemoStore((state) => state.removeSnapshots);
   const ownerUserId = useDemoStore((state) => state.selectedUserId ?? undefined);
@@ -869,28 +869,31 @@ export default function RoomCameraScreen() {
       // server files each one as a photo from Cloudflare once the video is
       // encoded. The phone used to decode the video here, once per marker,
       // before the review screen could open (2026-10-06).
-      setDraft(
-        buildRecordingDraft({
-          ownerUserId,
-          inspectionId,
-          roomId: areaId,
-          uri: stored.uri,
-          durationSeconds: Math.max(1, secondsRef.current),
-          sizeBytes: stored.sizeBytes,
-          recordingType: isAdditional ? 'ADDITIONAL_ISSUE' : 'PRIMARY_AREA',
-          frameMarkers: frameMarkersRef.current,
-          // The same id every snapshot in this take carries, so review can find
-          // them again — discarding a walkthrough has to take its photographs
-          // with it, and they are already uploaded by then.
-          recordingSessionId: captureSessionIdRef.current,
-          // Rotation coverage travels with the recording so the backend can
-          // judge walkthrough completeness alongside the video itself.
-          captureSummary: createCaptureSummary(Math.max(1, secondsRef.current)),
-        }),
-      );
+      // Its own entry, never a slot the next take overwrites: a take left
+      // unsubmitted is shown on its area and sent on its own (`unsent-takes`).
+      const draft = buildRecordingDraft({
+        ownerUserId,
+        inspectionId,
+        roomId: areaId,
+        uri: stored.uri,
+        durationSeconds: Math.max(1, secondsRef.current),
+        sizeBytes: stored.sizeBytes,
+        recordingType: isAdditional ? 'ADDITIONAL_ISSUE' : 'PRIMARY_AREA',
+        frameMarkers: frameMarkersRef.current,
+        // The same id every snapshot in this take carries, so review can find
+        // them again — discarding a walkthrough has to take its photographs
+        // with it, and they are already uploaded by then.
+        recordingSessionId: captureSessionIdRef.current,
+        // Rotation coverage travels with the recording so the backend can
+        // judge walkthrough completeness alongside the video itself.
+        captureSummary: createCaptureSummary(Math.max(1, secondsRef.current)),
+        roomName: room.data?.name,
+        propertyAddress: inspection.data?.property.address,
+      });
+      addDraft(draft);
       router.replace({
         pathname: '/(app)/recording-review/[inspectionId]/[areaId]',
-        params: { inspectionId, areaId },
+        params: { inspectionId, areaId, draftId: draft.id },
       });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'The video could not be recorded.');

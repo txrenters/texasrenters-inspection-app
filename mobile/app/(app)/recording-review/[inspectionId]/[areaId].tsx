@@ -11,6 +11,8 @@ import type { AdditionalVideoCategory } from '@/src/domain/models';
 import { useInspection, useRoom, useRooms, useSaveRecording } from '@/src/features/queries';
 import { deleteDraftRecording } from '@/src/media/local-recordings';
 import { discardCaptureSession } from '@/src/media/discard-capture-session';
+import { SEND_UNSUBMITTED_AFTER_MS, waitingTakes } from '@/src/media/unsent-takes';
+import { reviewingTake } from '@/src/media/unsent-takes.phone';
 import { useDemoStore } from '@/src/stores/demo.store';
 import { nextInspectionRoom } from '@/src/utils/room-workflow';
 import { BelowHeader } from '@/src/lib/native-header';
@@ -46,8 +48,11 @@ function backToArea(areaId: string) {
  * The bar: no back chevron (the stack hides it -- this screen took the
  * camera's place, and the take is not saved until it is confirmed here), and
  * Home, which asks first. The take is on the device but not submitted; leaving
- * keeps the file in the queue but abandons the note and the confirmation.
+ * keeps it waiting on its area, to be reviewed again or sent on its own
+ * (`unsent-takes`), and abandons only the note and the confirmation.
  */
+const SENDS_AFTER_MINUTES = SEND_UNSUBMITTED_AFTER_MS / 60_000;
+
 const reviewHeader = (
   <Stack.Screen
     options={{
@@ -57,7 +62,7 @@ const reviewHeader = (
           confirm={{
             title: 'Leave this recording?',
             detail:
-              'The video stays saved on this device, but the note you have typed here is not kept. You can come back to the area and review it again.',
+              `The video stays on this device and waits on its area, where you can review it again. If you don't, the phone sends it on its own when you leave the app, or ${SENDS_AFTER_MINUTES} minutes after filming. The note you have typed here is not kept.`,
             leaveLabel: 'Leave',
           }}
         />
@@ -72,19 +77,27 @@ export default function RecordingReviewScreen() {
     inspectionId = '',
     areaId = '',
     recordingType,
+    draftId,
   } = useLocalSearchParams<{
     inspectionId: string;
     areaId: string;
     recordingType?: string;
+    /** The take to review. Absent on an older link: the area's newest waiting take. */
+    draftId?: string;
   }>();
   const room = useRoom(areaId);
   const rooms = useRooms(inspectionId);
   const inspection = useInspection(inspectionId);
   const selectedUserId = useDemoStore((state) => state.selectedUserId);
-  const draft = useDemoStore((state) =>
-    state.draftRecording?.ownerUserId === selectedUserId ? state.draftRecording : null,
-  );
-  const setDraft = useDemoStore((state) => state.setDraftRecording);
+  // The element itself, so the selection is stable between renders.
+  const draft = useDemoStore((state) => {
+    const waiting = waitingTakes(state.draftRecordings, { userId: selectedUserId, roomId: areaId });
+    return (draftId ? waiting.find((take) => take.id === draftId) : waiting[0]) ?? null;
+  });
+  const removeDraft = useDemoStore((state) => state.removeDraftRecording);
+  // Not sent on its own while it is on this screen; see `takesDue`.
+  const draftOnScreen = draft?.id;
+  useEffect(() => (draftOnScreen ? reviewingTake(draftOnScreen) : undefined), [draftOnScreen]);
   const snapshots = useDemoStore((state) => state.snapshots);
   const removeSnapshots = useDemoStore((state) => state.removeSnapshots);
   const save = useSaveRecording();
@@ -129,7 +142,7 @@ export default function RecordingReviewScreen() {
         {reviewHeader}
         <Text className="text-xl font-bold text-foreground">No recording to review</Text>
         <Text className="mt-2 text-center text-muted-foreground">
-          Return to the room and record a video first.
+          It was submitted, discarded, or already sent. Back on the room you can see what it holds.
         </Text>
         <Pressable
           accessibilityLabel="Back to room"
@@ -226,7 +239,7 @@ export default function RecordingReviewScreen() {
       }
       if (removedIds.length) removeSnapshots(removedIds);
       deleteDraftRecording(draft.uri);
-      setDraft(null);
+      removeDraft(draft.id);
       next();
     } finally {
       setDiscarding(false);
@@ -245,7 +258,7 @@ export default function RecordingReviewScreen() {
         contentContainerStyle={{ padding: 20, paddingBottom: 24 }}
       >
         <Text className="text-sm text-muted-foreground">
-          {room.data?.name ?? 'Room'} · Stored on this device
+          {room.data?.name ?? 'Room'} · Stored on this device · Not submitted yet
         </Text>
         <VideoView
           player={player}

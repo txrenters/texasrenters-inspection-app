@@ -7,6 +7,8 @@ import { followPowerState, readPowerState } from '../lib/power-state';
 import { isCaptureActive, subscribeToCaptureActivity } from '../media/capture-activity';
 import { sweepReleasedRecordings } from '../media/recording-cleanup';
 import { runRecordingRescueOnce } from '../media/recording-rescue';
+import { sendUnsentTakes } from '../media/unsent-takes.phone';
+import type { UnsentReason } from '../media/unsent-takes';
 import { backgroundUploader } from '../media/background-upload';
 import { uploadsAtOnce } from '../media/upload-slots';
 import { subscribeToVideoGate, videoGate } from '../media/video-hold';
@@ -22,6 +24,8 @@ import { useNetworkStore } from '../stores/network.store';
 import { usePreferencesStore } from '../stores/preferences.store';
 
 const FOREGROUND_QUEUE_INTERVAL_MS = 4_000;
+/** How often an open app looks for takes left unsubmitted long enough; see `unsent-takes`. */
+const UNSENT_CHECK_INTERVAL_MS = 60_000;
 /**
  * Upper bound on back-to-back uploads in one pass.
  *
@@ -219,6 +223,35 @@ export function UploadQueueRunner() {
   useEffect(() => {
     if (hydrated && signedIn && online) void runRecordingRescueOnce();
   }, [hydrated, signedIn, online]);
+
+  /**
+   * Takes filmed and left unsubmitted, queued on their own (`unsent-takes`):
+   * all of them when the technician leaves the app and once a launch, the rest
+   * when they are old enough. No signal needed -- they only join the queue.
+   */
+  const launchChecked = useRef(false);
+  useEffect(() => {
+    if (!hydrated || !signedIn) return;
+    const send = (reason: UnsentReason) => {
+      if (!sendUnsentTakes({ reason })) return;
+      void flush();
+      void verifyQueries(client, [queryKeys.roomsRoot, queryKeys.roomRoot, queryKeys.dashboard]);
+    };
+    // A take still waiting when the app was closed: nobody is reviewing it now.
+    if (!launchChecked.current) {
+      launchChecked.current = true;
+      send('launch');
+    }
+    const timer = setInterval(() => send('waited'), UNSENT_CHECK_INTERVAL_MS);
+    const subscription = AppState.addEventListener('change', (state: AppStateStatus) => {
+      if (state === 'background') send('left-app');
+      else if (state === 'active') send('waited');
+    });
+    return () => {
+      clearInterval(timer);
+      subscription.remove();
+    };
+  }, [hydrated, signedIn, client, flush]);
 
   return null;
 }

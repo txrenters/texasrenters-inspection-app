@@ -73,6 +73,7 @@ import { createUploadSlots, platformStartsTransfersNow, uploadPlan } from '../..
 import { videoGate } from '../../media/video-hold';
 import { nativeWholeFileSender } from '../../media/whole-file-upload';
 import { releaseUploadedRecording } from '../../media/local-recordings';
+import { waitingTakes } from '../../media/unsent-takes';
 import { flushRoomSnapshotsNow } from '../../media/room-snapshot-flush';
 import { roomRecordingStillUploading } from '../../media/room-recording-upload';
 import { STILL_SENDING } from '../../media/videos-still-sending';
@@ -2298,9 +2299,12 @@ function withLocalRoomState(room: z.infer<typeof roomSchema>) {
       item.id.startsWith('local-media-') &&
       item.roomId === room.id,
   );
-  if (!upload && !hasLocalRecording) return room;
+  // Filmed and not submitted: said on the area, and sent on its own if left.
+  const unsentTakes = waitingTakes(state.draftRecordings, { userId: state.selectedUserId, roomId: room.id }).length;
+  if (!upload && !hasLocalRecording) return unsentTakes ? { ...room, unsentTakes } : room;
   return {
     ...room,
+    ...(unsentTakes ? { unsentTakes } : {}),
     completionStatus:
       room.completionStatus === 'COMPLETED' || room.completionStatus === 'SKIPPED'
         ? room.completionStatus

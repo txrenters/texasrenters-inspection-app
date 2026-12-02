@@ -61,6 +61,7 @@ import { useAreaChecklist } from '@/src/capture/use-area-checklist';
 import { importFromGallery, inspectionAllowsGalleryImport } from '@/src/media/gallery-import';
 import { replaceOldEvidence } from '@/src/media/replace-evidence';
 import { useDemoStore } from '@/src/stores/demo.store';
+import { SEND_UNSUBMITTED_AFTER_MS, waitingTakes } from '@/src/media/unsent-takes';
 import { useChecklistFromSummary } from '@/src/capture/useChecklistFromSummary';
 import { AreaCompletionChecklist } from '@/src/components/AreaCompletionChecklist';
 import { BottomSheet } from '@/src/components/BottomSheet';
@@ -229,6 +230,13 @@ export default function AreaDetailScreen() {
     () => (snapshots ?? []).filter((snapshot) => snapshot.roomId === id),
     [snapshots, id],
   );
+  /** Takes filmed here and not submitted, newest first; see `unsent-takes`. Filtered outside the selector, as above. */
+  const draftRecordings = useDemoStore((state) => state.draftRecordings);
+  const waiting = useMemo(
+    () => waitingTakes(draftRecordings, { userId: ownerUserId, roomId: id }),
+    [draftRecordings, ownerUserId, id],
+  );
+  const newestWaiting = waiting[0];
   /**
    * The photo open full screen, by uri.
    *
@@ -649,6 +657,39 @@ export default function AreaDetailScreen() {
                 ? `Reason given: ${item.skipReason}`
                 : 'No reason was recorded. It counts as finished, so the inspection can be submitted without it.'}
             </Text>
+          </View>
+        ) : null}
+
+        {/*
+          A take filmed here and left on the review screen. It read as "Not
+          started" with nothing to say a video existed, and it was never sent
+          (2026-11-30). It goes on its own now; this is the way back to it.
+        */}
+        {newestWaiting ? (
+          <View className="mx-5 mt-4 rounded-xl border border-border bg-card p-4">
+            <Text className="text-base font-bold text-foreground">
+              {waiting.length === 1
+                ? 'A video was filmed here and not submitted'
+                : `${waiting.length} videos were filmed here and not submitted`}
+            </Text>
+            <Text className="mt-1 text-sm leading-5 text-muted-foreground">
+              {`Review and submit ${waiting.length === 1 ? 'it' : 'them'} here. If you don't, the phone sends ${
+                waiting.length === 1 ? 'it' : 'them'
+              } on its own when you leave the app, or ${SEND_UNSUBMITTED_AFTER_MS / 60_000} minutes after filming.`}
+            </Text>
+            <Pressable
+              accessibilityLabel="Review the video not submitted"
+              accessibilityRole="button"
+              className="mt-3 min-h-12 items-center justify-center rounded-xl bg-primary px-4"
+              onPress={() =>
+                router.push({
+                  pathname: '/(app)/recording-review/[inspectionId]/[areaId]',
+                  params: { inspectionId: item.inspectionId, areaId: id, draftId: newestWaiting.id },
+                })
+              }
+            >
+              <Text className="font-bold text-primary-foreground">Review video</Text>
+            </Pressable>
           </View>
         ) : null}
 

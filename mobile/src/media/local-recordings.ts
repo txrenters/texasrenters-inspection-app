@@ -21,6 +21,9 @@ type RecordingDraftInput = {
   captureSummary?: GuidedCaptureSummary;
   frameMarkers?: FrameMarker[];
   recordingSessionId?: string;
+  /** Carried so a take the technician leaves unsubmitted can be sent without asking the server; see `unsent-takes`. */
+  roomName?: string;
+  propertyAddress?: string;
 };
 
 export function buildRecordingDraft({
@@ -34,12 +37,15 @@ export function buildRecordingDraft({
   captureSummary,
   frameMarkers,
   recordingSessionId,
+  roomName,
+  propertyAddress,
 }: RecordingDraftInput): LocalMedia {
   const normalizedDuration = Math.max(1, Math.round(durationSeconds));
   const markers = orderedMarkers(frameMarkers ?? []);
 
   return {
-    id: `draft-${Date.now()}`,
+    // Unique among the waiting takes, which are kept side by side now.
+    id: `draft-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     ownerUserId,
     inspectionId,
     roomId,
@@ -52,6 +58,8 @@ export function buildRecordingDraft({
         : normalizedDuration * FALLBACK_MEGABYTES_PER_SECOND,
     recordedAt: new Date().toISOString(),
     note: '',
+    ...(roomName ? { roomName } : {}),
+    ...(propertyAddress ? { propertyAddress } : {}),
     // Carried so the review screen can find this take's photographs. They are
     // uploaded as they are shot, so discarding has to reach the server too.
     recordingSessionId,

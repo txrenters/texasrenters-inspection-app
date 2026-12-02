@@ -10,6 +10,7 @@ import type {
   RoomSnapshot,
   UploadItem,
 } from '../domain/models';
+import { takesAfterSubmit } from '../media/unsent-takes';
 import { seedFindings, seedUploads } from '../repositories/mock/data';
 import { demoStorage } from '../storage/demo-storage';
 
@@ -56,7 +57,16 @@ interface DemoState {
    * camera has been opened once, and on a phone that reports no sizes.
    */
   backPictureSize: string | null;
-  draftRecording: LocalMedia | null;
+  /**
+   * Takes filmed and not yet submitted or discarded, newest first; see
+   * `unsent-takes`.
+   *
+   * One slot once, which the next take overwrote without deleting its file:
+   * a take left on the review screen was then never sent and its area read
+   * "Not started" (2026-11-30). Each take now keeps its entry until Submit
+   * (`saveMedia`), Discard, or the phone sending it on its own.
+   */
+  draftRecordings: LocalMedia[];
   setHasHydrated: (value: boolean) => void;
   selectUser: (id: string) => void;
   signOut: () => void;
@@ -65,7 +75,8 @@ interface DemoState {
   setProcessingFailure: (value: boolean) => void;
   setMockError: (value: boolean) => void;
   updateRoom: (id: string, update: Partial<InspectionRoom>) => void;
-  setDraftRecording: (media: LocalMedia | null) => void;
+  addDraftRecording: (media: LocalMedia) => void;
+  removeDraftRecording: (id: string) => void;
   saveMedia: (media: LocalMedia) => void;
   removeMedia: (id: string) => void;
   addSnapshot: (snapshot: RoomSnapshot) => void;
@@ -115,7 +126,7 @@ const initialDemoData = () => ({
   captureModeByArea: {} as Record<string, CapturePreference>,
   evidenceToReplace: {} as Record<string, { photoKeys: string[]; photoIds: string[] }>,
   backPictureSize: null as string | null,
-  draftRecording: null as LocalMedia | null,
+  draftRecordings: [] as LocalMedia[],
 });
 
 export const useDemoStore = create<DemoState>()(
@@ -137,7 +148,12 @@ export const useDemoStore = create<DemoState>()(
             [id]: { ...state.roomOverrides[id], ...update },
           },
         })),
-      setDraftRecording: (draftRecording) => set({ draftRecording }),
+      addDraftRecording: (media) =>
+        set((state) => ({
+          draftRecordings: [media, ...(state.draftRecordings ?? []).filter((item) => item.id !== media.id)],
+        })),
+      removeDraftRecording: (id) =>
+        set((state) => ({ draftRecordings: (state.draftRecordings ?? []).filter((item) => item.id !== id) })),
       saveMedia: (media) =>
         set((state) => ({
           media: [media, ...state.media.filter((item) => item.id !== media.id)],
@@ -149,7 +165,7 @@ export const useDemoStore = create<DemoState>()(
               uploadStatus: 'PENDING',
             },
           },
-          draftRecording: null,
+          draftRecordings: takesAfterSubmit(state.draftRecordings, media),
         })),
       removeMedia: (id) =>
         set((state) => ({ media: state.media.filter((item) => item.id !== id) })),
@@ -239,7 +255,7 @@ export const useDemoStore = create<DemoState>()(
           media: [],
           snapshots: [],
           uploads: [],
-          draftRecording: null,
+          draftRecordings: [],
         }),
       tickUploads: () => {
         const state = get();
@@ -331,8 +347,25 @@ export const useDemoStore = create<DemoState>()(
         // and saved to the server as each task is ticked, so the device no
         // longer keeps its own copy. A key nobody writes is simply absent from
         // the next persisted document; nothing has to migrate.
-        draftRecording: state.draftRecording,
+        draftRecordings: state.draftRecordings,
       }),
+      /**
+       * The default shallow merge, plus the single slot this list replaced: a
+       * phone updated with a take still in it keeps that take as a waiting one,
+       * so it is sent rather than forgotten.
+       */
+      merge: (persisted, current) => {
+        const { draftRecording: legacy, ...saved } = (persisted ?? {}) as Partial<DemoState> & {
+          draftRecording?: LocalMedia | null;
+        };
+        const drafts = saved.draftRecordings ?? [];
+        return {
+          ...current,
+          ...saved,
+          draftRecordings:
+            legacy && !drafts.some((item) => item.uri === legacy.uri) ? [legacy, ...drafts] : drafts,
+        };
+      },
       onRehydrateStorage: () => (state) => state?.setHasHydrated(true),
     },
   ),
