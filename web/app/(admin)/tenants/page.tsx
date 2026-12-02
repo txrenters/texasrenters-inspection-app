@@ -4,6 +4,7 @@ import { UsersIcon } from 'lucide-react';
 import Link from 'next/link';
 
 import { DataTable, DataTableSkeleton, type Column } from '@/components/data-table';
+import { ExportMenu, type ExportFormat } from '@/components/export-menu';
 import { ListToolbar } from '@/components/list-toolbar';
 import { useConsoleShell } from '@/components/console-shell-context';
 import { TenantsSummary } from '@/components/summaries/directory-summaries';
@@ -15,6 +16,12 @@ import { Button } from '@/components/ui/button';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { EMPTY } from '@/lib/format';
 import { useTenants, type AdminTenant } from '@/lib/queries';
+import {
+  downloadTenantsCsv,
+  downloadTenantsPdf,
+  fetchTenantsForExport,
+  tenantExportTitle,
+} from '@/lib/tenant-export/tenant-export';
 import { useDebouncedValue } from '@/lib/use-debounced-value';
 import { useUrlState } from '@/lib/url-state';
 
@@ -142,6 +149,24 @@ export default function TenantsPage() {
         ? `${total} not enrolled`
         : `${total} active tenants`;
 
+  /**
+   * The list as a file, as on Properties: the tab and search in force, every
+   * page of it rather than the twenty on screen.
+   *
+   * Read on the click from the same endpoint the list uses, 100 at a time —
+   * our own database, nothing billed — and made into the file in the browser.
+   */
+  const exportList = async (format: ExportFormat) => {
+    const enrollment = state.enrollment || undefined;
+    const rows = await fetchTenantsForExport({ ...base, enrollment });
+    if (format === 'csv') return downloadTenantsCsv(rows, enrollment);
+    await downloadTenantsPdf(rows, {
+      title: tenantExportTitle(enrollment),
+      filters: debouncedSearch.trim() ? [`Search: “${debouncedSearch.trim()}”`] : [],
+      printedAt: new Date(),
+    });
+  };
+
   return (
     <>
       <PageHeader
@@ -185,7 +210,15 @@ export default function TenantsPage() {
         search={state.q}
         searchLabel="Search tenant, address or zone"
         searchPlaceholder="Search tenants…"
-      />
+      >
+        {/* At the row's end in the classic shell; in the Jobber-style one the
+            search field already takes the right-hand side. */}
+        <ExportMenu
+          className={jobber ? undefined : 'ml-auto'}
+          disabled={busy || !tenants.data?.total}
+          onExport={exportList}
+        />
+      </ListToolbar>
 
       {busy ? (
         <DataTableSkeleton columns={COLUMNS} label="Loading tenants" rows={8} />
