@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { visitClockFields } from './schedule-jobber-job.js';
+
 /**
  * A request made in Jobber from the Schedule's small window (the office,
  * 2026-12-02, of the Request tab that only said "coming next": "build this").
@@ -18,6 +20,8 @@ export const scheduleJobberRequestCreateSchema = z.object({
   instructions: z.string().max(10_000).default(''),
   /** The day of the assessment. */
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'A day as YYYY-MM-DD.'),
+  /** Anytime, or a start time and a length, as a visit's. */
+  ...visitClockFields,
   /** Who the assessment is for; null for nobody yet. */
   technicianId: z.string().uuid().nullable().default(null),
 });

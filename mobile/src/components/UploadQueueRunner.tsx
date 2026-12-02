@@ -6,6 +6,7 @@ import { queryKeys } from '../features/queries';
 import { followPowerState, readPowerState } from '../lib/power-state';
 import { isCaptureActive, subscribeToCaptureActivity } from '../media/capture-activity';
 import { sweepReleasedRecordings } from '../media/recording-cleanup';
+import { runRecordingRescueOnce } from '../media/recording-rescue';
 import { backgroundUploader } from '../media/background-upload';
 import { uploadsAtOnce } from '../media/upload-slots';
 import { subscribeToVideoGate, videoGate } from '../media/video-hold';
@@ -209,6 +210,15 @@ export function UploadQueueRunner() {
   useEffect(() => {
     if (hydrated) sweepReleasedRecordings();
   }, [hydrated]);
+
+  // Takes the phone filmed and then lost track of, sent when their job is in
+  // progress for this technician; see `recording-rescue`. Once a launch, once
+  // someone is signed in and the phone has a connection to ask the server.
+  const signedIn = useDemoStore((state) => Boolean(state.selectedUserId));
+  const online = useNetworkStore((state) => state.isResolved && state.isOnline);
+  useEffect(() => {
+    if (hydrated && signedIn && online) void runRecordingRescueOnce();
+  }, [hydrated, signedIn, online]);
 
   return null;
 }

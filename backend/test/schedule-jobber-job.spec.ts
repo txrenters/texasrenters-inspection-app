@@ -152,6 +152,41 @@ describe('a job made in Jobber from the Schedule', () => {
     expect(visit!.input.visits[0].schedule.teamMemberIdsToAssign).toEqual(['user-ada']);
   });
 
+  /** The office, 2026-12-02: "the duration in hours, why it is not changeable?" */
+  it('books a start time and the time its length ends at, on the next day when it runs past midnight', async () => {
+    switches();
+    const timed = setup();
+    await timed.service.create(user(), body({ startTime: '09:00', durationHours: 2.5 }));
+    expect(timed.sentTo(VISIT_CREATE_MUTATION)[0]!.input.visits[0].schedule).toMatchObject({
+      startAt: { date: '2026-12-05', time: '09:00:00', timezone: 'America/Chicago' },
+      endAt: { date: '2026-12-05', time: '11:30:00', timezone: 'America/Chicago' },
+      notifyTeam: false,
+    });
+    expect(timed.prisma.auditLog.create.mock.calls[0][0].data.metadata).toMatchObject({ startTime: '09:00', durationHours: 2.5 });
+
+    const late = setup();
+    await late.service.create(user(), body({ startTime: '23:30', durationHours: 1 }));
+    expect(late.sentTo(VISIT_CREATE_MUTATION)[0]!.input.visits[0].schedule).toMatchObject({
+      startAt: { date: '2026-12-05', time: '23:30:00' },
+      endAt: { date: '2026-12-06', time: '00:30:00' },
+    });
+  });
+
+  it('sends no clock time for Anytime whatever length came with it, and refuses a length that is not one', async () => {
+    switches();
+    const anytime = setup();
+    await anytime.service.create(user(), body({ startTime: null, durationHours: 8 }));
+    const schedule = anytime.sentTo(VISIT_CREATE_MUTATION)[0]!.input.visits[0].schedule;
+    expect(schedule.startAt).toEqual({ date: '2026-12-05', timezone: 'America/Chicago' });
+    expect(schedule.endAt).toEqual({ date: '2026-12-05', timezone: 'America/Chicago' });
+
+    for (const bad of [{ durationHours: 0 }, { durationHours: 25 }, { durationHours: 1.1 }, { startTime: '9am' }, { startTime: '24:00' }]) {
+      const refused = setup();
+      await expect(refused.service.create(user(), body({ startTime: '09:00', ...bad }))).rejects.toMatchObject({ code: 'SCHEDULE_JOBBER_JOB_INVALID' });
+      expect(refused.client.request).not.toHaveBeenCalled();
+    }
+  });
+
   it('refuses a line item Jobber no longer has, before anything is sent', async () => {
     switches();
     const { service, sentTo, prisma } = setup();

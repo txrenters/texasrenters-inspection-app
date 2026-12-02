@@ -240,9 +240,50 @@ describe('the ground of a column', () => {
       expect(within(window_).getByRole('button', { name })).toBeTruthy();
     expect(within(window_).getByText('Ada Lane')).toBeTruthy();
     expect(within(window_).getByLabelText('Start Date').textContent).toContain('December 1, 2026');
-    // A visit has a day and no length yet: shown as Jobber has them, and not changed here.
+    // It opens Anytime: no clock time, and no length asked for, since Jobber keeps none for one.
+    expect(within(window_).getByRole('checkbox', { name: 'Anytime' }).getAttribute('aria-checked')).toBe('true');
     expect((within(window_).getByLabelText('Duration in hours') as HTMLInputElement).disabled).toBe(true);
-    expect(within(window_).getByRole('checkbox', { name: 'Anytime' }).getAttribute('aria-disabled') ?? 'disabled').toBeTruthy();
+    expect(within(window_).queryByLabelText('Start time')).toBeNull();
+  });
+
+  /** The office, 2026-12-02: "the duration in hours, why it is not changeable?" */
+  it('takes a start time and a length once Anytime is unticked, and sends both; Anytime again sends neither', async () => {
+    mountGround('live');
+    const window_ = await openOn('Job');
+    await pickProperty(window_);
+    await catalogRead();
+    await waitFor(() => expect(within(window_).getByRole('note').textContent).toMatch(/Only the client is required/));
+
+    fireEvent.click(within(window_).getByRole('checkbox', { name: 'Anytime' }));
+    const hours = within(window_).getByLabelText('Duration in hours') as HTMLInputElement;
+    expect(hours.disabled).toBe(false);
+    fireEvent.change(within(window_).getByLabelText('Start time'), { target: { value: '13:30' } });
+
+    // A length that is not one is said, and nothing is sent.
+    fireEvent.change(hours, { target: { value: '0' } });
+    fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+    expect((await within(window_).findByRole('alert')).textContent).toMatch(/to the quarter hour/);
+    expect(writes()).toEqual([]);
+
+    fireEvent.change(hours, { target: { value: '2.5' } });
+    fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(jobSaves()).toHaveLength(1));
+    expect(jobSaves()[0]!.body).toMatchObject({ date: '2026-12-01', startTime: '13:30', durationHours: 2.5 });
+  });
+
+  it('sends no clock time for Anytime, whatever length was typed before it was ticked again', async () => {
+    mountGround('live');
+    const window_ = await openOn('Job');
+    await pickProperty(window_);
+    await catalogRead();
+    await waitFor(() => expect(within(window_).getByRole('note').textContent).toMatch(/Only the client is required/));
+    fireEvent.click(within(window_).getByRole('checkbox', { name: 'Anytime' }));
+    fireEvent.change(within(window_).getByLabelText('Duration in hours'), { target: { value: '99' } });
+    fireEvent.click(within(window_).getByRole('checkbox', { name: 'Anytime' }));
+
+    fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(jobSaves()).toHaveLength(1));
+    expect(jobSaves()[0]!.body).toMatchObject({ startTime: null, durationHours: 1 });
   });
 
   it('needs only the client: saves with no title and no line item, in one request to Jobber', async () => {
@@ -524,6 +565,21 @@ describe('the ground of a column', () => {
     expect(requestSaves()[0]!.body.lineItems).toBeUndefined();
     expect(writes()).toHaveLength(1);
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New work' })).toBeNull());
+  });
+
+  it('sends a start time and a length for the assessment once Anytime is unticked', async () => {
+    mountGround('live');
+    const window_ = await openOn('Request');
+    await pickProperty(window_);
+    await catalogRead();
+    await waitFor(() => expect(within(window_).getByRole('note').textContent).toMatch(/Only the client is required/));
+    fireEvent.click(within(window_).getByRole('checkbox', { name: 'Anytime' }));
+    fireEvent.change(within(window_).getByLabelText('Start time'), { target: { value: '08:15' } });
+    fireEvent.change(within(window_).getByLabelText('Duration in hours'), { target: { value: '0.75' } });
+
+    fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(requestSaves()).toHaveLength(1));
+    expect(requestSaves()[0]!.body).toMatchObject({ startTime: '08:15', durationHours: 0.75 });
   });
 
   it('sends the title and the instructions typed, and nobody when the person is taken off', async () => {

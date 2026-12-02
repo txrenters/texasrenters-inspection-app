@@ -255,8 +255,8 @@ function propertyAddress(property: AdminProperty) {
  * It sends only while the server says it can -- the Schedule's switch `live`,
  * with booking on, and during the first live test only for the person named.
  * Otherwise Save says why, and More Options still opens the New job window
- * with everything typed here. A visit has a day and no clock time yet, so
- * Duration and Anytime are shown as Jobber has them and cannot be changed.
+ * with everything typed here. Anytime is the day with no clock time; unticked,
+ * the visit has a start time and the Duration says when it ends (WhenFields).
  */
 function JobForm({
   date,
@@ -280,6 +280,9 @@ function JobForm({
   const [lines, setLines] = useState<JobberLineItemOption[]>([]);
   const [technician, setTechnician] = useState<Person | null>(person);
   const [day, setDay] = useState(date);
+  // Anytime until a start time is given; the length is read only with one (2026-12-02).
+  const [startTime, setStartTime] = useState<string | null>(null);
+  const [hours, setHours] = useState('1');
   // The work order the form was filled from (2026-12-02), and the unit it is for.
   const [imported, setImported] = useState<{ number: number | null; unitId: string | null } | null>(null);
   const client = useQueryClient();
@@ -334,7 +337,9 @@ function JobForm({
         ? 'This property has more than one unit. Choose the unit in More Options.'
         : !day
           ? 'Choose the day.'
-          : catalog.isLoading
+          : lengthProblem(startTime, hours)
+            ? lengthProblem(startTime, hours)
+            : catalog.isLoading
             ? 'Checking Jobber…'
             : !catalog.data?.canSend
               ? (catalog.data?.reason ?? 'Jobber could not be reached. Use More Options.')
@@ -362,6 +367,8 @@ function JobForm({
         title: title.trim(),
         instructions: notes?.trim() ?? '',
         date: day,
+        startTime,
+        durationHours: startTime === null ? 1 : Number(hours),
         technicianId: technician?.id ?? null,
         // The id alone: the server reads the name and the price from Jobber.
         lineItems: lines.map((line) => ({ productOrServiceId: line.id, quantity: 1 })),
@@ -476,21 +483,15 @@ function JobForm({
           </span>
         ) : null}
       </div>
-      <div className="grid grid-cols-2 gap-2">
-        <div className="space-y-1">
-          <Label htmlFor="new-job-date">Start Date</Label>
-          <DatePicker id="new-job-date" onChange={setDay} value={day} />
-        </div>
-        <div className="space-y-1">
-          <Label htmlFor="new-job-hours">Duration in hours</Label>
-          {/* A visit has a day and no length yet: shown where Jobber has it, and not changed here. */}
-          <Input disabled id="new-job-hours" title={COMING_NEXT} value="1" readOnly />
-        </div>
-      </div>
-      <label className="text-muted-foreground flex w-fit items-center gap-2" title={COMING_NEXT}>
-        <Checkbox checked disabled />
-        Anytime
-      </label>
+      <WhenFields
+        day={day}
+        hours={hours}
+        idPrefix="new-job"
+        onDay={setDay}
+        onHours={setHours}
+        onStartTime={setStartTime}
+        startTime={startTime}
+      />
       <p className="text-muted-foreground text-xs">
         Show availability <span className="italic">({COMING_NEXT})</span>
       </p>
@@ -593,6 +594,8 @@ function RequestForm({ date, person, onDone }: { date: string; person: Person | 
   const [notes, setNotes] = useState<string | null>(null);
   const [technician, setTechnician] = useState<Person | null>(person);
   const [day, setDay] = useState(date);
+  const [startTime, setStartTime] = useState<string | null>(null);
+  const [hours, setHours] = useState('1');
   const [pressed, setPressed] = useState(false);
 
   const propertyId = property?.id ?? '';
@@ -610,7 +613,9 @@ function RequestForm({ date, person, onDone }: { date: string; person: Person | 
         ? 'This property has more than one unit. Choose the unit.'
         : !day
           ? 'Choose the day.'
-          : sending.isLoading
+          : lengthProblem(startTime, hours)
+            ? lengthProblem(startTime, hours)
+            : sending.isLoading
             ? 'Checking Jobber…'
             : !sending.data?.canSend
               ? REQUESTS_NOT_SENT
@@ -627,6 +632,8 @@ function RequestForm({ date, person, onDone }: { date: string; person: Person | 
         title: title.trim(),
         instructions: notes?.trim() ?? '',
         date: day,
+        startTime,
+        durationHours: startTime === null ? 1 : Number(hours),
         technicianId: technician?.id ?? null,
       },
       {
@@ -714,21 +721,15 @@ function RequestForm({ date, person, onDone }: { date: string; person: Person | 
           </span>
         ) : null}
       </div>
-      <div className="grid grid-cols-2 gap-2">
-        <div className="space-y-1">
-          <Label htmlFor="new-request-date">Start Date</Label>
-          <DatePicker id="new-request-date" onChange={setDay} value={day} />
-        </div>
-        <div className="space-y-1">
-          <Label htmlFor="new-request-hours">Duration in hours</Label>
-          {/* An assessment has a day and no length yet: shown where Jobber has it, and not changed here. */}
-          <Input disabled id="new-request-hours" title={COMING_NEXT} value="1" readOnly />
-        </div>
-      </div>
-      <label className="text-muted-foreground flex w-fit items-center gap-2" title={COMING_NEXT}>
-        <Checkbox checked disabled />
-        Anytime
-      </label>
+      <WhenFields
+        day={day}
+        hours={hours}
+        idPrefix="new-request"
+        onDay={setDay}
+        onHours={setHours}
+        onStartTime={setStartTime}
+        startTime={startTime}
+      />
       <p className="text-muted-foreground text-xs">
         Show availability <span className="italic">({COMING_NEXT})</span>
       </p>
@@ -756,6 +757,89 @@ function RequestForm({ date, person, onDone }: { date: string; person: Person | 
           : "Save makes this request in Jobber, with its assessment on this day. Only the client is required. It shows on Jobber's calendar; this Schedule does not show assessments yet."}
       </p>
     </form>
+  );
+}
+
+/** What is wrong with the length typed, or null. Not read for Anytime: Jobber keeps no length for one. */
+function lengthProblem(startTime: string | null, hours: string): string | null {
+  if (startTime === null) return null;
+  const length = Number(hours);
+  return hours.trim() && length > 0 && length <= 24 && Number.isInteger(length * 4)
+    ? null
+    : 'Give the length in hours, to the quarter hour: from 0.25 to 24.';
+}
+
+/**
+ * Jobber's Start Date, Duration in hours and Anytime, for a job's visit and a
+ * request's assessment (the office, 2026-12-02: "the duration in hours, why it
+ * is not changeable?").
+ *
+ * Anytime, as it opens: the work is on the day with no clock time, and it sits
+ * in the Anytime strip at the top of the day. Jobber keeps no length for an
+ * Anytime visit, so the Duration is not asked for then -- taking a number and
+ * dropping it would say something that is not so.
+ *
+ * Unticked: a Start time appears, the Duration is typed, and the two say when
+ * it ends -- 9:00 for 2 hours is 9 to 11 on the technician's day, where it is
+ * drawn at that time and that height.
+ */
+function WhenFields({
+  idPrefix,
+  day,
+  onDay,
+  startTime,
+  onStartTime,
+  hours,
+  onHours,
+}: {
+  idPrefix: string;
+  day: string;
+  onDay: (day: string) => void;
+  startTime: string | null;
+  onStartTime: (time: string | null) => void;
+  hours: string;
+  onHours: (hours: string) => void;
+}) {
+  const anytime = startTime === null;
+  return (
+    <>
+      <div className="grid grid-cols-2 gap-2">
+        <div className="space-y-1">
+          <Label htmlFor={`${idPrefix}-date`}>Start Date</Label>
+          <DatePicker id={`${idPrefix}-date`} onChange={onDay} value={day} />
+        </div>
+        <div className="space-y-1">
+          <Label htmlFor={`${idPrefix}-hours`}>Duration in hours</Label>
+          <Input
+            disabled={anytime}
+            id={`${idPrefix}-hours`}
+            inputMode="decimal"
+            max={24}
+            min={0.25}
+            onChange={(event) => onHours(event.target.value)}
+            step={0.25}
+            title={anytime ? 'Untick Anytime to give it a start time and a length.' : undefined}
+            type="number"
+            value={hours}
+          />
+        </div>
+      </div>
+      {startTime !== null ? (
+        <div className="space-y-1">
+          <Label htmlFor={`${idPrefix}-time`}>Start time</Label>
+          <Input
+            id={`${idPrefix}-time`}
+            onChange={(event) => onStartTime(event.target.value || '09:00')}
+            type="time"
+            value={startTime}
+          />
+        </div>
+      ) : null}
+      <label className="flex w-fit cursor-pointer items-center gap-2">
+        <Checkbox checked={anytime} onCheckedChange={(ticked) => onStartTime(ticked === true ? null : '09:00')} />
+        Anytime
+      </label>
+    </>
   );
 }
 

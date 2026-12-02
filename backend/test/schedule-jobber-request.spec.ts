@@ -136,6 +136,17 @@ describe('a request made in Jobber from the Schedule', () => {
     expect(input.assessment.schedule).toMatchObject({ notifyTeam: false, teamMemberIdsToAssign: ['user-ada'] });
   });
 
+  it('books the assessment at a start time, ending where its length does', async () => {
+    switches();
+    const { service, sent } = setup();
+    await service.create(user(), body({ startTime: '14:00', durationHours: 0.5 }));
+    expect(sent()[0].assessment.schedule).toEqual({
+      startAt: { date: '2026-12-05', time: '14:00:00', timezone: 'America/Chicago' },
+      endAt: { date: '2026-12-05', time: '14:30:00', timezone: 'America/Chicago' },
+      notifyTeam: false,
+    });
+  });
+
   it("reads the client from the copy of Jobber's properties when the link does not hold it, and refuses when neither does", async () => {
     switches();
     const copied = setup();
