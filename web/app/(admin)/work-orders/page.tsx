@@ -151,10 +151,10 @@ const columns: Array<Column<WorkOrderRow>> = [
  * for yet. One cancelled or finished, or already on Jobber's calendar, is not
  * offered: the button would book it twice.
  */
-export const canCreateJob = (row: WorkOrderRow) => isUpcomingVisit(visitStateOf(row)) && !row.jobberSchedule?.scheduled;
+const canCreateJob = (row: WorkOrderRow) => isUpcomingVisit(visitStateOf(row)) && !row.jobberSchedule?.scheduled;
 
 /** The Schedule's Day view, holding this work order until a person and a day are chosen by hand. */
-export const createJobHref = (inspectionId: string) => `/schedule?view=day&wo=${inspectionId}`;
+const createJobHref = (inspectionId: string) => `/schedule?view=day&wo=${inspectionId}`;
 
 /** Booked in Jobber: the day and who; or done there; or not booked; or no Jobber job at all. */
 function InJobber({ schedule }: { schedule: WorkOrderRow['jobberSchedule'] }) {
