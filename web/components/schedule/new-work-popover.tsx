@@ -29,7 +29,7 @@ import { jobberJobHref } from '@/lib/jobber-jobs';
 import { useScheduleEdits } from '@/lib/jobber-visit-changes';
 import { propertyOptionLabel } from '@/lib/property-label';
 import { api } from '@/lib/api';
-import { keys, useInspections, usePropertyOptions, useUnits } from '@/lib/queries';
+import { keys, usePropertyOptions, useUnits, useWorkOrderOptions } from '@/lib/queries';
 import { useCreateScheduleItem, useScheduleAssignees } from '@/lib/schedule-items';
 import {
   inspectionTypesOfLines,
@@ -759,21 +759,30 @@ function RequestForm({ date, person, onDone }: { date: string; person: Person | 
   );
 }
 
-type WorkOrderOption = NonNullable<ReturnType<typeof useInspections>['data']>['items'][number];
+type WorkOrderOption = NonNullable<ReturnType<typeof useWorkOrderOptions>['data']>['pages'][number]['items'][number];
 
 /**
  * Import WO (the office, 2026-12-02: "can we add import WO button, and the
  * data came from the work order page"). The same list the Work orders page
- * reads -- by number or address, newest first -- ten at a time, read only
- * while this is open. One already booked in Jobber says so, so the office
- * does not book it twice by accident.
+ * reads -- by number or address, newest first -- read only while this is open.
+ * One already booked in Jobber says so, so the office does not book it twice
+ * by accident.
+ *
+ * Every work order can be reached by scrolling (2026-12-03: "make it load
+ * more as you scroll"): twenty are read, and the next twenty when the list is
+ * scrolled to its end, or the button there is pressed. One request a page,
+ * never a page that was not asked for.
  */
 function WorkOrderPicker({ onPick }: { onPick: (row: WorkOrderOption) => void }) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
   const search = useDebouncedValue(text);
-  const orders = useInspections({ page: 1, pageSize: 10, search: search.trim() || undefined, source: 'WORK_ORDER' }, open);
-  const rows = orders.data?.items ?? [];
+  const orders = useWorkOrderOptions(search.trim(), open);
+  const rows = useMemo(() => orders.data?.pages.flatMap((page) => page.items ?? []) ?? [], [orders.data?.pages]);
+  const total = orders.data?.pages[0]?.total ?? rows.length;
+  const more = () => {
+    if (orders.hasNextPage && !orders.isFetchingNextPage) void orders.fetchNextPage();
+  };
   return (
     <Popover onOpenChange={setOpen} open={open}>
       <PopoverTrigger asChild>
@@ -793,7 +802,16 @@ function WorkOrderPicker({ onPick }: { onPick: (row: WorkOrderOption) => void })
           />
         </div>
         {rows.length ? (
-          <ul aria-label="Work orders" className="max-h-64 overflow-y-auto py-1" role="listbox">
+          <ul
+            aria-label="Work orders"
+            className="max-h-64 overflow-y-auto py-1"
+            onScroll={(event) => {
+              const list = event.currentTarget;
+              // Within a row or two of the end.
+              if (list.scrollHeight - list.scrollTop - list.clientHeight < 80) more();
+            }}
+            role="listbox"
+          >
             {rows.map((row) => (
               <li aria-selected={false} key={row.id} role="option">
                 <button
@@ -816,6 +834,18 @@ function WorkOrderPicker({ onPick }: { onPick: (row: WorkOrderOption) => void })
                 </button>
               </li>
             ))}
+            {orders.hasNextPage ? (
+              <li className="px-3 py-1.5" role="presentation">
+                <button
+                  className="text-muted-foreground hover:text-heading w-full text-left text-xs"
+                  disabled={orders.isFetchingNextPage}
+                  onClick={more}
+                  type="button"
+                >
+                  {orders.isFetchingNextPage ? 'Reading more…' : `Showing ${rows.length} of ${total}. Show more`}
+                </button>
+              </li>
+            ) : null}
           </ul>
         ) : (
           <p className="text-muted-foreground px-3 py-3 text-xs" role="status">
