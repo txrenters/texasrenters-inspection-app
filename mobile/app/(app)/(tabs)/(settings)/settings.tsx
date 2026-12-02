@@ -46,6 +46,7 @@ import {
 import { clearLocalRecordings } from '@/src/media/local-recordings';
 import { clearLocalSnapshots } from '@/src/media/local-snapshots';
 import { useDemoStore } from '@/src/stores/demo.store';
+import { clearCacheBlockedMessage, unsentLocalEvidence } from '@/src/utils/clear-cache-guard';
 import { useNetworkStore } from '@/src/stores/network.store';
 import { usePreferencesStore } from '@/src/stores/preferences.store';
 import { registerIcons } from '@/src/lib/icons';
@@ -132,6 +133,8 @@ export default function SettingsScreen() {
   const setWifiOnlyUploads = usePreferencesStore((state) => state.setWifiOnlyUploads);
   const isMetered = useNetworkStore((state) => state.isMetered);
   const clearLocalEvidence = useDemoStore((state) => state.clearLocalEvidence);
+  // The photographs Clear Local Cache would delete with everything else.
+  const snapshots = useDemoStore((state) => state.snapshots);
   const [darkModeEnabled, setDarkModeEnabled] = useState(colorScheme === 'dark');
   const appName = Constants.expoConfig?.name ?? 'TexasRenters Inspect';
   const appVersion = Constants.expoConfig?.version ?? '0.1.0';
@@ -147,7 +150,11 @@ export default function SettingsScreen() {
         .reduce((total, item) => total + item.estimatedSizeMb, 0),
     [uploads.data],
   );
-  const pendingUploads = (uploads.data ?? []).filter((item) => item.status !== 'COMPLETED').length;
+  const unsent = useMemo(
+    () => unsentLocalEvidence({ uploads: uploads.data ?? [], snapshots: snapshots ?? [] }),
+    [uploads.data, snapshots],
+  );
+  const pendingUploads = unsent.videos;
 
   const handleDarkModeChange = (enabled: boolean) => {
     setDarkModeEnabled(enabled);
@@ -170,14 +177,18 @@ export default function SettingsScreen() {
   };
 
   const handleClearCache = () => {
-    if (pendingUploads > 0) {
+    const blocked = clearCacheBlockedMessage(unsent);
+    if (blocked) {
       Alert.alert(
-        'Uploads Still Pending',
-        `Finish the ${pendingUploads} pending upload${pendingUploads === 1 ? '' : 's'} before clearing local evidence.`,
-        [
-          { text: 'Cancel', style: 'cancel' },
-          { text: 'Open Upload Center', onPress: () => router.push('/uploads') },
-        ],
+        'Not Sent Yet',
+        blocked,
+        // The Upload Center lists recordings only, so it is offered only for them.
+        unsent.videos
+          ? [
+              { text: 'Cancel', style: 'cancel' },
+              { text: 'Open Upload Center', onPress: () => router.push('/uploads') },
+            ]
+          : [{ text: 'OK', style: 'cancel' }],
       );
       return;
     }

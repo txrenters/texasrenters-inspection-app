@@ -21,7 +21,7 @@ import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { environment } from '@/src/config/environment';
 import { useUploads } from '@/src/features/queries';
 import { evaluateUploadGate } from '@/src/lib/connectivity';
-import { clearErrorLog, subscribeToErrorLog, type LoggedError } from '@/src/lib/error-log';
+import { clearErrorLog, contextLabel, subscribeToErrorLog, type LoggedError } from '@/src/lib/error-log';
 import { useNetworkStore } from '@/src/stores/network.store';
 import { usePreferencesStore } from '@/src/stores/preferences.store';
 import { MotionDiagnostics } from '@/src/capture/MotionDiagnostics';
@@ -188,7 +188,8 @@ export default function DiagnosticsScreen() {
       })(),
       '',
       errors.length ? 'Recent problems:' : 'Recent problems: none recorded.',
-      ...errors.slice(0, 5).map((entry) => `- ${entry.at} [${entry.source}] ${entry.message}`),
+      // The job and area too, so a pasted report can be matched to a visit.
+      ...errors.slice(0, 5).map((entry) => `- ${entry.at} [${contextLabel(entry)}] ${entry.message}`),
     ].join('\n');
     await Clipboard.setStringAsync(report);
     setCopied(true);
@@ -384,7 +385,7 @@ export default function DiagnosticsScreen() {
             errors.slice(0, 5).map((entry) => (
               <View key={entry.id} className="mt-3 border-t border-border pt-3">
                 <Text className="text-xs font-semibold text-muted-foreground">
-                  {new Date(entry.at).toLocaleString()} · {entry.source}
+                  {new Date(entry.at).toLocaleString()} · {contextLabel(entry)}
                   {entry.fatal ? ' · crash' : ''}
                 </Text>
                 <Text className="mt-1 text-sm leading-6 text-foreground">{entry.message}</Text>

@@ -164,6 +164,22 @@ export async function updateExistingApiRecord<TSchema extends z.ZodType>(
 }
 
 /**
+ * A stored record as written, unvalidated, or undefined.
+ *
+ * For reading a field or two where the record's schema is not to hand -- a
+ * refused area write, after the fact, naming the job the area belongs to.
+ * Never for anything shown as the record itself: that goes through a schema.
+ */
+export async function peekApiRecord(key: string): Promise<unknown> {
+  try {
+    const stored = await demoStorage.getItem(await cacheKey(key));
+    return stored ? (JSON.parse(stored) as unknown) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Drops records outright, for a job taken off this technician's schedule: out
  * of signal, the fallback would otherwise open it again from its last copy.
  */
