@@ -128,8 +128,25 @@ export function ScheduleCalendar({
   const canCreate = has('inspections:manage');
 
   const days = useMemo(() => daysToRead(view, anchor), [view, anchor]);
+  /**
+   * The person a picked suggestion would send, and the day it would be (the
+   * office, 2026-12-03, with a suggestion for Moses picked: "can you also make
+   * the map show the visits of moses during that day?"). The map then shows
+   * that day and only them, so the stop the suggestion goes beside can be seen
+   * with the rest of their day. That day is read with the others when it is
+   * not one of them: one more read of this app's own day, while it is picked.
+   */
+  const suggested =
+    suggestions && map && picked?.technician
+      ? { date: picked.suggestedDate, key: picked.technician.id, name: picked.technician.name }
+      : null;
+  const suggestedDate = suggested?.date ?? null;
+  const readDays = useMemo(
+    () => (suggestedDate && !days.includes(suggestedDate) ? [...days, suggestedDate] : days),
+    [days, suggestedDate],
+  );
   const results = useQueries({
-    queries: days.map((date) => ({
+    queries: readDays.map((date) => ({
       ...jobberDayQuery(date),
       refetchInterval: view === 'month' ? (false as const) : 60_000,
     })),
@@ -214,6 +231,12 @@ export function ScheduleCalendar({
   const onlyOnMap = onlyKey
     ? { key: onlyKey, name: onlyKey === NOBODY ? 'Unassigned' : (names.get(onlyKey) ?? 'Technician'), onClear: () => setOnly(null) }
     : null;
+  // While a suggestion is picked the map is its person's day; letting go of them lets go of the suggestion.
+  const suggestedOnMap =
+    suggested && mapOn && cardOn
+      ? { key: suggested.key, name: `${suggested.name} on ${formatDay(suggested.date, 'long')}`, onClear: () => setPicked(null) }
+      : null;
+  const mapDate = suggestedOnMap && suggested ? suggested.date : anchor;
   const openDayView = (date: string) => onChange({ view: 'day', anchor: date });
   const openDay = (date: string) => (mapOn ? onChange({ anchor: date }) : openDayView(date));
   const mapDay = mapOn ? anchor : null;
@@ -378,12 +401,12 @@ export function ScheduleCalendar({
           <div className="grid min-w-0 items-start gap-4 sm:grid-cols-2 lg:contents">
             <AiSuggestionsCard beside onClose={closeCard} onPick={pick} pickedId={picked?.inspectionId ?? null} />
             <ScheduleMap
-              date={anchor}
+              date={mapDate}
               focus={focus}
               hiddenTechnicians={hidden.technicians}
               names={names}
-              only={onlyOnMap}
-              rows={shownOn(anchor).filter((row) => !row.item)}
+              only={suggestedOnMap ?? onlyOnMap}
+              rows={shownOn(mapDate).filter((row) => !row.item)}
             />
           </div>
         ) : cardOn ? (

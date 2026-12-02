@@ -1,6 +1,6 @@
 import type { JobberDayComparison, JobberDayRow } from '@texasrenters/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ScheduleCalendar, type ScheduleCalendarState } from './schedule-calendar';
@@ -75,10 +75,33 @@ vi.mock('@/lib/auth', () => ({ usePermissions: () => ({ has: () => true }), useA
 // The New job panel is the shell's; here only whether it is asked to open, and with what.
 const openNewJob = vi.hoisted(() => vi.fn());
 vi.mock('@/components/jobs/new-job-context', () => ({ useNewJob: () => openNewJob }));
+// The card's own test covers what it lists; here only that picking one reaches the map.
+const suggestion = vi.hoisted(() => ({ picked: null as unknown }));
+vi.mock('./ai-suggestions-card', () => ({
+  AiSuggestionsButton: ({ onToggle }: { onToggle: () => void }) => (
+    <button onClick={onToggle} type="button">
+      AI suggestions
+    </button>
+  ),
+  AiSuggestionsCard: ({ onPick }: { onPick?: (item: unknown) => void }) => (
+    <button onClick={() => onPick?.(suggestion.picked)} type="button">
+      pick the suggestion
+    </button>
+  ),
+}));
 vi.mock('./schedule-map', () => ({
-  ScheduleMap: ({ date, only }: { date: string; only?: { name: string; onClear: () => void } | null }) => (
+  ScheduleMap: ({
+    date,
+    only,
+    rows,
+  }: {
+    date: string;
+    only?: { name: string; onClear: () => void } | null;
+    rows: { property: string }[];
+  }) => (
     <div>
       map of {date}
+      <span data-testid="map-stops">{rows.map((stop) => stop.property).join(' | ')}</span>
       {only ? (
         <button onClick={only.onClear} type="button">
           map shows only {only.name}
@@ -669,5 +692,57 @@ describe('what is unticked is as this person left it', () => {
     expect(await screen.findByRole('button', { name: /9 Oak Ln/ })).toBeTruthy();
     window.localStorage.setItem('tr.schedule.v1:user-1', 'not json');
     expect(await screen.findByRole('button', { name: 'Team: All' })).toBeTruthy();
+  });
+});
+
+/** The office, 2026-12-03, with a suggestion for Moses picked: "can you also make the map show the visits of moses during that day?" */
+describe('a suggestion picked, on the map', () => {
+  const pickFor = (technician: { id: string; name: string } | null) => {
+    suggestion.picked = {
+      inspectionId: 'insp-wo',
+      property: '88 Invented Bend',
+      buildingId: 'b-wo',
+      technician,
+      suggestedDate: '2026-11-06',
+      near: null,
+    };
+  };
+  beforeEach(() => {
+    asked.days['2026-11-06'] = day('2026-11-06', [
+      row({ inspectionId: 'insp-moses', property: '5 Placeholder Run', technicianId: 'tech-m', here: { startAt: null, technician: 'Moses Sample' } }),
+    ]);
+  });
+
+  it("shows that person's day: the day the suggestion is for, only them, and their stops -- read once, though the calendar is on another day", async () => {
+    pickFor({ id: 'tech-m', name: 'Moses Sample' });
+    mount({ map: true });
+    expect(await screen.findByText('map of 2026-11-04')).toBeTruthy();
+    expect(asked.dates).not.toContain('2026-11-06');
+
+    fireEvent.click(screen.getByRole('button', { name: 'AI suggestions' }));
+    fireEvent.click(screen.getByRole('button', { name: 'pick the suggestion' }));
+
+    expect(await screen.findByText('map of 2026-11-06')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /map shows only Moses Sample on / })).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId('map-stops').textContent).toBe('5 Placeholder Run'));
+    expect(asked.dates.filter((date) => date === '2026-11-06')).toHaveLength(1);
+    // The calendar itself stays where it was.
+    expect(onChange).not.toHaveBeenCalledWith(expect.objectContaining({ anchor: '2026-11-06' }));
+
+    // Letting go of them lets go of the suggestion: the map is the calendar's day again, with everybody.
+    fireEvent.click(screen.getByRole('button', { name: /map shows only Moses Sample on / }));
+    expect(await screen.findByText('map of 2026-11-04')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /map shows only/ })).toBeNull();
+  });
+
+  it('leaves the map on the calendar’s day for a suggestion with nobody to send', async () => {
+    pickFor(null);
+    mount({ map: true });
+    fireEvent.click(await screen.findByRole('button', { name: 'AI suggestions' }));
+    fireEvent.click(screen.getByRole('button', { name: 'pick the suggestion' }));
+
+    expect(await screen.findByText('map of 2026-11-04')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /map shows only/ })).toBeNull();
+    expect(asked.dates).not.toContain('2026-11-06');
   });
 });
