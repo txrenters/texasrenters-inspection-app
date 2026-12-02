@@ -26,6 +26,33 @@ export type VisitState =
 /** The words a technician's "could not get in" submission starts its reason with. */
 export const COULD_NOT_GET_IN_PREFIX = 'Could not get in';
 
+/**
+ * The words a Jobber completion is stored with when nothing had come from the
+ * app (2026-12-02).
+ *
+ * A move-in or move-out is walked on video. When Jobber says one is finished
+ * and the phone never started it, with no video or photo on the server, there
+ * is no report behind the completion. That happened to one property's move-in
+ * on 11-30, and nobody knew until the office opened an empty report the next day.
+ *
+ * The visit stays COMPLETED: Jobber is right that it is finished, and every
+ * rule about finished visits still holds. This reason, on the column "Could not
+ * get in" already uses, is what the console flags. Reopening clears it.
+ */
+export const NOTHING_FROM_APP_PREFIX = 'Completed in Jobber with nothing from the app';
+export const NOTHING_FROM_APP_REASON = `${NOTHING_FROM_APP_PREFIX}: it was never started on the phone, and no video or photo had reached the server.`;
+
+/** Whether a finished visit was closed by Jobber with nothing from the app (`NOTHING_FROM_APP_REASON`). */
+export function completedWithNothingFromApp(inspection: {
+  status: string;
+  completionBlockedReason?: string | null;
+}): boolean {
+  return (
+    (FINISHED_INSPECTION_STATUSES as readonly string[]).includes(inspection.status) &&
+    Boolean(inspection.completionBlockedReason?.trim().startsWith(NOTHING_FROM_APP_PREFIX))
+  );
+}
+
 export const VISIT_STATES: ReadonlyArray<{ value: VisitState; label: string }> = [
   { value: 'SCHEDULED', label: 'Scheduled' },
   { value: 'IN_PROGRESS', label: 'In progress' },

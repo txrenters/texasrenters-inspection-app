@@ -1,6 +1,6 @@
 'use client';
 
-import { isFinishedStatus, isWorkedVisit, visitStateOf } from '@texasrenters/shared';
+import { completedWithNothingFromApp, isFinishedStatus, isWorkedVisit, visitStateOf } from '@texasrenters/shared';
 import { ClipboardCheckIcon, MoreHorizontalIcon, TriangleAlertIcon } from 'lucide-react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
@@ -44,7 +44,7 @@ import { usePermissions } from '@/lib/auth';
 import { EMPTY, formatDateTime, humanize } from '@/lib/format';
 import { typeTitle, typeTone } from '@/lib/inspection-type-tone';
 import { jobKeyFacts } from '@/lib/job-facts';
-import { openWorkWords, reviewComesFirst } from '@/lib/job-page';
+import { NOTHING_FROM_APP_WORDS, openWorkWords, reviewComesFirst } from '@/lib/job-page';
 import {
   useAreaEvidenceSummary,
   useAssignments,
@@ -411,6 +411,16 @@ function InspectionDetail() {
                 </Link>
               ) : null}
             </AlertDescription>
+          </Alert>
+        ) : null}
+
+        {/* Closed in Jobber with nothing from the app (2026-12-02): the report
+            the office opens would be empty, and this says why before they do. */}
+        {completedWithNothingFromApp(item) ? (
+          <Alert className="mt-3" variant="warning">
+            <TriangleAlertIcon />
+            <AlertTitle>Completed in Jobber, nothing from the app</AlertTitle>
+            <AlertDescription>{NOTHING_FROM_APP_WORDS}</AlertDescription>
           </Alert>
         ) : null}
 
