@@ -10,8 +10,8 @@ import {
   type ScheduleItemKind,
 } from '@texasrenters/shared';
 import { useQueryClient } from '@tanstack/react-query';
-import { CheckIcon, DownloadIcon, PlusIcon, XIcon } from 'lucide-react';
-import { useMemo, useState, type ComponentProps, type MouseEvent } from 'react';
+import { CheckIcon, DownloadIcon, GripHorizontalIcon, PlusIcon, XIcon } from 'lucide-react';
+import { useMemo, useRef, useState, type ComponentProps, type MouseEvent, type PointerEvent } from 'react';
 import { toast } from 'sonner';
 
 import type { NewJobPrefill } from '@/components/jobs/new-job-context';
@@ -72,6 +72,8 @@ export function NewWorkGround({
 }) {
   const mode = useScheduleEdits();
   const [open, setOpen] = useState(false);
+  // How far the window has been dragged from where it opened.
+  const [moved, setMoved] = useState<Offset>(NOT_MOVED);
   if (mode === 'off' || !enabled)
     return (
       <div className={className} onClick={onClick} {...props}>
@@ -84,6 +86,8 @@ export function NewWorkGround({
     // A visit, a button, or anything inside a window that opened from one is not the ground.
     if ((event.target as HTMLElement).closest('button, a, input, textarea, [role="button"], [role="dialog"], [role="alertdialog"]'))
       return;
+    // Each opening starts under the place that was clicked.
+    setMoved(NOT_MOVED);
     setOpen(true);
   };
   const person = technician?.id ? { id: technician.id, name: technician.name } : null;
@@ -100,7 +104,14 @@ export function NewWorkGround({
           {children}
         </div>
       </PopoverAnchor>
-      <PopoverContent align="start" aria-label="New work" className="w-[19rem] p-3" side="bottom">
+      <PopoverContent
+        align="start"
+        aria-label="New work"
+        className="relative w-[19rem] p-3"
+        side="bottom"
+        style={{ left: moved.x, top: moved.y }}
+      >
+        <MoveHandle moved={moved} onMove={setMoved} />
         {open ? (
           <NewWorkForm
             date={date}
@@ -114,6 +125,60 @@ export function NewWorkGround({
         ) : null}
       </PopoverContent>
     </Popover>
+  );
+}
+
+interface Offset {
+  x: number;
+  y: number;
+}
+
+const NOT_MOVED: Offset = { x: 0, y: 0 };
+
+/**
+ * The strip at the top of the small window (the office, 2026-12-02: "can you
+ * make this one moveable?"). Drag it and the window follows, so what it covers
+ * on the calendar can be read while the form is filled. It stays on the
+ * screen: never past the left, right or top edge, and its top never below the
+ * bottom one, so the strip can always be reached again.
+ */
+function MoveHandle({ moved, onMove }: { moved: Offset; onMove: (next: Offset) => void }) {
+  const drag = useRef<{ pointer: Offset; from: Offset; rect: DOMRect } | null>(null);
+
+  const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    const window_ = event.currentTarget.closest<HTMLElement>('[data-slot="popover-content"]');
+    if (!window_) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    drag.current = { pointer: { x: event.clientX, y: event.clientY }, from: moved, rect: window_.getBoundingClientRect() };
+  };
+  const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
+    const start = drag.current;
+    if (!start) return;
+    const { rect } = start;
+    const within = (by: number, least: number, most: number) => Math.min(Math.max(by, least), Math.max(least, most));
+    onMove({
+      x: start.from.x + within(event.clientX - start.pointer.x, -rect.left, window.innerWidth - rect.right),
+      y: start.from.y + within(event.clientY - start.pointer.y, -rect.top, window.innerHeight - rect.top - 32),
+    });
+  };
+  const onPointerUp = () => {
+    drag.current = null;
+  };
+
+  return (
+    <div
+      className="text-muted-foreground hover:text-heading -mt-2 mb-1 flex h-4 cursor-grab touch-none items-center justify-center select-none active:cursor-grabbing"
+      data-testid="move-new-work"
+      onPointerCancel={onPointerUp}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      title="Drag to move"
+    >
+      <GripHorizontalIcon aria-hidden className="size-4" />
+    </div>
   );
 }
 

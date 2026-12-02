@@ -174,6 +174,34 @@ describe('the ground of a column', () => {
     ).toBe(true);
   });
 
+  /** The office, 2026-12-02: "can you make this one moveable?" */
+  it('moves with its top strip, stays on the screen, and opens in its place again next time', async () => {
+    mountGround('test');
+    fireEvent.click(screen.getByTestId('ground'));
+    const window_ = await screen.findByRole('dialog', { name: 'New work' });
+    const strip = within(window_).getByTestId('move-new-work');
+
+    fireEvent.pointerDown(strip, { button: 0, clientX: 100, clientY: 100 });
+    fireEvent.pointerMove(strip, { clientX: 140, clientY: 130 });
+    expect([window_.style.left, window_.style.top]).toEqual(['40px', '30px']);
+    // Past the left and top edges of the screen it stops at them.
+    fireEvent.pointerMove(strip, { clientX: -900, clientY: -900 });
+    expect([window_.style.left, window_.style.top]).toEqual(['0px', '0px']);
+    fireEvent.pointerMove(strip, { clientX: 150, clientY: 120 });
+    fireEvent.pointerUp(strip);
+    // Let go: the pointer moving over the strip moves nothing.
+    fireEvent.pointerMove(strip, { clientX: 400, clientY: 400 });
+    expect([window_.style.left, window_.style.top]).toEqual(['50px', '20px']);
+    // Moving it made nothing and sent nothing.
+    expect(writes()).toEqual([]);
+
+    fireEvent.click(within(window_).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New work' })).toBeNull());
+    fireEvent.click(screen.getByTestId('ground'));
+    const again = await screen.findByRole('dialog', { name: 'New work' });
+    expect([again.style.left, again.style.top]).toEqual(['0px', '0px']);
+  });
+
   /** Jobber's Job form (2026-12-01: "the ui should be the same especially the form"). */
   const pickProperty = async (window_: HTMLElement) => {
     fireEvent.click(within(window_).getByRole('combobox', { name: 'Client or address' }));
