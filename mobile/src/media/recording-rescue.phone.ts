@@ -76,8 +76,8 @@ export function phoneRescueDependencies(): RescueDependencies {
     now: () => Date.now(),
     userId: () => useDemoStore.getState().selectedUserId,
     referencedUris: () => {
-      const { media, draftRecording } = useDemoStore.getState();
-      return [...media.map((item) => item.uri), draftRecording?.uri];
+      const { media, draftRecordings } = useDemoStore.getState();
+      return [...media.map((item) => item.uri), ...(draftRecordings ?? []).map((item) => item.uri)];
     },
     listFiles: listRecordingFiles,
     jobsInProgress: async () => {

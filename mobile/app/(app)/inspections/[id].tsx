@@ -44,6 +44,7 @@ import {
   type ClosingComments,
 } from '@/src/utils/closing-comments';
 import { jobEndedMessage, planEndJob } from '@/src/utils/end-job';
+import { sendUnsentTakes } from '@/src/media/unsent-takes.phone';
 import { formatTimer, formatWorked, jobElapsed } from '@/src/utils/job-clock';
 import { isJobRemoved } from '@/src/utils/job-removed';
 import {
@@ -187,7 +188,8 @@ export default function JobScreen() {
   // server has it, and End job waits for it, so the row says so.
   const sendingRooms = roomList.filter((room) => {
     const { status } = deriveAreaStatus(room);
-    return status === 'UPLOADING' || status === 'PENDING_UPLOAD';
+    // A take filmed and not submitted goes too: End job queues it below.
+    return status === 'UPLOADING' || status === 'PENDING_UPLOAD' || status === 'NOT_SUBMITTED';
   }).length;
   /** The job's list, as the office numbers it, from the visit's Details and its areas. */
   const tasks = jobTasks({
@@ -241,6 +243,10 @@ export default function JobScreen() {
   };
 
   const endJob = () => {
+    // Takes filmed for this job and never submitted are queued now, so they
+    // have started by the time the job is sent; see `unsent-takes`. Their
+    // areas already count as sending below (`planEndJob`).
+    sendUnsentTakes({ reason: 'end-job', inspectionId: id });
     const plan = planEndJob(
       tasks,
       evaluateSubmissionGate(roomList, item.status),

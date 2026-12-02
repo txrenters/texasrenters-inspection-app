@@ -131,6 +131,11 @@ export interface InspectionRoom {
    * and calls a photographed area "Not started".
    */
   photoCount?: number;
+  /**
+   * Takes this phone filmed for the area and the technician has not submitted
+   * or discarded; see `unsent-takes`. Never from the server.
+   */
+  unsentTakes?: number;
   uploadStatus: UploadStatus;
   processingStatus: ProcessingStatus;
   reviewStatus?: FindingStatus;

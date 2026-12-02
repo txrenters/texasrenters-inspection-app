@@ -50,8 +50,14 @@ const plural = (count: number, one: string, many: string) => `${count} ${count =
  * nothing will send it until the technician does something.
  */
 const STILL_SENDING = new Set(['PENDING', 'UPLOADING', 'PAUSED']);
-const isSending = (room: { completionStatus: string; uploadStatus?: string | null }) =>
-  room.completionStatus === 'RECORDING_SAVED' && STILL_SENDING.has(room.uploadStatus ?? 'PENDING');
+/**
+ * Or one filmed and not submitted, which End job sends on its way first
+ * (`unsent-takes`): the area was walked, and its video goes with the job like
+ * any other still sending.
+ */
+const isSending = (room: { completionStatus: string; uploadStatus?: string | null; unsentTakes?: number }) =>
+  (room.unsentTakes ?? 0) > 0 ||
+  (room.completionStatus === 'RECORDING_SAVED' && STILL_SENDING.has(room.uploadStatus ?? 'PENDING'));
 const names = (rooms: readonly { name: string }[]) => rooms.map((room) => room.name).join(', ');
 
 export function planEndJob(

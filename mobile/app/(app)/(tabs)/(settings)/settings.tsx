@@ -150,9 +150,15 @@ export default function SettingsScreen() {
         .reduce((total, item) => total + item.estimatedSizeMb, 0),
     [uploads.data],
   );
+  const draftRecordings = useDemoStore((state) => state.draftRecordings);
   const unsent = useMemo(
-    () => unsentLocalEvidence({ uploads: uploads.data ?? [], snapshots: snapshots ?? [] }),
-    [uploads.data, snapshots],
+    () =>
+      unsentLocalEvidence({
+        uploads: uploads.data ?? [],
+        snapshots: snapshots ?? [],
+        waitingTakes: draftRecordings ?? [],
+      }),
+    [uploads.data, snapshots, draftRecordings],
   );
   const pendingUploads = unsent.videos;
 
