@@ -31,7 +31,13 @@ import { propertyOptionLabel } from '@/lib/property-label';
 import { api } from '@/lib/api';
 import { keys, useInspections, usePropertyOptions, useUnits } from '@/lib/queries';
 import { useCreateScheduleItem, useScheduleAssignees } from '@/lib/schedule-items';
-import { inspectionTypesOfLines, priceLabel, useCreateJobberJob, useJobberLineItems } from '@/lib/schedule-jobber-jobs';
+import {
+  inspectionTypesOfLines,
+  priceLabel,
+  useCreateJobberJob,
+  useCreateJobberRequest,
+  useJobberLineItems,
+} from '@/lib/schedule-jobber-jobs';
 import { useDebouncedValue } from '@/lib/use-debounced-value';
 import { cn } from '@/lib/utils';
 
@@ -210,8 +216,8 @@ function NewWorkForm({
       <TabsContent className="pt-3" value="job">
         <JobForm date={date} onDone={onDone} onMoreOptions={onNewJob} person={person} />
       </TabsContent>
-      <TabsContent className="pt-3 text-sm" value="request">
-        <p className="text-muted-foreground italic">Requests: {COMING_NEXT.toLowerCase()}. Make one in Jobber for now.</p>
+      <TabsContent className="pt-3" value="request">
+        <RequestForm date={date} onDone={onDone} person={person} />
       </TabsContent>
       <TabsContent className="pt-3" value="task">
         <ItemForm date={date} kind="TASK" onDone={onDone} person={person} />
@@ -268,7 +274,6 @@ function JobForm({
   // One key a form: pressing Save twice, or a retry after a dropped reply, makes one job in Jobber.
   const [requestKey] = useState(() => crypto.randomUUID());
   const [propertyId, setPropertyId] = useState('');
-  const [propertySearch, setPropertySearch] = useState('');
   const [selectedProperty, setSelectedProperty] = useState<AdminProperty | null>(null);
   const [title, setTitle] = useState('');
   const [notes, setNotes] = useState<string | null>(null);
@@ -314,17 +319,6 @@ function JobForm({
     }
   };
 
-  const properties = usePropertyOptions('', propertySearch);
-  const propertyRecords = useMemo(() => properties.data?.pages.flatMap((page) => page.items ?? []) ?? [], [properties.data?.pages]);
-  const propertyOptions = useMemo(
-    () =>
-      propertyRecords.map((item) => ({
-        value: item.id,
-        label: propertyOptionLabel(item.name, propertyAddress(item)),
-        searchText: [item.addressLine1, item.addressLine2, item.city, item.state, item.postalCode].filter(Boolean).join(' '),
-      })),
-    [propertyRecords],
-  );
   const units = useUnits(propertyId);
   const activeUnits = units.data?.items?.filter((unit) => unit.isActive) ?? [];
   // The work order's own unit; else the one unit is the unit, and none is the whole property.
@@ -406,29 +400,16 @@ function JobForm({
           {importProblem}
         </p>
       ) : null}
-      <SearchableSelect
-        ariaLabel="Client or address"
-        hasMore={Boolean(properties.hasNextPage)}
+      <ClientPicker
         id="new-job-property"
-        loadingMore={properties.isFetchingNextPage}
-        onChange={(next) => {
+        onChange={(next, record) => {
           setPropertyId(next);
-          setSelectedProperty(propertyRecords.find((item) => item.id === next) ?? null);
+          setSelectedProperty(record);
           // Another property is not the work order's any more.
           setImported(null);
           create.reset();
         }}
-        onLoadMore={() => void properties.fetchNextPage()}
-        onSearch={setPropertySearch}
-        options={propertyOptions}
-        optionsLabel="Property options"
-        placeholder="Search client or address"
-        searchPlaceholder="Search name, address, or city…"
-        selectedOption={
-          selectedProperty
-            ? { value: selectedProperty.id, label: propertyOptionLabel(selectedProperty.name, propertyAddress(selectedProperty)) }
-            : undefined
-        }
+        selected={selectedProperty}
         value={propertyId}
       />
       <Input
@@ -535,6 +516,244 @@ function JobForm({
         {catalog.data && !catalog.data.canSend
           ? `${catalog.data.reason ?? 'Nothing is sent to Jobber from here now.'}`
           : 'Save makes this job in Jobber, and it comes onto the Schedule from there. Only the client is required.'}
+      </p>
+    </form>
+  );
+}
+
+/** Jobber's "Search client or address": this app's properties, by name, address or city, read a page at a time. */
+function ClientPicker({
+  id,
+  value,
+  selected,
+  onChange,
+}: {
+  id: string;
+  value: string;
+  selected: AdminProperty | null;
+  onChange: (propertyId: string, property: AdminProperty | null) => void;
+}) {
+  const [search, setSearch] = useState('');
+  const properties = usePropertyOptions('', search);
+  const records = useMemo(() => properties.data?.pages.flatMap((page) => page.items ?? []) ?? [], [properties.data?.pages]);
+  const options = useMemo(
+    () =>
+      records.map((item) => ({
+        value: item.id,
+        label: propertyOptionLabel(item.name, propertyAddress(item)),
+        searchText: [item.addressLine1, item.addressLine2, item.city, item.state, item.postalCode].filter(Boolean).join(' '),
+      })),
+    [records],
+  );
+  return (
+    <SearchableSelect
+      ariaLabel="Client or address"
+      hasMore={Boolean(properties.hasNextPage)}
+      id={id}
+      loadingMore={properties.isFetchingNextPage}
+      onChange={(next) => onChange(next, records.find((item) => item.id === next) ?? null)}
+      onLoadMore={() => void properties.fetchNextPage()}
+      onSearch={setSearch}
+      options={options}
+      optionsLabel="Property options"
+      placeholder="Search client or address"
+      searchPlaceholder="Search name, address, or city…"
+      selectedOption={selected ? { value: selected.id, label: propertyOptionLabel(selected.name, propertyAddress(selected)) } : undefined}
+      value={value}
+    />
+  );
+}
+
+const REQUESTS_NOT_SENT = 'Sending a request to Jobber from here is switched off on this server. Make it in Jobber.';
+
+/**
+ * Jobber's Request form (the office, 2026-12-02, of the tab that only said
+ * "coming next": "build this"), in the Job form's order without what a request
+ * has none of: the client, a title, instructions, who, the day -- no line
+ * items, and no Import WO.
+ *
+ * Save makes the request in Jobber with its assessment on the day, Anytime,
+ * for the person chosen; Jobber notifies nobody. Only the client is required.
+ * It sends under the same switches as a job, and during the first live test
+ * only for the person named; otherwise Save says why.
+ *
+ * Nothing is made in this app, and this Schedule does not draw assessments:
+ * the request is on Jobber's calendar and in its Requests, and the form says
+ * so. Requests: one a press of Save, and one read of a property's units when
+ * it is picked. Whether Save can send is the answer the Job form already read.
+ */
+function RequestForm({ date, person, onDone }: { date: string; person: Person | null; onDone: () => void }) {
+  const sending = useJobberLineItems();
+  const create = useCreateJobberRequest();
+  // One key a form: pressing Save twice, or a retry after a dropped reply, makes one request in Jobber.
+  const [requestKey] = useState(() => crypto.randomUUID());
+  const [property, setProperty] = useState<AdminProperty | null>(null);
+  const [chosenUnit, setChosenUnit] = useState('');
+  const [title, setTitle] = useState('');
+  const [notes, setNotes] = useState<string | null>(null);
+  const [technician, setTechnician] = useState<Person | null>(person);
+  const [day, setDay] = useState(date);
+  const [pressed, setPressed] = useState(false);
+
+  const propertyId = property?.id ?? '';
+  const units = useUnits(propertyId);
+  const activeUnits = units.data?.items?.filter((unit) => unit.isActive) ?? [];
+  // The one unit is the unit, and none is the whole property; of several, the one chosen here.
+  const unitId = activeUnits.length === 1 ? activeUnits[0]!.id : chosenUnit || null;
+
+  /** The first thing still in the way of saving, said above the buttons. Only the client is required. */
+  const blocker = !propertyId
+    ? 'Choose the client or address.'
+    : units.isLoading
+      ? 'Checking the property…'
+      : activeUnits.length > 1 && !unitId
+        ? 'This property has more than one unit. Choose the unit.'
+        : !day
+          ? 'Choose the day.'
+          : sending.isLoading
+            ? 'Checking Jobber…'
+            : !sending.data?.canSend
+              ? REQUESTS_NOT_SENT
+              : null;
+
+  const save = () => {
+    setPressed(true);
+    if (blocker || create.isPending) return;
+    create.mutate(
+      {
+        requestKey,
+        propertywareBuildingId: propertyId,
+        propertywareUnitId: unitId,
+        title: title.trim(),
+        instructions: notes?.trim() ?? '',
+        date: day,
+        technicianId: technician?.id ?? null,
+      },
+      {
+        onSuccess: () => {
+          toast.success('The request is in Jobber', {
+            description: "Its assessment is on Jobber's calendar. This Schedule does not show assessments yet.",
+          });
+          onDone();
+        },
+      },
+    );
+  };
+
+  return (
+    <form
+      className="space-y-2.5 text-sm"
+      noValidate
+      onSubmit={(event) => {
+        event.preventDefault();
+        save();
+      }}
+    >
+      <ClientPicker
+        id="new-request-property"
+        onChange={(_, record) => {
+          setProperty(record);
+          setChosenUnit('');
+          create.reset();
+        }}
+        selected={property}
+        value={propertyId}
+      />
+      {activeUnits.length > 1 ? (
+        <SearchableSelect
+          ariaLabel="Unit"
+          id="new-request-unit"
+          onChange={setChosenUnit}
+          options={activeUnits.map((unit) => ({ value: unit.id, label: unit.name }))}
+          optionsLabel="Unit options"
+          placeholder="Choose the unit"
+          searchPlaceholder="Search units…"
+          value={chosenUnit}
+        />
+      ) : null}
+      <Input
+        aria-label="Title"
+        maxLength={255}
+        onChange={(event) => setTitle(event.target.value)}
+        placeholder="Title"
+        value={title}
+      />
+      {notes === null ? (
+        <Button className="flex" onClick={() => setNotes('')} size="sm" type="button" variant="outline">
+          <PlusIcon className="size-4" />
+          Add Instructions
+        </Button>
+      ) : (
+        <Textarea
+          aria-label="Instructions"
+          className="max-h-32 min-h-16"
+          maxLength={2000}
+          onChange={(event) => setNotes(event.target.value)}
+          placeholder="Instructions"
+          value={notes}
+        />
+      )}
+      <div className="space-y-1.5">
+        {/* One person an assessment: picking another takes the first one's place. */}
+        <AssignPicker
+          onChange={(team) => setTechnician(team.find((member) => member.id !== technician?.id) ?? team[0] ?? null)}
+          selected={technician ? [technician] : []}
+        />
+        {technician ? (
+          <span className="bg-muted flex w-fit max-w-full min-w-0 items-center gap-1.5 rounded-full py-0.5 pr-1 pl-0.5">
+            <PersonDisc name={technician.name} />
+            <span className="truncate">{technician.name}</span>
+            <button
+              aria-label={`Remove ${technician.name}`}
+              className="text-muted-foreground hover:text-heading rounded-full p-0.5"
+              onClick={() => setTechnician(null)}
+              type="button"
+            >
+              <XIcon className="size-3.5" />
+            </button>
+          </span>
+        ) : null}
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <div className="space-y-1">
+          <Label htmlFor="new-request-date">Start Date</Label>
+          <DatePicker id="new-request-date" onChange={setDay} value={day} />
+        </div>
+        <div className="space-y-1">
+          <Label htmlFor="new-request-hours">Duration in hours</Label>
+          {/* An assessment has a day and no length yet: shown where Jobber has it, and not changed here. */}
+          <Input disabled id="new-request-hours" title={COMING_NEXT} value="1" readOnly />
+        </div>
+      </div>
+      <label className="text-muted-foreground flex w-fit items-center gap-2" title={COMING_NEXT}>
+        <Checkbox checked disabled />
+        Anytime
+      </label>
+      <p className="text-muted-foreground text-xs">
+        Show availability <span className="italic">({COMING_NEXT})</span>
+      </p>
+      {pressed && blocker ? (
+        <p className="text-destructive text-xs" role="alert">
+          {blocker}
+        </p>
+      ) : null}
+      {create.isError ? (
+        <p className="text-destructive text-xs" role="alert">
+          {create.error instanceof Error ? create.error.message : 'It could not be sent to Jobber.'}
+        </p>
+      ) : null}
+      <div className="grid grid-cols-2 gap-2">
+        <Button disabled title={COMING_NEXT} type="button" variant="outline">
+          More Options
+        </Button>
+        <Button disabled={create.isPending} type="submit">
+          {create.isPending ? 'Sending…' : 'Save'}
+        </Button>
+      </div>
+      <p className="bg-muted rounded-md px-2 py-1.5 text-[11px]" role="note">
+        {sending.data && !sending.data.canSend
+          ? REQUESTS_NOT_SENT
+          : "Save makes this request in Jobber, with its assessment on this day. Only the client is required. It shows on Jobber's calendar; this Schedule does not show assessments yet."}
       </p>
     </form>
   );

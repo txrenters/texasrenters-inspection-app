@@ -315,3 +315,16 @@ The office: "create a job here ... and it should reflect in jobber also, that th
 - **One press, one job.** `ScheduleJobberJob` holds the request key, and the job's id as soon as Jobber gives it, so a failure before the visit is finished on the next press.
 - **Switches.** Sends only with `JOBBER_SCHEDULE_EDITS=live`, the sync on and `JOBBER_BOOKING_ENABLED=true`. With `JOBBER_SCHEDULE_EDITS_LIVE_ONLY` set, only a job assigned to somebody named is sent; one for anybody else, or for nobody, is refused.
 - **Not verified against Jobber:** `productOrServices` and its fields, and `lineItems` on `jobCreate`. If the catalog cannot be read the list is empty and a job can still be saved without a line item.
+
+## A request made in Jobber from the small window (2026-12-02)
+
+The office, of the Request tab that only said "coming next": "build this".
+
+- **Save makes Jobber's request, not this app's.** `POST .../day/requests` calls `requestCreate` once: the client and the property this app's building is linked to, the title, and the assessment on the day, Anytime, with the person on it. `notifyTeam` is false. Nothing is created here.
+- **Only the client is required.** A property with more than one unit asks which, in the form.
+- **The client is read from what is stored**: the property link's `jobberClientId`, else the copy of Jobber's properties. With neither, Save refuses and says to make it in Jobber; Jobber is not asked.
+- **One press, one request.** `ScheduleJobberRequest` holds the request key. A press that failed is sent again by the next one; a reply lost after Jobber made the request cannot be told from a failure, as for a job.
+- **Switches.** The same as a job: `JOBBER_SCHEDULE_EDITS=live`, the sync on, `JOBBER_BOOKING_ENABLED=true`, and with `JOBBER_SCHEDULE_EDITS_LIVE_ONLY` set only for somebody named.
+- **Not on this Schedule.** The Schedule does not draw assessments, so the request is on Jobber's calendar and in its Requests, and the form and the toast say so. Drawing assessments here is a later piece.
+- **Not verified against Jobber:** `RequestCreateInput` (`clientId`, `propertyId`, `title`, `assessment`) and `AssessmentCreateInput` (`instructions`, `schedule`). Nothing outside production holds Jobber's credentials, so they are written from another integration's introspection at API version 2025-01-20. A name Jobber refuses creates nothing and Save says so; the first Save on the live account settles it.
+- **More Options** is disabled: there is no bigger window for a request yet.

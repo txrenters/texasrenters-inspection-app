@@ -31,6 +31,7 @@ import { JobberService } from './jobber.service';
 import { JobberTokenService } from './jobber.tokens.service';
 import { ScheduleItemService } from './schedule-item.service';
 import { ScheduleJobberJobService } from './schedule-jobber-job.service';
+import { ScheduleJobberRequestService } from './schedule-jobber-request.service';
 
 @Module({
   // The sync tells a technician when a job of theirs is removed (2026-10-07).
@@ -50,6 +51,7 @@ import { ScheduleJobberJobService } from './schedule-jobber-job.service';
     JobberVisitChangeService,
     ScheduleItemService,
     ScheduleJobberJobService,
+    ScheduleJobberRequestService,
     JobberSyncWorker,
     JobberOutboundWorker,
     JobberVisitChangeWorker,

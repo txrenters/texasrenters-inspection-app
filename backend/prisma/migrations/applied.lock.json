@@ -187,5 +187,6 @@
   "202612010001_jobber_visit_changes": "8c4a0d8b6277788a",
   "202612010002_schedule_items": "f39018ed695da676",
   "202612020001_schedule_jobber_jobs": "8c0b208b1611ea32",
-  "202612020002_flag_empty_jobber_completions": "5d1703b8debbc930"
+  "202612020002_flag_empty_jobber_completions": "5d1703b8debbc930",
+  "202612020002_schedule_jobber_requests": "462aed8f8204593d"
 }
