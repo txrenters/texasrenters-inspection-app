@@ -460,6 +460,32 @@ export const useInspections = (
     placeholderData: keepPreviousData,
     enabled,
   });
+/** Work orders a page of the picker's: enough to fill its list twice over, so a scroll is not a request each row. */
+export const WORK_ORDER_OPTIONS_PAGE = 20;
+/**
+ * The Work orders page's list, a page at a time, for the Schedule's Import WO
+ * (the office, 2026-12-03: "make it load more as you scroll"). Newest first,
+ * by number or address. Read only while the picker is open, and the next page
+ * only when its list is scrolled to the end: this app's own API, no provider.
+ */
+export const useWorkOrderOptions = (search: string, enabled: boolean) =>
+  useInfiniteQuery({
+    // Under the inspections' key, so whatever refreshes that list refreshes this one.
+    queryKey: keys.inspections({ source: 'WORK_ORDER', search, options: true }),
+    initialPageParam: 1,
+    queryFn: ({ pageParam, signal }) =>
+      api<Page<AdminInspection>>(
+        `/api/v1/admin/inspections${queryString({
+          page: pageParam,
+          pageSize: WORK_ORDER_OPTIONS_PAGE,
+          search: search || undefined,
+          source: 'WORK_ORDER',
+        })}`,
+        { signal },
+      ),
+    getNextPageParam: (lastPage) => (lastPage.page < lastPage.totalPages ? lastPage.page + 1 : undefined),
+    enabled,
+  });
 /**
  * How many upcoming inspections have nobody on them: the dashboard's
  * "Unassigned", asked as a one-row page of the same list "Assign now" opens, so

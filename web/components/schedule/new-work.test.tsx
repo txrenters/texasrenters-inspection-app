@@ -58,7 +58,18 @@ vi.mock('@/lib/api', async (original) => ({
       if (server.workOrderRefused) throw new Error(server.workOrderRefused);
       return server.workOrder;
     }
-    if (path.includes('/admin/inspections?')) return { page: 1, totalPages: 1, total: server.workOrders.length, items: server.workOrders };
+    if (path.includes('/admin/inspections?')) {
+      // A page of them, as the API cuts the list.
+      const asked = new URLSearchParams(path.split('?')[1]);
+      const page = Number(asked.get('page') ?? 1);
+      const size = Number(asked.get('pageSize') ?? 20);
+      return {
+        page,
+        totalPages: Math.max(1, Math.ceil(server.workOrders.length / size)),
+        total: server.workOrders.length,
+        items: server.workOrders.slice((page - 1) * size, page * size),
+      };
+    }
     if (path.endsWith('/day/requests')) return { jobberRequestId: 'request-1' };
     if (path.endsWith('/day/jobs')) return { jobberJobId: 'job-1', jobberVisitId: 'visit-1', jobNumber: 501 };
     if (path.endsWith('/day/assignees'))
@@ -428,12 +439,47 @@ describe('the ground of a column', () => {
 
     const list = await openImport(window_);
     expect(calls.made.filter((call) => call.path.includes('/admin/inspections?')).map((call) => call.path)).toEqual([
-      '/api/v1/admin/inspections?page=1&pageSize=10&source=WORK_ORDER',
+      '/api/v1/admin/inspections?page=1&pageSize=20&source=WORK_ORDER',
     ]);
     const options = within(list).getAllByRole('option').map((option) => option.textContent);
     expect(options[0]).toBe('#4483312 Sample St');
     expect(options[1]).toContain('#448349 Example Ave');
     expect(options[1]).toContain('Already in Jobber');
+  });
+
+  /** The office, 2026-12-03: "make it load more as you scroll". */
+  it('reads the next work orders when the list is scrolled to its end or the button is pressed, a page a time, until there are no more', async () => {
+    server.workOrders = Array.from({ length: 45 }, (_, index) => ({
+      id: `wo-${index}`,
+      workOrderNumber: 50_000 - index,
+      propertywareBuilding: { id: 'p1', name: 'A', addressLine1: `${index} Invented Way` },
+      propertywareUnit: null,
+      jobberSchedule: null,
+    }));
+    mountGround('live');
+    const window_ = await openOn('Job');
+    const list = await openImport(window_);
+    const pages = () => calls.made.filter((call) => call.path.includes('/admin/inspections?')).map((call) => call.path.match(/page=(\d+)/)![1]);
+
+    expect(within(list).getAllByRole('option')).toHaveLength(20);
+    expect(within(list).getByRole('button', { name: 'Showing 20 of 45. Show more' })).toBeTruthy();
+    expect(pages()).toEqual(['1']);
+
+    // Scrolled to the end: the next twenty, in one request.
+    fireEvent.scroll(list);
+    await waitFor(() => expect(within(list).getAllByRole('option')).toHaveLength(40));
+    expect(pages()).toEqual(['1', '2']);
+
+    // The button does the same, for a keyboard and for a list too short to scroll.
+    fireEvent.click(within(list).getByRole('button', { name: 'Showing 40 of 45. Show more' }));
+    await waitFor(() => expect(within(list).getAllByRole('option')).toHaveLength(45));
+    expect(within(list).getAllByRole('option').at(-1)!.textContent).toContain('#49956');
+
+    // All of them: nothing more is offered, and scrolling asks for nothing.
+    expect(within(list).queryByRole('button', { name: /Show more/ })).toBeNull();
+    fireEvent.scroll(list);
+    fireEvent.scroll(list);
+    expect(pages()).toEqual(['1', '2', '3']);
   });
 
   it("fills the form from a work order: its property and unit, the job named as Jobber's, the instructions as the office writes them", async () => {
