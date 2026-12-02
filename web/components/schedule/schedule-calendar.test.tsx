@@ -747,6 +747,32 @@ describe('a suggestion picked, on the map', () => {
   });
 });
 
+/** The office, 2026-12-03, after a visit was dragged in Jobber from one person to another: "it duplicates here, there are two sitella now". */
+describe('a visit Jobber has given to somebody else', () => {
+  it("is drawn once, in Jobber's person's column, with their name on it", async () => {
+    asked.days['2026-11-04'] = day('2026-11-04', [
+      row({
+        inspectionId: 'insp-moved',
+        jobberVisitId: 'v-moved',
+        property: '16 Invented Ct',
+        // Here it is still Ada's; the day says its column is Zoe's, as Jobber has it.
+        technicianId: 'tech-a',
+        technicianIds: ['tech-z'],
+        here: { startAt: null, technician: 'Ada Lane' },
+        jobber: { startAt: null, technician: 'Zoe Park', title: '16 Invented Ct - Zone 3 - Move in inspection', completed: false },
+        state: 'TECHNICIAN_DIFFERS',
+        differences: ['Jobber has Zoe Park, here Ada Lane'],
+      }),
+    ]);
+    mount();
+    const cards = await screen.findAllByRole('button', { name: /16 Invented Ct/ });
+    expect(cards).toHaveLength(1);
+    // The disc on the card is the column's person, not the one it was taken from.
+    expect(cards[0]!.textContent).toContain('ZP');
+    expect(cards[0]!.textContent).not.toContain('AL');
+  });
+});
+
 /** The office, 2026-12-03: "can we make the card likee draggable? the same as in jobber ... just drag". People invented. */
 const sent = vi.hoisted(() => ({ calls: [] as Array<{ path: string; method: string; body: unknown }>, team: ['user-ada'] }));
 vi.mock('@/lib/api', async (original) => ({
