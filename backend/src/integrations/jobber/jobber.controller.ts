@@ -134,7 +134,7 @@ export class JobberIntegrationController {
   @Get('day/people')
   @RequirePermissions('inspections:read')
   dayPeople(@Req() request: AuthenticatedRequest) {
-    return this.visitChanges.people(request.user.organizationId);
+    return this.visitChanges.peopleWithTechnicians(request.user.organizationId);
   }
 
   /** One visit as the Edit visit window opens on it, the office's changes laid over Jobber's copy. */

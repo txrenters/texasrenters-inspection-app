@@ -63,6 +63,7 @@ export function CalendarVisit({
   showPerson = true,
   style,
   className,
+  drag,
 }: {
   date: string;
   /**
@@ -75,6 +76,8 @@ export function CalendarVisit({
   showPerson?: boolean;
   style?: CSSProperties;
   className?: string;
+  /** The Day view's, for a card that can be dragged to another column or hour (2026-12-03). */
+  drag?: { onStart: () => void; onEnd: () => void; moving: boolean };
 }) {
   const tone = typeTone(row.inspectionType);
   const group = statusGroup(row);
@@ -116,6 +119,18 @@ export function CalendarVisit({
     >
       <PopoverTrigger asChild>
         <button
+          draggable={drag ? true : undefined}
+          onDragEnd={drag?.onEnd}
+          onDragStart={
+            drag
+              ? (event) => {
+                  event.dataTransfer.effectAllowed = 'move';
+                  event.dataTransfer.setData('text/plain', label);
+                  setOpen(false);
+                  drag.onStart();
+                }
+              : undefined
+          }
           onBlur={unmark}
           onFocus={mark}
           onMouseEnter={mark}
@@ -129,6 +144,8 @@ export function CalendarVisit({
             work && JOBBER_WORK_CARD,
             emergency && EMERGENCY_CARD,
             (done || group === 'cancelled') && 'opacity-70',
+            drag && 'cursor-grab active:cursor-grabbing',
+            drag?.moving && 'opacity-40',
             className,
           )}
           style={style}

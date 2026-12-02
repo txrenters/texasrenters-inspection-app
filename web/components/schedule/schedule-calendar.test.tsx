@@ -746,3 +746,88 @@ describe('a suggestion picked, on the map', () => {
     expect(asked.dates).not.toContain('2026-11-06');
   });
 });
+
+/** The office, 2026-12-03: "can we make the card likee draggable? the same as in jobber ... just drag". People invented. */
+const sent = vi.hoisted(() => ({ calls: [] as Array<{ path: string; method: string; body: unknown }>, team: ['user-ada'] }));
+vi.mock('@/lib/api', async (original) => ({
+  ...(await original<Record<string, unknown>>()),
+  api: async (path: string, init: { method?: string; body?: string } = {}) => {
+    sent.calls.push({ path, method: init.method ?? 'GET', body: init.body ? JSON.parse(init.body) : undefined });
+    if (path.endsWith('/day/people'))
+      return [
+        { jobberUserId: 'user-ada', name: 'Ada Lane', email: null, technicianId: 'tech-a' },
+        { jobberUserId: 'user-zoe', name: 'Zoe Park', email: null, technicianId: 'tech-z' },
+      ];
+    if (path.endsWith('/editable'))
+      return {
+        jobberVisitId: 'v-9',
+        title: '40 Jobber St - Zone 2',
+        instructions: '',
+        schedule: { startDate: '2026-11-04', endDate: '2026-11-04', startTime: null, endTime: null },
+        team: sent.team.map((jobberUserId) => ({ jobberUserId, name: jobberUserId, email: null })),
+        completed: false,
+        inspectionId: null,
+        change: null,
+      };
+    return { queued: false };
+  },
+}));
+
+describe('a card dragged to another column', () => {
+  const data = () => ({ dataTransfer: { setData: vi.fn(), effectAllowed: '', dropEffect: '' } });
+  const switchOn = (mode: 'test' | 'off') => {
+    (asked.days['2026-11-04'] as { scheduleEdits?: string }).scheduleEdits = mode;
+  };
+  const writes = () => sent.calls.filter((call) => call.method !== 'GET');
+  beforeEach(() => {
+    sent.calls = [];
+    sent.team = ['user-ada'];
+  });
+
+  it("goes to the person it is dropped on: Jobber's visit only, by the visit's own team change, and nothing until it is let go", async () => {
+    switchOn('test');
+    mount();
+    const card = await screen.findByRole('button', { name: /40 Jobber St - Zone 2/ });
+    expect(card.getAttribute('draggable')).toBe('true');
+    // A visit only here has no Jobber visit to change.
+    expect(screen.getByRole('button', { name: /12 Elm Ct/ }).getAttribute('draggable')).toBeNull();
+
+    fireEvent.dragStart(card, data());
+    const zoe = document.querySelector('[data-drop-anytime="tech-z"]')!;
+    fireEvent.dragOver(zoe, data());
+    expect(sent.calls).toEqual([]);
+
+    fireEvent.drop(zoe, data());
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0]).toEqual({
+      path: '/api/v1/admin/integrations/jobber/day/visits/v-9/team',
+      method: 'PUT',
+      body: { jobberUserIds: ['user-zoe'] },
+    });
+    // One read of the people and one of the visit; the time was not touched.
+    expect(sent.calls.filter((call) => call.method === 'GET').map((call) => call.path.split('/day/')[1])).toEqual(['people', 'visits/v-9/editable']);
+  });
+
+  it('sends nothing when it is let go in its own column, and takes it off everyone on Unassigned', async () => {
+    switchOn('test');
+    mount();
+    const card = await screen.findByRole('button', { name: /40 Jobber St - Zone 2/ });
+    fireEvent.dragStart(card, data());
+    fireEvent.drop(document.querySelector('[data-drop-anytime="tech-a"]')!, data());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(sent.calls).toEqual([]);
+
+    fireEvent.dragStart(card, data());
+    fireEvent.drop(document.querySelector('[data-drop-anytime="unassigned"], [data-drop-anytime="nobody"], [data-drop-anytime=""]') ?? document.querySelectorAll('[data-drop-anytime]')[0]!, data());
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0]!.body).toEqual({ jobberUserIds: [] });
+  });
+
+  it('cannot be dragged while the Schedule changes nothing', async () => {
+    switchOn('off');
+    mount();
+    const card = await screen.findByRole('button', { name: /40 Jobber St - Zone 2/ });
+    expect(card.getAttribute('draggable')).toBeNull();
+    expect(document.querySelector('[data-drop-anytime]')).toBeNull();
+  });
+});
