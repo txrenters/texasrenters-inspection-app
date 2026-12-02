@@ -42,6 +42,17 @@ const LINE_ITEMS_QUERY = `
     }
   }`;
 
+// The files on the job's notes, by the names the mirror's file copy already
+// reads on Job (`mirrorFilesQuery`). On their own as well: a visit whose job
+// cannot answer costs the attachments and nothing else.
+const NOTE_FILES = 20;
+const NOTE_FILES_QUERY = `
+  query VisitNoteFiles($ids: [EncodedId!]) {
+    visits(first: 1, filter: { ids: $ids }) {
+      nodes { job { noteAttachments(first: ${NOTE_FILES}) { totalCount nodes { fileName contentType url createdAt } } } }
+    }
+  }`;
+
 type Strings = string | string[] | null | undefined;
 interface DetailsNode {
   id: string;
@@ -65,6 +76,15 @@ interface LineItemsNode {
   } | null;
 }
 
+interface NoteFilesNode {
+  job?: {
+    noteAttachments?: {
+      totalCount?: number | null;
+      nodes: { fileName?: string | null; contentType?: string | null; url?: string | null; createdAt?: string | null }[];
+    } | null;
+  } | null;
+}
+
 const list = (value: Strings) =>
   (Array.isArray(value) ? value : (value ?? '').split(','))
     .map((part) => part.trim())
@@ -74,8 +94,9 @@ const list = (value: Strings) =>
  * One visit's "Visit details", read from Jobber when the office opens it
  * (2026-11-25: "when details is clicked a new modal will pop up like this").
  *
- * Read-only: nothing here writes to Jobber. One open is at most two Jobber
- * queries, the same visit opened again within five minutes is none, and an
+ * Read-only: nothing here writes to Jobber. One open is at most three Jobber
+ * queries (the visit, its line items, its notes' files -- Jobber's API is not
+ * billed, it is rate-limited), the same visit opened again within five minutes is none, and an
  * organization reads no more than DAILY_CEILING a Texas day -- so a page left
  * open, or a click held down, cannot spend the account's rate limit.
  */
@@ -111,17 +132,26 @@ export class JobberVisitDetailsService {
 
     const ask = <T>(query: string) =>
       withTenant(organizationId, () => this.client.request<T>(organizationId, query, { ids: [jobberVisitId] }));
-    const [main, lines] = await Promise.allSettled([
+    const [main, lines, files] = await Promise.allSettled([
       ask<{ visits: { nodes: DetailsNode[] } }>(DETAILS_QUERY),
       ask<{ visits: { nodes: LineItemsNode[] } }>(LINE_ITEMS_QUERY),
+      ask<{ visits: { nodes: NoteFilesNode[] } }>(NOTE_FILES_QUERY),
     ]);
     if (main.status === 'rejected') throw main.reason;
     if (lines.status === 'rejected')
       this.logger.warn({ event: 'jobber_visit_line_items_failed', organizationId, message: String(lines.reason?.message ?? lines.reason) });
 
+    if (files.status === 'rejected')
+      this.logger.warn({ event: 'jobber_visit_note_files_failed', organizationId, message: String(files.reason?.message ?? files.reason) });
+
     const node = main.value.visits.nodes[0];
     if (!node) throw new ApplicationError(404, 'JOBBER_VISIT_NOT_FOUND', 'Jobber no longer has that visit.');
-    const details = toDetails(node, lines.status === 'fulfilled' ? (lines.value.visits.nodes[0] ?? null) : undefined, now);
+    const details = toDetails(
+      node,
+      lines.status === 'fulfilled' ? (lines.value.visits.nodes[0] ?? null) : undefined,
+      now,
+      files.status === 'fulfilled' ? (files.value.visits.nodes[0] ?? null) : undefined,
+    );
 
     if (this.remembered.size >= REMEMBERED) this.remembered.delete(this.remembered.keys().next().value!);
     this.remembered.set(key, { at: now.getTime(), details });
@@ -129,8 +159,17 @@ export class JobberVisitDetailsService {
   }
 }
 
-/** `lines` undefined when the line items could not be read; null when Jobber returned no visit for them. */
-export function toDetails(node: DetailsNode, lines: LineItemsNode | null | undefined, now: Date): JobberVisitDetails {
+/**
+ * `lines` undefined when the line items could not be read; null when Jobber
+ * returned no visit for them. `files` the same, for the notes' attachments.
+ */
+export function toDetails(
+  node: DetailsNode,
+  lines: LineItemsNode | null | undefined,
+  now: Date,
+  files?: NoteFilesNode | null,
+): JobberVisitDetails {
+  const attached = files?.job?.noteAttachments;
   const address = node.property?.address;
   const region = [address?.province, address?.postalCode].map((part) => part?.trim()).filter(Boolean).join(' ');
   const cityLine = [address?.city?.trim(), region].filter(Boolean).join(', ');
@@ -164,6 +203,19 @@ export function toDetails(node: DetailsNode, lines: LineItemsNode | null | undef
       .filter((note) => note.message?.trim())
       .map((note) => ({ message: note.message!.trim(), createdAt: note.createdAt ?? null })),
     notesTotal: node.notes?.totalCount ?? node.notes?.nodes.length ?? 0,
+    noteFiles:
+      files === undefined
+        ? null
+        : (attached?.nodes ?? [])
+            // Jobber's own link, over HTTPS, or it is not shown: the browser opens what is here.
+            .filter((file): file is typeof file & { url: string } => typeof file.url === 'string' && file.url.startsWith('https://'))
+            .map((file) => ({
+              name: file.fileName?.trim() || null,
+              contentType: file.contentType?.trim() || null,
+              url: file.url,
+              createdAt: file.createdAt ?? null,
+            })),
+    noteFilesTotal: attached?.totalCount ?? attached?.nodes.length ?? 0,
     checklistsToDo: node.incompleteJobFormsCount ?? null,
     lineItems:
       lines === undefined

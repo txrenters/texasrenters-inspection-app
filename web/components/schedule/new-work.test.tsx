@@ -38,6 +38,9 @@ const server = vi.hoisted(() => ({
   workOrders: [] as unknown[],
   workOrder: null as unknown,
   workOrderRefused: null as string | null,
+  /** What Propertyware has for the building's access fields, and whether this person may see them. Invented. */
+  access: [] as Array<{ name: string; label: string; value: string }>,
+  accessRefused: null as string | null,
   /** Jobber's Add Line Item list, and whether Save can send now. */
   catalog: { items: [] as unknown[], canSend: true, reason: null as string | null },
 }));
@@ -57,6 +60,10 @@ vi.mock('@/lib/api', async (original) => ({
     if (path.endsWith('/units?page=1&pageSize=100')) return { items: server.units };
     if (path.endsWith('/areas')) return server.areas;
     if (path.endsWith('/day/line-items')) return server.catalog;
+    if (path.endsWith('/private-details')) {
+      if (server.accessRefused) throw new Error(server.accessRefused);
+      return { access: server.access, ownerPhones: null };
+    }
     if (path.endsWith('/work-order')) {
       if (server.workOrderRefused) throw new Error(server.workOrderRefused);
       return server.workOrder;
@@ -139,6 +146,8 @@ beforeEach(() => {
     reason: null,
   };
   server.workOrderRefused = null;
+  server.access = [];
+  server.accessRefused = null;
   server.workOrders = [
     {
       id: 'insp-wo-1',
@@ -525,6 +534,63 @@ describe('the ground of a column', () => {
       title: '12 Sample St - Zone 4 - General Maintenance - #44833',
       instructions: 'The unit will not kick on. - Sample Tenant - 5550100',
     });
+  });
+
+  /** The office, 2026-12-03: "can e also imort the gate code, lockbox and key information from pW?? put it in instruction". */
+  it("adds the building's gate code, lockbox code and key information under the contact -- one read, of that building, and nothing else from it", async () => {
+    server.access = [
+      { name: 'Key Information - anything we need to know', label: 'Key information', value: 'Two keys, in the lockbox' },
+      { name: 'Lockbox Code', label: 'Lockbox Code', value: '0000' },
+      { name: 'Gated Community? Gate Code?', label: 'Gate code', value: '#1111' },
+      // Not asked for, so not carried to the visit.
+      { name: 'Alarm System Code', label: 'Alarm System Code', value: '2222' },
+    ];
+    mountGround('live');
+    const window_ = await openOn('Job');
+    await catalogRead();
+    const list = await openImport(window_);
+    fireEvent.click(within(list).getByRole('button', { name: /#44833/ }));
+
+    const wanted =
+      'The unit will not kick on. - Sample Tenant - 5550100\nGate Code: #1111\nLockbox Code: 0000\nKey Information: Two keys, in the lockbox';
+    await waitFor(() => expect((within(window_).getByLabelText('Instructions') as HTMLTextAreaElement).value).toBe(wanted));
+    expect(calls.made.filter((call) => call.path.endsWith('/private-details')).map((call) => call.path)).toEqual([
+      '/api/v1/admin/properties/p-wo/private-details',
+    ]);
+    expect(within(window_).queryByTestId('access-not-added')).toBeNull();
+    expect(writes()).toEqual([]);
+  });
+
+  it('leaves out a field Propertyware has nothing for, and one the office left as a placeholder', async () => {
+    server.access = [
+      { name: 'Lockbox Code', label: 'Lockbox Code', value: 'N/A' },
+      { name: 'Gated Community? Gate Code?', label: 'Gate code', value: '#1111' },
+    ];
+    mountGround('live');
+    const window_ = await openOn('Job');
+    const list = await openImport(window_);
+    fireEvent.click(within(list).getByRole('button', { name: /#44833/ }));
+    await waitFor(() =>
+      expect((within(window_).getByLabelText('Instructions') as HTMLTextAreaElement).value).toBe(
+        'The unit will not kick on. - Sample Tenant - 5550100\nGate Code: #1111',
+      ),
+    );
+  });
+
+  it('still brings the work order in when the access fields are refused, and says they were not added', async () => {
+    server.accessRefused = 'You do not have permission to do that.';
+    mountGround('live');
+    const window_ = await openOn('Job');
+    const list = await openImport(window_);
+    fireEvent.click(within(list).getByRole('button', { name: /#44833/ }));
+
+    await waitFor(() =>
+      expect((within(window_).getByLabelText('Instructions') as HTMLTextAreaElement).value).toBe('The unit will not kick on. - Sample Tenant - 5550100'),
+    );
+    expect(within(window_).getByTestId('access-not-added').textContent).toBe(
+      'The gate code, lockbox code and key information were not added: You do not have permission to do that.',
+    );
+    expect(within(window_).getByText('From work order #44833')).toBeTruthy();
   });
 
   /** The office, 2026-12-03: "create a job button then it goes to calendar make it manual first". */
@@ -984,5 +1050,22 @@ describe("a work order's job, named as the office names one in Jobber", () => {
     ).toBe('No heat - Sample Tenant - 5550100');
     expect(workOrderJobberInstructions({ description: 'No heat', tenants: [] })).toBe('No heat');
     expect(workOrderJobberInstructions({ description: null, tenants: [] })).toBe('');
+  });
+
+  it('puts the gate, the lockbox and the key information under it, in that order, a line each', () => {
+    expect(
+      workOrderJobberInstructions({
+        description: 'No heat',
+        tenants: [{ name: 'Sample Tenant', phone: '5550100' }],
+        access: [
+          { label: 'Key Information', value: ' Under the mat ' },
+          { label: 'Lockbox Code', value: '0000' },
+          { label: 'Gate Code', value: '#1111' },
+          { label: 'Lockbox Code', value: '  ' },
+        ],
+      }),
+    ).toBe('No heat - Sample Tenant - 5550100\nGate Code: #1111\nLockbox Code: 0000\nKey Information: Under the mat');
+    // With nothing else to say, they are still said.
+    expect(workOrderJobberInstructions({ description: null, tenants: [], access: [{ label: 'Gate Code', value: '#1111' }] })).toBe('Gate Code: #1111');
   });
 });

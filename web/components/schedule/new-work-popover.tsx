@@ -2,11 +2,13 @@
 
 import {
   scheduleItemCreateSchema,
+  visitAccessFields,
   workOrderJobberInstructions,
   workOrderJobberTitle,
   type AdminProperty,
   type AdminWorkOrder,
   type JobberLineItemOption,
+  type PropertyPrivateDetails,
   type ScheduleItemKind,
 } from '@texasrenters/shared';
 import { useQueryClient } from '@tanstack/react-query';
@@ -288,6 +290,8 @@ function JobForm({
   const [imported, setImported] = useState<{ number: number | null; unitId: string | null } | null>(null);
   const client = useQueryClient();
   const [importProblem, setImportProblem] = useState<string | null>(null);
+  /** Said when the work order came in without the building's gate, lockbox and key lines. */
+  const [accessProblem, setAccessProblem] = useState<string | null>(null);
 
   /**
    * Import WO: the property, the job's name as the office names one in Jobber,
@@ -296,6 +300,7 @@ function JobForm({
    */
   const importWorkOrder = async (row: WorkOrderOption) => {
     setImportProblem(null);
+    setAccessProblem(null);
     try {
       const order = await client.fetchQuery({
         queryKey: keys.inspectionWorkOrder(row.id),
@@ -315,7 +320,25 @@ function JobForm({
           number: order.number ?? row.workOrderNumber ?? null,
         }),
       );
-      setNotes(workOrderJobberInstructions(order) || null);
+      // The gate code, lockbox code and key information Propertyware has for the
+      // building (2026-12-03). Asked for on their own, fresh and kept nowhere but
+      // the instructions box, by the request that already guards them: only
+      // someone who manages properties is answered. Without them the work order
+      // still comes in, and the form says they are missing.
+      let access: { label: string; value: string }[] = [];
+      if (building) {
+        try {
+          const details = await api<PropertyPrivateDetails>(`/api/v1/admin/properties/${building.id}/private-details`);
+          access = visitAccessFields(details.access);
+        } catch (error) {
+          setAccessProblem(
+            `The gate code, lockbox code and key information were not added: ${
+              error instanceof Error ? error.message : 'they could not be read'
+            }`,
+          );
+        }
+      }
+      setNotes(workOrderJobberInstructions({ ...order, access }) || null);
       setImported({ number: order.number ?? row.workOrderNumber ?? null, unitId: row.propertywareUnit?.id ?? null });
       create.reset();
     } catch (error) {
@@ -417,6 +440,11 @@ function JobForm({
       {importProblem ? (
         <p className="text-destructive text-xs" role="alert">
           {importProblem}
+        </p>
+      ) : null}
+      {accessProblem ? (
+        <p className="text-muted-foreground text-xs" data-testid="access-not-added">
+          {accessProblem}
         </p>
       ) : null}
       <ClientPicker

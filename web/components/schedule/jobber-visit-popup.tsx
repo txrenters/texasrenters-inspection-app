@@ -1,6 +1,6 @@
 'use client';
 
-import type { JobberDayRow, JobberVisitPendingChange } from '@texasrenters/shared';
+import { noteFileKind, type JobberDayRow, type JobberNoteFile, type JobberVisitPendingChange } from '@texasrenters/shared';
 import {
   CalendarIcon,
   ChevronRightIcon,
@@ -554,6 +554,7 @@ export function VisitDetailsDialog({
                   {visit.notesTotal - visit.notes.length} more in Jobber
                 </p>
               ) : null}
+              {visit ? <NoteFiles files={visit.noteFiles} total={visit.noteFilesTotal ?? 0} /> : null}
             </TabsContent>
             <TabsContent className="pt-3" value="checklists">
               <p className="text-muted-foreground">
@@ -620,6 +621,56 @@ export function VisitChangeNote({
         Use Jobber’s
       </button>
     </p>
+  );
+}
+
+/**
+ * The pictures and videos on the job's notes, as Jobber's Notes tab shows them
+ * (the office, 2026-12-03: "in jobber there is attachment, its either pictures
+ * or video, can we also include it here"). A picture opens full size in a new
+ * tab, a video plays here, anything else is a link. They are Jobber's own
+ * links, loaded by the browser from Jobber: nothing is copied or kept here.
+ */
+export function NoteFiles({ files, total }: { files: JobberNoteFile[] | null | undefined; total: number }) {
+  // A copy read before the files were asked for says nothing about them.
+  if (files === undefined) return null;
+  if (files === null)
+    return <p className="text-muted-foreground text-xs italic">The attachments could not be read from Jobber</p>;
+  if (!files.length) return null;
+  return (
+    <section aria-label="Attachments">
+      <h3 className="font-semibold">Attachments</h3>
+      <ul className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
+        {files.map((file, index) => {
+          const kind = noteFileKind(file);
+          const name = file.name ?? (kind === 'image' ? 'Picture' : kind === 'video' ? 'Video' : 'File');
+          return (
+            <li className="min-w-0" key={`${file.url}-${index}`}>
+              {kind === 'image' ? (
+                <a href={file.url} rel="noreferrer" target="_blank" title={name}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img alt={name} className="bg-muted aspect-square w-full rounded-md border object-cover" loading="lazy" src={file.url} />
+                </a>
+              ) : kind === 'video' ? (
+                // Nothing is fetched until it is played.
+                <video aria-label={name} className="bg-muted aspect-square w-full rounded-md border" controls preload="none" src={file.url} />
+              ) : (
+                <a
+                  className="text-primary bg-muted flex aspect-square w-full items-center justify-center rounded-md border p-2 text-center text-xs break-all underline"
+                  href={file.url}
+                  rel="noreferrer"
+                  target="_blank"
+                >
+                  {name}
+                </a>
+              )}
+              <p className="text-muted-foreground mt-0.5 truncate text-xs">{name}</p>
+            </li>
+          );
+        })}
+      </ul>
+      {total > files.length ? <p className="text-muted-foreground mt-2 text-xs">{total - files.length} more in Jobber</p> : null}
+    </section>
   );
 }
 

@@ -158,15 +158,30 @@ export function workOrderJobberTitle(input: {
   return [street, zone, category, number].filter(Boolean).join(' - ').slice(0, 255);
 }
 
+/** The order the office asked for them in (2026-12-03): "contact,gate,lockbox and key information". */
+const ACCESS_ORDER = ['Gate Code', 'Lockbox Code', 'Key Information'];
+
 /**
  * Its instructions, as the office writes them on the visit: what is wrong,
  * then who to ask for and their number --
  * "Ac works fine but ... - Sample Tenant - 5550100".
+ *
+ * Then the building's gate code, lockbox code and key information from
+ * Propertyware, a line each, when the form was given them (2026-12-03: "can e
+ * also imort the gate code, lockbox and key information from pW?? put it in
+ * instruction"). One Propertyware has nothing for is left out.
  */
 export function workOrderJobberInstructions(input: {
   description: string | null | undefined;
   tenants: ReadonlyArray<{ name: string | null; phone: string | null }>;
+  access?: ReadonlyArray<{ label: string; value: string }>;
 }): string {
   const tenant = input.tenants.find((person) => person.name?.trim() || person.phone?.trim());
-  return [input.description?.trim(), tenant?.name?.trim(), tenant?.phone?.trim()].filter(Boolean).join(' - ').slice(0, 10_000);
+  const first = [input.description?.trim(), tenant?.name?.trim(), tenant?.phone?.trim()].filter(Boolean).join(' - ');
+  const rank = (label: string) => ACCESS_ORDER.indexOf(label) + 1 || ACCESS_ORDER.length + 1;
+  const access = [...(input.access ?? [])]
+    .filter((field) => field.value.trim())
+    .sort((a, b) => rank(a.label) - rank(b.label))
+    .map((field) => `${field.label}: ${field.value.trim()}`);
+  return [first, ...access].filter(Boolean).join('\n').slice(0, 10_000);
 }
