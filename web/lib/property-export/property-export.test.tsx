@@ -1,9 +1,8 @@
 /**
  * @vitest-environment node
  *
- * The PDF is rendered on @react-pdf's Node build, as the purchasing PDFs are
- * tested: the console renders it in the browser, but it has no images -- the
- * one thing the two builds handle differently.
+ * Paging, naming and the PDF's layout are `list-export`'s and tested there;
+ * these are the Properties list's own columns and words.
  */
 import { renderToBuffer } from '@react-pdf/renderer';
 import type { AdminProperty } from '@texasrenters/shared';
@@ -21,8 +20,14 @@ vi.mock('@/lib/api', () => ({
   },
 }));
 
-import { PropertiesDocument, propertiesSummaryLine } from './properties-document';
-import { fetchPropertiesForExport, propertiesCsv, propertyExportFileName, propertyExportTitle } from './property-export';
+import { ListDocument } from '../list-export/list-document';
+import {
+  PROPERTY_PDF_COLUMNS,
+  fetchPropertiesForExport,
+  propertiesCsv,
+  propertyExportFileName,
+  propertyExportTitle,
+} from './property-export';
 
 /** Every name and address invented. */
 const property = (over: Partial<AdminProperty> = {}): AdminProperty => ({
@@ -44,14 +49,6 @@ const property = (over: Partial<AdminProperty> = {}): AdminProperty => ({
   ...over,
 });
 
-const page = (items: AdminProperty[], pageNumber: number, totalPages: number) => ({
-  items,
-  total: items.length * totalPages,
-  page: pageNumber,
-  pageSize: 100,
-  totalPages,
-});
-
 /** Every page's text, as a reader of the PDF would see it. */
 async function pageTexts(pdf: Buffer) {
   const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs');
@@ -66,47 +63,10 @@ async function pageTexts(pdf: Buffer) {
 
 beforeEach(() => api.mockReset());
 
-describe('reading the whole list for an export', () => {
-  it('reads every page, 100 at a time, with the filters on screen', async () => {
-    api
-      .mockResolvedValueOnce(page([property({ id: 'a' })], 1, 3))
-      .mockResolvedValueOnce(page([property({ id: 'b' })], 2, 3))
-      .mockResolvedValueOnce(page([property({ id: 'c' })], 3, 3));
-
-    const rows = await fetchPropertiesForExport({ search: 'katy', portfolioId: 'p-1', occupancy: 'VACANT', active: true });
-
-    expect(rows.map((row) => row.id)).toEqual(['a', 'b', 'c']);
-    expect(api).toHaveBeenCalledTimes(3);
-    const first = new URL(`http://x${api.mock.calls[0]![0] as string}`).searchParams;
-    expect(Object.fromEntries(first)).toEqual({ search: 'katy', portfolioId: 'p-1', occupancy: 'VACANT', active: 'true', page: '1', pageSize: '100' });
-    expect(new URL(`http://x${api.mock.calls[2]![0] as string}`).searchParams.get('page')).toBe('3');
-  });
-
-  it('leaves out the filters nobody set', async () => {
-    api.mockResolvedValueOnce(page([property()], 1, 1));
-    await fetchPropertiesForExport({ search: '', portfolioId: '', occupancy: undefined, active: true });
-    expect(api.mock.calls[0]![0]).toBe('/api/v1/admin/properties?active=true&page=1&pageSize=100');
-  });
-
-  it('asks once for a list that fits on one page', async () => {
-    api.mockResolvedValueOnce(page([property()], 1, 1));
-    await fetchPropertiesForExport({ occupancy: 'VACANT' });
-    expect(api).toHaveBeenCalledTimes(1);
-  });
-
-  it('stops at its ceiling if the total never ends', async () => {
-    // A total that came back wrong must not keep the loop asking forever.
-    api.mockImplementation(async () => page([property()], 1, 10_000));
-    const rows = await fetchPropertiesForExport({});
-    expect(api).toHaveBeenCalledTimes(50);
-    expect(rows).toHaveLength(50);
-  });
-
-  it('stops on an empty page whatever the total says', async () => {
-    api.mockResolvedValueOnce(page([property()], 1, 5)).mockResolvedValueOnce(page([], 2, 5));
-    await fetchPropertiesForExport({});
-    expect(api).toHaveBeenCalledTimes(2);
-  });
+it('reads the properties list with the filters on screen', async () => {
+  api.mockResolvedValueOnce({ items: [property()], total: 1, page: 1, pageSize: 100, totalPages: 1 });
+  await fetchPropertiesForExport({ search: 'katy', portfolioId: 'p-1', occupancy: 'VACANT', active: true });
+  expect(api.mock.calls[0]![0]).toBe('/api/v1/admin/properties?search=katy&portfolioId=p-1&occupancy=VACANT&active=true&page=1&pageSize=100');
 });
 
 describe('the CSV', () => {
@@ -137,51 +97,32 @@ describe('the CSV', () => {
   });
 });
 
-describe('the file names', () => {
-  it('names the tab and the day in Texas', () => {
-    // 03:00 UTC on the 4th is still the evening of the 3rd in Texas.
-    const late = new Date('2026-12-04T03:00:00.000Z');
-    expect(propertyExportFileName('VACANT', 'csv', late)).toBe('Vacant properties 2026-12-03.csv');
-    expect(propertyExportFileName('OCCUPIED', 'pdf', late)).toBe('Occupied properties 2026-12-03.pdf');
-    expect(propertyExportFileName(undefined, 'csv', late)).toBe('All properties 2026-12-03.csv');
-  });
-
+describe('the names', () => {
   it('titles the list as its tab does', () => {
     expect(propertyExportTitle('VACANT')).toBe('Vacant properties');
+    expect(propertyExportTitle('OCCUPIED')).toBe('Occupied properties');
     expect(propertyExportTitle('')).toBe('All properties');
+  });
+
+  it('names the file for the tab and the day in Texas', () => {
+    const late = new Date('2026-12-04T03:00:00.000Z');
+    expect(propertyExportFileName('VACANT', 'csv', late)).toBe('Vacant properties 2026-12-03.csv');
+    expect(propertyExportFileName(undefined, 'pdf', late)).toBe('All properties 2026-12-03.pdf');
   });
 });
 
-describe('the PDF', () => {
+it('prints the PDF with the address on one line and the demo property marked', async () => {
+  const widths = PROPERTY_PDF_COLUMNS.reduce((sum, column) => sum + Number.parseFloat(column.width), 0);
+  expect(widths).toBe(100);
+
+  const rows = [property(), property({ id: 'demo', name: 'Demo Property 1', sourceSystem: 'demo', portfolio: null })];
   const heading = { title: 'Vacant properties', filters: ['Portfolio: Example Portfolio'], printedAt: new Date('2026-12-03T16:42:00.000Z') };
-
-  it('says how many, what narrowed them and when it was printed', () => {
-    expect(propertiesSummaryLine(132, heading)).toBe('132 properties · Portfolio: Example Portfolio · Printed 12/03/2026, 10:42 AM');
-    expect(propertiesSummaryLine(1, { ...heading, filters: [] })).toBe('1 property · Printed 12/03/2026, 10:42 AM');
-  });
-
-  it('renders every property, over as many pages as it takes, each one numbered', async () => {
-    const rows = Array.from({ length: 140 }, (_, index) => property({ id: `b-${index}`, name: `${index + 1} Sample Way` }));
-    rows.push(property({ id: 'demo', name: 'Demo Property 1', sourceSystem: 'demo' }));
-    const pdf = await renderToBuffer(<PropertiesDocument heading={heading} rows={rows} />);
-    expect(pdf.subarray(0, 5).toString('latin1')).toBe('%PDF-');
-
-    const pages = await pageTexts(pdf);
-    expect(pages.length).toBeGreaterThan(1);
-    pages.forEach((text, index) => {
-      // The table's heading repeats, and the footer says which page it is.
-      expect(text).toContain('Inspections');
-      expect(text).toContain(`Page ${index + 1} of ${pages.length}`);
-    });
-    const all = pages.join(' ');
-    expect(all).toContain('141 properties');
-    expect(all).toContain('140 Sample Way');
-    expect(all).toContain('Demo Property 1 (Demo)');
-    expect(all).toContain('12 Sample Way, Katy, TX 77000');
-  });
-
-  it('says so when nothing matches', async () => {
-    const pages = await pageTexts(await renderToBuffer(<PropertiesDocument heading={heading} rows={[]} />));
-    expect(pages.join(' ')).toContain('No property matches these filters.');
-  });
+  const pdf = await renderToBuffer(
+    <ListDocument columns={PROPERTY_PDF_COLUMNS} heading={heading} noun={{ one: 'property', many: 'properties' }} rowKey={(row) => row.id} rows={rows} />,
+  );
+  const text = (await pageTexts(pdf)).join(' ');
+  expect(text).toContain('2 properties · Portfolio: Example Portfolio · Printed 12/03/2026, 10:42 AM');
+  expect(text).toContain('12 Sample Way, Katy, TX 77000');
+  expect(text).toContain('Demo Property 1 (Demo)');
+  expect(text).toContain('Unassigned');
 });

@@ -1,7 +1,7 @@
 'use client';
 
 import { isDemoProperty } from '@texasrenters/shared';
-import { Building2Icon, ChevronDownIcon, DownloadIcon, PlusIcon, Trash2Icon } from 'lucide-react';
+import { Building2Icon, PlusIcon, Trash2Icon } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
 import { toast } from 'sonner';
@@ -11,6 +11,7 @@ import {
   DemoPropertyDeleteDialog,
   type DeletableDemoProperty,
 } from '@/components/demo-property-delete-dialog';
+import { ExportMenu, type ExportFormat } from '@/components/export-menu';
 import { ListToolbar } from '@/components/list-toolbar';
 import { useConsoleShell } from '@/components/console-shell-context';
 import { PageHeader } from '@/components/page-header';
@@ -19,13 +20,6 @@ import { SearchableSelect } from '@/components/searchable-select';
 import { EmptyState, ErrorState } from '@/components/states';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
-import { Spinner } from '@/components/ui/spinner';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { usePermissions } from '@/lib/auth';
@@ -253,35 +247,24 @@ export default function PropertiesPage() {
    * Read on the click from the same endpoint the list uses, 100 at a time —
    * our own database, nothing billed — and made into the file in the browser.
    */
-  const [exporting, setExporting] = useState<'csv' | 'pdf' | null>(null);
-  const exportList = async (format: 'csv' | 'pdf') => {
+  const exportList = async (format: ExportFormat) => {
     const occupancy = state.occupancy || undefined;
-    setExporting(format);
-    try {
-      const rows = await fetchPropertiesForExport({ ...baseQuery, occupancy });
-      if (format === 'csv') {
-        downloadPropertiesCsv(rows, occupancy);
-      } else {
-        // The portfolio's name from the picker, or from the rows when the
-        // picker has not loaded the page that holds it.
-        const portfolioName = state.portfolio
-          ? (selectedPortfolio?.label ?? rows[0]?.portfolio?.name)
-          : undefined;
-        const filters = [
-          portfolioName ? `Portfolio: ${portfolioName}` : '',
-          debouncedSearch.trim() ? `Search: “${debouncedSearch.trim()}”` : '',
-        ].filter(Boolean);
-        await downloadPropertiesPdf(
-          rows,
-          { title: propertyExportTitle(occupancy), filters, printedAt: new Date() },
-          occupancy,
-        );
-      }
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'The export could not be made.');
-    } finally {
-      setExporting(null);
-    }
+    const rows = await fetchPropertiesForExport({ ...baseQuery, occupancy });
+    if (format === 'csv') return downloadPropertiesCsv(rows, occupancy);
+    // The portfolio's name from the picker, or from the rows when the picker
+    // has not loaded the page that holds it.
+    const portfolioName = state.portfolio
+      ? (selectedPortfolio?.label ?? rows[0]?.portfolio?.name)
+      : undefined;
+    const filters = [
+      portfolioName ? `Portfolio: ${portfolioName}` : '',
+      debouncedSearch.trim() ? `Search: “${debouncedSearch.trim()}”` : '',
+    ].filter(Boolean);
+    await downloadPropertiesPdf(rows, {
+      title: propertyExportTitle(occupancy),
+      filters,
+      printedAt: new Date(),
+    });
   };
 
   return (
@@ -385,24 +368,11 @@ export default function PropertiesPage() {
       >
         {/* At the row's end in the classic shell; in the Jobber-style one the
             search field already takes the right-hand side. */}
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              className={jobber ? undefined : 'ml-auto'}
-              disabled={busy || exporting !== null || !properties.data?.total}
-              variant="outline"
-            >
-              {/* Hidden from the button's name: its words already say it is working. */}
-              {exporting ? <Spinner aria-hidden /> : <DownloadIcon />}
-              {exporting ? 'Exporting…' : 'Export'}
-              <ChevronDownIcon />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem onSelect={() => void exportList('csv')}>CSV (spreadsheet)</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => void exportList('pdf')}>PDF</DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <ExportMenu
+          className={jobber ? undefined : 'ml-auto'}
+          disabled={busy || !properties.data?.total}
+          onExport={exportList}
+        />
       </ListToolbar>
 
       {busy ? (

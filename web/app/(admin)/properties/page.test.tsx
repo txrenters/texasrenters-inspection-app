@@ -134,9 +134,8 @@ describe('exporting the list', () => {
     fireEvent.click(await screen.findByRole('menuitem', { name: 'PDF' }));
 
     await waitFor(() => expect(exporter.downloadPropertiesPdf).toHaveBeenCalledTimes(1));
-    const [sent, heading, occupancy] = exporter.downloadPropertiesPdf.mock.calls[0]!;
+    const [sent, heading] = exporter.downloadPropertiesPdf.mock.calls[0]!;
     expect(sent).toBe(rows);
-    expect(occupancy).toBe('VACANT');
     // The picker has not loaded the portfolio here, so its name comes from the rows.
     expect(heading).toMatchObject({ title: 'Vacant properties', filters: ['Portfolio: Nordway', 'Search: “katy”'] });
   });
