@@ -11,7 +11,7 @@ import {
 } from '@texasrenters/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { CheckIcon, DownloadIcon, GripHorizontalIcon, PlusIcon, XIcon } from 'lucide-react';
-import { useMemo, useRef, useState, type ComponentProps, type MouseEvent, type PointerEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ComponentProps, type MouseEvent, type PointerEvent } from 'react';
 import { toast } from 'sonner';
 
 import type { NewJobPrefill } from '@/components/jobs/new-job-context';
@@ -26,6 +26,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { formatScheduledDate } from '@/lib/format';
 import { jobberJobHref } from '@/lib/jobber-jobs';
+import { usePendingWorkOrder } from '@/lib/pending-work-order';
 import { useScheduleEdits } from '@/lib/jobber-visit-changes';
 import { propertyOptionLabel } from '@/lib/property-label';
 import { api } from '@/lib/api';
@@ -322,6 +323,15 @@ function JobForm({
     }
   };
 
+  // "Create job" on the Work orders page (2026-12-03): the form opens filled from that work order, once.
+  const pending = usePendingWorkOrder();
+  const taken = useRef<string | null>(null);
+  useEffect(() => {
+    if (!pending.order || taken.current === pending.order.id) return;
+    taken.current = pending.order.id;
+    void importWorkOrder(pending.order);
+  });
+
   const units = useUnits(propertyId);
   const activeUnits = units.data?.items?.filter((unit) => unit.isActive) ?? [];
   // The work order's own unit; else the one unit is the unit, and none is the whole property.
@@ -380,6 +390,8 @@ function JobForm({
             action: { label: 'Open the job', onClick: () => window.location.assign(jobberJobHref(job.jobberJobId)) },
           });
           onDone();
+          // The work order the Schedule was holding has its job: it is let go.
+          if (pending.order) pending.clear();
         },
       },
     );

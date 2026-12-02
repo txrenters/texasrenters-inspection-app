@@ -10,6 +10,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ScheduleEditsContext } from '@/lib/jobber-visit-changes';
+import { PendingWorkOrderProvider } from '@/lib/pending-work-order';
 import { ITEM_TYPE, calendarRows, dayColumns, statusGroup, typeKeyOf } from '@/lib/schedule-calendar';
 
 import { NewWorkGround } from './new-work-popover';
@@ -84,10 +85,14 @@ vi.mock('@/lib/api', async (original) => ({
 const writes = () => calls.made.filter((call) => call.method !== 'GET');
 const newJob = vi.fn();
 
+/** The work order the Schedule is holding for "Create job", if any, and its letting go. */
+const holding = { order: null as unknown, clear: vi.fn() };
+
 function mountGround(mode: JobberScheduleEdits, enabled = true) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
+      <PendingWorkOrderProvider value={holding as never}>
       <ScheduleEditsContext.Provider value={mode}>
         <NewWorkGround
           data-testid="ground"
@@ -99,6 +104,7 @@ function mountGround(mode: JobberScheduleEdits, enabled = true) {
           <button type="button">A visit card</button>
         </NewWorkGround>
       </ScheduleEditsContext.Provider>
+      </PendingWorkOrderProvider>
     </QueryClientProvider>,
   );
 }
@@ -116,6 +122,8 @@ const openOn = async (tab: 'Job' | 'Request' | 'Task' | 'Event') => {
 beforeEach(() => {
   calls.made = [];
   server.refuse = null;
+  holding.order = null;
+  holding.clear.mockReset();
   server.units = [];
   server.areas = [{ id: 'a1', name: 'Kitchen', status: 'APPROVED', unitId: null, source: 'IMPORTED' }];
   server.catalog = {
@@ -514,6 +522,46 @@ describe('the ground of a column', () => {
       title: '12 Sample St - Zone 4 - General Maintenance - #44833',
       instructions: 'The unit will not kick on. - Sample Tenant - 5550100',
     });
+  });
+
+  /** The office, 2026-12-03: "create a job button then it goes to calendar make it manual first". */
+  it('opens filled from the work order the Schedule is holding, with one read of it, and lets it go once its job is saved', async () => {
+    holding.order = server.workOrders[0];
+    mountGround('live');
+    const window_ = await openOn('Job');
+
+    await waitFor(() =>
+      expect((within(window_).getByPlaceholderText('Title') as HTMLInputElement).value).toBe('12 Sample St - Zone 4 - General Maintenance - #44833'),
+    );
+    expect((within(window_).getByLabelText('Instructions') as HTMLTextAreaElement).value).toBe('The unit will not kick on. - Sample Tenant - 5550100');
+    expect(within(window_).getByText('From work order #44833')).toBeTruthy();
+    // The person and the day are the column that was clicked: chosen by hand.
+    expect(within(window_).getByText('Ada Lane')).toBeTruthy();
+    expect(calls.made.filter((call) => call.path.endsWith('/work-order'))).toHaveLength(1);
+    // The work orders' list was never opened, so it was never read; and nothing is sent by opening.
+    expect(calls.made.some((call) => call.path.includes('/admin/inspections?'))).toBe(false);
+    expect(writes()).toEqual([]);
+    expect(holding.clear).not.toHaveBeenCalled();
+
+    await catalogRead();
+    await waitFor(() => expect(within(window_).getByRole('note').textContent).toMatch(/Only the client is required/));
+    fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(jobSaves()).toHaveLength(1));
+    expect(jobSaves()[0]!.body).toMatchObject({ propertywareBuildingId: 'p-wo', propertywareUnitId: 'u-wo', technicianId: ADA, date: '2026-12-01' });
+    await waitFor(() => expect(holding.clear).toHaveBeenCalledTimes(1));
+  });
+
+  it('keeps holding the work order when Save is refused', async () => {
+    holding.order = server.workOrders[0];
+    server.refuse = 'This property is not linked to a property in Jobber yet. Make the job in Jobber, or link it first.';
+    mountGround('live');
+    const window_ = await openOn('Job');
+    await waitFor(() => expect(within(window_).getByText('From work order #44833')).toBeTruthy());
+    await catalogRead();
+    await waitFor(() => expect(within(window_).getByRole('note').textContent).toMatch(/Only the client is required/));
+    fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+    expect((await within(window_).findByRole('alert')).textContent).toMatch(/not linked to a property in Jobber/);
+    expect(holding.clear).not.toHaveBeenCalled();
   });
 
   it('says so when the work order cannot be read, and leaves the form as it was', async () => {
