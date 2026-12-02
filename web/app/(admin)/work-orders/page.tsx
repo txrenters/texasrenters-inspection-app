@@ -132,7 +132,8 @@ const columns: Array<Column<WorkOrderRow>> = [
     header: 'Job',
     cell: (row) =>
       canCreateJob(row) ? (
-        <Button asChild size="sm" variant="outline">
+        // Above the row's own stretched button, which otherwise takes the click (found in the browser, 2026-12-03).
+        <Button asChild className="relative z-10" size="sm" variant="outline">
           {/* The row itself opens the work order; this goes to the Schedule instead. */}
           <Link href={createJobHref(row.id)} onClick={(event) => event.stopPropagation()}>
             <CalendarPlusIcon className="size-4" />

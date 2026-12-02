@@ -234,6 +234,24 @@ export interface JobberDayComparison {
   items?: ScheduleDayItem[];
 }
 
+export interface JobberNoteFile {
+  name: string | null;
+  contentType: string | null;
+  url: string;
+  createdAt: string | null;
+}
+
+/** How a note's file is shown: a picture, a video to play, or a link to open. */
+export function noteFileKind(file: Pick<JobberNoteFile, 'contentType' | 'name'>): 'image' | 'video' | 'file' {
+  const type = file.contentType?.toLowerCase() ?? '';
+  if (type.startsWith('image/')) return 'image';
+  if (type.startsWith('video/')) return 'video';
+  const name = file.name?.toLowerCase() ?? '';
+  if (/\.(?:jpe?g|png|gif|webp)$/.test(name)) return 'image';
+  if (/\.(?:mp4|mov|m4v|webm)$/.test(name)) return 'video';
+  return 'file';
+}
+
 /**
  * Everything Jobber's "Visit details" window shows for one visit (2026-11-25):
  * read from Jobber when the office opens it, never written back.
@@ -255,6 +273,16 @@ export interface JobberVisitDetails {
   client: { name: string | null; phones: string[]; emails: string[]; url: string | null } | null;
   notes: { message: string; createdAt: string | null }[];
   notesTotal: number;
+  /**
+   * The pictures, videos and other files attached to the job's notes
+   * (2026-12-03: "in jobber there is attachment, its either pictures or video,
+   * can we also include it here"). Null when they could not be read; absent on
+   * a copy read before they were asked for. `url` is Jobber's own link, which
+   * is short-lived: it is shown, never kept.
+   */
+  noteFiles?: JobberNoteFile[] | null;
+  /** How many Jobber has, when that is more than were read. */
+  noteFilesTotal?: number;
   /** Checklists still to fill in on it, as Jobber counts them. */
   checklistsToDo: number | null;
   /** Null when Jobber's line items could not be read. */

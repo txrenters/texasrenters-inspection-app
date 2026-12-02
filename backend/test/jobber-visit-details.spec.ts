@@ -19,12 +19,26 @@ const node = {
   notes: { totalCount: 1, nodes: [{ message: 'Gate code 1234', createdAt: '2026-11-24T15:00:00Z' }] },
 };
 
-function service({ stored = true, lineItems = 'ok' as 'ok' | 'fail' } = {}) {
+const files = {
+  totalCount: 4,
+  nodes: [
+    { fileName: 'before.jpg', contentType: 'image/jpeg', url: 'https://files.example.test/before.jpg', createdAt: '2026-11-24T15:00:00Z' },
+    { fileName: 'walk.mp4', contentType: 'video/mp4', url: 'https://files.example.test/walk.mp4', createdAt: null },
+    { fileName: 'plain.jpg', contentType: 'image/jpeg', url: 'http://files.example.test/plain.jpg', createdAt: null },
+    { fileName: 'gone.jpg', contentType: 'image/jpeg', url: null, createdAt: null },
+  ],
+};
+
+function service({ stored = true, lineItems = 'ok' as 'ok' | 'fail', noteFiles = 'ok' as 'ok' | 'fail' } = {}) {
   const prisma = { jobberVisitImport: { findFirst: jest.fn().mockResolvedValue(stored ? { id: 'row-1' } : null) } };
   const request = jest.fn((_org: string, query: string) => {
     if (query.includes('VisitLineItems')) {
       if (lineItems === 'fail') return Promise.reject(new Error("Field 'totalPrice' doesn't exist"));
       return Promise.resolve({ visits: { nodes: [{ lineItems: { nodes: [{ name: 'Pest control', description: null, quantity: 1, totalPrice: 95 }] } }] } });
+    }
+    if (query.includes('VisitNoteFiles')) {
+      if (noteFiles === 'fail') return Promise.reject(new Error("Field 'noteAttachments' doesn't exist"));
+      return Promise.resolve({ visits: { nodes: [{ job: { noteAttachments: files } }] } });
     }
     return Promise.resolve({ visits: { nodes: [node] } });
   });
@@ -59,10 +73,10 @@ describe("a visit's details from Jobber (2026-11-25)", () => {
     const { details, request } = service();
     await details.details(ORG, 'v-44796', NOW);
     await details.details(ORG, 'v-44796', new Date(NOW.getTime() + 4 * 60_000));
-    expect(request).toHaveBeenCalledTimes(2); // one open: the details and the line items
+    expect(request).toHaveBeenCalledTimes(3); // one open: the details, the line items and the notes' files
 
     await details.details(ORG, 'v-44796', new Date(NOW.getTime() + 6 * 60_000));
-    expect(request).toHaveBeenCalledTimes(4);
+    expect(request).toHaveBeenCalledTimes(6);
   });
 
   it('keeps the rest when the line items cannot be read', async () => {
@@ -70,6 +84,25 @@ describe("a visit's details from Jobber (2026-11-25)", () => {
     const result = await details.details(ORG, 'v-44796', NOW);
     expect(result.lineItems).toBeNull();
     expect(result.instructions).toContain('Pest control');
+  });
+
+  /** The office, 2026-12-03: "in jobber there is attachment, its either pictures or video, can we also include it here". */
+  it("reads the files on the job's notes, and shows only a link Jobber gave over HTTPS", async () => {
+    const { details } = service();
+    const result = await details.details(ORG, 'v-44796', NOW);
+    expect(result.noteFiles).toEqual([
+      { name: 'before.jpg', contentType: 'image/jpeg', url: 'https://files.example.test/before.jpg', createdAt: '2026-11-24T15:00:00Z' },
+      { name: 'walk.mp4', contentType: 'video/mp4', url: 'https://files.example.test/walk.mp4', createdAt: null },
+    ]);
+    expect(result.noteFilesTotal).toBe(4);
+  });
+
+  it('keeps the rest when the files cannot be read', async () => {
+    const { details } = service({ noteFiles: 'fail' });
+    const result = await details.details(ORG, 'v-44796', NOW);
+    expect(result.noteFiles).toBeNull();
+    expect(result.notes).toEqual([{ message: 'Gate code 1234', createdAt: '2026-11-24T15:00:00Z' }]);
+    expect(result.lineItems).toHaveLength(1);
   });
 
   it("never reads Jobber for a visit the sync does not have for the organization", async () => {
@@ -84,10 +117,10 @@ describe("a visit's details from Jobber (2026-11-25)", () => {
     const error = await details.details(ORG, 'v-one-more', NOW).catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(ApplicationError);
     expect(error).toMatchObject({ code: 'JOBBER_DETAILS_CEILING' });
-    expect(request).toHaveBeenCalledTimes(DAILY_CEILING * 2);
+    expect(request).toHaveBeenCalledTimes(DAILY_CEILING * 3);
 
     // The next Texas day starts again.
     await details.details(ORG, 'v-one-more', new Date('2026-11-26T18:00:00.000Z'));
-    expect(request).toHaveBeenCalledTimes(DAILY_CEILING * 2 + 2);
+    expect(request).toHaveBeenCalledTimes(DAILY_CEILING * 3 + 3);
   });
 });
