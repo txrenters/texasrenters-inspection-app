@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { InspectionStatus, InspectionType } from '@prisma/client';
-import { NOTHING_FROM_APP_REASON } from '@texasrenters/shared';
+import { NOTHING_FROM_APP_PREFIX, NOTHING_FROM_APP_REASON } from '@texasrenters/shared';
 
 import {
   JobberSyncWorker,
@@ -290,6 +290,44 @@ describe('a move-in or move-out Jobber closes with nothing from the app', () => 
     expect(auditMetadata(tx)).not.toHaveProperty('appEvidence');
     expect(auditMetadata(tx)).not.toHaveProperty('flaggedNothingFromApp');
     expect(warn).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * The completions made before this release, flagged by a migration (8 in
+ * production on 12-02). Read as text, as the job-number backfill is: the
+ * tests mock Prisma, so no spec here runs SQL.
+ */
+describe('the backfill of earlier completions', () => {
+  const sql = readFileSync(
+    join(__dirname, '../prisma/migrations/202612020002_flag_empty_jobber_completions/migration.sql'),
+    'utf8',
+  );
+
+  it('writes a reason the console recognises', () => {
+    // The console matches the prefix (`completedWithNothingFromApp`): one that
+    // drifted from it would flag nothing on the list.
+    expect(sql).toContain(`"completionBlockedReason" = '${NOTHING_FROM_APP_PREFIX}`);
+  });
+
+  it('flags only move-ins and move-outs the sync closed, still as it left them, with nothing on the server', () => {
+    expect(sql).toContain(`i."inspectionType" IN ('MOVE_IN', 'MOVE_OUT')`);
+    expect(sql).toContain(`i."status" = 'COMPLETED'`);
+    expect(sql).toContain('i."startedAt" IS NULL');
+    expect(sql).toContain('i."finalizedAt" IS NULL');
+    // Never overwrites a reason somebody gave, "Could not get in" among them.
+    expect(sql).toContain('i."completionBlockedReason" IS NULL');
+    // Not the visits the sync created already finished: those were walked elsewhere.
+    expect(sql).toContain(`a."action" = 'INSPECTION_COMPLETED_FROM_JOBBER'`);
+    expect(sql).toMatch(/a\."organizationId" = i\."organizationId"/);
+    expect(sql).toContain('NOT EXISTS (SELECT 1 FROM "InspectionMedia" AS m WHERE m."inspectionId" = i."id")');
+    expect(sql).toContain('NOT EXISTS (SELECT 1 FROM "InspectionPhoto" AS p WHERE p."inspectionId" = i."id")');
+  });
+
+  it('records each one it flags in the audit log, in its own organization', () => {
+    expect(sql).toContain(`'INSPECTION_FLAGGED_NOTHING_FROM_APP'`);
+    expect(sql).toMatch(/RETURNING i\."id", i\."organizationId"/);
+    expect(sql).toContain(`'backfill', true`);
   });
 });
 

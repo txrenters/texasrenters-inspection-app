@@ -38,6 +38,9 @@ export const COULD_NOT_GET_IN_PREFIX = 'Could not get in';
  * The visit stays COMPLETED: Jobber is right that it is finished, and every
  * rule about finished visits still holds. This reason, on the column "Could not
  * get in" already uses, is what the console flags. Reopening clears it.
+ *
+ * Never change the prefix: stored rows hold it, the earlier completions among
+ * them (migration 202612020002), and the console finds them by it.
  */
 export const NOTHING_FROM_APP_PREFIX = 'Completed in Jobber with nothing from the app';
 export const NOTHING_FROM_APP_REASON = `${NOTHING_FROM_APP_PREFIX}: it was never started on the phone, and no video or photo had reached the server.`;
