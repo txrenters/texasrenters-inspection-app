@@ -30,6 +30,8 @@ export const scheduleItemCreateSchema = z
       .gt(0, 'How long, in hours.')
       .max(24, 'A day at most.')
       .refine((hours) => Number.isInteger(hours * 4), 'To the quarter hour.'),
+    /** Where a task is, when it is somewhere: one of this app's properties. Never for an event. */
+    propertywareBuildingId: z.string().uuid().nullable().default(null),
     technicianIds: z
       .array(z.string().uuid())
       .max(50)
@@ -38,6 +40,8 @@ export const scheduleItemCreateSchema = z
   .superRefine((value, context) => {
     if (value.kind === 'EVENT' && value.technicianIds.length)
       context.addIssue({ code: 'custom', path: ['technicianIds'], message: 'An event is for everyone: nobody is assigned to it.' });
+    if (value.kind === 'EVENT' && value.propertywareBuildingId)
+      context.addIssue({ code: 'custom', path: ['propertywareBuildingId'], message: 'An event has no address.' });
   });
 export type ScheduleItemCreate = z.infer<typeof scheduleItemCreateSchema>;
 
@@ -57,6 +61,10 @@ export interface ScheduleDayItem {
   /** Who a task is for, by name. Empty for nobody yet, and for an event. */
   team: { technicianId: string; name: string }[];
   completed: boolean;
+  /** Where a task is, as the address read when it was saved; null or absent for none. */
+  address?: string | null;
+  /** The property that address was, while it still exists. */
+  buildingId?: string | null;
   /** Made while the office was testing: here only until go-live, then left behind. */
   mode: 'test' | 'live';
 }
