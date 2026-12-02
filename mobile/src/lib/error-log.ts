@@ -12,6 +12,20 @@ import { demoStorage, demoStorageNow } from '../storage/demo-storage';
  * (task: Sentry needs a development build, it cannot report natively in Expo
  * Go), forward from here rather than sprinkling SDK calls through the app.
  */
+/**
+ * Which job and area an error belongs to (2026-12-02).
+ *
+ * A technician's whole move-in walk on 2026-11-30 never reached the server,
+ * and the error log could not say so: its rows carried a message, a stack and a
+ * source, and nothing that tied one to a job. A refused Start job or a photo
+ * that gave up is only worth reporting if the office can find the visit it
+ * belongs to.
+ */
+export type ErrorContext = {
+  inspectionId?: string;
+  roomId?: string;
+};
+
 export type LoggedError = {
   id: string;
   at: string;
@@ -21,12 +35,52 @@ export type LoggedError = {
   /** First few frames only; a full native stack is noise in a chat message. */
   stack?: string;
   fatal: boolean;
+  /** Absent on entries from before 2026-12-02, and on errors with no job. */
+  context?: ErrorContext;
 };
 
 const STORAGE_KEY = 'texasrenters-inspection-error-log-v1';
 /** Bounded so a crash loop cannot fill the device. Oldest entries drop first. */
 const MAX_ENTRIES = 20;
 const MAX_STACK_LINES = 6;
+/** The server keeps 120 characters of an entry's `context`. */
+const WIRE_CONTEXT_MAX = 120;
+
+/** An id as an id: nothing that could carry text, and never longer than a uuid needs. */
+function cleanId(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const id = value.replace(/[^\w-]/g, '').slice(0, 64);
+  return id || undefined;
+}
+
+function cleanContext(context?: ErrorContext): ErrorContext | undefined {
+  if (!context) return undefined;
+  const inspectionId = cleanId(context.inspectionId);
+  const roomId = cleanId(context.roomId);
+  if (!inspectionId && !roomId) return undefined;
+  return { ...(inspectionId ? { inspectionId } : {}), ...(roomId ? { roomId } : {}) };
+}
+
+/**
+ * The entry's source and ids as one line, for the server's `context` column.
+ *
+ * The server takes 120 characters there and refuses any field it does not
+ * name, so the ids ride in the field it already has rather than a new one an
+ * older server would reject -- along with every other report in the request.
+ * Searching the office's Error log for a job's id finds the row. An id that
+ * would not fit whole is left out rather than cut, since half an id finds
+ * nothing.
+ */
+export function contextLabel(entry: Pick<LoggedError, 'source' | 'context'>): string {
+  let label = entry.source.slice(0, WIRE_CONTEXT_MAX);
+  const parts = [
+    entry.context?.inspectionId ? `inspection=${entry.context.inspectionId}` : null,
+    entry.context?.roomId ? `room=${entry.context.roomId}` : null,
+  ];
+  for (const part of parts)
+    if (part && label.length + 1 + part.length <= WIRE_CONTEXT_MAX) label = `${label} ${part}`;
+  return label;
+}
 
 let cache: LoggedError[] | null = null;
 const listeners = new Set<(entries: LoggedError[]) => void>();
@@ -87,8 +141,10 @@ export function buildEntry(input: {
   fatal?: boolean;
   at: string;
   id: string;
+  context?: ErrorContext;
 }): LoggedError {
   const { error, source, fatal = false, at, id } = input;
+  const context = cleanContext(input.context);
   const message =
     error instanceof Error
       ? error.message
@@ -108,6 +164,7 @@ export function buildEntry(input: {
     message: redact(message || 'Unknown error').slice(0, 500),
     stack: error instanceof Error ? truncateStack(error.stack) : undefined,
     fatal,
+    ...(context ? { context } : {}),
   };
 }
 
@@ -115,12 +172,13 @@ let sequence = 0;
 
 export async function reportError(
   error: unknown,
-  options: { source: string; fatal?: boolean } = { source: 'unknown' },
+  options: { source: string; fatal?: boolean; context?: ErrorContext } = { source: 'unknown' },
 ): Promise<void> {
   const entry = buildEntry({
     error,
     source: options.source,
     fatal: options.fatal,
+    context: options.context,
     at: new Date().toISOString(),
     id: `${Date.now().toString(36)}-${(sequence += 1)}`,
   });

@@ -13,6 +13,7 @@ import { snapshotsAwaitingUpload, uploadSnapshotNow } from '../media/snapshot-up
 import { useDemoStore } from '../stores/demo.store';
 import { verifyQueries } from '../features/state-consistency';
 import { evaluateUploadGate } from '../lib/connectivity';
+import { reportError } from '../lib/error-log';
 import { repositories } from '../repositories';
 import { drainOfflineWrites } from '../repositories/api/offline-writes';
 import { sendQueuedWrite } from '../repositories/api/repositories';
@@ -160,7 +161,7 @@ export function UploadQueueRunner() {
        * rather than at the next change of signal, and before the refresh below,
        * so the area the refresh reads back is the one the server has completed.
        */
-      await drainOfflineWrites(sendQueuedWrite).catch(() => undefined);
+      await drainOfflineWrites(sendQueuedWrite).catch((error: unknown) => reportError(error, { source: 'offline-drain' }));
       await verifyQueries(client, [
         queryKeys.roomsRoot,
         queryKeys.roomRoot,

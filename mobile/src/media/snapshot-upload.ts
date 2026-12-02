@@ -1,4 +1,5 @@
 import type { RoomSnapshot } from '../domain/models';
+import { reportPhotoProblem } from '../lib/work-reports';
 import { PhotoUploadError, uploadRoomPhoto } from './photo-upload';
 
 /**
@@ -187,6 +188,17 @@ export async function uploadSnapshotNow(
       nextAttemptAt:
         plan.kind === 'retry' ? new Date(Date.now() + plan.delayMs).toISOString() : undefined,
     });
+    // The one moment this photograph stops being sent by itself, reported
+    // with its job and area (2026-12-02). Not each retry: a basement's worth
+    // would push everything else out of the log.
+    // Refused is what would be permanent on a first attempt; anything else
+    // permanent has run out of attempts.
+    if (plan.kind === 'permanent')
+      reportPhotoProblem(
+        snapshot,
+        message,
+        status !== undefined && retryPlanFor(status, 0).kind === 'permanent' ? { refusedWith: status } : { attempts },
+      );
     return false;
   }
 }

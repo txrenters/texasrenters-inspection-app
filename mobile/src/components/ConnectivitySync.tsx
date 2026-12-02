@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 
 import { fetchConnectivity, subscribeToConnectivity } from '../lib/connectivity';
+import { reportError } from '../lib/error-log';
 import { drainOfflineWrites } from '../repositories/api/offline-writes';
 import { sendQueuedWrite } from '../repositories/api/repositories';
 import { useNetworkStore } from '../stores/network.store';
@@ -25,7 +26,9 @@ export function ConnectivitySync(): null {
       if (draining) return;
       draining = true;
       void drainOfflineWrites(sendQueuedWrite)
-        .catch(() => undefined)
+        // A refused or given-up write is reported by the drain itself; this
+        // is the drain failing outright, which used to vanish here too.
+        .catch((error: unknown) => reportError(error, { source: 'offline-drain' }))
         .finally(() => {
           draining = false;
         });

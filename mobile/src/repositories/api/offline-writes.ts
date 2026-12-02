@@ -1,4 +1,5 @@
-import { ApiConnectionError, ApiRefusalError } from '../../storage/offline-record-cache';
+import { ApiConnectionError, ApiRefusalError, peekApiRecord } from '../../storage/offline-record-cache';
+import { reportDroppedWrites, type DroppedWrite } from '../../lib/work-reports';
 import { roomRecordingStillUploading } from '../../media/room-recording-upload';
 import { flushRoomSnapshotsNow } from '../../media/room-snapshot-flush';
 import {
@@ -6,11 +7,13 @@ import {
   enqueueMutation,
   readQueue,
   removeMutation,
+  type DroppedBecause,
   type QueuedMutation,
 } from '../../storage/mutation-queue';
 import { noteCountRefusal } from '../../storage/count-refusals';
 import { noteStockRefusal } from '../../storage/stock-refusals';
 import { noteAskRefusal } from '../../storage/truck-ask-refusals';
+import { noteWriteRefusal } from '../../storage/write-refusals';
 import { useNetworkStore } from '../../stores/network.store';
 import type { PendingSlip } from '../../utils/job-stock';
 import type { PendingAsk } from '../../utils/truck-stock';
@@ -650,6 +653,59 @@ const isWorthReplaying = (error: unknown) => error instanceof ApiConnectionError
  */
 const isWaiting = (error: unknown) => error instanceof RecordingStillUploadingError;
 
+/** Kinds with a refusal record and a screen of their own: see each sender above. */
+const KEPT_ELSEWHERE = new Set([JOB_STOCK_KIND, TRUCK_COUNT_KIND, TRUCK_ASK_KIND]);
+
+const idOf = (value: unknown) => (typeof value === 'string' && value ? value : null);
+
+/**
+ * A held write the drain let go of, written down and reported (2026-12-02).
+ *
+ * Refused -- a Start job after Jobber completed the job, a Submit Evidence for
+ * an area that is gone -- or out of attempts. Either way the work is not on
+ * the server, and the queue had dropped it without a word. The job screen
+ * says so until the technician has read it (`write-refusals`), and the
+ * office's Error log gets the job and area.
+ *
+ * An area's writes carry only the area. Its job is read from the area as this
+ * phone last stored it, so the report names the visit too. Returned for the
+ * drain to report, all of a job's together (`reportDroppedWrites`).
+ */
+async function noteDroppedWrite(entry: QueuedMutation, error: unknown, because: DroppedBecause): Promise<DroppedWrite> {
+  const roomId = idOf(entry.payload.roomId);
+  const room = roomId ? ((await peekApiRecord(`room:${roomId}`)) as { inspectionId?: unknown; name?: unknown } | undefined) : undefined;
+  const inspectionId = idOf(entry.payload.inspectionId) ?? idOf(room?.inspectionId);
+  const gaveUp = because === 'gave-up';
+  const said = error instanceof Error && error.message ? error.message : null;
+  const reason = gaveUp
+    ? `The phone tried ${entry.attempts + 1} times and could not get it to TexasRenters${said ? `: ${said}` : '.'}`
+    : (said ?? 'TexasRenters did not take it.');
+  const dropped: DroppedWrite = {
+    kind: entry.kind,
+    inspectionId,
+    roomId,
+    gaveUp,
+    reason,
+    ...(error instanceof ApiRefusalError ? { status: error.status, code: error.code } : {}),
+  };
+  if (KEPT_ELSEWHERE.has(entry.kind)) return dropped;
+  try {
+    await noteWriteRefusal({
+      id: entry.id,
+      kind: entry.kind,
+      inspectionId,
+      roomId,
+      roomName: typeof room?.name === 'string' ? room.name : null,
+      gaveUp,
+      reason,
+      at: new Date().toISOString(),
+    });
+  } catch {
+    // Storage refused. The office's report still goes.
+  }
+  return dropped;
+}
+
 let draining: Promise<{ sent: number; remaining: number }> | null = null;
 
 /**
@@ -667,25 +723,34 @@ let draining: Promise<{ sent: number; remaining: number }> | null = null;
 export function drainOfflineWrites(send: Sender) {
   draining ??= (async () => {
     const waitingRooms = new Set<string>();
-    return drainQueue(
-      async (entry: QueuedMutation) => {
-        const sender = SENDERS[entry.kind];
-        // An unknown kind is from a build that no longer exists. Treating it as
-        // sent drops it, which is better than retrying something nothing can
-        // handle until it burns through its attempts.
-        if (!sender) return;
-        const roomId = entry.payload.roomId ? String(entry.payload.roomId) : null;
-        if (roomId && waitingRooms.has(roomId)) throw new RecordingStillUploadingError();
-        try {
-          await sender(entry.payload, send);
-        } catch (error) {
-          if (roomId && isWaiting(error)) waitingRooms.add(roomId);
-          throw error;
-        }
-      },
-      isWorthReplaying,
-      isWaiting,
-    );
+    const dropped: DroppedWrite[] = [];
+    try {
+      return await drainQueue(
+        async (entry: QueuedMutation) => {
+          const sender = SENDERS[entry.kind];
+          // An unknown kind is from a build that no longer exists. Treating it as
+          // sent drops it, which is better than retrying something nothing can
+          // handle until it burns through its attempts.
+          if (!sender) return;
+          const roomId = entry.payload.roomId ? String(entry.payload.roomId) : null;
+          if (roomId && waitingRooms.has(roomId)) throw new RecordingStillUploadingError();
+          try {
+            await sender(entry.payload, send);
+          } catch (error) {
+            if (roomId && isWaiting(error)) waitingRooms.add(roomId);
+            throw error;
+          }
+        },
+        isWorthReplaying,
+        isWaiting,
+        async (entry, error, because) => {
+          dropped.push(await noteDroppedWrite(entry, error, because));
+        },
+      );
+    } finally {
+      // Once, after the pass: a job Jobber closed is one report, not forty.
+      reportDroppedWrites(dropped);
+    }
   })().finally(() => {
     draining = null;
   });

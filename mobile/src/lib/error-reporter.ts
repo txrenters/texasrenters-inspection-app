@@ -5,7 +5,7 @@ import { Platform } from 'react-native';
 import { deviceId } from '../auth/device-id';
 import { environment } from '../config/environment';
 import { demoStorage } from '../storage/demo-storage';
-import { readErrorLog, subscribeToErrorLog, type LoggedError } from './error-log';
+import { contextLabel, readErrorLog, subscribeToErrorLog, type LoggedError } from './error-log';
 
 /**
  * Which JavaScript raised this, for the `buildId` the office reads.
@@ -89,12 +89,14 @@ function apiBase(): string | null {
   return environment.apiBaseUrls[0] ?? environment.apiBaseUrl ?? null;
 }
 
-function toEntry(entry: LoggedError) {
+/** One entry as the server takes it. Exported for its test. */
+export function toEntry(entry: LoggedError) {
   return {
     id: entry.id,
     message: entry.message,
     stack: entry.stack,
-    context: entry.source,
+    // The source, then the job and area it belongs to: see `contextLabel`.
+    context: contextLabel(entry),
     fatal: entry.fatal,
     at: entry.at,
   };

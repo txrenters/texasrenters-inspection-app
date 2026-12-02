@@ -26,6 +26,7 @@ import { JobMaterialsCard } from '@/src/components/JobMaterialsCard';
 import { JobTasksCard } from '@/src/components/JobTasksCard';
 import { NoAccessSheet } from '@/src/components/NoAccessSheet';
 import { NotDoneSheet } from '@/src/components/NotDoneSheet';
+import { RefusedWritesCard } from '@/src/components/RefusedWritesCard';
 import { VisitDetailsCard } from '@/src/components/VisitDetailsCard';
 import { Button } from '@/src/components/ui';
 import { DetailSkeleton } from '@/src/components/ui/Skeleton';
@@ -100,11 +101,18 @@ const isService = (task: JobTask): task is JobTask & { key: ReportableVisitServi
 /** The platform's bar: "Job", the back chevron, and the way home. */
 const jobHeader = <Stack.Screen options={{ title: 'Job', headerRight: () => <HomeButton /> }} />;
 
-/** A job no longer on this technician's schedule, opened from a list or a notification. */
-function JobRemoved() {
+/**
+ * A job no longer on this technician's schedule, opened from a list or a notification.
+ *
+ * With what this phone saved for it and the server refused: a job Jobber
+ * closed mid-visit is exactly where the start and the submissions are turned
+ * away, and this is the screen the technician is left on.
+ */
+function JobRemoved({ inspectionId }: { inspectionId: string }) {
   return (
     <BelowHeader className="bg-background">
       {jobHeader}
+      <RefusedWritesCard className="mx-5 mt-2" inspectionId={inspectionId} />
       <View className="mx-5 mt-2 items-center gap-3 rounded-2xl bg-card p-6">
         <View className="h-12 w-12 items-center justify-center rounded-xl bg-muted">
           <CalendarXIcon size={22} className="text-muted-foreground" />
@@ -158,7 +166,7 @@ export default function JobScreen() {
    * someone else is refused by the server, and the last copy would go on
    * offering Start job on it (the office, 2026-10-07).
    */
-  if (isJobRemoved(inspection.error)) return <JobRemoved />;
+  if (isJobRemoved(inspection.error)) return <JobRemoved inspectionId={id} />;
 
   if (inspection.isLoading || !inspection.data) {
     return (
@@ -381,6 +389,9 @@ export default function JobScreen() {
             </View>
           ) : null}
         </View>
+
+        {/* What this phone saved and the server refused, above the work it belongs to. */}
+        <RefusedWritesCard className="mx-5 mt-5" inspectionId={id} />
 
         {/* The job's list: what is booked before the start, the work itself after it. */}
         <JobTasksCard
