@@ -81,6 +81,7 @@ function serviceSetup({
     inspection: { update: jest.fn(), updateMany: jest.fn() },
     inspectionAssignment: { create: jest.fn(), updateMany: jest.fn() },
     $queryRaw: jest.fn().mockResolvedValue(PEOPLE),
+    userProfile: { findMany: jest.fn().mockResolvedValue([]) },
   };
   prisma.$transaction = jest.fn(async (fn: (tx: unknown) => unknown) => fn(prisma));
   const service = new JobberVisitChangeService(prisma as never);
@@ -114,6 +115,41 @@ describe('the switch (JOBBER_SCHEDULE_EDITS)', () => {
     expect(await service.changes(ORG, [VISIT])).toEqual([]);
     expect(await service.movedOnto(ORG, '2026-12-01')).toEqual([]);
     expect(prisma.jobberVisitChange.findMany).not.toHaveBeenCalled();
+  });
+});
+
+/** The office, 2026-12-03: "can we make the card likee draggable? the same as in jobber". */
+describe('who a column on the Schedule is in Jobber', () => {
+  it('gives each person the technician here with their email, of this organization only', async () => {
+    const { service, prisma } = serviceSetup();
+    prisma.userProfile.findMany.mockResolvedValue([{ id: 'tech-ada', email: 'Ada@Example.test' }]);
+
+    expect(await service.peopleWithTechnicians(ORG)).toEqual([
+      { jobberUserId: 'user-ada', name: 'Ada Example', email: 'ada@example.test', technicianId: 'tech-ada' },
+      { jobberUserId: 'user-ben', name: 'Ben Sample', email: 'ben@example.test', technicianId: null },
+    ]);
+    expect(prisma.userProfile.findMany.mock.calls[0][0].where).toMatchObject({
+      isActive: true,
+      email: { in: ['ada@example.test', 'ben@example.test'], mode: 'insensitive' },
+      memberships: { some: { organizationId: ORG, role: 'INSPECTION_TECHNICIAN' } },
+    });
+  });
+
+  it('names nobody for an email two people in Jobber share, and reads no technicians when Jobber gave no emails', async () => {
+    const twins = serviceSetup();
+    twins.prisma.$queryRaw.mockResolvedValue([
+      { id: 'user-ada', name: 'Ada Example', email: 'shared@example.test' },
+      { id: 'user-old', name: 'Ada Example (old)', email: 'shared@example.test' },
+    ]);
+    twins.prisma.userProfile.findMany.mockResolvedValue([{ id: 'tech-ada', email: 'shared@example.test' }]);
+    expect((await twins.service.peopleWithTechnicians(ORG)).map((person) => person.technicianId)).toEqual([null, null]);
+
+    const bare = serviceSetup();
+    bare.prisma.$queryRaw.mockResolvedValue([{ id: 'user-x', name: 'No Email', email: null }]);
+    expect(await bare.service.peopleWithTechnicians(ORG)).toEqual([
+      { jobberUserId: 'user-x', name: 'No Email', email: null, technicianId: null },
+    ]);
+    expect(bare.prisma.userProfile.findMany).not.toHaveBeenCalled();
   });
 });
 

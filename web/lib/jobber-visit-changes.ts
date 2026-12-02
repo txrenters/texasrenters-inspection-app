@@ -11,6 +11,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createContext, useContext } from 'react';
 
 import { api } from './api';
+import { jobberUserOf, movedSchedule, movedTeam } from './schedule-drag';
 
 /**
  * The Schedule's visit windows (2026-12-01): the team, the schedule, the title
@@ -113,6 +114,57 @@ export const useJobberVisitChangeAction = () => {
           ),
         ),
       ),
+    onSettled: refresh,
+  });
+};
+
+/** Where a dragged card was dropped: whose column, and the Anytime row (null) or a clock time. */
+export interface VisitDrop {
+  jobberVisitId: string;
+  /** The column it was dragged from and the one it was dropped in; a null id is Unassigned. */
+  from: { technicianId: string | null; name: string };
+  to: { technicianId: string | null; name: string };
+  /** Undefined to leave when it is alone; null for Anytime; else "HH:MM". */
+  start?: string | null;
+}
+
+/**
+ * A card dragged on the Day view (2026-12-03). The whole new team and the whole
+ * new schedule, sent by the same two requests the visit's own windows send --
+ * so the switch, the guard, the audit line and the queue to Jobber are theirs.
+ *
+ * One drop: the people list (kept ten minutes), the visit as the office left
+ * it, then one write for the team and one for the time, each only if it
+ * changed. All of this app's own database; nothing calls Jobber here.
+ */
+export const useJobberVisitDrop = () => {
+  const client = useQueryClient();
+  const refresh = useRefresh();
+  return useMutation({
+    mutationFn: async ({ jobberVisitId, from, to, start }: VisitDrop) => {
+      const visitPath = `${JOBBER}/day/visits/${encodeURIComponent(jobberVisitId)}`;
+      const [people, visit] = await Promise.all([
+        client.fetchQuery({
+          queryKey: keys.people,
+          queryFn: () => api<JobberPerson[]>(`${JOBBER}/day/people`),
+          staleTime: 10 * 60_000,
+        }),
+        api<JobberVisitEditable>(`${visitPath}/editable`),
+      ]);
+      const team = visit.team.map((person) => person.jobberUserId);
+      const toUser = jobberUserOf(people, to.technicianId);
+      if (to.technicianId && !toUser)
+        throw new Error(`${to.name} has not been on a visit in Jobber yet, so a visit cannot be dragged to them. Use Edit on the visit.`);
+      // The column it came from, as Jobber knows them; when that cannot be told and one person is on it, it is them.
+      const fromUser = jobberUserOf(people, from.technicianId) ?? (from.technicianId && team.length === 1 ? team[0]! : null);
+      if (from.technicianId && !fromUser)
+        throw new Error(`${from.name} could not be found on this visit. Use Edit on the visit.`);
+      const nextTeam = from.technicianId === to.technicianId ? null : movedTeam(team, fromUser, toUser);
+      const nextSchedule = start === undefined ? null : movedSchedule(visit.schedule, start);
+      if (nextTeam) await api(`${visitPath}/team`, { method: 'PUT', body: JSON.stringify({ jobberUserIds: nextTeam }) });
+      if (nextSchedule) await api(`${visitPath}/schedule`, { method: 'PUT', body: JSON.stringify(nextSchedule) });
+      return { team: Boolean(nextTeam), schedule: Boolean(nextSchedule) };
+    },
     onSettled: refresh,
   });
 };

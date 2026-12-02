@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { JobberOutboundStatus, JobberVisitChangeMode, type Prisma } from '@prisma/client';
+import { JobberOutboundStatus, JobberVisitChangeMode, UserRole, type Prisma } from '@prisma/client';
 import {
   JOBBER_VISIT_CHANGE_KINDS,
   JOBBER_VISIT_CHANGE_SCHEMAS,
@@ -203,6 +203,35 @@ export class JobberVisitChangeService {
    */
   async people(organizationId: string): Promise<JobberPerson[]> {
     return readJobberPeople(this.prisma, organizationId);
+  }
+
+  /**
+   * The same people, each with the technician here that has their email
+   * (2026-12-03): what lets a card dragged to a technician's column on the
+   * Schedule be a change of Jobber's team. Matched as a new job's person is
+   * (`jobberUserIdForEmail`): by email, and only when one person in Jobber has
+   * it. One more read of this organization's own technicians; no call to Jobber.
+   */
+  async peopleWithTechnicians(organizationId: string): Promise<JobberPerson[]> {
+    const people = await this.people(organizationId);
+    const emails = [...new Set(people.flatMap((person) => (person.email ? [person.email] : [])))];
+    if (!emails.length) return people.map((person) => ({ ...person, technicianId: null }));
+    const technicians = await this.prisma.userProfile.findMany({
+      where: {
+        isActive: true,
+        email: { in: emails, mode: 'insensitive' },
+        memberships: { some: { organizationId, role: UserRole.INSPECTION_TECHNICIAN } },
+      },
+      select: { id: true, email: true },
+    });
+    const byEmail = new Map(technicians.map((technician) => [technician.email.trim().toLowerCase(), technician.id]));
+    const shared = new Set(
+      emails.filter((email) => people.filter((person) => person.email === email).length > 1),
+    );
+    return people.map((person) => ({
+      ...person,
+      technicianId: person.email && !shared.has(person.email) ? (byEmail.get(person.email) ?? null) : null,
+    }));
   }
 
   /**

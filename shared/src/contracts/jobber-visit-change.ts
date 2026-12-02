@@ -112,6 +112,12 @@ export interface JobberPerson {
   jobberUserId: string;
   name: string;
   email: string | null;
+  /**
+   * The technician here with the same email, so a column on the Schedule can
+   * be read as a person in Jobber (2026-12-03, for dragging a card to another
+   * column). Null for nobody here; absent where it was not asked for.
+   */
+  technicianId?: string | null;
 }
 
 /** One visit as the Edit visit window opens on it: Jobber's copy with the office's changes laid over. */
