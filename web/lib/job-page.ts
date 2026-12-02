@@ -1,4 +1,5 @@
 import {
+  completedWithNothingFromApp,
   isWorkedVisit,
   VISIT_SERVICE_LABEL,
   visitStateOf,
@@ -15,13 +16,23 @@ import { typeTitle } from './inspection-type-tone';
  * so that is when the figures show and Areas comes first. Before then there is
  * nothing to review and the visit is what matters: who, when and what to do. A
  * job nobody got into was submitted but has nothing in it, so it stays with its
- * visit, whose alert says why.
+ * visit, whose alert says why. So does one Jobber closed with nothing from the
+ * app (2026-12-02): there are no rooms to review.
  */
 export const reviewComesFirst = (inspection: {
   status: string;
   completionBlockedReason?: string | null;
   openWork?: VisitOpenWork | null;
-}) => isWorkedVisit(visitStateOf(inspection));
+}) => isWorkedVisit(visitStateOf(inspection)) && !completedWithNothingFromApp(inspection);
+
+/**
+ * What a move-in or move-out Jobber closed with nothing from the app means,
+ * for the office (`completedWithNothingFromApp`): the list's tooltip and the
+ * inspection page's alert. Said of the moment Jobber closed it, so it stays
+ * true if a photo the phone was holding arrives afterwards.
+ */
+export const NOTHING_FROM_APP_WORDS =
+  'Jobber closed this visit before the app had started it or sent a single video or photo, so there was no report behind it. Check with the technician: the walk may still be on their phone, or the visit may need walking again.';
 
 /**
  * What a partially complete visit still owes, in words: "Flea treatment still

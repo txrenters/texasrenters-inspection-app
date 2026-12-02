@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
+import { NOTHING_FROM_APP_REASON } from '@texasrenters/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import InspectionsPage from './page';
@@ -181,6 +182,18 @@ describe('the table', () => {
     expect(screen.getByText('Complete')).toBeInTheDocument();
     expect(screen.getByText('Could not get in')).toBeInTheDocument();
     expect(screen.queryByText('Review required')).toBeNull();
+  });
+
+  it('says on the row when Jobber closed a move-in with nothing from the app', () => {
+    // One property's move-in (11-30): closed in Jobber, an empty report found the next day.
+    mount({}, [
+      row({ id: 'empty', status: 'COMPLETED', completionBlockedReason: NOTHING_FROM_APP_REASON, inspectionType: 'MOVE_IN' }),
+      row({ id: 'walked', status: 'COMPLETED', propertywareBuilding: { id: 'b-2', name: '7902 Avenue F' } }),
+    ]);
+
+    // Still Complete, as Jobber says, with the warning under it on that row only.
+    expect(screen.getAllByText('Complete')).toHaveLength(2);
+    expect(screen.getAllByText('Nothing from the app')).toHaveLength(1);
   });
 
   it('flags a missing technician only where one is still needed', () => {

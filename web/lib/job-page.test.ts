@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
+import { NOTHING_FROM_APP_REASON } from '@texasrenters/shared';
+
 import { reviewComesFirst, visitCanBeEdited } from './job-page';
 
 describe("a visit's title and Details", () => {
@@ -33,6 +35,10 @@ describe('a job page leading with its review', () => {
       expect(reviewComesFirst({ status })).toBe(false);
     },
   );
+
+  it('does not where Jobber closed a move-in with nothing from the app', () => {
+    expect(reviewComesFirst({ status: 'COMPLETED', completionBlockedReason: NOTHING_FROM_APP_REASON })).toBe(false);
+  });
 
   it('does not where nobody got in: it was submitted, and nothing was walked', () => {
     expect(
