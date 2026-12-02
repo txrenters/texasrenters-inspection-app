@@ -113,6 +113,19 @@ describe('finding an inspection by its job number', () => {
     expect(JSON.stringify(inspectionSearchWhere('Example'))).not.toContain('jobberJobNumber');
   });
 
+  /** The office, 2026-12-03: "why the search Work order is not working?" -- 44871, on the Work orders page and in Import WO. */
+  it("by the work order's own number, whole and with or without \"#\", and never by a number too long to be one", () => {
+    for (const typed of ['44871', '#44871'])
+      expect(JSON.stringify(inspectionSearchWhere(typed))).toContain('{"workOrderNumber":44871}');
+    // Part of a number is not that work order, and a word is no number.
+    expect(JSON.stringify(inspectionSearchWhere('4487'))).not.toContain('{"workOrderNumber":44871}');
+    expect(JSON.stringify(inspectionSearchWhere('Example'))).not.toContain('workOrderNumber');
+    // Past an integer: still a Jobber job number to look for, and nothing the database would refuse.
+    const long = JSON.stringify(inspectionSearchWhere('12345678901'));
+    expect(long).toContain('{"jobberJobNumber":"12345678901"}');
+    expect(long).not.toContain('workOrderNumber');
+  });
+
   it("on the technician's phone the same way", () => {
     expect(JSON.stringify(technicianJobSearchWhere('#20625'))).toContain('{"jobberJobNumber":"20625"}');
     expect(JSON.stringify(technicianJobSearchWhere('Example'))).not.toContain('jobberJobNumber');

@@ -25,8 +25,9 @@ const insensitive = (value: string) => ({ contains: value, mode: 'insensitive' a
 /**
  * One word of a search, found in any of the places an inspection is known by:
  * its property's name, street, city and ZIP (Propertyware's building, or the
- * property it was created against), its unit, the Jobber visit's title, and
- * the technician it is assigned to.
+ * property it was created against), its unit, the Jobber visit's title, the
+ * technician it is assigned to, and -- for a number -- Jobber's job number or
+ * the work order's.
  *
  * The technician is the one that was missing outright (the office, 2026-10-07:
  * "if I filter the technician... it won't show also, because I think there's
@@ -39,6 +40,10 @@ function anyFieldContains(word: string): Prisma.InspectionWhereInput[] {
   const jobNumber = /^#?(\d+)$/.exec(word)?.[1];
   return [
     ...(jobNumber ? [{ jobberJobNumber: jobNumber }] : []),
+    // The work order's own number, whole as well (the office, 2026-12-03, with "44871" typed on the
+    // Work orders page and in Import WO and nothing found: both say "number or address", and only
+    // Jobber's job number was looked for). Nine digits at most: the column is an integer.
+    ...(jobNumber && jobNumber.length <= 9 ? [{ workOrderNumber: Number(jobNumber) }] : []),
     // The console's own job number, "J-00042", whole as well.
     { job: { number: { equals: word, mode: 'insensitive' as const } } },
     { propertywareBuilding: { name: match } },
