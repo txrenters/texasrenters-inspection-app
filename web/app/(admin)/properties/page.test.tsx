@@ -31,6 +31,14 @@ const url = vi.hoisted(() => ({
 }));
 vi.mock('@/lib/url-state', () => ({ useUrlState: () => [url.state, url.set, url.reset] }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+/** The file is made and saved by the export module, tested on its own; here it records what it was asked for. */
+const exporter = vi.hoisted(() => ({
+  fetchPropertiesForExport: vi.fn(),
+  downloadPropertiesCsv: vi.fn(),
+  downloadPropertiesPdf: vi.fn(),
+  propertyExportTitle: (occupancy?: string) => (occupancy === 'VACANT' ? 'Vacant properties' : 'All properties'),
+}));
+vi.mock('@/lib/property-export/property-export', () => exporter);
 
 const property = (over: Record<string, unknown> = {}) => ({
   id: 'building-1',
@@ -79,8 +87,112 @@ beforeEach(() => {
   createDemoProperty.mutate.mockReset();
   createDemoProperty.isPending = false;
   permissions.granted = new Set(['properties:manage']);
+  url.state = { page: 1, q: '', portfolio: '', occupancy: '' };
   vi.mocked(toast.success).mockReset();
   vi.mocked(toast.error).mockReset();
+  exporter.fetchPropertiesForExport.mockReset();
+  exporter.downloadPropertiesCsv.mockReset();
+  exporter.downloadPropertiesPdf.mockReset();
+});
+
+/** Opens a menu as a pointer does: Radix opens on pointer-down, not on click. */
+const openMenu = (name: string) =>
+  fireEvent.pointerDown(screen.getByRole('button', { name }), { button: 0, pointerId: 1, pointerType: 'mouse' });
+
+/**
+ * Exporting the list: the tab, search and portfolio on screen, every page of
+ * it, as a CSV or a PDF.
+ */
+describe('exporting the list', () => {
+  it('saves the open tab as a CSV, every page of it, with the filters on screen', async () => {
+    url.state = { page: 3, q: 'katy', portfolio: 'p-1', occupancy: 'VACANT' };
+    const rows = [property({ sourceStatus: 'Vacant' })];
+    exporter.fetchPropertiesForExport.mockResolvedValue(rows);
+    mount();
+
+    openMenu('Export');
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'CSV (spreadsheet)' }));
+
+    await waitFor(() => expect(exporter.downloadPropertiesCsv).toHaveBeenCalledWith(rows, 'VACANT'));
+    // The whole list, not the page on screen: no page number goes with it.
+    expect(exporter.fetchPropertiesForExport).toHaveBeenCalledWith({
+      search: 'katy',
+      portfolioId: 'p-1',
+      active: true,
+      occupancy: 'VACANT',
+    });
+    expect(exporter.downloadPropertiesPdf).not.toHaveBeenCalled();
+  });
+
+  it('prints a PDF headed by the list and what narrowed it', async () => {
+    url.state = { page: 1, q: 'katy', portfolio: 'p-1', occupancy: 'VACANT' };
+    const rows = [property()];
+    exporter.fetchPropertiesForExport.mockResolvedValue(rows);
+    mount();
+
+    openMenu('Export');
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'PDF' }));
+
+    await waitFor(() => expect(exporter.downloadPropertiesPdf).toHaveBeenCalledTimes(1));
+    const [sent, heading, occupancy] = exporter.downloadPropertiesPdf.mock.calls[0]!;
+    expect(sent).toBe(rows);
+    expect(occupancy).toBe('VACANT');
+    // The picker has not loaded the portfolio here, so its name comes from the rows.
+    expect(heading).toMatchObject({ title: 'Vacant properties', filters: ['Portfolio: Nordway', 'Search: “katy”'] });
+  });
+
+  it('exports every property when no tab or filter is set', async () => {
+    exporter.fetchPropertiesForExport.mockResolvedValue([property()]);
+    mount();
+
+    openMenu('Export');
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'CSV (spreadsheet)' }));
+
+    await waitFor(() => expect(exporter.downloadPropertiesCsv).toHaveBeenCalled());
+    expect(exporter.fetchPropertiesForExport).toHaveBeenCalledWith({
+      search: '',
+      portfolioId: '',
+      active: true,
+      occupancy: undefined,
+    });
+    expect(exporter.downloadPropertiesCsv.mock.calls[0]![1]).toBeUndefined();
+  });
+
+  it('says why when the list could not be read', async () => {
+    exporter.fetchPropertiesForExport.mockRejectedValue(new Error('The console could not reach the server.'));
+    mount();
+
+    openMenu('Export');
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'CSV (spreadsheet)' }));
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('The console could not reach the server.'));
+    expect(exporter.downloadPropertiesCsv).not.toHaveBeenCalled();
+    // Pressable again once it has failed.
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Export' }).hasAttribute('disabled')).toBe(false));
+  });
+
+  it('cannot be pressed while one is being made', async () => {
+    exporter.fetchPropertiesForExport.mockReturnValue(new Promise(() => {}));
+    mount();
+
+    openMenu('Export');
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'PDF' }));
+
+    expect((await screen.findByRole('button', { name: 'Exporting…' })).hasAttribute('disabled')).toBe(true);
+  });
+
+  it('cannot be pressed on an empty list', () => {
+    mount([]);
+    expect(screen.getByRole('button', { name: 'Export' }).hasAttribute('disabled')).toBe(true);
+  });
+
+  it('is offered to somebody who can only read properties', () => {
+    // Reading the list is the permission the page already needs; the export
+    // shows nothing the page does not.
+    permissions.granted = new Set();
+    mount();
+    expect(screen.getByRole('button', { name: 'Export' }).hasAttribute('disabled')).toBe(false);
+  });
 });
 
 /**
