@@ -1,5 +1,6 @@
 import type {
   AssignedStop,
+  JobberOnlyStop,
   RemainderProjection,
   TechnicianDayTimeline,
   TechnicianRoute,
@@ -7,7 +8,7 @@ import type {
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { TechnicianRoster, type RosterEntry } from './technician-roster';
+import { isOnTheDay, TechnicianRoster, type RosterEntry } from './technician-roster';
 
 /**
  * What the panel is allowed to claim.
@@ -646,5 +647,78 @@ describe('back to the technician', () => {
     );
 
     expect(screen.getByRole('button', { name: 'See Ernie’s location' })).toBeDisabled();
+  });
+});
+
+describe("what Jobber has on the technician's day besides their stops", () => {
+  // The office, 2026-12-03: Jobber had six visits on one technician's day and
+  // the map showed two. Invented streets.
+  const TURNOVER: JobberOnlyStop = {
+    jobberVisitId: 'visit-turnover',
+    inspectionId: null,
+    buildingId: 'building-9',
+    propertyName: '300 Drum St',
+    title: '300 Drum St - Zone 4 - Turnover - #44001',
+    jobNumber: '21084',
+    completed: false,
+    why: 'Not an inspection, so not in the app',
+  };
+  const PACKAGE: JobberOnlyStop = {
+    jobberVisitId: 'visit-package',
+    inspectionId: 'inspection-9',
+    buildingId: null,
+    propertyName: '200 Valley Trl',
+    title: '200 Valley Trl - Q4 Tenant Benefit Package',
+    jobNumber: null,
+    completed: true,
+    why: 'In the app on November 25',
+  };
+  const withJobber = (stops: AssignedStop[], jobberOnly: JobberOnlyStop[]): RosterEntry[] =>
+    entries(stops).map((entry) => ({ ...entry, jobberOnly }));
+
+  it('lists them under the stops, each with why it is not in the app', () => {
+    render(
+      <TechnicianRoster entries={withJobber([STOP], [TURNOVER, PACKAGE])} onSelect={() => {}} selectedId="tech-1" />,
+    );
+
+    expect(screen.getByText('Also in Jobber')).toBeTruthy();
+    expect(screen.getByText('300 Drum St')).toBeTruthy();
+    expect(screen.getByText('300 Drum St - Zone 4 - Turnover - #44001 · #21084')).toBeTruthy();
+    expect(screen.getByText('Not an inspection, so not in the app')).toBeTruthy();
+    expect(screen.getByText('Done in Jobber · In the app on November 25 · not on the map')).toBeTruthy();
+  });
+
+  it('counts them in the day, as Jobber does', () => {
+    render(<TechnicianRoster entries={withJobber([STOP], [TURNOVER, PACKAGE])} onSelect={() => {}} selectedId={null} />);
+
+    // One done (in Jobber) of three: the stop and the two Jobber visits.
+    expect(screen.getByText('1/3 done')).toBeTruthy();
+  });
+
+  it('moves the map to one with a building, as a stop does', () => {
+    const onSelectStop = vi.fn();
+    render(
+      <TechnicianRoster
+        entries={withJobber([STOP], [TURNOVER])}
+        onSelect={() => {}}
+        onSelectStop={onSelectStop}
+        selectedId="tech-1"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /300 Drum St/ }));
+    expect(onSelectStop).toHaveBeenCalledWith('building-9');
+  });
+
+  it('shows the day of somebody on Jobber work alone, rather than "nothing scheduled"', () => {
+    render(<TechnicianRoster entries={withJobber([], [TURNOVER])} onSelect={() => {}} selectedId="tech-1" />);
+
+    expect(screen.queryByText('Nothing scheduled for this day.')).toBeNull();
+    expect(screen.getByText('300 Drum St')).toBeTruthy();
+  });
+
+  it('keeps somebody with Jobber work alone on the day', () => {
+    expect(isOnTheDay({ ...entries([])[0]!, jobberOnly: [TURNOVER] })).toBe(true);
+    expect(isOnTheDay(entries([])[0]!)).toBe(false);
   });
 });

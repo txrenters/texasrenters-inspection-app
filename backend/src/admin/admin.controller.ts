@@ -40,6 +40,8 @@ import { InspectionImportService } from './inspection-import/inspection-import.s
 import type { UploadedReport } from './inspection-import/inspection-import.service';
 import { AccessService } from './access.service';
 import { AccountProfileService } from './account-profile.service';
+import { JobberDayService } from '../integrations/jobber/jobber-day.service';
+import { withJobberWork } from '../integrations/jobber/jobber-map-work';
 import { RouteService } from '../routing/route.service';
 import { TechnicianTimelineService } from '../technician/technician-timeline.service';
 import { PropertyGeocodingService } from './property-geocoding.service';
@@ -175,6 +177,7 @@ export class AdminController {
     private readonly passwordResets: PasswordResetService,
     private readonly inspectionImports: InspectionImportService,
     private readonly routes: RouteService,
+    private readonly jobberDays: JobberDayService,
     private readonly timelines: TechnicianTimelineService,
     private readonly areaEvidence: AreaEvidenceService,
     private readonly charges: ChargeService,
@@ -1410,11 +1413,18 @@ export class AdminController {
    */
   @Get('map/assignments')
   @RequirePermissions('technicians:read')
-  mapAssignments(@Req() request: AuthenticatedRequest, @Query('date') date?: string) {
-    return this.routes.assignmentsByTechnician(
-      request.user.organizationId,
-      businessDayFromQuery(date),
-    );
+  async mapAssignments(@Req() request: AuthenticatedRequest, @Query('date') date?: string) {
+    const day = businessDayFromQuery(date);
+    /**
+     * And what Jobber has on each person's day besides (the office,
+     * 2026-12-03: "6 jobs on Jobber, on the technician map only 2"). Stored
+     * visits only: no call to Jobber, and none of them joins a route.
+     */
+    const [roster, jobber] = await Promise.all([
+      this.routes.assignmentsByTechnician(request.user.organizationId, day),
+      this.jobberDays.jobberWorkByTechnician(request.user.organizationId, day),
+    ]);
+    return withJobberWork(roster, jobber);
   }
 
   /**

@@ -68,6 +68,6 @@ import { ScheduleJobberRequestService } from './schedule-jobber-request.service'
     ApiAuthGuard,
     PermissionsGuard,
   ],
-  exports: [JobberClient, JobberTokenService, JobberMappingService, JobberSyncWorker, JobberOutboundWorker],
+  exports: [JobberClient, JobberTokenService, JobberMappingService, JobberSyncWorker, JobberOutboundWorker, JobberDayService],
 })
 export class JobberModule {}

@@ -2,6 +2,7 @@
 
 import type {
   AssignedStop,
+  JobberOnlyStop,
   TechnicianAssignments,
   TechnicianDayTimeline,
   TechnicianPosition,
@@ -63,6 +64,12 @@ export interface RosterEntry {
   technicianId: string;
   displayName: string;
   stops: AssignedStop[];
+  /**
+   * What Jobber has them on that is not one of `stops` (2026-12-03): work
+   * orders, sign placements, a visit whose inspection is elsewhere here.
+   * Listed and pinned, never routed.
+   */
+  jobberOnly?: JobberOnlyStop[];
   position: TechnicianPosition | null;
 }
 
@@ -89,8 +96,12 @@ export interface RosterEntry {
  * Pacific and away from every Texas stop.
  */
 export function isOnTheDay(entry: RosterEntry): boolean {
-  return entry.stops.length > 0;
+  // Jobber work counts: somebody Jobber sent out on work orders alone is out.
+  return entry.stops.length > 0 || Boolean(entry.jobberOnly?.length);
 }
+
+/** Their stops and their Jobber-only visits, the day's whole count. */
+const dayCount = (entry: RosterEntry) => entry.stops.length + (entry.jobberOnly?.length ?? 0);
 
 export function buildRoster(
   positions: readonly TechnicianPosition[],
@@ -103,6 +114,7 @@ export function buildRoster(
       technicianId: assignment.technicianId,
       displayName: assignment.displayName,
       stops: assignment.stops,
+      jobberOnly: assignment.jobberOnly,
       position: null,
     });
 
@@ -122,8 +134,76 @@ export function buildRoster(
   // panel exists; somebody idle is context.
   return [...entries.values()].sort(
     (left, right) =>
-      right.stops.length - left.stops.length ||
+      dayCount(right) - dayCount(left) ||
       left.displayName.localeCompare(right.displayName),
+  );
+}
+
+/**
+ * Jobber's visits for the person that are not stops of theirs here
+ * (2026-12-03: Jobber had six on a technician's day, the map two). Below the
+ * stops and never numbered, because they are not in the drawn route; one with
+ * a building highlights it on the map as a stop does.
+ */
+function JobberOnlyList({
+  visits,
+  onSelectStop,
+  selectedStopBuildingId,
+}: {
+  visits: readonly JobberOnlyStop[];
+  onSelectStop?: (buildingId: string | null) => void;
+  selectedStopBuildingId?: string | null;
+}) {
+  return (
+    <div className="border-border mt-2 border-t pt-2">
+      <p className={SECTION_LABEL}>Also in Jobber</p>
+      <ul className="mt-1 space-y-0.5">
+        {visits.map((visit) => {
+          const mappable = Boolean(visit.buildingId && onSelectStop);
+          const focused = Boolean(visit.buildingId && visit.buildingId === selectedStopBuildingId);
+          const Row = mappable ? 'button' : 'span';
+          return (
+            <li
+              className={`flex gap-2 py-1 text-xs leading-snug ${visit.completed ? 'opacity-60' : ''}`}
+              key={visit.jobberVisitId}
+            >
+              {visit.completed ? (
+                <CheckIcon aria-label="Done in Jobber" className="text-muted-foreground mt-0.5 size-3 shrink-0" />
+              ) : null}
+              <Row
+                {...(mappable
+                  ? {
+                      'aria-pressed': focused,
+                      onClick: () => onSelectStop?.(focused ? null : visit.buildingId),
+                      type: 'button' as const,
+                    }
+                  : {})}
+                className={`min-w-0 flex-1 text-left ${
+                  mappable
+                    ? 'hover:text-foreground focus-visible:ring-ring cursor-pointer rounded-sm outline-none focus-visible:ring-2'
+                    : ''
+                }`}
+              >
+                <span className={`block truncate font-medium ${focused ? 'underline underline-offset-2' : ''}`}>
+                  {visit.propertyName}
+                </span>
+                {visit.title ? (
+                  <span className="text-muted-foreground block truncate">
+                    {visit.title}
+                    {visit.jobNumber ? ` · #${visit.jobNumber}` : ''}
+                  </span>
+                ) : null}
+                <span className="text-muted-foreground block">
+                  {visit.completed ? 'Done in Jobber · ' : ''}
+                  {visit.why}
+                  {visit.buildingId ? '' : ' · not on the map'}
+                </span>
+              </Row>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }
 
@@ -297,7 +377,13 @@ export function TechnicianRoster({
           ? listDay(entry.stops, route, projection?.current?.inspectionIds)
           : [];
         const here = listings.find((listing) => listing.role === 'CURRENT');
-        const finishedCount = entry.stops.filter((stop) => isFinishedStatus(stop.status)).length;
+        // Jobber's own count, as its calendar shows the day: the visits done in
+        // Jobber count as done too (2026-12-03).
+        const jobberOnly = entry.jobberOnly ?? [];
+        const total = entry.stops.length + jobberOnly.length;
+        const finishedCount =
+          entry.stops.filter((stop) => isFinishedStatus(stop.status)).length +
+          jobberOnly.filter((visit) => visit.completed).length;
         const totals = historyTotals(timeline, listings);
         // The day as the inspections recorded it, preferred wherever it exists.
         const actual = selected ? actualVisits(entry.stops) : new Map<string, never>();
@@ -349,11 +435,11 @@ export function TechnicianRoster({
                 </span>
               </span>
               <span className="text-muted-foreground shrink-0 text-xs tabular-nums">
-                {entry.stops.length === 0
+                {total === 0
                   ? '—'
                   : finishedCount
-                    ? `${finishedCount}/${entry.stops.length} done`
-                    : `${entry.stops.length} ${entry.stops.length === 1 ? 'stop' : 'stops'}`}
+                    ? `${finishedCount}/${total} done`
+                    : `${total} ${total === 1 ? 'stop' : 'stops'}`}
               </span>
             </button>
 
@@ -369,9 +455,11 @@ export function TechnicianRoster({
                   onFocusTechnician={onFocusTechnician}
                 />
                 {entry.stops.length === 0 ? (
-                  <p className="text-muted-foreground py-1 text-xs">
-                    Nothing scheduled for this day.
-                  </p>
+                  jobberOnly.length ? null : (
+                    <p className="text-muted-foreground py-1 text-xs">
+                      Nothing scheduled for this day.
+                    </p>
+                  )
                 ) : (
                   <>
                     {/* Said plainly, because the alternative is a panel that
@@ -618,6 +706,13 @@ export function TechnicianRoster({
                     ) : null}
                   </>
                 )}
+                {jobberOnly.length ? (
+                  <JobberOnlyList
+                    onSelectStop={onSelectStop}
+                    selectedStopBuildingId={selectedStopBuildingId}
+                    visits={jobberOnly}
+                  />
+                ) : null}
               </div>
             ) : null}
           </li>
