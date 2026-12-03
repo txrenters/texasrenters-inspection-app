@@ -2061,40 +2061,59 @@ export class JobberSyncWorker {
 
     if (current?.technicianId === resolution.match.technicianId) return;
 
-    await this.prisma.$transaction(async (tx) => {
-      if (current)
-        await tx.inspectionAssignment.update({
-          where: { id: current.id },
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        if (current)
+          await tx.inspectionAssignment.update({
+            where: { id: current.id },
+            data: {
+              isCurrent: false,
+              status: 'UNASSIGNED',
+              endedAt: new Date(),
+              reason: 'Reassigned in Jobber.',
+            },
+          });
+        await tx.inspectionAssignment.create({
           data: {
-            isCurrent: false,
-            status: 'UNASSIGNED',
-            endedAt: new Date(),
-            reason: 'Reassigned in Jobber.',
+            inspectionId,
+            technicianId: resolution.match.technicianId,
+            // Null on purpose: no person here made this call. See the migration.
+            assignedById: null,
+            reason: `Assigned in Jobber to ${resolution.match.email}.`,
           },
         });
-      await tx.inspectionAssignment.create({
-        data: {
-          inspectionId,
-          technicianId: resolution.match.technicianId,
-          // Null on purpose: no person here made this call. See the migration.
-          assignedById: null,
-          reason: `Assigned in Jobber to ${resolution.match.email}.`,
-        },
-      });
-      await tx.auditLog.create({
-        data: {
-          organizationId,
-          action: current ? 'INSPECTION_REASSIGNED_FROM_JOBBER' : 'INSPECTION_ASSIGNED_FROM_JOBBER',
-          entityType: 'Inspection',
-          entityId: inspectionId,
-          metadata: {
-            jobberVisitId: visit.id,
-            technicianId: resolution.match.technicianId,
-            matchedOn: resolution.match.email,
+        await tx.auditLog.create({
+          data: {
+            organizationId,
+            action: current ? 'INSPECTION_REASSIGNED_FROM_JOBBER' : 'INSPECTION_ASSIGNED_FROM_JOBBER',
+            entityType: 'Inspection',
+            entityId: inspectionId,
+            metadata: {
+              jobberVisitId: visit.id,
+              technicianId: resolution.match.technicianId,
+              matchedOn: resolution.match.email,
+            },
           },
-        },
+        });
       });
-    });
+    } catch (error) {
+      /**
+       * Another pass over the same visit assigned it first.
+       *
+       * A webhook and the five-minute sweep can read "nobody is current" in the
+       * same second, and each added a technician: a move-in carried two current
+       * rows from its import until a reassign split them between two people
+       * (2026-12-03). `InspectionAssignment_one_current_key` now refuses the
+       * second row, so the pass that loses steps aside -- the job has its
+       * technician, and the next pass reconciles it with Jobber as usual. It
+       * must not end the run and strand every visit after this one.
+       */
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        this.logger.warn({ event: 'jobber_assignment_raced', jobberVisitId: visit.id, inspectionId });
+        return;
+      }
+      throw error;
+    }
     result.assigned += 1;
   }
 
