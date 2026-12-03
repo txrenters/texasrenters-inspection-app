@@ -237,6 +237,32 @@ describe("writing Jobber's invoice into the copy", () => {
     expect(zone.invoice.create.mock.calls[0][0].data).toMatchObject({ inspectionId: null, propertywareBuildingId: null });
   });
 
+  it('keeps billing the first walk of a visit its reservice now holds', async () => {
+    // The office reopened the visit in Jobber for a reservice, and the sync
+    // handed the visit to the reservice it booked (2026-12-03). The invoice
+    // must not move to it.
+    const tx = transaction();
+    tx.inspection.findFirst.mockResolvedValue({
+      id: 'reservice-1',
+      propertywareBuildingId: 'building-1',
+      parentInspection: { id: 'first-walk', propertywareBuildingId: 'building-1' },
+    });
+
+    await applyJobberInvoice(tx as never, ORG, copy(), NOW);
+
+    expect(tx.invoice.create.mock.calls[0][0].data).toMatchObject({ inspectionId: 'first-walk' });
+  });
+
+  it("leaves a reservice out of the job's only visit", async () => {
+    const tx = transaction();
+    tx.inspection.findMany.mockResolvedValue([{ id: 'first-walk', propertywareBuildingId: 'building-1' }]);
+
+    await applyJobberInvoice(tx as never, ORG, copy({ jobberVisitIds: [] }), NOW);
+
+    expect(tx.inspection.findMany.mock.calls[0][0].where).toMatchObject({ parentInspectionId: null });
+    expect(tx.invoice.create.mock.calls[0][0].data).toMatchObject({ inspectionId: 'first-walk' });
+  });
+
   it('removes an invoice Jobber deleted, in its own organization only', async () => {
     const tx = transaction();
     await expect(removeJobberInvoice(tx as never, ORG, 'jobber-invoice-1')).resolves.toBe(true);

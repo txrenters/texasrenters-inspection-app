@@ -157,13 +157,23 @@ async function matchVisit(tx: Prisma.TransactionClient, organizationId: string, 
     const visit = await tx.inspection.findFirst({
       where: { organizationId, jobberVisitId: { in: copy.jobberVisitIds } },
       orderBy: { scheduledAt: 'desc' },
-      select: { id: true, propertywareBuildingId: true },
+      select: {
+        id: true,
+        propertywareBuildingId: true,
+        parentInspection: { select: { id: true, propertywareBuildingId: true } },
+      },
     });
-    if (visit) return visit;
+    /**
+     * A reservice holds its visit (`bookReservice` in the sync), but the
+     * invoice bills the visit's first walk, as it did before the reservice:
+     * an invoice must not move to another inspection under the office.
+     */
+    if (visit) return visit.parentInspection ?? { id: visit.id, propertywareBuildingId: visit.propertywareBuildingId };
   }
   if (!copy.jobberJobId) return null;
   const visits = await tx.inspection.findMany({
-    where: { organizationId, jobberJobId: copy.jobberJobId },
+    // Not a reservice: the first walk is the job's visit, and counting both would match neither.
+    where: { organizationId, jobberJobId: copy.jobberJobId, parentInspectionId: null },
     take: 2,
     select: { id: true, propertywareBuildingId: true },
   });
