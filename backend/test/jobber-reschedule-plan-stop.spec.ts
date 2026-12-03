@@ -206,7 +206,54 @@ describe('a visit the office moved in Jobber', () => {
     expect(inspection.scheduledAt).toEqual(OCT_5);
     expect(stop!.scheduledOn).toEqual(OCT_5);
     expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(prisma.jobberVisitImport.updateMany.mock.calls[0]![0].data).toMatchObject({
+      failureCode: 'JOBBER_RESCHEDULE_NEEDS_REVIEW',
+      failureMessage: expect.stringContaining('while the walk is under way'),
+    });
   });
+
+  /**
+   * A job reopened for a reservice and not started again (2026-12-03): a
+   * move-in walked on Nov 30 reached the server empty, was reopened here, and
+   * the office put its Jobber visit on Dec 3. The console kept it on Nov 30, so
+   * it was on nobody's day.
+   */
+  it('moves a reopened job nobody has started again to the day Jobber gives it', async () => {
+    const { run, inspection, tx } = sync({ inspection: { status: 'IN_PROGRESS', startedAt: null } });
+
+    await run();
+
+    expect(inspection.scheduledAt).toEqual(OCT_9);
+    expect(tx.auditLog.create.mock.calls[0]![0].data).toMatchObject({ action: 'INSPECTION_RESCHEDULED_FROM_JOBBER' });
+  });
+
+  it('moves a job asking for another visit to the day Jobber gives it', async () => {
+    const { run, inspection } = sync({
+      inspection: { status: 'FOLLOW_UP_REQUIRED', startedAt: new Date('2026-10-05T14:00:00Z') },
+    });
+
+    await run();
+
+    expect(inspection.scheduledAt).toEqual(OCT_9);
+  });
+
+  it.each(['TECHNICIAN_SUBMITTED', 'REVIEW_REQUIRED', 'COMPLETED', 'TBD'])(
+    'keeps a %s visit on its day and says a reservice is booked here',
+    async (status) => {
+      const { run, inspection, prisma } = sync({
+        inspection: { status, startedAt: new Date('2026-10-05T14:00:00Z') },
+      });
+
+      await run();
+
+      expect(inspection.scheduledAt).toEqual(OCT_5);
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(prisma.jobberVisitImport.updateMany.mock.calls[0]![0].data).toMatchObject({
+        failureCode: 'JOBBER_RESCHEDULE_NEEDS_REVIEW',
+        failureMessage: expect.stringContaining('reservice'),
+      });
+    },
+  );
 });
 
 /**

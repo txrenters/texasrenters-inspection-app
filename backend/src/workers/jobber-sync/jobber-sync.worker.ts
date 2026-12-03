@@ -23,6 +23,7 @@ import { followJobber } from '../../admin/actual-vs-budget-follow-jobber';
 import { CacheInvalidationService } from '../../cache/cache-invalidation.service';
 import { businessDate } from '../../common/business-day';
 import { ApplicationError } from '../../common/errors';
+import { UPCOMING_INSPECTION_STATUSES } from '../../common/inspection-done';
 import { PrismaService } from '../../common/prisma.service';
 import { settleMovedInJobber, settleRebookedInJobber } from '../../common/reschedule-requests';
 import { JobberClient } from '../../integrations/jobber/jobber.client';
@@ -1447,13 +1448,32 @@ export class JobberSyncWorker {
       result.skipped += 1;
       return;
     }
-    if (inspection.startedAt || inspection.status !== InspectionStatus.SCHEDULED) {
+    /**
+     * A job still to do follows Jobber's day; a walk under way, or a visit
+     * already done, does not.
+     *
+     * It used to follow only while SCHEDULED, and that left the job the office
+     * most needed moved where it was. A move-in walked on Nov 30 reached the
+     * server empty and was reopened here (IN_PROGRESS, never started) for a
+     * reservice; the office put its Jobber visit on Dec 3, and the console kept
+     * it on Nov 30, so it was not on the technician's day (2026-12-03). The
+     * office then booked a second move-in by hand to get it onto a phone.
+     *
+     * Moving the day touches none of the work recorded on the job: its videos,
+     * photos and answers belong to the inspection, not to a day. What the guard
+     * is for is the technician in the middle of a walk -- the job must not jump
+     * to another day under them -- and a done visit, where a new day in Jobber
+     * is a reservice, which is new work and a person's decision.
+     */
+    const underWay = inspection.status === InspectionStatus.IN_PROGRESS && Boolean(inspection.startedAt);
+    if (underWay || !UPCOMING_INSPECTION_STATUSES.includes(inspection.status)) {
       await this.prisma.jobberVisitImport.updateMany({
         where: { organizationId, jobberVisitId: visit.id },
         data: {
           failureCode: 'JOBBER_RESCHEDULE_NEEDS_REVIEW',
-          failureMessage:
-            'Jobber moved this visit after the inspection was already under way. Someone has to decide what happens to the work already recorded.',
+          failureMessage: underWay
+            ? 'Jobber moved this visit while the walk is under way. Someone has to decide what happens to the work already recorded.'
+            : 'Jobber moved this visit after it was done here: a reservice is new work, so book it here.',
         },
       });
       result.skipped += 1;
