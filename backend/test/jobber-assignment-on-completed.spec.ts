@@ -50,7 +50,9 @@ describe('assigning a technician to an inspection that is already complete', () 
       APPLY_ASSIGNMENT.indexOf('if (worked && current)'),
     );
     expect(worked).toContain('inspection.startedAt');
-    expect(worked).toContain('InspectionStatus.SCHEDULED');
+    // Still to do is every status but done and cancelled, the same list the
+    // sync uses to follow Jobber's day (see jobber-reassign-open-job.spec.ts).
+    expect(worked).toContain('UPCOMING_INSPECTION_STATUSES');
   });
 
   it('still protects an inspection that has been worked and assigned', () => {
