@@ -2044,6 +2044,11 @@ model InspectionAssignment {
   supersedes     InspectionAssignment? @relation("AssignmentSupersession", fields: [supersedesId], references: [id])
   supersededBy   InspectionAssignment? @relation("AssignmentSupersession")
 
+  /// NOT DECLARED HERE: `InspectionAssignment_one_current_key`, a partial
+  /// unique index on (inspectionId) WHERE isCurrent -- one technician at a time
+  /// on a job. Prisma cannot express a partial index, so it lives only in
+  /// migration 202612030002_one_current_assignment, which says how two current
+  /// rows came about and what they broke.
   @@index([inspectionId, isCurrent])
   @@index([technicianId, isCurrent, status])
 }

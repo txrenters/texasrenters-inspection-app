@@ -1,4 +1,4 @@
-import { InspectionStatus } from '@prisma/client';
+import { InspectionStatus, Prisma } from '@prisma/client';
 
 import type { JobberVisit } from '../src/integrations/jobber/jobber.schemas';
 import { JobberSyncWorker, type JobberSyncResult } from '../src/workers/jobber-sync/jobber-sync.worker';
@@ -28,9 +28,20 @@ const visit = (...people: Array<{ email: string }>) =>
     },
   }) as unknown as JobberVisit;
 
-function sync({ current, technicians }: { current: string | null; technicians: Array<{ id: string; email: string }> }) {
+function sync({
+  current,
+  technicians,
+  createFails,
+}: {
+  current: string | null;
+  technicians: Array<{ id: string; email: string }>;
+  createFails?: Error;
+}) {
   const tx = {
-    inspectionAssignment: { update: jest.fn().mockResolvedValue({}), create: jest.fn().mockResolvedValue({}) },
+    inspectionAssignment: {
+      update: jest.fn().mockResolvedValue({}),
+      create: createFails ? jest.fn().mockRejectedValue(createFails) : jest.fn().mockResolvedValue({}),
+    },
     auditLog: { create: jest.fn().mockResolvedValue({}) },
   };
   const prisma = {
@@ -98,5 +109,35 @@ describe('a second technician added to a visit in Jobber', () => {
     expect(tx.inspectionAssignment.create).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ technicianId: AMY.id }) }),
     );
+  });
+});
+
+/**
+ * Two passes over one visit in the same second (2026-12-03).
+ *
+ * A webhook and the sweep both read "nobody is current" and each added the
+ * technician, so a move-in carried two current rows. The database now refuses
+ * the second (`InspectionAssignment_one_current_key`); the pass that loses must
+ * step aside rather than end the run.
+ */
+describe('two passes assigning the same visit at once', () => {
+  const uniqueViolation = () =>
+    new Prisma.PrismaClientKnownRequestError('Unique constraint failed on the fields: (`inspectionId`)', {
+      code: 'P2002',
+      clientVersion: 'test',
+    });
+
+  it('steps aside when the other pass assigned it first', async () => {
+    const { result, run } = sync({ current: null, technicians: [AMY], createFails: uniqueViolation() });
+
+    await expect(run(visit(AMY))).resolves.toBeUndefined();
+
+    expect(result.assigned).toBe(0);
+  });
+
+  it('still fails on any other error', async () => {
+    const { run } = sync({ current: null, technicians: [AMY], createFails: new Error('connection reset') });
+
+    await expect(run(visit(AMY))).rejects.toThrow('connection reset');
   });
 });
