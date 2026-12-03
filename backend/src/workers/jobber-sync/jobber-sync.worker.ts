@@ -2236,8 +2236,19 @@ export class JobberSyncWorker {
      *
      * So the refusal now needs both halves: the work has begun *and* somebody is
      * already named against it.
+     *
+     * "Begun" was still read as "anything but SCHEDULED", which kept a job still
+     * to do with the old technician: one reopened for a reservice (IN_PROGRESS,
+     * nothing started here) or waiting on a follow-up. The office reuses the
+     * same Jobber visit for a reservice and gives it to whoever goes, and the
+     * sync now follows that visit's day (`applyChanges`) but kept its technician,
+     * so the job sat on a phone of somebody Jobber was not sending. 2026-12-03: a
+     * reopened move-in Jobber gave to one technician stayed with another here,
+     * and the office booked a second move-in by hand so the first could see it.
+     * Begun is now what it says: started here, or no longer to do (done or
+     * cancelled). A walk recorded here keeps its technician as before.
      */
-    const worked = Boolean(inspection.startedAt) || inspection.status !== InspectionStatus.SCHEDULED;
+    const worked = Boolean(inspection.startedAt) || !UPCOMING_INSPECTION_STATUSES.includes(inspection.status);
     if (worked && current) return;
 
     /**
