@@ -124,6 +124,13 @@ export interface InspectionRecordDetails {
   jobberCompanionOfId?: string | null;
   /** The job it was booked in; see `Inspection.jobId`. */
   jobId?: string | null;
+  /**
+   * A reservice: the first inspection of the visit it walks again, and which
+   * walk of it this is (the first is 1). Set by the Jobber sync when the
+   * office gives a visit that is done here a later day.
+   */
+  parentInspectionId?: string | null;
+  inspectionRound?: number;
 
   /**
    * For work that was already finished before this record existed.
@@ -1190,6 +1197,8 @@ export async function insertInspection(
         jobberVisitDetails: details.jobberVisitDetails,
         jobberCompanionOfId: details.jobberCompanionOfId,
         jobId: details.jobId,
+        parentInspectionId: details.parentInspectionId,
+        ...(details.inspectionRound ? { inspectionRound: details.inspectionRound } : {}),
         workOrderKey: details.workOrderKey,
         workOrderNumber: details.workOrderNumber,
         // Spread rather than assigned, so omitting them leaves the column

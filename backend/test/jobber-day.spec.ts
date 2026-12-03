@@ -167,6 +167,18 @@ describe('a day against Jobber', () => {
     expect(result.technicians[0]).toMatchObject({ here: 1, inJobber: 0 });
   });
 
+  it('does not call a walk whose visit went to its reservice not booked there', () => {
+    // Its Jobber visit was reopened and moved to a later day, which booked the
+    // reservice and handed the visit to it (2026-12-03).
+    const result = day({
+      inspections: [inspection({ jobberVisitId: null, status: 'COMPLETED', walkedAgain: true })],
+      visits: [],
+    });
+
+    expect(result.rows[0]!.state).not.toBe('NOT_IN_JOBBER');
+    expect(result.rows[0]!.differences).toEqual([]);
+  });
+
   it('shows a Jobber-only visit with the reason it did not become one, under its Jobber person', () => {
     const result = day({
       inspections: [],

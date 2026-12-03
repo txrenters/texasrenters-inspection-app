@@ -95,12 +95,14 @@ function sync({
   const worker = new JobberSyncWorker(prisma as never, {} as never, {} as never) as unknown as {
     applyAssignment: jest.Mock;
     completeFromJobber: jest.Mock;
+    bookReservice: jest.Mock;
     applyChanges: (organizationId: string, visit: JobberVisit, inspectionId: string, result: JobberSyncResult) => Promise<void>;
   };
   worker.applyAssignment = jest.fn().mockResolvedValue(undefined);
   worker.completeFromJobber = jest.fn().mockResolvedValue(undefined);
+  worker.bookReservice = jest.fn().mockResolvedValue(undefined);
   const run = (visit: JobberVisit = MOVED_TO_OCT_9) => worker.applyChanges('org-1', visit, 'inspection-1', result());
-  return { run, prisma, tx, inspection, stop };
+  return { run, prisma, tx, inspection, stop, worker };
 }
 
 const planStop = (overrides: Partial<StopState> = {}): StopState => ({
@@ -238,9 +240,9 @@ describe('a visit the office moved in Jobber', () => {
   });
 
   it.each(['TECHNICIAN_SUBMITTED', 'REVIEW_REQUIRED', 'COMPLETED', 'TBD'])(
-    'keeps a %s visit on its day and says a reservice is booked here',
+    'keeps a %s visit on its day and books its reservice instead',
     async (status) => {
-      const { run, inspection, prisma } = sync({
+      const { run, inspection, prisma, worker } = sync({
         inspection: { status, startedAt: new Date('2026-10-05T14:00:00Z') },
       });
 
@@ -248,12 +250,26 @@ describe('a visit the office moved in Jobber', () => {
 
       expect(inspection.scheduledAt).toEqual(OCT_5);
       expect(prisma.$transaction).not.toHaveBeenCalled();
-      expect(prisma.jobberVisitImport.updateMany.mock.calls[0]![0].data).toMatchObject({
-        failureCode: 'JOBBER_RESCHEDULE_NEEDS_REVIEW',
-        failureMessage: expect.stringContaining('reservice'),
-      });
+      expect(worker.bookReservice).toHaveBeenCalledWith(
+        'org-1',
+        MOVED_TO_OCT_9,
+        expect.objectContaining({ id: 'inspection-1', scheduledAt: OCT_5 }),
+        expect.anything(),
+      );
     },
   );
+
+  it('neither moves nor books a reservice for a visit cancelled here', async () => {
+    const { run, inspection, prisma, worker } = sync({ inspection: { status: 'CANCELLED' } });
+
+    await run();
+
+    expect(inspection.scheduledAt).toEqual(OCT_5);
+    expect(worker.bookReservice).not.toHaveBeenCalled();
+    expect(prisma.jobberVisitImport.updateMany.mock.calls[0]![0].data).toMatchObject({
+      failureCode: 'JOBBER_RESCHEDULE_NEEDS_REVIEW',
+    });
+  });
 });
 
 /**

@@ -30,6 +30,11 @@ export interface DayInspection {
   inspectionType: string;
   scheduledStartAt: Date | null;
   jobberVisitId: string | null;
+  /**
+   * Walked again on a reservice the sync booked from Jobber: with no visit of
+   * its own, its visit went to the reservice, so it is not "not in Jobber".
+   */
+  walkedAgain?: boolean;
   property: string;
   technician: { id: string; displayName: string; email: string | null } | null;
   /** Outbound kinds of ours still PENDING or FAILED. */
@@ -237,7 +242,7 @@ export function compareJobberDay(input: DayInput): JobberDayComparison {
 
     const states: Array<[JobberDayState, string]> = [];
     if (!inspection.jobberVisitId) {
-      states.push(['NOT_IN_JOBBER', 'Not booked in Jobber']);
+      if (!inspection.walkedAgain) states.push(['NOT_IN_JOBBER', 'Not booked in Jobber']);
     } else if (!payload) {
       states.push(['UNSEEN', 'Linked to a Jobber visit the sync has not read yet']);
     } else {

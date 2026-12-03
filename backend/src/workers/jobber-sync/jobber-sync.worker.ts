@@ -23,7 +23,7 @@ import { followJobber } from '../../admin/actual-vs-budget-follow-jobber';
 import { CacheInvalidationService } from '../../cache/cache-invalidation.service';
 import { businessDate } from '../../common/business-day';
 import { ApplicationError } from '../../common/errors';
-import { UPCOMING_INSPECTION_STATUSES } from '../../common/inspection-done';
+import { isDoneInspectionStatus, UPCOMING_INSPECTION_STATUSES } from '../../common/inspection-done';
 import { PrismaService } from '../../common/prisma.service';
 import { settleMovedInJobber, settleRebookedInJobber } from '../../common/reschedule-requests';
 import { JobberClient } from '../../integrations/jobber/jobber.client';
@@ -1462,10 +1462,14 @@ export class JobberSyncWorker {
      * Moving the day touches none of the work recorded on the job: its videos,
      * photos and answers belong to the inspection, not to a day. What the guard
      * is for is the technician in the middle of a walk -- the job must not jump
-     * to another day under them -- and a done visit, where a new day in Jobber
-     * is a reservice, which is new work and a person's decision.
+     * to another day under them -- and a done visit, whose new day in Jobber is
+     * a reservice: new work, booked as a job of its own (`bookReservice`).
      */
     const underWay = inspection.status === InspectionStatus.IN_PROGRESS && Boolean(inspection.startedAt);
+    if (!underWay && isDoneInspectionStatus(inspection.status)) {
+      await this.bookReservice(organizationId, visit, inspection, result);
+      return;
+    }
     if (underWay || !UPCOMING_INSPECTION_STATUSES.includes(inspection.status)) {
       await this.prisma.jobberVisitImport.updateMany({
         where: { organizationId, jobberVisitId: visit.id },
@@ -1473,7 +1477,7 @@ export class JobberSyncWorker {
           failureCode: 'JOBBER_RESCHEDULE_NEEDS_REVIEW',
           failureMessage: underWay
             ? 'Jobber moved this visit while the walk is under way. Someone has to decide what happens to the work already recorded.'
-            : 'Jobber moved this visit after it was done here: a reservice is new work, so book it here.',
+            : 'Jobber moved this visit after it was cancelled here.',
         },
       });
       result.skipped += 1;
@@ -1535,6 +1539,182 @@ export class JobberSyncWorker {
         return;
       }
       throw error;
+    }
+  }
+
+  /**
+   * A visit done here that Jobber has given a later day: a reservice, booked as
+   * a job of its own (the office, 2026-12-03: "book it automatically").
+   *
+   * The office walks a visit again by reopening it in Jobber and moving it to a
+   * new day. Nothing here followed: the done inspection rightly keeps its day,
+   * and nobody had the new one on their phone. Two done visits were moved like
+   * that in one week, and one was walked again with nothing from the app.
+   *
+   * The reservice takes the Jobber visit over. `jobberVisitId` is unique, and
+   * the visit is now about the reservice: the sync gives it Jobber's
+   * technician and day from here on, a console edit is pushed to the visit, and
+   * submitting it completes the visit. The done inspection keeps everything
+   * else -- its job number, its Details, its report, its invoice (see
+   * `matchVisit`) -- and its audit says where the visit went. The reservice
+   * names it as its parent, the first walk of the visit, and counts the round.
+   *
+   * A new day only when Jobber already knew the visit was done, so a completion
+   * still on its way there is never taken for a reservice; only a later day,
+   * so a date corrected backwards books nothing; and not for a visit that
+   * booked two jobs, which a person books by hand. Each refusal is said on the
+   * visit's import row, as the booking rules' are.
+   */
+  private async bookReservice(
+    organizationId: string,
+    visit: JobberVisit,
+    done: { id: string; scheduledAt: Date },
+    result: JobberSyncResult,
+  ) {
+    const day = dayOf(visit.startAt!);
+    const window = visitWindow(visit);
+    const notBooked = async (failureMessage: string, failureCode = 'JOBBER_RESERVICE_NOT_BOOKED') => {
+      await this.prisma.jobberVisitImport.updateMany({
+        where: { organizationId, jobberVisitId: visit.id },
+        data: { failureCode, failureMessage },
+      });
+      result.skipped += 1;
+    };
+
+    if (day.getTime() <= done.scheduledAt.getTime())
+      return notBooked(
+        'Jobber changed this visit after it was done here, without giving it a later day. Only a later day books a reservice.',
+        'JOBBER_RESCHEDULE_NEEDS_REVIEW',
+      );
+    const unsent = await this.prisma.jobberOutboundTask.count({
+      where: {
+        organizationId,
+        inspectionId: done.id,
+        kind: JobberOutboundKind.VISIT_COMPLETED,
+        status: { not: JobberOutboundStatus.SENT },
+      },
+    });
+    if (unsent)
+      return notBooked(
+        'Jobber has not been told this visit is done yet, so its new day was not taken for a reservice. Book one here if it is.',
+      );
+    const original = await this.prisma.inspection.findFirst({
+      where: { id: done.id, organizationId },
+      select: {
+        inspectionType: true,
+        propertywareBuildingId: true,
+        propertywareUnitId: true,
+        propertywareLeaseId: true,
+        parentInspectionId: true,
+        inspectionRound: true,
+        _count: { select: { jobberCompanions: true } },
+      },
+    });
+    if (!original?.propertywareBuildingId) return notBooked('This visit has no property here to book a reservice at.');
+    if (original._count.jobberCompanions)
+      return notBooked('This visit booked two jobs here, so its reservice is booked by hand.');
+    // A lease that has since ended is left off, as a booking by hand would be.
+    const lease =
+      original.propertywareLeaseId && original.propertywareUnitId
+        ? await this.prisma.propertywareLease.findFirst({
+            where: { id: original.propertywareLeaseId, organizationId, isActive: true },
+            select: { id: true },
+          })
+        : null;
+    const firstWalk = original.parentInspectionId ?? done.id;
+
+    try {
+      const reserviceId = await this.prisma.$transaction(async (tx) => {
+        // Claimed on the visit id: a second pass that read the same done
+        // visit finds it already moved and books nothing.
+        const claimed = await tx.inspection.updateMany({
+          where: { id: done.id, organizationId, jobberVisitId: visit.id },
+          data: { jobberVisitId: null },
+        });
+        if (claimed.count !== 1) return null;
+        const plan = await resolveInspectionPlan(tx, {
+          organizationId,
+          buildingId: original.propertywareBuildingId!,
+          unitId: original.propertywareUnitId,
+          leaseId: lease?.id ?? null,
+          inspectionType: original.inspectionType,
+          allowTechnicianAreaCapture: allowsTechnicianCapture(original.inspectionType),
+          scheduledAt: day,
+          scheduledStartAt: window.start,
+          scheduledEndAt: window.end,
+        });
+        const reservice = await insertInspection(tx, plan, {
+          priority: 'STANDARD',
+          createdById: null,
+          source: InspectionSource.JOBBER,
+          jobberVisitId: visit.id,
+          jobberJobId: visit.job?.id ?? null,
+          jobberJobNumber: visitJobNumber(visit),
+          jobberVisitTitle: visit.title ?? null,
+          jobberVisitDetails: visitDetailsText(visit.instructions),
+          parentInspectionId: firstWalk,
+          inspectionRound: (original.inspectionRound ?? 1) + 1,
+        });
+        // A technician's "book it again" is answered by it, as by any visit booked again in Jobber.
+        const rebookOf = await settleRebookedInJobber(tx, {
+          organizationId,
+          inspection: {
+            id: reservice.id,
+            propertywareBuildingId: original.propertywareBuildingId!,
+            propertywareUnitId: original.propertywareUnitId,
+            inspectionType: original.inspectionType,
+            scheduledAt: day,
+          },
+        });
+        await tx.auditLog.create({
+          data: {
+            organizationId,
+            action: 'INSPECTION_CREATED_FROM_JOBBER',
+            entityType: 'Inspection',
+            entityId: reservice.id,
+            metadata: {
+              jobberVisitId: visit.id,
+              jobberJobId: visit.job?.id ?? null,
+              inspectionType: original.inspectionType,
+              areasInspected: plan.scopedAreas.length,
+              reserviceOf: done.id,
+              ...(rebookOf ? { answeredRescheduleRequest: rebookOf } : {}),
+            },
+          },
+        });
+        await tx.auditLog.create({
+          data: {
+            organizationId,
+            action: 'INSPECTION_RESERVICE_BOOKED_FROM_JOBBER',
+            entityType: 'Inspection',
+            entityId: done.id,
+            metadata: { jobberVisitId: visit.id, reserviceId: reservice.id, scheduledAt: visit.startAt },
+          },
+        });
+        await tx.jobberVisitImport.updateMany({
+          where: { organizationId, jobberVisitId: visit.id },
+          data: {
+            status: JobberVisitImportStatus.IMPORTED,
+            inspectionId: reservice.id,
+            failureCode: null,
+            failureMessage: null,
+          },
+        });
+        return reservice.id;
+      });
+      if (!reserviceId) {
+        result.skipped += 1;
+        return;
+      }
+      result.imported += 1;
+      await this.applyAssignment(organizationId, visit, reserviceId, result);
+    } catch (error) {
+      // Refused by a booking rule -- most often the same job already booked by
+      // hand on that day. Nothing moved: the visit stays with the done one.
+      if (!(error instanceof ApplicationError)) throw error;
+      await notBooked(
+        `Jobber gave this done visit a new day, ${day.toISOString().slice(0, 10)}, and its reservice could not be booked here: ${error.message}`,
+      );
     }
   }
 

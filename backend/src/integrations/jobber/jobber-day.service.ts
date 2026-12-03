@@ -51,6 +51,10 @@ export class JobberDayService {
           scheduledStartAt: true,
           jobberVisitId: true,
           source: true,
+          // A walk whose visit went to its reservice (`bookReservice` in the
+          // sync): a reservice itself, or the first walk of one.
+          parentInspectionId: true,
+          followUpInspections: { select: { id: true }, take: 1 },
           // A work order's latest hand-off: whether it is approved and its
           // estimate, for the tag on its card (2026-11-26).
           workOrderImports: {
@@ -210,6 +214,7 @@ export class JobberDayService {
         inspectionType: row.inspectionType,
         scheduledStartAt: row.scheduledStartAt,
         jobberVisitId: row.jobberVisitId,
+        walkedAgain: Boolean(row.parentInspectionId || row.followUpInspections.length),
         property:
           row.propertywareBuilding?.addressLine1 ?? row.propertywareBuilding?.name ?? 'Property snapshot',
         buildingId: row.propertywareBuildingId,
