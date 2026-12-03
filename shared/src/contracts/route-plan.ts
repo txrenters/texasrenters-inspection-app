@@ -497,10 +497,43 @@ export interface AssignedStop {
   notRemovableBecause?: 'STARTED' | 'FINISHED' | 'JOBBER_EDITS_OFF' | null;
 }
 
+/**
+ * A visit Jobber has on somebody's day that is not one of their stops here.
+ *
+ * The office, 2026-12-03: Jobber had six visits on one technician's day and
+ * the map showed two. Turnovers, maintenance work orders and sign placements
+ * are never imported as inspections, and a visit whose inspection sits on
+ * another day or with another person here was not his either -- so the map
+ * hid most of where he actually went. These are listed beside the stops,
+ * from what the sync last stored: nothing asks Jobber, and none of them joins
+ * the drawn route, which is billed per point.
+ */
+export interface JobberOnlyStop {
+  jobberVisitId: string;
+  /** The inspection here the visit is linked to, or null when it has none. */
+  inspectionId: string | null;
+  /** The map marker, or null when the Jobber property is not linked to one. */
+  buildingId: string | null;
+  propertyName: string;
+  /** Jobber's title for the visit. */
+  title: string | null;
+  jobNumber: string | null;
+  /** Completed in Jobber. */
+  completed: boolean;
+  /** Why it is not on their day here, in words. */
+  why: string;
+}
+
 export interface TechnicianAssignments {
   technicianId: string;
   displayName: string;
   stops: AssignedStop[];
+  /**
+   * Jobber's visits for them on the day that are not among `stops`
+   * (2026-12-03). Optional so a console built before this still reads the
+   * response.
+   */
+  jobberOnly?: JobberOnlyStop[];
 }
 
 /**

@@ -123,7 +123,8 @@ const longDay = new Intl.DateTimeFormat('en-US', {
 const timeOf = (instant: Date) => clock.format(instant);
 const dayWords = (date: string) => longDay.format(new Date(`${date}T12:00:00.000Z`));
 
-function assignees(payload: JobberVisit | null) {
+/** Everyone Jobber has on a visit, by lower-cased email and name. Also read by the map (`jobber-map-work.ts`). */
+export function assignees(payload: JobberVisit | null) {
   return (payload?.assignedUsers?.nodes ?? []).map((node) => ({
     email: node.email?.raw?.trim().toLowerCase() || null,
     name: node.name?.full?.trim() || null,

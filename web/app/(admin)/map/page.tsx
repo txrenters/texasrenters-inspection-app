@@ -455,8 +455,10 @@ export default function TechnicianMapPage() {
     const match = assignments.data?.find((entry) => entry.technicianId === selectedId);
     // Stops with no building are dropped here and only here: they cannot be
     // highlighted on a map. The panel still lists them, and says why.
+    // With what Jobber has them on besides (2026-12-03), so the map shows
+    // every place they are sent, not only the inspections.
     return new Set(
-      (match?.stops ?? [])
+      [...(match?.stops ?? []), ...(match?.jobberOnly ?? [])]
         .map((stop) => stop.buildingId)
         .filter((buildingId): buildingId is string => Boolean(buildingId)),
     );

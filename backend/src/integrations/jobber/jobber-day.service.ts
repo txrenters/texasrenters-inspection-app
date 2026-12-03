@@ -13,6 +13,7 @@ import { businessDate, businessDayBounds, businessDayFromQuery } from '../../com
 import { PrismaService } from '../../common/prisma.service';
 import { workOrderStanding } from '../../work-orders/work-order-standing';
 import { compareJobberDay, type StoredJobberVisit } from './jobber-day';
+import { jobberWorkByTechnician, type JobberWorkByTechnician } from './jobber-map-work';
 import { layChanges, pendingOf, type StoredVisitChange } from './jobber-visit-change';
 import { JobberVisitChangeService } from './jobber-visit-change.service';
 import { getJobberConfig } from './jobber.config';
@@ -92,87 +93,13 @@ export class JobberDayService {
         where: { organizationId },
         select: { status: true, lastSyncStartedAt: true, lastSyncCompletedAt: true },
       }),
-      this.prisma.userProfile.findMany({
-        where: {
-          isActive: true,
-          memberships: { some: { organizationId, role: UserRole.INSPECTION_TECHNICIAN } },
-        },
-        select: { id: true, displayName: true, email: true },
-      }),
+      this.technicians(organizationId),
     ]);
 
-    // Visits that START on the Texas day, by their own instant. Not the sync's
-    // `dayOf`, which files a visit by its UTC date and so puts an evening visit
-    // on the next day.
-    const onTheDay = await this.prisma.$queryRaw<Array<{ jobberVisitId: string }>>`
-      SELECT "jobberVisitId"
-        FROM "JobberVisitImport"
-       WHERE "organizationId" = ${organizationId}::uuid
-         AND payload->>'startAt' IS NOT NULL
-         AND (payload->>'startAt')::timestamptz >= ${start}
-         AND (payload->>'startAt')::timestamptz < ${end}
-    `;
     const linked = inspections.map((row) => row.jobberVisitId).filter((id): id is string => Boolean(id));
-    // And the visits the office moved onto the day in the Schedule's windows,
-    // which Jobber's copy still has on another (2026-12-01).
-    const movedOnto = await this.visitChanges.movedOnto(organizationId, date);
-    const visitIds = [...new Set([...linked, ...onTheDay.map((row) => row.jobberVisitId), ...movedOnto])];
-    const stored = visitIds.length
-      ? await this.prisma.jobberVisitImport.findMany({
-          where: { organizationId, jobberVisitId: { in: visitIds } },
-          select: {
-            jobberVisitId: true,
-            status: true,
-            failureMessage: true,
-            inspectionId: true,
-            lastAttemptAt: true,
-            payload: true,
-          },
-        })
-      : [];
-    // The office's own changes to these visits, laid over Jobber's copy: every
-    // test change in `test`, the ones still to send in `live`, none when off.
-    // The stored visit is not altered -- this is only how the day is drawn.
-    const changeRows = await this.visitChanges.changes(organizationId, visitIds);
-    const changesOf = new Map<string, StoredVisitChange[]>();
-    for (const change of changeRows)
-      changesOf.set(change.jobberVisitId, [...(changesOf.get(change.jobberVisitId) ?? []), change]);
-    const jobberPeople = new Map(
-      changeRows.some((change) => change.kind === 'TEAM')
-        ? (await this.visitChanges.people(organizationId)).map((person) => [person.jobberUserId, person] as const)
-        : [],
-    );
-    const visits: StoredJobberVisit[] = stored
-      // Deleted in Jobber by a change already sent: gone, whatever the stored
-      // copy says until the next full sync notices.
-      .filter(
-        (row) =>
-          !(changesOf.get(row.jobberVisitId) ?? []).some(
-            (change) => change.kind === 'DELETE' && change.status === 'SENT',
-          ),
-      )
-      .map((row) => {
-        const parsed = row.payload ? jobberVisitSchema.safeParse(row.payload) : null;
-        const changes = changesOf.get(row.jobberVisitId) ?? [];
-        return {
-          ...row,
-          payload: parsed?.success ? layChanges(parsed.data, changes, jobberPeople) : null,
-          change: pendingOf(changes),
-        };
-      });
-
-    // The building each Jobber property is linked to, so Jobber's own work is
-    // on the Schedule's map too (2026-11-26). Stored links only: nothing is
-    // geocoded or asked of Jobber.
-    const jobberProperties = [
-      ...new Set(visits.map((visit) => visit.payload?.property?.id).filter((id): id is string => Boolean(id))),
-    ];
-    const propertyLinks = jobberProperties.length
-      ? await this.prisma.jobberPropertyLink.findMany({
-          where: { organizationId, jobberPropertyId: { in: jobberProperties }, propertywareBuildingId: { not: null } },
-          select: { jobberPropertyId: true, propertywareBuildingId: true },
-        })
-      : [];
+    const visitIds = [...new Set([...linked, ...(await this.visitIdsOn(organizationId, date, start, end))])];
+    const visits = await this.storedVisits(organizationId, visitIds);
+    const buildingOfProperty = await this.buildingsOf(organizationId, visits);
 
     // A visit of the day whose inspection sits on another day here.
     const ofTheDay = new Set(inspections.map((row) => row.id));
@@ -244,9 +171,7 @@ export class JobberDayService {
         ]),
       ),
       technicians: [...people.values()],
-      buildingOfProperty: new Map(
-        propertyLinks.map((link) => [link.jobberPropertyId, link.propertywareBuildingId!] as [string, string]),
-      ),
+      buildingOfProperty,
       connection: connection
         ? {
             connected: connection.status === JobberConnectionStatus.CONNECTED,
@@ -259,5 +184,164 @@ export class JobberDayService {
       scheduleEdits: getJobberConfig().scheduleEdits,
     });
     return { ...comparison, items };
+  }
+
+  /**
+   * Every visit Jobber has on the Texas day, under each technician here it
+   * names, for the technician map (2026-12-03). Reads what the sync stored,
+   * as `day` does: nothing asks Jobber, nothing is geocoded or routed.
+   */
+  async jobberWorkByTechnician(organizationId: string, instant: Date): Promise<JobberWorkByTechnician> {
+    const date = businessDate(instant);
+    const { start, end } = businessDayBounds(instant);
+    const [technicians, connection, visitIds] = await Promise.all([
+      this.technicians(organizationId),
+      this.prisma.jobberConnection.findUnique({
+        where: { organizationId },
+        select: { lastSyncStartedAt: true, lastSyncCompletedAt: true },
+      }),
+      this.visitIdsOn(organizationId, date, start, end),
+    ]);
+    if (!visitIds.length) return new Map();
+    const visits = await this.storedVisits(organizationId, visitIds);
+    const linkedIds = [...new Set(visits.map((visit) => visit.inspectionId).filter((id): id is string => Boolean(id)))];
+    const [buildingOfProperty, linked] = await Promise.all([
+      this.buildingsOf(organizationId, visits),
+      linkedIds.length
+        ? this.prisma.inspection.findMany({
+            where: { organizationId, id: { in: linkedIds } },
+            select: {
+              id: true,
+              status: true,
+              scheduledAt: true,
+              assignments: {
+                where: { isCurrent: true },
+                select: { technicianId: true, technician: { select: { displayName: true } } },
+              },
+            },
+          })
+        : [],
+    ]);
+    const completed = connection?.lastSyncCompletedAt;
+    const started = connection?.lastSyncStartedAt;
+    return jobberWorkByTechnician({
+      date,
+      visits,
+      technicians,
+      buildingOfProperty,
+      linked: new Map(
+        linked.map((row) => [
+          row.id,
+          {
+            id: row.id,
+            status: row.status,
+            date: row.scheduledAt.toISOString().slice(0, 10),
+            technicianId: row.assignments[0]?.technicianId ?? null,
+            technicianName: row.assignments[0]?.technician?.displayName ?? null,
+          },
+        ]),
+      ),
+      lastCompletedSyncStartedAt: completed && started && completed >= started ? started : null,
+    });
+  }
+
+  /** The organization's active technicians. */
+  private technicians(organizationId: string) {
+    return this.prisma.userProfile.findMany({
+      where: {
+        isActive: true,
+        memberships: { some: { organizationId, role: UserRole.INSPECTION_TECHNICIAN } },
+      },
+      select: { id: true, displayName: true, email: true },
+    });
+  }
+
+  /**
+   * The stored visits that START on the Texas day, by their own instant -- not
+   * the sync's `dayOf`, which files a visit by its UTC date and so puts an
+   * evening visit on the next day -- and the visits the office moved onto the
+   * day in the Schedule's windows, which Jobber's copy still has on another
+   * (2026-12-01).
+   */
+  private async visitIdsOn(organizationId: string, date: string, start: Date, end: Date): Promise<string[]> {
+    const onTheDay = await this.prisma.$queryRaw<Array<{ jobberVisitId: string }>>`
+      SELECT "jobberVisitId"
+        FROM "JobberVisitImport"
+       WHERE "organizationId" = ${organizationId}::uuid
+         AND payload->>'startAt' IS NOT NULL
+         AND (payload->>'startAt')::timestamptz >= ${start}
+         AND (payload->>'startAt')::timestamptz < ${end}
+    `;
+    const movedOnto = await this.visitChanges.movedOnto(organizationId, date);
+    return [...new Set([...onTheDay.map((row) => row.jobberVisitId), ...movedOnto])];
+  }
+
+  /** The stored visits, with the office's changes laid over Jobber's copy. */
+  private async storedVisits(organizationId: string, visitIds: string[]): Promise<StoredJobberVisit[]> {
+    const stored = visitIds.length
+      ? await this.prisma.jobberVisitImport.findMany({
+          where: { organizationId, jobberVisitId: { in: visitIds } },
+          select: {
+            jobberVisitId: true,
+            status: true,
+            failureMessage: true,
+            inspectionId: true,
+            lastAttemptAt: true,
+            payload: true,
+          },
+        })
+      : [];
+    // The office's own changes to these visits, laid over Jobber's copy: every
+    // test change in `test`, the ones still to send in `live`, none when off.
+    // The stored visit is not altered -- this is only how the day is drawn.
+    const changeRows = await this.visitChanges.changes(organizationId, visitIds);
+    const changesOf = new Map<string, StoredVisitChange[]>();
+    for (const change of changeRows)
+      changesOf.set(change.jobberVisitId, [...(changesOf.get(change.jobberVisitId) ?? []), change]);
+    const jobberPeople = new Map(
+      changeRows.some((change) => change.kind === 'TEAM')
+        ? (await this.visitChanges.people(organizationId)).map((person) => [person.jobberUserId, person] as const)
+        : [],
+    );
+    const visits: StoredJobberVisit[] = stored
+      // Deleted in Jobber by a change already sent: gone, whatever the stored
+      // copy says until the next full sync notices.
+      .filter(
+        (row) =>
+          !(changesOf.get(row.jobberVisitId) ?? []).some(
+            (change) => change.kind === 'DELETE' && change.status === 'SENT',
+          ),
+      )
+      .map((row) => {
+        const parsed = row.payload ? jobberVisitSchema.safeParse(row.payload) : null;
+        const changes = changesOf.get(row.jobberVisitId) ?? [];
+        return {
+          ...row,
+          payload: parsed?.success ? layChanges(parsed.data, changes, jobberPeople) : null,
+          change: pendingOf(changes),
+        };
+      });
+
+    return visits;
+  }
+
+  /**
+   * The building each Jobber property is linked to, so Jobber's own work is on
+   * the Schedule's map and the technician map too (2026-11-26, 2026-12-03).
+   * Stored links only: nothing is geocoded or asked of Jobber.
+   */
+  private async buildingsOf(organizationId: string, visits: StoredJobberVisit[]): Promise<Map<string, string>> {
+    const jobberProperties = [
+      ...new Set(visits.map((visit) => visit.payload?.property?.id).filter((id): id is string => Boolean(id))),
+    ];
+    const propertyLinks = jobberProperties.length
+      ? await this.prisma.jobberPropertyLink.findMany({
+          where: { organizationId, jobberPropertyId: { in: jobberProperties }, propertywareBuildingId: { not: null } },
+          select: { jobberPropertyId: true, propertywareBuildingId: true },
+        })
+      : [];
+    return new Map(
+      propertyLinks.map((link) => [link.jobberPropertyId, link.propertywareBuildingId!] as [string, string]),
+    );
   }
 }
