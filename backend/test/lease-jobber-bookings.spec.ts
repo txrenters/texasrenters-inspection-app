@@ -168,6 +168,19 @@ describe('lease visits booked in Jobber too', () => {
     });
   });
 
+  it('names the office’s visit by its Texas day, also when it starts in the evening (2026-12-04)', async () => {
+    // 8:30 PM in Texas on the 22nd is 01:30 on the 23rd in UTC.
+    const evening = { title: '1 Main St - Zone 1 - Move out inspection', startAt: '2026-10-23T01:30:00Z', property: { id: 'jp-1' } };
+    const { prisma } = build([scheduled()], true, [evening]);
+
+    await queueLeaseBookingsInJobber(prisma as never, 'org-1', '2026-10-01');
+
+    expect(prisma.leaseScheduledInspection.update).toHaveBeenCalledWith({
+      where: { id: 'row-1' },
+      data: { detail: expect.stringContaining('Jobber already has this move-out for 2026-10-22') },
+    });
+  });
+
   it('still books when the office’s visit there is other work, or far from the day', async () => {
     const cleaning = { title: '1 Main St - Home Cleaning', startAt: '2026-10-21T05:00:00Z', property: { id: 'jp-1' } };
     const longAgo = { title: '1 Main St - Move out inspection', startAt: '2026-06-01T05:00:00Z', property: { id: 'jp-1' } };
