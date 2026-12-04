@@ -476,6 +476,7 @@ model Organization {
   jobberRecordFiles    JobberRecordFile[]
   jobberMirrorCursors  JobberMirrorCursor[]
   jobberVisitChanges   JobberVisitChange[]
+  jobberMismatchChecks JobberMismatchCheck[]
   scheduleItems        ScheduleItem[]
   scheduleJobberJobs   ScheduleJobberJob[]
   scheduleJobberRequests ScheduleJobberRequest[]
@@ -3328,6 +3329,31 @@ model ScheduleItem {
 
   @@unique([organizationId, requestKey])
   @@index([organizationId, mode, day])
+}
+
+/// The daily check that work here and in Jobber agree (2026-12-04): one row a
+/// run, every difference the Day view finds from a week back to two weeks
+/// ahead. Read from what the sync stored; nothing is sent anywhere. Kept 60 days.
+model JobberMismatchCheck {
+  id              String       @id @default(uuid()) @db.Uuid
+  organizationId  String       @db.Uuid
+  /// SCHEDULE (the daily run) or CONSOLE (Check now).
+  trigger         String
+  checkedAt       DateTime     @default(now())
+  /// The Texas days read, inclusive.
+  fromDate        DateTime     @db.Date
+  toDate          DateTime     @db.Date
+  /// When the sync last finished a run, as the check read it.
+  syncCompletedAt DateTime?
+  /// No finished sync run for over half an hour when the check read the days.
+  syncStale       Boolean
+  /// `JobberMismatch[]` (shared contracts), most pressing first.
+  mismatches      Json
+  /// Jobber work on those days that is not an inspection here, counted.
+  otherWork       Int
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, checkedAt(sort: Desc)])
 }
 
 enum ScheduleJobberJobStatus {

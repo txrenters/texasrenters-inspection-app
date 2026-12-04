@@ -30,6 +30,7 @@ import { JobberVisitDetailsService } from './jobber-visit-details.service';
 import { JobberDayService } from './jobber-day.service';
 import { JobberJobService } from './jobber-job.service';
 import { JobberMirrorService } from './jobber-mirror.service';
+import { JobberMismatchCheckService } from './jobber-mismatch-check.service';
 import {
   JobberDayInspectionActionDto,
   JobberDayPushDto,
@@ -72,6 +73,7 @@ export class JobberIntegrationController {
     private readonly jobs: JobberJobService,
     private readonly scheduleJobs: ScheduleJobberJobService,
     private readonly scheduleRequests: ScheduleJobberRequestService,
+    private readonly mismatchChecks: JobberMismatchCheckService,
   ) {}
 
   /**
@@ -344,6 +346,28 @@ export class JobberIntegrationController {
   @RequirePermissions('inspections:finalize')
   dayCompleteInJobber(@Req() request: AuthenticatedRequest, @Body() body: JobberDayInspectionActionDto) {
     return this.dayActions.completeInJobber(request.user, body.inspectionId);
+  }
+
+  /**
+   * The last daily check that work here and in Jobber agree (2026-12-04), or
+   * `check: null` before the first. One stored row: nothing is read again.
+   */
+  @Get('mismatches')
+  @RequirePermissions('inspections:read')
+  async mismatches(@Req() request: AuthenticatedRequest) {
+    return { check: await this.mismatchChecks.latest(request.user.organizationId) };
+  }
+
+  /**
+   * The same check, now: after the office has put something right. Reads what
+   * the sync stored, like the Day view -- no call to Jobber, nothing billed --
+   * and a second press within a minute answers with the first.
+   */
+  @Post('mismatches/check')
+  @HttpCode(200)
+  @RequirePermissions('inspections:manage')
+  async checkMismatches(@Req() request: AuthenticatedRequest) {
+    return { check: await this.mismatchChecks.run(request.user.organizationId, 'CONSOLE') };
   }
 
   /** What the console shows on the integrations page. Never returns tokens. */

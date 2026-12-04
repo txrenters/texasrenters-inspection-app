@@ -16,6 +16,7 @@ const hooks = vi.hoisted(() => ({
   useJobberQueue: vi.fn(),
   useJobberVisitImports: vi.fn(),
   useJobberAssignees: vi.fn(),
+  useJobberMismatches: vi.fn(),
   useJobberMutations: vi.fn(),
   useLeases: vi.fn(),
   usePropertyOptions: vi.fn(),
@@ -46,12 +47,14 @@ function connected(status = 'CONNECTED') {
   hooks.useJobberQueue.mockReturnValue({ isLoading: false, data: [] });
   hooks.useJobberVisitImports.mockReturnValue({ isLoading: false, data: [] });
   hooks.useJobberAssignees.mockReturnValue({ isLoading: false, data: [] });
+  hooks.useJobberMismatches.mockReturnValue({ isLoading: false, data: { check: null } });
   hooks.useJobberMutations.mockReturnValue({
     authorize: idle,
     disconnect: idle,
     sync: idle,
     link: idle,
     ignore: idle,
+    checkMismatches: { ...idle, error: null },
   });
   hooks.useLeases.mockReturnValue({ data: undefined });
   hooks.usePropertyOptions.mockReturnValue({ data: undefined });
@@ -110,6 +113,7 @@ describe('Jobber integration page', () => {
       sync: idle,
       link: idle,
       ignore: idle,
+      checkMismatches: { ...idle, error: null },
     });
     render(<JobberIntegrationPage />);
 

@@ -7,6 +7,7 @@ import { JobberInvoiceFileWorker } from '../../workers/jobber-sync/jobber-invoic
 import { JobberInvoiceWorker } from '../../workers/jobber-sync/jobber-invoice.worker';
 import { JobberMirrorFileWorker } from '../../workers/jobber-sync/jobber-mirror-files.worker';
 import { JobberMirrorWorker } from '../../workers/jobber-sync/jobber-mirror.worker';
+import { JobberMismatchCheckScheduler } from '../../workers/jobber-sync/jobber-mismatch-check.scheduler';
 import { JobberOutboundWorker } from '../../workers/jobber-sync/jobber-outbound.worker';
 import { JobberSyncScheduler } from '../../workers/jobber-sync/jobber-sync.scheduler';
 import { JobberSyncWorker } from '../../workers/jobber-sync/jobber-sync.worker';
@@ -20,6 +21,7 @@ import { JobberVisitDetailsService } from './jobber-visit-details.service';
 import { JobberDayService } from './jobber-day.service';
 import { JobberJobService } from './jobber-job.service';
 import { JobberMirrorService } from './jobber-mirror.service';
+import { JobberMismatchCheckService } from './jobber-mismatch-check.service';
 import { JOBBER_CONFIG, getJobberConfig } from './jobber.config';
 import { JobberIntegrationController, JobberOAuthCallbackController } from './jobber.controller';
 import { JobberWebhookController } from './jobber.webhook.controller';
@@ -45,6 +47,9 @@ import { ScheduleJobberRequestService } from './schedule-jobber-request.service'
     JobberMappingService,
     JobberService,
     JobberDayService,
+    // The daily check that work here and in Jobber agree (2026-12-04).
+    JobberMismatchCheckService,
+    JobberMismatchCheckScheduler,
     JobberDayActionsService,
     JobberJobService,
     JobberVisitDetailsService,
