@@ -239,13 +239,17 @@ const sameInstant = (a: Date | null, b: Date | null) =>
   (a?.getTime() ?? null) === (b?.getTime() ?? null);
 
 /**
- * The day a timestamp falls on, as the DATE column stores it.
+ * The day a Jobber visit is on, as the DATE column stores it: the Texas day of
+ * its start, the day Jobber shows it on and the Day view reads it on.
  *
- * The UTC date of Jobber's `startAt`, which is the Texas day for any visit that
- * starts between midnight and 6 p.m. in Texas. A rescheduled visit's plan stop
- * is given this same value (`moveStopWithVisit`), never one worked out again.
+ * Until 2026-12-04 this was the UTC date of `startAt`, the Texas day only for a
+ * visit starting before 6 p.m. (7 p.m. in summer). #20390, a visit at 7:33 p.m.
+ * on Fri Nov 27 (01:33 on the 28th in UTC), was filed here on Sat Nov 28 and
+ * stood on the daily check as Jobber's day differing. A whole-day visit is at
+ * Texas midnight, so its day is the same either way. A rescheduled visit's plan
+ * stop is given this same value (`moveStopWithVisit`), never one worked out again.
  */
-const dayOf = (iso: string) => new Date(`${iso.slice(0, 10)}T00:00:00.000Z`);
+export const dayOf = (iso: string) => new Date(`${businessDate(new Date(iso))}T00:00:00.000Z`);
 
 /**
  * Jobber saying the details field does not exist, rather than any other error.

@@ -10,6 +10,7 @@ import { bookingFromTenancy, jobberBookingText, type JobberBookingInput } from '
 
 import { managementHasEnded } from '../admin/property-service-status';
 import { tenancyOnFile } from '../admin/tenancy-on-file';
+import { businessDate } from '../common/business-day';
 import type { PrismaService } from '../common/prisma.service';
 import { linkedJobberProperty } from '../integrations/jobber/jobber.booking';
 import { getJobberConfig } from '../integrations/jobber/jobber.config';
@@ -248,7 +249,9 @@ async function officeVisitInJobber(
     if (!visit?.startAt || visit.completedAt) continue;
     const type = resolveVisitType(visit.title, rules);
     if (type.outcome !== 'RESOLVED' || type.inspectionType !== kind) continue;
-    if (Math.abs(Date.parse(visit.startAt) - day) <= OFFICE_WINDOW_DAYS * 86_400_000) return visit.startAt.slice(0, 10);
+    // Its Texas day, as the sync dates a visit: an evening start is the next day in UTC.
+    if (Math.abs(Date.parse(visit.startAt) - day) <= OFFICE_WINDOW_DAYS * 86_400_000)
+      return businessDate(new Date(visit.startAt));
   }
   return null;
 }

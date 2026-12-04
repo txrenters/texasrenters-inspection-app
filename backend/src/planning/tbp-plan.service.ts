@@ -40,6 +40,7 @@ import {
 import { visitAccess } from '../admin/property-details-view';
 import { leftBenefitPackage, SERVICE_SWITCHES_SELECT } from '../admin/property-service-status';
 import { type AuthenticatedUser, auditActor } from '../common/auth';
+import { businessDate } from '../common/business-day';
 import { ApplicationError } from '../common/errors';
 import { isDoneInspectionStatus, UPCOMING_INSPECTION_STATUSES } from '../common/inspection-done';
 import { PrismaService } from '../common/prisma.service';
@@ -1599,8 +1600,8 @@ export function rankBootstrapVisits(
     ranks.push({
       tenantExternalId: resolved,
       sequence: ranks.length + 1,
-      // Its day as the Jobber import dates a visit, for the month the next one keeps.
-      visitedOn: visit.startAt.slice(0, 10),
+      // Its day as the Jobber import dates a visit (the Texas day), for the month the next one keeps.
+      visitedOn: businessDate(new Date(visit.startAt)),
       // Who ran it, carried for the planner to prefer again -- not part of the order.
       ...(visit.technicianEmail ? { technicianEmail: visit.technicianEmail } : {}),
     });
