@@ -131,7 +131,9 @@ export function layChanges(
       visit = { ...visit, completedAt: completed ? (visit.completedAt ?? change.updatedAt.toISOString()) : null };
     } else if (change.kind === 'ORDER') {
       // Where the office dragged it here: the calendar and the map read the day's order from this.
-      visit = { ...visit, overrideOrder: (parsed.data as { order: number }).order };
+      // Only while Jobber still has it where it was then: a drag made in Jobber since is the newer word.
+      const { order, over } = parsed.data as { order: number; over?: number | null };
+      if (over === undefined || (payload.overrideOrder ?? null) === over) visit = { ...visit, overrideOrder: order };
     }
   }
   return visit;
@@ -140,7 +142,9 @@ export function layChanges(
 const WORST: JobberVisitChangeStatus[] = ['ABANDONED', 'FAILED', 'PENDING', 'SENT'];
 
 /** What the Schedule says about a visit's changes; null when there are none to say. */
-export function pendingOf(changes: readonly StoredVisitChange[]): JobberVisitPendingChange | null {
+export function pendingOf(all: readonly StoredVisitChange[]): JobberVisitPendingChange | null {
+  // A place in the day's order is this app's own and is never sent: there is nothing waiting to say of it.
+  const changes = all.filter((change) => change.kind !== 'ORDER');
   const first = changes[0];
   if (!first) return null;
   const status = WORST.find((candidate) => changes.some((change) => change.status === candidate)) ?? 'PENDING';

@@ -179,7 +179,8 @@ export const useJobberVisitDrop = () => {
  *
  * The day is redrawn at once from what was dropped -- the calendar's list and
  * the map's arrows -- and then read again, so what the server kept is what
- * stays. One write of this app's own database a drop, then the one read of the
+ * stays. The order is kept in this app and never sent to Jobber, whose API has
+ * no way to take it (2026-12-05). One write of this app's own database a drop, then the one read of the
  * day every save makes; nothing calls Jobber or Mapbox here. The map's arrows
  * are straight lines drawn in the browser from places it already has.
  */

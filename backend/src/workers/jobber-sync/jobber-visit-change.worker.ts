@@ -72,6 +72,8 @@ export class JobberVisitChangeWorker {
       where: {
         organizationId,
         mode: JobberVisitChangeMode.LIVE,
+        // A place in the day's order is this app's own (2026-12-05): Jobber refused it, and it is never sent.
+        kind: { not: 'ORDER' },
         status: { in: [JobberOutboundStatus.PENDING, JobberOutboundStatus.FAILED] },
         nextAttemptAt: { lte: new Date() },
       },
@@ -179,16 +181,9 @@ export class JobberVisitChangeWorker {
         });
         return this.assertNoUserErrors(response.visitDelete);
       }
-      case 'ORDER': {
-        // Its place among the day's Anytime work, and nothing else of the visit: the title and
-        // instructions are not sent, so they cannot be put back to what they were when it was dragged.
-        const { order } = parsed.data as { order: number };
-        const response = await this.client.request<{ visitEdit: JobberUserErrors }>(organizationId, VISIT_EDIT_MUTATION, {
-          id: visitId,
-          attributes: { overrideOrder: order },
-        });
-        return this.assertNoUserErrors(response.visitEdit);
-      }
+      case 'ORDER':
+        // The query above leaves these out; one handed here anyway is given up on, not sent.
+        throw new JobberError('The order of a day is kept in this app and is not sent to Jobber.', 'JOBBER_VISIT_CHANGE_UNREADABLE', 422);
     }
   }
 

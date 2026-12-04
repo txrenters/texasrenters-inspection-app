@@ -74,9 +74,19 @@ export const jobberVisitDeleteSchema = z.object({});
 
 /**
  * Where a visit stands among a person's Anytime work on its day, lowest first
- * (2026-12-04): Jobber's `overrideOrder`, the order the day is driven in.
+ * (2026-12-04): the order the day is driven in, laid over Jobber's
+ * `overrideOrder`.
+ *
+ * Kept in this app only, in `test` and in `live` alike. Jobber refused the
+ * first one sent (2026-12-05, "Jobber rejected the query"): its API has no way
+ * to give a visit it already holds a new place. `over` is the place Jobber had
+ * it at when the office dragged it: once Jobber's own place for the visit is
+ * no longer that -- somebody dragged it there since -- Jobber's is shown again.
  */
-export const jobberVisitOrderSchema = z.object({ order: z.number().int().min(0).max(1_000_000) });
+export const jobberVisitOrderSchema = z.object({
+  order: z.number().int().min(0).max(1_000_000),
+  over: z.number().int().nullable().optional(),
+});
 export type JobberVisitOrder = z.infer<typeof jobberVisitOrderSchema>;
 
 /**

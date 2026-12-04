@@ -107,12 +107,14 @@ export class JobberVisitChangeService {
 
   /**
    * A card dragged up or down a person's Anytime list (2026-12-04): each visit
-   * whose place changed, with its whole new place, as an ORDER change -- so the
-   * switch, the guard, the audit line and the queue to Jobber are the same as
-   * for any other change. All of them or none: half a day's order is no order.
+   * whose place changed, with its whole new place, as an ORDER change, audited.
+   * All of them or none: half a day's order is no order.
    *
-   * Nothing here calls Jobber. Live, the worker sends one `visitEdit` a visit
-   * moved -- a card dragged past k others is k + 1 of them, not the whole day.
+   * Kept here and never sent, in `test` and `live` alike (2026-12-05): Jobber's
+   * API refused the first one, having no way to give a visit a new place. So
+   * nothing here calls Jobber, no worker sends it, and the live guard -- which
+   * is about what reaches Jobber -- does not apply. The switch still does: with
+   * it off the Schedule changes nothing.
    */
   async reorder(user: AuthenticatedUser, body: unknown) {
     const mode = this.requireMode();
@@ -127,17 +129,15 @@ export class JobberVisitChangeService {
     const { visits } = parsed.data;
     const ids = visits.map((visit) => visit.jobberVisitId);
     const stored = await Promise.all(ids.map((id) => this.storedVisit(user.organizationId, id)));
-    if (mode === JobberVisitChangeMode.LIVE) for (const visit of stored) this.requireGuard('ORDER', visit.payload, null);
-
     const before = await this.changes(user.organizationId, ids, mode);
     await this.prisma.$transaction(async (tx) => {
       for (const [index, { jobberVisitId, order }] of visits.entries()) {
         const identity = { organizationId: user.organizationId, jobberVisitId, kind: 'ORDER' as const, mode };
         await tx.jobberVisitChange.upsert({
           where: { organizationId_jobberVisitId_kind_mode: identity },
-          create: { ...identity, value: { order }, requestedById: user.id },
+          create: { ...identity, value: { order, over: stored[index]!.payload.overrideOrder ?? null }, requestedById: user.id },
           update: {
-            value: { order },
+            value: { order, over: stored[index]!.payload.overrideOrder ?? null },
             requestedById: user.id,
             status: JobberOutboundStatus.PENDING,
             attempts: 0,
@@ -170,7 +170,8 @@ export class JobberVisitChangeService {
     return {
       visits: visits.length,
       mode: mode === JobberVisitChangeMode.TEST ? ('test' as const) : ('live' as const),
-      queued: mode === JobberVisitChangeMode.LIVE,
+      // Never queued: the order is this app's own.
+      queued: false,
     };
   }
 

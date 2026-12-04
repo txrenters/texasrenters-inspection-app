@@ -881,8 +881,8 @@ function DayView({
       reorder.mutate(
         { date, visits },
         {
-          onSuccess: () =>
-            toast.success('Order changed', { description: edits === 'test' ? 'Test: saved in this app only.' : 'Sending to Jobber.' }),
+          // Jobber's API cannot be given a visit's place (2026-12-05), so the order is this app's, test or live.
+          onSuccess: () => toast.success('Order changed', { description: "Saved in this app. Jobber's own calendar keeps its order." }),
           onError: (error) => toast.error(error instanceof Error ? error.message : 'The order could not be changed.'),
         },
       );
