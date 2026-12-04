@@ -1,6 +1,7 @@
 'use client';
 
 import type {
+  JobberDayComparison,
   JobberPerson,
   JobberScheduleEdits,
   JobberVisitChangeKind,
@@ -11,7 +12,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createContext, useContext } from 'react';
 
 import { api } from './api';
-import { jobberUserOf, movedSchedule, movedTeam } from './schedule-drag';
+import { dayWithOrders, jobberUserOf, movedSchedule, movedTeam } from './schedule-drag';
 
 /**
  * The Schedule's visit windows (2026-12-01): the team, the schedule, the title
@@ -55,7 +56,10 @@ export const useJobberVisitEditable = (jobberVisitId: string | null, enabled: bo
     refetchOnWindowFocus: false,
   });
 
-const ROUTE: Record<JobberVisitChangeKind, { method: 'PUT' | 'POST' | 'DELETE'; path: string }> = {
+/** A place in the day's order is not one of the windows': it is saved a list at a time (useJobberDayReorder). */
+type WindowKind = Exclude<JobberVisitChangeKind, 'ORDER'>;
+
+const ROUTE: Record<WindowKind, { method: 'PUT' | 'POST' | 'DELETE'; path: string }> = {
   TEAM: { method: 'PUT', path: '/team' },
   SCHEDULE: { method: 'PUT', path: '/schedule' },
   DETAILS: { method: 'PUT', path: '/details' },
@@ -64,8 +68,8 @@ const ROUTE: Record<JobberVisitChangeKind, { method: 'PUT' | 'POST' | 'DELETE'; 
 };
 
 export type JobberVisitChangeRequest = {
-  [Kind in JobberVisitChangeKind]: { jobberVisitId: string; kind: Kind; value: JobberVisitChangeValues[Kind] };
-}[JobberVisitChangeKind];
+  [Kind in WindowKind]: { jobberVisitId: string; kind: Kind; value: JobberVisitChangeValues[Kind] };
+}[WindowKind];
 
 /**
  * What a save refreshes: the days and the visit as the office left it. Not
@@ -164,6 +168,36 @@ export const useJobberVisitDrop = () => {
       if (nextTeam) await api(`${visitPath}/team`, { method: 'PUT', body: JSON.stringify({ jobberUserIds: nextTeam }) });
       if (nextSchedule) await api(`${visitPath}/schedule`, { method: 'PUT', body: JSON.stringify(nextSchedule) });
       return { team: Boolean(nextTeam), schedule: Boolean(nextSchedule) };
+    },
+    onSettled: refresh,
+  });
+};
+
+/**
+ * A card dragged up or down a person's Anytime list (2026-12-04): the new
+ * place of each visit that moved, saved together by one request.
+ *
+ * The day is redrawn at once from what was dropped -- the calendar's list and
+ * the map's arrows -- and then read again, so what the server kept is what
+ * stays. One write of this app's own database a drop, then the one read of the
+ * day every save makes; nothing calls Jobber or Mapbox here. The map's arrows
+ * are straight lines drawn in the browser from places it already has.
+ */
+export const useJobberDayReorder = () => {
+  const client = useQueryClient();
+  const refresh = useRefresh();
+  return useMutation({
+    mutationFn: ({ visits }: { date: string; visits: { jobberVisitId: string; order: number }[] }) =>
+      api<{ visits: number; mode: 'test' | 'live'; queued: boolean }>(`${JOBBER}/day/order`, {
+        method: 'PUT',
+        body: JSON.stringify({ visits }),
+      }),
+    onMutate: async ({ date, visits }) => {
+      // A read of the day already on its way would put the old order back over this one.
+      await client.cancelQueries({ queryKey: ['admin', 'jobber', 'day', date] });
+      client.setQueryData<JobberDayComparison>(['admin', 'jobber', 'day', date], (day) =>
+        day ? dayWithOrders(day, visits) : day,
+      );
     },
     onSettled: refresh,
   });

@@ -129,6 +129,9 @@ export function layChanges(
     } else if (change.kind === 'COMPLETE') {
       const { completed } = parsed.data as { completed: boolean };
       visit = { ...visit, completedAt: completed ? (visit.completedAt ?? change.updatedAt.toISOString()) : null };
+    } else if (change.kind === 'ORDER') {
+      // Where the office dragged it here: the calendar and the map read the day's order from this.
+      visit = { ...visit, overrideOrder: (parsed.data as { order: number }).order };
     }
   }
   return visit;

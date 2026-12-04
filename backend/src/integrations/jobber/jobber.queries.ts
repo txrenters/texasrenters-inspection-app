@@ -306,6 +306,13 @@ export const TBP_JOB_INVOICING = {
  *   visitEditAssignedUsers(visitId, input: { assignedUserIds! })
  *   jobClose(jobId, input: { modifyIncompleteVisitsBy: DESTROY_ALL | COMPLETE_PAST_DESTROY_FUTURE })
  *   visitDelete(visitIds!)
+ *
+ * **`visitEdit(id, attributes: { overrideOrder })` is not verified**
+ * (2026-12-04). The field is on `VisitCreateAttributes` and is read on `Visit`;
+ * whether `VisitEditAttributes` takes it has not been checked against the live
+ * schema. `scripts/jobber-mirror-probe.ts` prints that input's fields. If
+ * Jobber does not have it, the request is refused whole as invalid -- nothing
+ * is changed -- and the order stays as the office left it here, "Not sent".
  */
 export const VISIT_EDIT_MUTATION = `
   mutation EditVisit($id: EncodedId!, $attributes: VisitEditAttributes!) {

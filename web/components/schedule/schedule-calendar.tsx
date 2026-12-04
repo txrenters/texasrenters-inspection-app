@@ -27,8 +27,8 @@ import { businessToday } from '@/lib/clock';
 import { fromDateValue, toDateValue } from '@/lib/date-range';
 import { formatDay } from '@/lib/format';
 import { typeTitle } from '@/lib/inspection-type-tone';
-import { ScheduleEditsContext, useJobberVisitDrop, useScheduleEdits } from '@/lib/jobber-visit-changes';
-import { droppedClock } from '@/lib/schedule-drag';
+import { ScheduleEditsContext, useJobberDayReorder, useJobberVisitDrop, useScheduleEdits } from '@/lib/jobber-visit-changes';
+import { droppedClock, reorderedVisits } from '@/lib/schedule-drag';
 import { createHoverStore, ScheduleHoverContext } from '@/lib/schedule-hover';
 import { jobberDayQuery } from '@/lib/queries';
 import {
@@ -559,10 +559,28 @@ function DayMenu({
 /** What makes a card draggable on the Day view; undefined for one that cannot be moved. */
 type DragOf = (row: JobberDayRow) => { onStart: () => void; onEnd: () => void; moving: boolean } | undefined;
 
+/**
+ * Where in a person's Anytime list a dragged card would land: how many of the
+ * list's other cards have their middle above the pointer.
+ */
+function anytimeSpot(ground: HTMLElement, pointerY: number, movedKey: string): number {
+  let above = 0;
+  for (const card of ground.querySelectorAll<HTMLElement>('[data-anytime-card]')) {
+    if (card.dataset.anytimeCard === movedKey) continue;
+    const box = card.getBoundingClientRect();
+    if (pointerY > box.top + box.height / 2) above += 1;
+  }
+  return above;
+}
+
+/** The line a dragged card would land on. */
+const InsertMark = () => <span aria-hidden className="bg-primary pointer-events-none -my-0.5 h-0.5 rounded-full" data-insert-mark />;
+
 /** A stack of Anytime visits, the first few showing and the rest a click away. */
 function VisitStack({
   date,
   dragOf,
+  insert = null,
   nameOf,
   rows,
   shown,
@@ -570,6 +588,8 @@ function VisitStack({
 }: {
   date: string;
   dragOf?: DragOf;
+  /** A card of this list being dragged within it: the one moving, and how many of the others it would land under. */
+  insert?: { movedKey: string; at: number } | null;
   nameOf: NameOf;
   rows: readonly JobberDayRow[];
   shown: number;
@@ -577,11 +597,23 @@ function VisitStack({
 }) {
   const [open, setOpen] = useState(false);
   const visible = open ? rows : rows.slice(0, shown);
+  // Each card's place among the others, the moving one left out: the line goes above the card at `insert.at`.
+  let others = 0;
   return (
     <div className="flex min-w-0 flex-col gap-1">
-      {visible.map((row) => (
-        <CalendarVisit date={date} drag={dragOf?.(row)} key={row.key} person={nameOf(row)} row={row} showPerson={showPerson} />
-      ))}
+      {visible.map((row) => {
+        const marked = insert && row.key !== insert.movedKey && others === insert.at;
+        if (row.key !== insert?.movedKey) others += 1;
+        return (
+          <Fragment key={row.key}>
+            {marked ? <InsertMark /> : null}
+            <div className="min-w-0" data-anytime-card={row.key}>
+              <CalendarVisit date={date} drag={dragOf?.(row)} person={nameOf(row)} row={row} showPerson={showPerson} />
+            </div>
+          </Fragment>
+        );
+      })}
+      {insert && insert.at >= others ? <InsertMark /> : null}
       {rows.length > shown ? (
         <button
           className="text-primary self-start px-1 text-[11px] font-semibold hover:underline"
@@ -787,8 +819,17 @@ function DayView({
    */
   const edits = useScheduleEdits();
   const moveVisit = useJobberVisitDrop();
+  /**
+   * And up or down its own Anytime list (2026-12-04: "when dragging the cards
+   * in calendar for route optimiziation, the map should also change"). That
+   * list is the order the day is driven in, and the map's arrows are drawn from
+   * it, so the new order is the new route. One write a drop, of the visits
+   * whose place changed; the map asks nobody anything to redraw.
+   */
+  const reorder = useJobberDayReorder();
   const [dragging, setDragging] = useState<{ row: JobberDayRow; from: { technicianId: string | null; name: string } } | null>(null);
-  const [over, setOver] = useState<{ key: string; start: string | null } | null>(null);
+  /** `at`: on its own Anytime list, how many of the list's other cards the dragged one is under. */
+  const [over, setOver] = useState<{ key: string; start: string | null; at?: number } | null>(null);
   const canDrag = (row: JobberDayRow) =>
     edits !== 'off' &&
     dayMenu.canCreate &&
@@ -803,7 +844,10 @@ function DayView({
     (row) =>
       canDrag(row)
         ? {
-            moving: dragging?.row.key === row.key || (moveVisit.isPending && moveVisit.variables?.jobberVisitId === row.jobberVisitId),
+            moving:
+              dragging?.row.key === row.key ||
+              (moveVisit.isPending && moveVisit.variables?.jobberVisitId === row.jobberVisitId) ||
+              (reorder.isPending && reorder.variables?.visits.some((visit) => visit.jobberVisitId === row.jobberVisitId)),
             onStart: () => setDragging({ row, from }),
             onEnd: () => {
               setDragging(null);
@@ -811,13 +855,39 @@ function DayView({
             },
           }
         : undefined;
-  const dropOn = (to: { technicianId: string | null; name: string }, start: string | null) => {
+  /** Whether the card being dragged is one of this column's Anytime list: dropped there, it is put in order. */
+  const reordering = (technicianId: string | null) =>
+    Boolean(dragging && dragging.from.technicianId === technicianId && !visitStart(dragging.row));
+  const dropOn = (to: { technicianId: string | null; name: string }, start: string | null, at?: number) => {
     const moved = dragging;
     setDragging(null);
     setOver(null);
     if (!moved?.row.jobberVisitId) return;
-    // Let go where it already was: nothing is read and nothing is sent.
-    if (moved.from.technicianId === to.technicianId && start === null && !visitStart(moved.row)) return;
+    // On its own Anytime list: a new place in it, or -- let go where it already was -- nothing read and nothing sent.
+    if (moved.from.technicianId === to.technicianId && start === null && !visitStart(moved.row)) {
+      const list = grid.find((column) => column.technicianId === to.technicianId)?.rows.filter((row) => !visitStart(row));
+      if (at === undefined || !list) return;
+      const visits = reorderedVisits(
+        list.map((row) => ({
+          key: row.key,
+          // A task, an event and a deleted visit hold no place; a visit that is done keeps the one it has among the rest.
+          jobberVisitId: row.item || row.change?.deleted ? null : row.jobberVisitId,
+          order: row.jobber?.order ?? null,
+        })),
+        moved.row.key,
+        at,
+      );
+      if (!visits.length) return;
+      reorder.mutate(
+        { date, visits },
+        {
+          onSuccess: () =>
+            toast.success('Order changed', { description: edits === 'test' ? 'Test: saved in this app only.' : 'Sending to Jobber.' }),
+          onError: (error) => toast.error(error instanceof Error ? error.message : 'The order could not be changed.'),
+        },
+      );
+      return;
+    }
     moveVisit.mutate(
       { jobberVisitId: moved.row.jobberVisitId, from: moved.from, to, start },
       {
@@ -911,7 +981,12 @@ function DayView({
               <NewWorkGround
                 className={cn(
                   'min-w-0 border-l p-1.5',
-                  dragging && over?.key === column.key && over.start === null && 'bg-primary/10 ring-primary ring-2 ring-inset',
+                  // Lit as the place a card from elsewhere would go; on its own list the line says where.
+                  dragging &&
+                    over?.key === column.key &&
+                    over.start === null &&
+                    over.at === undefined &&
+                    'bg-primary/10 ring-primary ring-2 ring-inset',
                 )}
                 data-drop-anytime={dragging ? column.key : undefined}
                 date={date}
@@ -921,7 +996,11 @@ function DayView({
                     ? (event) => {
                         event.preventDefault();
                         event.dataTransfer.dropEffect = 'move';
-                        if (over?.key !== column.key || over.start !== null) setOver({ key: column.key, start: null });
+                        const at = reordering(column.technicianId)
+                          ? anytimeSpot(event.currentTarget, event.clientY, dragging.row.key)
+                          : undefined;
+                        if (over?.key !== column.key || over.start !== null || over.at !== at)
+                          setOver({ key: column.key, start: null, at });
                       }
                     : undefined
                 }
@@ -929,7 +1008,13 @@ function DayView({
                   dragging
                     ? (event) => {
                         event.preventDefault();
-                        dropOn({ technicianId: column.technicianId, name: column.name }, null);
+                        dropOn(
+                          { technicianId: column.technicianId, name: column.name },
+                          null,
+                          reordering(column.technicianId)
+                            ? anytimeSpot(event.currentTarget, event.clientY, dragging.row.key)
+                            : undefined,
+                        );
                       }
                     : undefined
                 }
@@ -939,6 +1024,11 @@ function DayView({
                 <VisitStack
                   date={date}
                   dragOf={dragFrom({ technicianId: column.technicianId, name: column.name })}
+                  insert={
+                    dragging && over?.key === column.key && over.start === null && over.at !== undefined
+                      ? { movedKey: dragging.row.key, at: over.at }
+                      : null
+                  }
                   nameOf={nameOf}
                   rows={column.rows.filter((row) => !visitStart(row))}
                   // Jobber draws who on every card, in their own column too (2026-12-02).

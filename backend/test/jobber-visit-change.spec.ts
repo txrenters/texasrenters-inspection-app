@@ -730,10 +730,118 @@ describe('the day with changes on it', () => {
     expect(result.rows[0]?.change?.kinds).toEqual(['TEAM']);
   });
 
+  it('gives a visit the place the office dragged it to, not the one Jobber has', () => {
+    const changes = [change('ORDER', { order: 2 })];
+    const result = day(layChanges(payload({ overrideOrder: 16 }) as never, changes, people), pendingOf(changes));
+    expect(result.otherWork[0]).toMatchObject({ order: 2 });
+    expect(result.otherWork[0]?.change?.kinds).toEqual(['ORDER']);
+  });
+
   it('takes a visit moved to another day off this one', () => {
     const changes = [change('SCHEDULE', { startDate: '2026-12-04', endDate: '2026-12-04', startTime: null, endTime: null })];
     const result = day(layChanges(payload() as never, changes, people), pendingOf(changes));
     expect(result.otherWork).toEqual([]);
     expect(result.rows).toEqual([]);
+  });
+});
+
+/**
+ * The office, 2026-12-04, dragging cards up and down a person's Anytime list:
+ * "when dragging the cards in calendar for route optimiziation, the map should
+ * also change ... it follow the order of the card". The order is one more
+ * change to a visit: kept here, laid over Jobber's, and sent when live.
+ */
+describe('a card dragged up or down the Anytime list', () => {
+  const OTHER = 'visit-2';
+  const two = () => {
+    const setup = serviceSetup();
+    setup.prisma.jobberVisitImport.findFirst.mockImplementation(async ({ where }: any) =>
+      where.organizationId === ORG && [VISIT, OTHER].includes(where.jobberVisitId)
+        ? { inspectionId: null, payload: payload({ id: where.jobberVisitId, overrideOrder: where.jobberVisitId === VISIT ? 4 : 9 }) }
+        : null,
+    );
+    return setup;
+  };
+  const swapped = { visits: [{ jobberVisitId: VISIT, order: 9 }, { jobberVisitId: OTHER, order: 4 }] };
+
+  it('saves the new place of every visit that moved, together, each audited with the place it had', async () => {
+    switches('test');
+    const { service, prisma, audits } = two();
+    expect(await service.reorder(user(), swapped)).toEqual({ visits: 2, mode: 'test', queued: false });
+
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(prisma.jobberVisitChange.upsert.mock.calls.map((call: any[]) => call[0].create)).toEqual([
+      { organizationId: ORG, jobberVisitId: VISIT, kind: 'ORDER', mode: 'TEST', value: { order: 9 }, requestedById: user().id },
+      { organizationId: ORG, jobberVisitId: OTHER, kind: 'ORDER', mode: 'TEST', value: { order: 4 }, requestedById: user().id },
+    ]);
+    expect(audits()).toHaveLength(2);
+    expect(audits()[0]).toMatchObject({
+      action: 'SCHEDULE_VISIT_CHANGE_REQUESTED',
+      entityId: VISIT,
+      actorUserId: user().id,
+      metadata: { kind: 'ORDER', mode: 'TEST', value: { order: 9 }, replaced: { order: 4 } },
+    });
+  });
+
+  it('saves none of them when one is not a visit of this organization, or the list is not an order', async () => {
+    switches('test');
+    const { service, prisma } = two();
+    await expect(
+      service.reorder(user(), { visits: [{ jobberVisitId: VISIT, order: 1 }, { jobberVisitId: 'visit-of-another', order: 2 }] }),
+    ).rejects.toMatchObject({ code: 'JOBBER_VISIT_NOT_FOUND' });
+    for (const body of [
+      {},
+      { visits: [] },
+      { visits: [{ jobberVisitId: VISIT, order: 1.5 }] },
+      { visits: [{ jobberVisitId: VISIT, order: -1 }] },
+      { visits: [{ jobberVisitId: VISIT, order: 1 }, { jobberVisitId: VISIT, order: 2 }] },
+    ])
+      await expect(service.reorder(user(), body)).rejects.toMatchObject({ code: 'JOBBER_VISIT_CHANGE_INVALID' });
+    expect(prisma.jobberVisitChange.upsert).not.toHaveBeenCalled();
+    expect(prisma.auditLog.create).not.toHaveBeenCalled();
+  });
+
+  it('is refused while the switch is off, and live for a visit the guard does not allow', async () => {
+    switches(undefined);
+    const off = two();
+    await expect(off.service.reorder(user(), swapped)).rejects.toMatchObject({ code: 'JOBBER_SCHEDULE_EDITS_OFF' });
+
+    switches('live');
+    process.env.JOBBER_SCHEDULE_EDITS_LIVE_ONLY = 'user-ben';
+    const guarded = two();
+    await expect(guarded.service.reorder(user(), swapped)).rejects.toMatchObject({ code: 'JOBBER_SCHEDULE_EDITS_GUARDED' });
+    expect(guarded.prisma.jobberVisitChange.upsert).not.toHaveBeenCalled();
+
+    process.env.JOBBER_SCHEDULE_EDITS_LIVE_ONLY = 'user-ada';
+    const theirs = two();
+    expect(await theirs.service.reorder(user(), swapped)).toMatchObject({ mode: 'live', queued: true });
+    expect(theirs.prisma.jobberVisitChange.upsert.mock.calls[0][0].update).toMatchObject({ status: 'PENDING', attempts: 0 });
+  });
+
+  it("is laid over Jobber's order, which is where the calendar and the map read the day's order from", () => {
+    const stored: Record<string, unknown> = payload({ overrideOrder: 16 });
+    expect(layChanges(stored as never, [change('ORDER', { order: 2 })], people).overrideOrder).toBe(2);
+    expect(stored.overrideOrder).toBe(16);
+  });
+
+  it('is sent to Jobber as the order alone: one request a visit, and never the title or the instructions', async () => {
+    switches('live');
+    const { worker, client, sync } = workerSetup([
+      row({ kind: 'ORDER', value: { order: 9 } }),
+      row({ id: 'change-2', jobberVisitId: OTHER, kind: 'ORDER', value: { order: 4 } }),
+    ]);
+    expect(await worker.run(ORG)).toMatchObject({ processed: 2, sent: 2 });
+    expect(client.request.mock.calls.map((call: any[]) => call[2])).toEqual([
+      { id: VISIT, attributes: { overrideOrder: 9 } },
+      { id: OTHER, attributes: { overrideOrder: 4 } },
+    ]);
+    expect(sync.syncVisit).toHaveBeenCalledTimes(2);
+  });
+
+  it('is not sent from a test, whatever the switch says later', async () => {
+    switches('live');
+    const { worker, client } = workerSetup([row({ mode: 'TEST', kind: 'ORDER', value: { order: 9 } })]);
+    expect(await worker.run(ORG)).toMatchObject({ sent: 0, abandoned: 1 });
+    expect(client.request).not.toHaveBeenCalled();
   });
 });

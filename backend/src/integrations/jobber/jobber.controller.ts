@@ -185,6 +185,16 @@ export class JobberIntegrationController {
     return this.visitChanges.request(request.user, jobberVisitId, 'COMPLETE', body);
   }
 
+  /**
+   * A card dragged up or down a person's Anytime list (2026-12-04): the new
+   * place of each visit that moved, saved together. No call to Jobber.
+   */
+  @Put('day/order')
+  @RequirePermissions('inspections:manage')
+  dayOrder(@Req() request: AuthenticatedRequest, @Body() body: Record<string, unknown>) {
+    return this.visitChanges.reorder(request.user, body);
+  }
+
   /** Refused for a visit that is an inspection here: that is cancelled from its own page. */
   @Delete('day/visits/:jobberVisitId')
   @RequirePermissions('inspections:manage')

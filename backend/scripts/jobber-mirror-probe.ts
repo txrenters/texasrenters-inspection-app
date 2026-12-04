@@ -68,6 +68,14 @@ async function main() {
     .filter((f) => /position|order|sequence|rank|index|sort|route|priority/i.test(f.name) && scalar(f))
     .map((f) => f.name);
   console.log(`\nVisit fields that could hold the order: ${orderLike.join(', ') || '(none by name)'}`);
+  // Whether a visit Jobber already has can be given a new place in that order
+  // (2026-12-04): the Schedule's drag sends `visitEdit(attributes: { overrideOrder })`.
+  for (const input of ['VisitEditAttributes', 'VisitEditScheduleInput']) {
+    const data = await ask<{ __type: { inputFields: { name: string }[] } | null }>(
+      `query { __type(name: "${input}") { inputFields { name } } }`,
+    );
+    console.log(`${input}: ${data.__type?.inputFields.map((f) => f.name).join(', ') ?? '(no such input)'}`);
+  }
   const date = process.env.JOBBER_PROBE_DATE ?? new Date().toISOString().slice(0, 10);
   const day = await ask<{ visits: { nodes: Record<string, unknown>[] } }>(`query {
     visits(first: 60, filter: { startAt: { after: "${date}T00:00:00-06:00", before: "${date}T23:59:59-06:00" } }) {

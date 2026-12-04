@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { droppedClock, jobberUserOf, movedSchedule, movedTeam } from './schedule-drag';
+import { dayWithOrders, droppedClock, jobberUserOf, movedSchedule, movedTeam, reorderedVisits } from './schedule-drag';
 
 /** The office, 2026-12-03: "can we make the card likee draggable? the same as in jobber". People invented. */
 describe('a visit card dragged to another column', () => {
@@ -66,5 +66,86 @@ describe('a visit card dropped on the hours', () => {
     expect(movedSchedule(timed, null)).toEqual(anytime);
     expect(movedSchedule(anytime, null)).toBeNull();
     expect(movedSchedule(timed, '08:00')).toBeNull();
+  });
+});
+
+/** The office, 2026-12-04: "when dragging the cards in calendar for route optimiziation, the map should also change". Places invented. */
+describe("a card dragged up or down a person's Anytime list", () => {
+  const card = (id: string, order: number | null) => ({ key: `work:${id}`, jobberVisitId: id, order });
+  const list = [card('a', 3), card('b', 7), card('c', 16), card('d', 20)];
+
+  it('hands the places the list already holds out again in the new order, and names only the visits that changed', () => {
+    // The last card to the top: every visit moves down one place.
+    expect(reorderedVisits(list, 'work:d', 0)).toEqual([
+      { jobberVisitId: 'd', order: 3 },
+      { jobberVisitId: 'a', order: 7 },
+      { jobberVisitId: 'b', order: 16 },
+      { jobberVisitId: 'c', order: 20 },
+    ]);
+    // Past one other: two visits change and the rest of the day is left alone.
+    expect(reorderedVisits(list, 'work:a', 1)).toEqual([
+      { jobberVisitId: 'b', order: 3 },
+      { jobberVisitId: 'a', order: 7 },
+    ]);
+    expect(reorderedVisits(list, 'work:b', 3)).toEqual([
+      { jobberVisitId: 'c', order: 7 },
+      { jobberVisitId: 'd', order: 16 },
+      { jobberVisitId: 'b', order: 20 },
+    ]);
+  });
+
+  it('changes nothing when it is let go where it was, or past either end of the list', () => {
+    expect(reorderedVisits(list, 'work:b', 1)).toEqual([]);
+    expect(reorderedVisits(list, 'work:a', -4)).toEqual([]);
+    expect(reorderedVisits(list, 'work:d', 99)).toEqual([]);
+    expect(reorderedVisits(list, 'work:nobody', 0)).toEqual([]);
+  });
+
+  it('numbers the list afresh when a visit has no place yet, or two have the same one', () => {
+    expect(reorderedVisits([card('a', 5), card('b', null), card('c', null)], 'work:c', 0)).toEqual([
+      { jobberVisitId: 'c', order: 1 },
+      { jobberVisitId: 'a', order: 2 },
+      { jobberVisitId: 'b', order: 3 },
+    ]);
+    expect(reorderedVisits([card('a', 2), card('b', 2)], 'work:b', 0)).toEqual([
+      { jobberVisitId: 'b', order: 1 },
+      // 'a' is second and already at 2: not sent again.
+    ]);
+  });
+
+  it('gives no place to a task, an event or a visit only here, and will not move one', () => {
+    const task = { key: 'item:1', jobberVisitId: null, order: null };
+    const mixed = [card('a', 3), card('b', 7), task];
+    expect(reorderedVisits(mixed, 'item:1', 0)).toEqual([]);
+    // Dropped under the task at the foot: it is still last of the visits, so nothing changes.
+    expect(reorderedVisits(mixed, 'work:b', 2)).toEqual([]);
+    expect(reorderedVisits(mixed, 'work:b', 0)).toEqual([
+      { jobberVisitId: 'b', order: 3 },
+      { jobberVisitId: 'a', order: 7 },
+    ]);
+  });
+
+  it('keeps a long day to the visits the card passed: one of sixty moved up five is six writes, not sixty', () => {
+    const day = Array.from({ length: 60 }, (_, index) => card(`v${index}`, index * 2));
+    expect(reorderedVisits(day, 'work:v40', 35)).toHaveLength(6);
+    // The worst case, the foot of the day to its head, is the whole list and no more.
+    expect(reorderedVisits(day, 'work:v59', 0)).toHaveLength(60);
+  });
+
+  it('reads the day in its new order at once, an inspection and other Jobber work alike, without changing the day it was given', () => {
+    const day = {
+      rows: [
+        { key: 'i', jobberVisitId: 'a', jobber: { order: 3 } },
+        { key: 'h', jobberVisitId: null, jobber: null },
+      ],
+      otherWork: [{ jobberVisitId: 'b', order: 7 }, { jobberVisitId: 'z', order: 9 }],
+    } as never as Parameters<typeof dayWithOrders>[0];
+    const next = dayWithOrders(day, [
+      { jobberVisitId: 'b', order: 3 },
+      { jobberVisitId: 'a', order: 7 },
+    ]);
+    expect(next.rows.map((row) => row.jobber?.order ?? null)).toEqual([7, null]);
+    expect(next.otherWork.map((work) => work.order)).toEqual([3, 9]);
+    expect(day.rows[0]!.jobber!.order).toBe(3);
   });
 });

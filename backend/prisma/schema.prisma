@@ -3237,6 +3237,8 @@ enum JobberVisitChangeKind {
   DETAILS
   COMPLETE
   DELETE
+  /// Its place among a person's Anytime work on the day (Jobber's overrideOrder).
+  ORDER
 }
 
 /// Whether a change may ever reach Jobber. Written once, from

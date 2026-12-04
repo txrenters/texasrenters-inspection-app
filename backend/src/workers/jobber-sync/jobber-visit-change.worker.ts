@@ -179,6 +179,16 @@ export class JobberVisitChangeWorker {
         });
         return this.assertNoUserErrors(response.visitDelete);
       }
+      case 'ORDER': {
+        // Its place among the day's Anytime work, and nothing else of the visit: the title and
+        // instructions are not sent, so they cannot be put back to what they were when it was dragged.
+        const { order } = parsed.data as { order: number };
+        const response = await this.client.request<{ visitEdit: JobberUserErrors }>(organizationId, VISIT_EDIT_MUTATION, {
+          id: visitId,
+          attributes: { overrideOrder: order },
+        });
+        return this.assertNoUserErrors(response.visitEdit);
+      }
     }
   }
 

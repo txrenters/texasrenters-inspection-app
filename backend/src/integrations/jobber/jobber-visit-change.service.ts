@@ -3,6 +3,7 @@ import { JobberOutboundStatus, JobberVisitChangeMode, UserRole, type Prisma } fr
 import {
   JOBBER_VISIT_CHANGE_KINDS,
   JOBBER_VISIT_CHANGE_SCHEMAS,
+  jobberVisitReorderSchema,
   type JobberPerson,
   type JobberVisitChangeKind,
   type JobberVisitEditable,
@@ -102,6 +103,75 @@ export class JobberVisitChangeService {
       });
     });
     return { kind, mode: mode === JobberVisitChangeMode.TEST ? 'test' : 'live', queued: mode === JobberVisitChangeMode.LIVE };
+  }
+
+  /**
+   * A card dragged up or down a person's Anytime list (2026-12-04): each visit
+   * whose place changed, with its whole new place, as an ORDER change -- so the
+   * switch, the guard, the audit line and the queue to Jobber are the same as
+   * for any other change. All of them or none: half a day's order is no order.
+   *
+   * Nothing here calls Jobber. Live, the worker sends one `visitEdit` a visit
+   * moved -- a card dragged past k others is k + 1 of them, not the whole day.
+   */
+  async reorder(user: AuthenticatedUser, body: unknown) {
+    const mode = this.requireMode();
+    const parsed = jobberVisitReorderSchema.safeParse(body ?? {});
+    if (!parsed.success)
+      throw new ApplicationError(
+        400,
+        'JOBBER_VISIT_CHANGE_INVALID',
+        parsed.error.issues[0]?.message ?? 'That order is not valid.',
+        parsed.error.issues.map((issue) => ({ path: issue.path.join('.'), message: issue.message })),
+      );
+    const { visits } = parsed.data;
+    const ids = visits.map((visit) => visit.jobberVisitId);
+    const stored = await Promise.all(ids.map((id) => this.storedVisit(user.organizationId, id)));
+    if (mode === JobberVisitChangeMode.LIVE) for (const visit of stored) this.requireGuard('ORDER', visit.payload, null);
+
+    const before = await this.changes(user.organizationId, ids, mode);
+    await this.prisma.$transaction(async (tx) => {
+      for (const [index, { jobberVisitId, order }] of visits.entries()) {
+        const identity = { organizationId: user.organizationId, jobberVisitId, kind: 'ORDER' as const, mode };
+        await tx.jobberVisitChange.upsert({
+          where: { organizationId_jobberVisitId_kind_mode: identity },
+          create: { ...identity, value: { order }, requestedById: user.id },
+          update: {
+            value: { order },
+            requestedById: user.id,
+            status: JobberOutboundStatus.PENDING,
+            attempts: 0,
+            nextAttemptAt: new Date(),
+            lastError: null,
+            sentAt: null,
+          },
+        });
+        await tx.auditLog.create({
+          data: {
+            organizationId: user.organizationId,
+            actorUserId: user.id,
+            action: 'SCHEDULE_VISIT_CHANGE_REQUESTED',
+            entityType: 'JobberVisit',
+            entityId: jobberVisitId,
+            metadata: {
+              kind: 'ORDER',
+              mode,
+              value: { order },
+              replaced:
+                before.find((change) => change.jobberVisitId === jobberVisitId && change.kind === 'ORDER')?.value ??
+                // Not changed here before: what Jobber had it at.
+                { order: stored[index]!.payload.overrideOrder ?? null },
+              inspectionId: stored[index]!.inspectionId,
+            } as Prisma.InputJsonValue,
+          },
+        });
+      }
+    });
+    return {
+      visits: visits.length,
+      mode: mode === JobberVisitChangeMode.TEST ? ('test' as const) : ('live' as const),
+      queued: mode === JobberVisitChangeMode.LIVE,
+    };
   }
 
   /** "Use Jobber's": the office's change of one kind taken back, sent or not. */

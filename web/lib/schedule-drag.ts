@@ -1,4 +1,4 @@
-import type { JobberPerson, JobberVisitSchedule } from '@texasrenters/shared';
+import type { JobberDayComparison, JobberPerson, JobberVisitSchedule } from '@texasrenters/shared';
 
 /**
  * A visit card dragged on the Schedule's Day view, as Jobber's are (the office,
@@ -63,4 +63,86 @@ export function movedSchedule(schedule: JobberVisitSchedule, start: string | nul
   // One that ends on a later day keeps its end; one day's visit cannot run past midnight.
   const endTime = !sameDay && schedule.endTime ? schedule.endTime : clock(Math.min(minutesOf(start) + length, LAST_MINUTE));
   return { ...schedule, startTime: start, endTime };
+}
+
+/**
+ * A card dragged up or down a person's Anytime list (the office, 2026-12-04:
+ * "when dragging the cards in calendar for route optimiziation, the map should
+ * also change ... it follow the order of the card"). The list is the order the
+ * day is driven in, and the map's arrows are drawn from it, so a new order is
+ * a new route on the map.
+ */
+
+/** A card in a person's Anytime list, as far as its place goes. */
+export interface AnytimeCard {
+  key: string;
+  /** Null for a card that has no place to give: a task, an event, a visit only here. */
+  jobberVisitId: string | null;
+  /** Its place now -- Jobber's, or where the office last dragged it; null when it has none. */
+  order: number | null;
+}
+
+/**
+ * The places that change when the card `movedKey` is let go with `at` of the
+ * list's other cards above it. `cards` is the list as shown, top first.
+ *
+ * Only the visits whose place changes are named: the places the list already
+ * holds are handed out again in the new order, so a card dragged past k others
+ * changes k + 1 visits and the rest of the day is left alone. Each one named is
+ * a write here and, live, one request to Jobber. A list with a visit that has
+ * no place yet, or two with the same one, is numbered afresh from 1.
+ * Empty when nothing would change.
+ */
+export function reorderedVisits(
+  cards: readonly AnytimeCard[],
+  movedKey: string,
+  at: number,
+): { jobberVisitId: string; order: number }[] {
+  const moved = cards.find((card) => card.key === movedKey);
+  if (!moved?.jobberVisitId) return [];
+  const others = cards.filter((card) => card.key !== movedKey);
+  const spot = Math.min(Math.max(Math.trunc(at), 0), others.length);
+  // Only visits Jobber has take a place, and each one once.
+  const placed = (list: readonly AnytimeCard[]) => {
+    const seen = new Set<string>();
+    return list.filter((card): card is AnytimeCard & { jobberVisitId: string } => {
+      if (!card.jobberVisitId || seen.has(card.jobberVisitId)) return false;
+      seen.add(card.jobberVisitId);
+      return true;
+    });
+  };
+  const was = placed(cards);
+  const next = placed([...others.slice(0, spot), moved, ...others.slice(spot)]);
+  if (next.every((card, index) => card.jobberVisitId === was[index]?.jobberVisitId)) return [];
+  const held = was.flatMap((card) => (card.order === null ? [] : [card.order]));
+  const reusable = held.length === was.length && new Set(held).size === held.length;
+  const places = reusable ? [...held].sort((a, b) => a - b) : next.map((_, index) => index + 1);
+  return next
+    .map((card, index) => ({ jobberVisitId: card.jobberVisitId, order: places[index]!, had: card.order }))
+    .filter((entry) => entry.order !== entry.had)
+    .map(({ jobberVisitId, order }) => ({ jobberVisitId, order }));
+}
+
+/**
+ * A day as it reads once those places are saved: what the calendar and the map
+ * show from the moment the card is let go, before the server has answered.
+ * The day itself is not changed.
+ */
+export function dayWithOrders<Day extends Pick<JobberDayComparison, 'rows' | 'otherWork'>>(
+  day: Day,
+  visits: readonly { jobberVisitId: string; order: number }[],
+): Day {
+  const places = new Map(visits.map((visit) => [visit.jobberVisitId, visit.order]));
+  const placeOf = (jobberVisitId: string | null | undefined) => (jobberVisitId ? places.get(jobberVisitId) : undefined);
+  return {
+    ...day,
+    rows: day.rows.map((row) => {
+      const order = placeOf(row.jobberVisitId);
+      return order === undefined || !row.jobber ? row : { ...row, jobber: { ...row.jobber, order } };
+    }),
+    otherWork: (day.otherWork ?? []).map((work) => {
+      const order = placeOf(work.jobberVisitId);
+      return order === undefined ? work : { ...work, order };
+    }),
+  };
 }

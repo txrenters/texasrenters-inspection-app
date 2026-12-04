@@ -15,7 +15,7 @@ import { z } from 'zod';
  */
 export type JobberScheduleEdits = 'off' | 'test' | 'live';
 
-export const JOBBER_VISIT_CHANGE_KINDS = ['TEAM', 'SCHEDULE', 'DETAILS', 'COMPLETE', 'DELETE'] as const;
+export const JOBBER_VISIT_CHANGE_KINDS = ['TEAM', 'SCHEDULE', 'DETAILS', 'COMPLETE', 'DELETE', 'ORDER'] as const;
 export type JobberVisitChangeKind = (typeof JOBBER_VISIT_CHANGE_KINDS)[number];
 
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'A day as YYYY-MM-DD.');
@@ -72,12 +72,33 @@ export type JobberVisitComplete = z.infer<typeof jobberVisitCompleteSchema>;
 
 export const jobberVisitDeleteSchema = z.object({});
 
+/**
+ * Where a visit stands among a person's Anytime work on its day, lowest first
+ * (2026-12-04): Jobber's `overrideOrder`, the order the day is driven in.
+ */
+export const jobberVisitOrderSchema = z.object({ order: z.number().int().min(0).max(1_000_000) });
+export type JobberVisitOrder = z.infer<typeof jobberVisitOrderSchema>;
+
+/**
+ * One drag in a person's Anytime list: every visit whose place changed, each
+ * with its whole new place. Saved together or not at all.
+ */
+export const jobberVisitReorderSchema = z.object({
+  visits: z
+    .array(z.object({ jobberVisitId: z.string().min(1).max(200), order: jobberVisitOrderSchema.shape.order }))
+    .min(1)
+    .max(100)
+    .refine((visits) => new Set(visits.map((visit) => visit.jobberVisitId)).size === visits.length, 'A visit has one place.'),
+});
+export type JobberVisitReorder = z.infer<typeof jobberVisitReorderSchema>;
+
 export const JOBBER_VISIT_CHANGE_SCHEMAS = {
   TEAM: jobberVisitTeamSchema,
   SCHEDULE: jobberVisitScheduleSchema,
   DETAILS: jobberVisitTextSchema,
   COMPLETE: jobberVisitCompleteSchema,
   DELETE: jobberVisitDeleteSchema,
+  ORDER: jobberVisitOrderSchema,
 } as const;
 
 export interface JobberVisitChangeValues {
@@ -86,6 +107,7 @@ export interface JobberVisitChangeValues {
   DETAILS: JobberVisitText;
   COMPLETE: JobberVisitComplete;
   DELETE: Record<string, never>;
+  ORDER: JobberVisitOrder;
 }
 
 /** Where one change of the office's stands. */

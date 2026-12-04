@@ -1,6 +1,6 @@
 import type { JobberDayComparison, JobberDayRow } from '@texasrenters/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ScheduleCalendar, type ScheduleCalendarState } from './schedule-calendar';
@@ -855,5 +855,96 @@ describe('a card dragged to another column', () => {
     const card = await screen.findByRole('button', { name: /40 Jobber St - Zone 2/ });
     expect(card.getAttribute('draggable')).toBeNull();
     expect(document.querySelector('[data-drop-anytime]')).toBeNull();
+  });
+});
+
+/**
+ * The office, 2026-12-04, dragging a card among Amy's four Anytime visits with
+ * the map open: "when dragging the cards in calendar for route optimiziation,
+ * the map should also change ... it follow the order of the card". Places invented.
+ */
+describe("a card dragged up or down its own Anytime list", () => {
+  const data = () => ({ dataTransfer: { setData: vi.fn(), effectAllowed: '', dropEffect: '' } });
+  // jsdom has no DragEvent, so where the pointer is has to be put on the event by hand.
+  const at = (kind: 'dragOver' | 'drop', target: Element, clientY: number) => {
+    const event = createEvent[kind](target, data());
+    Object.defineProperty(event, 'clientY', { value: clientY });
+    fireEvent(target, event);
+  };
+  const work = (id: string, property: string, order: number) =>
+    row({
+      inspectionId: null,
+      jobberVisitId: id,
+      key: `work:${id}`,
+      property,
+      technicianId: 'tech-a',
+      status: null,
+      here: null,
+      jobber: { startAt: null, technician: 'Ada Lane', title: property, completed: false, order },
+      jobberWork: true,
+    });
+  const writes = () => sent.calls.filter((call) => call.method !== 'GET');
+  beforeEach(() => {
+    sent.calls = [];
+    asked.days['2026-11-04'] = {
+      ...day('2026-11-04', [work('v-1', '1 First St', 4), work('v-2', '2 Second St', 9), work('v-3', '3 Third St', 12)]),
+      scheduleEdits: 'test',
+    };
+  });
+
+  it("saves the new order in one request, of the visits whose place changed, and reads nothing of Jobber's for it", async () => {
+    mount({ map: true });
+    const third = await screen.findByRole('button', { name: /3 Third St/ });
+    // The map's stops are the calendar's rows, in the calendar's order.
+    expect(screen.getByTestId('map-stops').textContent).toBe('1 First St | 2 Second St | 3 Third St');
+
+    fireEvent.dragStart(third, data());
+    const ada = document.querySelector('[data-drop-anytime="tech-a"]')!;
+    // Above the middle of every other card: the top of the list.
+    at('dragOver', ada, -1);
+    expect(document.querySelector('[data-insert-mark]')).not.toBeNull();
+    expect(sent.calls).toEqual([]);
+
+    at('drop', ada, -1);
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(sent.calls).toEqual([
+      {
+        path: '/api/v1/admin/integrations/jobber/day/order',
+        method: 'PUT',
+        body: {
+          visits: [
+            { jobberVisitId: 'v-3', order: 4 },
+            { jobberVisitId: 'v-1', order: 9 },
+            { jobberVisitId: 'v-2', order: 12 },
+          ],
+        },
+      },
+    ]);
+    expect(document.querySelector('[data-insert-mark]')).toBeNull();
+  });
+
+  it('sends nothing when the card is let go where it already was', async () => {
+    mount();
+    const third = await screen.findByRole('button', { name: /3 Third St/ });
+    fireEvent.dragStart(third, data());
+    const ada = document.querySelector('[data-drop-anytime="tech-a"]')!;
+    // Below the middle of every other card: the foot of the list, where it is.
+    at('dragOver', ada, 5);
+    at('drop', ada, 5);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(sent.calls).toEqual([]);
+  });
+
+  it("is the other column's change, not an order, when it is dropped on somebody else", async () => {
+    mount();
+    const third = await screen.findByRole('button', { name: /3 Third St/ });
+    fireEvent.dragStart(third, data());
+    const zoe = document.querySelector('[data-drop-anytime="tech-z"]')!;
+    at('dragOver', zoe, -1);
+    // The whole ground is lit; there is no line to land on in a list it is not in.
+    expect(document.querySelector('[data-insert-mark]')).toBeNull();
+    at('drop', zoe, -1);
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0]!.path).toBe('/api/v1/admin/integrations/jobber/day/visits/v-3/team');
   });
 });
