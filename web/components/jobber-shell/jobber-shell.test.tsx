@@ -37,6 +37,8 @@ vi.mock('@/lib/queries', () => ({ useUnassignedCount: () => ({ data: 4 }) }));
 // The top bar's search, bell and clocks need the whole app around them; the
 // frame test is about the frame.
 vi.mock('./jobber-top-bar', () => ({ JobberTopBar: () => <header>top bar</header> }));
+// Asks the server about video storage; tested on its own (video-storage-banner.test.tsx).
+vi.mock('@/components/video-storage-banner', () => ({ VideoStorageBanner: () => null }));
 
 const EVERYTHING = [
   'dashboard:read',

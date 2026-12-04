@@ -3,6 +3,7 @@
 import { useLayoutEffect, type CSSProperties, type ReactNode } from 'react';
 
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar';
+import { VideoStorageBanner } from '@/components/video-storage-banner';
 
 import { JobberSidebar } from './jobber-sidebar';
 import { JobberTopBar } from './jobber-top-bar';
@@ -64,7 +65,10 @@ export function JobberShell({
           <div className="bg-background min-h-[calc(100svh-var(--app-header-height))] min-w-0 rounded-t-lg border border-b-0">
             {/* Capped and centred as in the classic shell; the right margin a
                 little wider for the imports handle against the right edge. */}
-            <div className="mx-auto w-full max-w-[1600px] min-w-0 p-4 pr-6 sm:p-6 sm:pr-8">{children}</div>
+            <div className="mx-auto w-full max-w-[1600px] min-w-0 p-4 pr-6 sm:p-6 sm:pr-8">
+              <VideoStorageBanner />
+              {children}
+            </div>
           </div>
         </SidebarInset>
       </div>

@@ -1,6 +1,10 @@
 import { generateKeyPairSync } from 'node:crypto';
 
-import { CloudflareStreamService, saveFileName } from '../src/media/cloudflare-stream.service';
+import {
+  CloudflareStreamService,
+  saveFileName,
+  STREAM_STORAGE_FULL_MESSAGE,
+} from '../src/media/cloudflare-stream.service';
 
 const ORIGINAL_ENV = { ...process.env };
 const originalFetch = global.fetch;
@@ -308,5 +312,151 @@ describe('the name a saved recording gets', () => {
   it('stays within 120 characters and is never empty', () => {
     expect(saveFileName('a'.repeat(300))).toHaveLength(120);
     expect(saveFileName('***')).toBe('recording');
+  });
+});
+
+/**
+ * Stream's plan filled on 2026-12-04 and Cloudflare refused every upload link;
+ * the phone was told only "Cloudflare Stream rejected the request.".
+ */
+describe('a full storage plan', () => {
+  const uploadInput = { uploadLengthBytes: 1024, maxDurationSeconds: 660, metadata: {} };
+
+  /** Cloudflare's answers by path: the upload link, then the storage reading. */
+  function cloudflare({
+    create,
+    usage,
+  }: {
+    create: { status: number; body?: string };
+    usage?: { totalStorageMinutes: number; totalStorageMinutesLimit: number | null; videoCount: number } | 'down';
+  }) {
+    const fetchMock = jest.fn(async (url: string) => {
+      if (url.endsWith('/stream/storage-usage')) {
+        if (usage === 'down' || !usage)
+          return { ok: false, status: 500, headers: new Headers(), text: async () => 'down', json: async () => ({}) };
+        return { ok: true, status: 200, headers: new Headers(), text: async () => '', json: async () => ({ result: usage }) };
+      }
+      if (create.status === 201)
+        return {
+          ok: true,
+          status: 201,
+          headers: new Headers({ location: 'https://upload.cloudflarestream.com/tus/x', 'stream-media-id': 'uid-1' }),
+          text: async () => '',
+          json: async () => ({}),
+        };
+      return {
+        ok: false,
+        status: create.status,
+        headers: new Headers(),
+        text: async () => create.body ?? '',
+        json: async () => ({}),
+      };
+    });
+    global.fetch = fetchMock as never;
+    return fetchMock;
+  }
+
+  it('names a refusal made while the plan has no room: 507 STREAM_STORAGE_FULL, which the phone asks again after', async () => {
+    configure();
+    cloudflare({
+      create: { status: 429, body: '{"errors":[{"code":10000,"message":"Too many requests"}]}' },
+      usage: { totalStorageMinutes: 1003, totalStorageMinutesLimit: 1000, videoCount: 372 },
+    });
+
+    const refused = new CloudflareStreamService().createDirectUpload(uploadInput);
+    await expect(refused).rejects.toMatchObject({ code: 'STREAM_STORAGE_FULL' });
+    await expect(refused).rejects.toMatchObject({ status: 507 });
+    await expect(refused).rejects.toThrow(STREAM_STORAGE_FULL_MESSAGE);
+  });
+
+  it('names a refusal Cloudflare words as one about storage, though the reading is down', async () => {
+    configure();
+    cloudflare({
+      create: { status: 413, body: '{"errors":[{"message":"Storage capacity exceeded"}]}' },
+      usage: 'down',
+    });
+
+    await expect(new CloudflareStreamService().createDirectUpload(uploadInput)).rejects.toMatchObject({
+      code: 'STREAM_STORAGE_FULL',
+    });
+  });
+
+  it('leaves any other refusal as the plain one it was', async () => {
+    configure();
+    cloudflare({
+      create: { status: 429, body: 'Too many requests' },
+      usage: { totalStorageMinutes: 400, totalStorageMinutesLimit: 1000, videoCount: 120 },
+    });
+
+    await expect(new CloudflareStreamService().createDirectUpload(uploadInput)).rejects.toMatchObject({
+      code: 'STREAM_REQUEST_FAILED',
+      status: 502,
+    });
+  });
+
+  it('reads the plan and says how full it is', async () => {
+    configure();
+    const fetchMock = cloudflare({
+      create: { status: 201 },
+      usage: { totalStorageMinutes: 925, totalStorageMinutesLimit: 1000, videoCount: 340 },
+    });
+
+    await expect(new CloudflareStreamService().storageUsage()).resolves.toMatchObject({
+      minutesStored: 925,
+      minutesLimit: 1000,
+      videoCount: 340,
+      state: 'NEARLY_FULL',
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://api.cloudflare.com/client/v4/accounts/acct-1/stream/storage-usage',
+      expect.objectContaining({ method: 'GET' }),
+    );
+  });
+
+  it('asks Cloudflare once however many pages ask at once, and again only when the reading is old', async () => {
+    configure();
+    const fetchMock = cloudflare({
+      create: { status: 201 },
+      usage: { totalStorageMinutes: 400, totalStorageMinutesLimit: 1000, videoCount: 120 },
+    });
+    const service = new CloudflareStreamService();
+
+    await Promise.all([service.storageUsage(), service.storageUsage(), service.storageUsage()]);
+    await service.storageUsage();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 16 * 60_000);
+    await service.storageUsage();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('forgets a full reading once an upload link is made again, so the warning goes with the problem', async () => {
+    configure();
+    cloudflare({
+      create: { status: 429 },
+      usage: { totalStorageMinutes: 1003, totalStorageMinutesLimit: 1000, videoCount: 372 },
+    });
+    const service = new CloudflareStreamService();
+    await expect(service.createDirectUpload(uploadInput)).rejects.toMatchObject({ code: 'STREAM_STORAGE_FULL' });
+    expect((await service.storageUsage())?.state).toBe('FULL');
+
+    // Storage added: the link is made, and the next reading is a new look.
+    const afterAdding = cloudflare({
+      create: { status: 201 },
+      usage: { totalStorageMinutes: 1003, totalStorageMinutesLimit: 2000, videoCount: 372 },
+    });
+    await service.createDirectUpload(uploadInput);
+    expect((await service.storageUsage())?.state).toBe('OK');
+    expect(afterAdding.mock.calls.map(([url]) => url)).toEqual([
+      'https://api.cloudflare.com/client/v4/accounts/acct-1/stream?direct_user=true',
+      'https://api.cloudflare.com/client/v4/accounts/acct-1/stream/storage-usage',
+    ]);
+  });
+
+  it('reads nothing, and asks nothing, where Stream is not configured', async () => {
+    delete process.env.CLOUDFLARE_ACCOUNT_ID;
+    const fetchMock = mockFetch({});
+    await expect(new CloudflareStreamService().storageUsage()).resolves.toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
