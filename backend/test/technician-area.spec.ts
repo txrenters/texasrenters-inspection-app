@@ -59,14 +59,17 @@ function buildPrisma(overrides: Record<string, unknown> = {}) {
     areaChecklistItem: { createMany: jest.fn().mockResolvedValue({ count: 0 }) },
     // Returns the whole selected row: createArea now selects the room inside
     // the transaction instead of re-reading it afterwards.
-    inspectionArea: { create: jest.fn().mockResolvedValue(roomRecord) },
+    inspectionArea: {
+      create: jest.fn().mockResolvedValue(roomRecord),
+      upsert: jest.fn().mockResolvedValue(roomRecord),
+    },
     auditLog: { create: jest.fn().mockResolvedValue({}) },
   };
   const prisma = {
     inspection: { findFirst: jest.fn().mockResolvedValue(inspectionRecord) },
     property: { upsert: jest.fn().mockResolvedValue({ id: 'bld-1' }) },
     propertyArea: {
-      findFirst: jest.fn().mockResolvedValue(null),
+      findMany: jest.fn().mockResolvedValue([]),
       aggregate: jest.fn().mockResolvedValue({ _max: { inspectionOrder: 4 } }),
     },
     propertyFloor: {
@@ -193,20 +196,24 @@ describe('technician manual area creation', () => {
     });
   });
 
-  it('rejects a duplicate area name on the same floor', async () => {
-    const { prisma } = buildPrisma({
+  /** The areas of that name on that floor the property already has. */
+  function withSameName(...areas: Record<string, unknown>[]) {
+    return buildPrisma({
       propertyArea: {
-        findFirst: jest.fn().mockResolvedValue({ id: 'existing', inspectionAreas: [] }),
+        findMany: jest.fn().mockResolvedValue(
+          areas.map((area) => ({
+            id: 'existing',
+            status: 'APPROVED',
+            source: 'TECHNICIAN',
+            archivedAt: null,
+            inspectionAreas: [],
+            ...area,
+          })),
+        ),
         aggregate: jest.fn().mockResolvedValue({ _max: { inspectionOrder: 4 } }),
       },
     });
-    await expect(
-      service(prisma).createArea(technician, 'insp-1', {
-        name: 'Backyard',
-        environment: 'OUTDOOR' as never,
-      }),
-    ).rejects.toMatchObject({ status: 409, code: 'DUPLICATE_AREA' });
-  });
+  }
 
   it('returns the existing area when a timed-out attempt is retried', async () => {
     // The mobile client gives up after 15s. Adding an area used to take ~14s of
@@ -214,14 +221,7 @@ describe('technician manual area creation', () => {
     // showing a failure — and the retry then hit DUPLICATE_AREA for the
     // technician's own area. If it is already part of this inspection, hand it
     // back instead.
-    const { prisma, tx } = buildPrisma({
-      propertyArea: {
-        findFirst: jest
-          .fn()
-          .mockResolvedValue({ id: 'existing', inspectionAreas: [{ id: 'room-1' }] }),
-        aggregate: jest.fn().mockResolvedValue({ _max: { inspectionOrder: 4 } }),
-      },
-    });
+    const { prisma, tx } = withSameName({ inspectionAreas: [{ id: 'room-1' }] });
 
     const result = await service(prisma).createArea(technician, 'insp-1', {
       name: 'Backyard',
@@ -229,26 +229,85 @@ describe('technician manual area creation', () => {
     });
 
     expect(result).toMatchObject({ name: 'Backyard', source: 'TECHNICIAN' });
+    expect(prisma.inspectionArea.findUniqueOrThrow).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 'room-1' } }),
+    );
     // Nothing written twice: no second area, no second audit entry.
     expect(tx.propertyArea.create).not.toHaveBeenCalled();
+    expect(tx.inspectionArea.upsert).not.toHaveBeenCalled();
     expect(tx.auditLog.create).not.toHaveBeenCalled();
   });
 
-  it('still rejects a name reused from a different inspection', async () => {
-    // Same name on the same floor, but not part of this inspection — a real
-    // collision, not a retry, and it must keep failing.
-    const { prisma } = buildPrisma({
-      propertyArea: {
-        findFirst: jest.fn().mockResolvedValue({ id: 'existing', inspectionAreas: [] }),
-        aggregate: jest.fn().mockResolvedValue({ _max: { inspectionOrder: 4 } }),
-      },
+  it('prefers the area already on this inspection over another spelling of it', async () => {
+    // "Living room" from one visit and "Living Room" on this one: the retry
+    // must hand back this inspection's own, not put a second living room on it.
+    const { prisma, tx } = withSameName(
+      { id: 'other-spelling' },
+      { id: 'existing', inspectionAreas: [{ id: 'room-1' }] },
+    );
+
+    await service(prisma).createArea(technician, 'insp-1', {
+      name: 'Backyard',
+      environment: 'OUTDOOR' as never,
     });
+
+    expect(prisma.inspectionArea.findUniqueOrThrow).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 'room-1' } }),
+    );
+    expect(tx.inspectionArea.upsert).not.toHaveBeenCalled();
+  });
+
+  it("puts the property's own room on the inspection when this visit was not given it", async () => {
+    // 2607 Plymouth Rock, 2026-12-04: the 11-16 move-out added "Bedroom 3";
+    // the move-in did not list it, and adding it was refused seven times in
+    // two minutes. The technician got past it as "Bed  3", a second room.
+    const { prisma, tx } = withSameName({ id: 'bedroom-3' });
+
+    const result = await service(prisma).createArea(technician, 'insp-1', {
+      name: 'bedroom 3',
+      environment: 'INDOOR' as never,
+    });
+
+    expect(tx.inspectionArea.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { inspectionId_propertyAreaId: { inspectionId: 'insp-1', propertyAreaId: 'bedroom-3' } },
+        create: expect.objectContaining({ inspectionId: 'insp-1', propertyAreaId: 'bedroom-3', completionStatus: 'PENDING' }),
+        update: {},
+      }),
+    );
+    // The room the property has, not another one beside it -- and so no new
+    // checklist and no provider call for one.
+    expect(tx.propertyArea.create).not.toHaveBeenCalled();
+    expect(prisma.propertyFloor.create).not.toHaveBeenCalled();
+    expect(tx.auditLog.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        action: 'TECHNICIAN_AREA_ADDED',
+        entityId: 'bedroom-3',
+        metadata: expect.objectContaining({ inspectionId: 'insp-1', propertyRoomReused: true }),
+      }),
+    });
+    expect(result).toMatchObject({ id: 'room-1' });
+  });
+
+  it.each([
+    ['not approved yet', { status: 'DRAFT' }],
+    ['rejected by the office', { status: 'REJECTED' }],
+    ['set aside', { archivedAt: new Date('2026-11-01T00:00:00Z') }],
+    ["an HVAC visit's subject", { source: 'SYSTEM' }],
+  ])('still refuses a name the property holds for an area %s, and says why', async (_case, area) => {
+    const { prisma, tx } = withSameName(area);
     await expect(
       service(prisma).createArea(technician, 'insp-1', {
         name: 'Backyard',
         environment: 'OUTDOOR' as never,
       }),
-    ).rejects.toMatchObject({ status: 409, code: 'DUPLICATE_AREA' });
+    ).rejects.toMatchObject({
+      status: 409,
+      code: 'DUPLICATE_AREA',
+      message: expect.stringContaining('already has an area called “Backyard”'),
+    });
+    expect(tx.inspectionArea.upsert).not.toHaveBeenCalled();
+    expect(tx.propertyArea.create).not.toHaveBeenCalled();
   });
 
   it('does not re-read the room it just wrote', async () => {

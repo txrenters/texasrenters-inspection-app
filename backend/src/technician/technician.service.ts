@@ -20,6 +20,7 @@ import {
   inspectionRequiresAreaRecording,
   inspectionRequiresEveryArea,
   keywordsFromLabel,
+  NON_ROOM_SOURCES,
   normalizeFilterSize,
   inspectionAssessesFilters,
   jobServices,
@@ -1843,7 +1844,7 @@ export class TechnicianService {
     // idle waiting — past the app's 15s request timeout. The technician saw a
     // failure for an area that had in fact been created, and retrying then hit
     // the duplicate check below.
-    const [, duplicate, highest, existingFloor] = await Promise.all([
+    const [, sameName, highest, existingFloor] = await Promise.all([
       // Bridge the Propertyware building to an internal Property row (shared id).
       this.prisma.property.upsert({
         where: { id: buildingId },
@@ -1858,7 +1859,9 @@ export class TechnicianService {
           postalCode: building.postalCode || 'Not provided',
         },
       }),
-      this.prisma.propertyArea.findFirst({
+      // Every area of that name on that floor, not the first: one may be on
+      // this inspection already and another not, and the retry must win.
+      this.prisma.propertyArea.findMany({
         where: {
           propertyId: buildingId,
           unitId,
@@ -1866,11 +1869,16 @@ export class TechnicianService {
           floor: { name: { equals: floorName, mode: 'insensitive' } },
         },
         // Whether this area is already part of *this* inspection decides
-        // between an idempotent retry and a genuine name collision.
+        // between an idempotent retry and the property's own room; the rest
+        // decides whether that room can be walked here.
         select: {
           id: true,
+          status: true,
+          source: true,
+          archivedAt: true,
           inspectionAreas: { where: { inspectionId }, select: { id: true }, take: 1 },
         },
+        take: 10,
       }),
       this.prisma.propertyArea.aggregate({
         where: { propertyId: buildingId, unitId },
@@ -1882,25 +1890,77 @@ export class TechnicianService {
       }),
     ]);
 
-    if (duplicate) {
-      const [alreadyInThisInspection] = duplicate.inspectionAreas;
-      // A retry after the first attempt timed out mid-flight. The area exists
-      // and is already part of this inspection, so return what was created
-      // rather than telling the technician their own area is a duplicate —
-      // the same idempotency rule room-video upload already follows.
-      if (alreadyInThisInspection) {
-        const existing = await this.prisma.inspectionArea.findUniqueOrThrow({
-          where: { id: alreadyInThisInspection.id },
+    // A retry after the first attempt timed out mid-flight. The area exists
+    // and is already part of this inspection, so return what was created
+    // rather than telling the technician their own area is a duplicate — the
+    // same idempotency rule room-video upload already follows.
+    const alreadyInThisInspection = sameName.find((area) => area.inspectionAreas.length)?.inspectionAreas[0];
+    if (alreadyInThisInspection) {
+      const existing = await this.prisma.inspectionArea.findUniqueOrThrow({
+        where: { id: alreadyInThisInspection.id },
+        select: technicianRoomSelect,
+      });
+      return this.mapRoom(existing);
+    }
+
+    /**
+     * The property already has this room; this inspection was not given it.
+     *
+     * 2607 Plymouth Rock, 2026-12-04: the 11-16 move-out added "Bedroom 3" and
+     * "Living room". The 12-04 move-in did not list them, and adding them was
+     * refused seven times in two minutes as "already exists on that floor" --
+     * a room the technician could not see and was standing in. They got past
+     * it as "Bed  3" and "LivingRoom", two more rooms on the property, which
+     * the next move-out has to pair with the old names.
+     *
+     * The room the technician named is the property's own, so it is put on
+     * this inspection: its checklist comes with it, and a move-in and move-out
+     * that walk it share the room rather than two spellings of it. Only a room
+     * any visit could walk -- approved, not set aside, not an HVAC subject
+     * (`NON_ROOM_SOURCES`). Anything else is still refused, saying why.
+     */
+    const propertyRoom = sameName.find(
+      (area) =>
+        area.status === PropertyAreaStatus.APPROVED &&
+        !area.archivedAt &&
+        !NON_ROOM_SOURCES.includes(area.source),
+    );
+    if (propertyRoom) {
+      const room = await this.prisma.$transaction(async (tx) => {
+        // An upsert, so two phones -- or a retry racing the first attempt --
+        // adding the same room end with it on the inspection once.
+        const inspectionArea = await tx.inspectionArea.upsert({
+          where: { inspectionId_propertyAreaId: { inspectionId, propertyAreaId: propertyRoom.id } },
+          create: {
+            inspectionId,
+            propertyAreaId: propertyRoom.id,
+            completionStatus: InspectionAreaCompletionStatus.PENDING,
+          },
+          update: {},
           select: technicianRoomSelect,
         });
-        return this.mapRoom(existing);
-      }
+        await tx.auditLog.create({
+          data: {
+            organizationId: user.organizationId,
+            actorUserId: user.id,
+            action: 'TECHNICIAN_AREA_ADDED',
+            entityType: 'PropertyArea',
+            entityId: propertyRoom.id,
+            metadata: { inspectionId, environment: input.environment, category: input.category ?? null, propertyRoomReused: true },
+          },
+        });
+        return inspectionArea;
+      });
+      // Named as the property has it, not as it was typed this time.
+      this.announceAreaAdded(user, inspectionId, room.propertyAreaId, room.propertyArea.name, floorName, building);
+      return this.mapRoom(room);
+    }
+    if (sameName.length)
       throw new ApplicationError(
         409,
         'DUPLICATE_AREA',
-        'An area with this name already exists on that floor.',
+        `This property already has an area called “${name}” on that floor, but the office has not approved it or has set it aside. Give this one a different name, or ask the office.`,
       );
-    }
 
     const nextOrder = (highest._max.inspectionOrder ?? 0) + 1;
 
@@ -2041,6 +2101,19 @@ export class TechnicianService {
       return inspectionArea;
     });
 
+    this.announceAreaAdded(user, inspectionId, room.propertyAreaId, name, floorName, building);
+    return this.mapRoom(room);
+  }
+
+  /** An area a technician put on an inspection, new or the property's own: told to both sides. */
+  private announceAreaAdded(
+    user: AuthenticatedUser,
+    inspectionId: string,
+    areaId: string,
+    areaName: string,
+    floorName: string,
+    building: { name: string | null; addressLine1: string | null },
+  ) {
     this.notifyInspectionChanged(user, inspectionId);
     // Separately to the organization, because this is the one thing a
     // technician does that the office needs to see as it happens: a property
@@ -2053,8 +2126,8 @@ export class TechnicianService {
     try {
       this.technicianEvents?.publishAreaAdded(user.organizationId, {
         inspectionId,
-        areaId: room.propertyAreaId,
-        areaName: name,
+        areaId,
+        areaName,
         floorName,
         propertyName: building.name ?? building.addressLine1 ?? null,
         technicianName: user.displayName,
@@ -2062,7 +2135,6 @@ export class TechnicianService {
     } catch {
       // Deliberately silent; the admin list still refreshes on its own.
     }
-    return this.mapRoom(room);
   }
 
   /**

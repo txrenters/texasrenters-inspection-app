@@ -13,6 +13,7 @@ import { queryKeys } from '../features/queries';
 import { reconcileMobileState } from '../features/state-consistency';
 import { reportError } from '../lib/error-log';
 import { repositories } from '../repositories';
+import { QueuedOfflineError } from '../repositories/api/offline-writes';
 import { InspectionReminderSync } from '../realtime/InspectionReminderSync';
 import { TechnicianRealtimeProvider } from '../realtime/TechnicianRealtimeProvider';
 import { ApiConnectionError, SessionExpiredError } from '../storage/offline-record-cache';
@@ -26,7 +27,7 @@ import { ApiConnectionError, SessionExpiredError } from '../storage/offline-reco
  * user: the `(app)` layout guard reads `useCurrentUser` and redirects to
  * sign-in as soon as it resolves to null.
  */
-function handleQueryError(client: QueryClient, error: unknown, source: string) {
+export function handleQueryError(client: QueryClient, error: unknown, source: string) {
   if (error instanceof SessionExpiredError) {
     // Resolved to null, not removed.
     //
@@ -47,6 +48,17 @@ function handleQueryError(client: QueryClient, error: unknown, source: string) {
   }
   // A locked phone, not a fault: the request goes when the app is next open.
   if (error instanceof SessionUnavailableError) return;
+  /*
+   * Kept on the phone, to be sent when it can -- not a failure. Held writes
+   * end their mutation by throwing this, and each mutation's own `onError`
+   * keeps what was drawn; this cache-wide handler still sees every one.
+   * 22 of the office's phone reports 11-25 to 12-04 were these sentences:
+   * "Saved on this device. It is submitted as soon as its video finishes
+   * uploading." seven times for one move-in in half an hour. A held write
+   * that is finally refused or runs out of attempts is reported by the queue
+   * itself (`reportDroppedWrites`), with its job and area.
+   */
+  if (error instanceof QueuedOfflineError) return;
   void reportError(error, { source });
 }
 
