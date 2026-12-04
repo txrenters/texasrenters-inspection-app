@@ -66,23 +66,73 @@ export function reportDroppedWrites(drops: readonly DroppedWrite[]) {
 /** How many tries before a video still retrying counts as stuck. About six minutes of them. */
 export const VIDEO_STUCK_AFTER_ATTEMPTS = 10;
 
+/** Videos reported `stalled` this run: one is enough to send somebody looking. */
+const videosReportedStalled = new Set<string>();
+
 /**
  * A video that turned FAILED, or -- `stuck` -- one that has retried
  * `VIDEO_STUCK_AFTER_ATTEMPTS` times. A video never gives up on its own, so
  * without the second a recording that can never be sent says nothing either.
+ *
+ * `stalled` (2026-12-04): an upload that stopped moving with the app on
+ * screen, the thing that kept a move-in's last ten videos on the phone on
+ * 2026-12-03 with nothing in the Error log. Once per video until the app is
+ * next started.
  */
 export function reportVideoProblem(
   item: { id: string; inspectionId: string; roomId: string; attemptCount?: number },
   lastError: string,
-  how: 'failed' | 'stuck',
+  how: 'failed' | 'stuck' | 'stalled',
 ) {
+  if (how === 'stalled') {
+    if (videosReportedStalled.has(item.id)) return;
+    videosReportedStalled.add(item.id);
+  }
   send(
     how === 'stuck'
       ? `Video upload ${item.id} still not sent after ${item.attemptCount ?? VIDEO_STUCK_AFTER_ATTEMPTS} attempts: ${lastError}`
-      : `Video upload ${item.id} failed: ${lastError}`,
+      : how === 'stalled'
+        ? `Video upload ${item.id} stopped moving: ${lastError}`
+        : `Video upload ${item.id} failed: ${lastError}`,
     'video-upload',
     item,
   );
+}
+
+/**
+ * End job named videos the queue had never started, long after they were
+ * filmed (2026-12-04). The job goes to the office with them still on the
+ * phone, which is allowed; that none of them had even begun is not normal,
+ * and was the only sign on 2026-12-03 that the queue had stopped forty
+ * minutes before. Said with the video hold's reason when that held them.
+ */
+export function reportVideosNeverStarted(
+  inspectionId: string,
+  { count, oldestMinutes, held }: { count: number; oldestMinutes: number; held?: string },
+) {
+  send(
+    `End job opened uploads for ${count} video${count === 1 ? '' : 's'} the queue never started, the oldest queued ${oldestMinutes} min before.${held ? ` Held: ${held}` : ''}`,
+    'end-job-videos',
+    { inspectionId },
+  );
+}
+
+/**
+ * The phone's upload queue stopped, and was started again beside whatever
+ * stopped it (2026-12-04). Once per job it was holding up, with what was
+ * waiting: on 2026-12-03 ten videos and their photographs sat on a phone for
+ * forty minutes and the office heard nothing.
+ */
+export function reportQueueStalled(
+  jobs: ReadonlyMap<string, { videos: number; photos: number }>,
+  minutes: number,
+) {
+  for (const [inspectionId, waiting] of jobs)
+    send(
+      `The upload queue was busy for ${minutes} min without finishing and was started again. Waiting on this phone: ${waiting.videos} video${waiting.videos === 1 ? '' : 's'}, ${waiting.photos} photo${waiting.photos === 1 ? '' : 's'}.`,
+      'upload-queue',
+      { inspectionId },
+    );
 }
 
 /**

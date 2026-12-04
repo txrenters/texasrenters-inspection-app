@@ -102,11 +102,61 @@ export function platformStartsTransfersNow(): boolean {
   return Platform.OS !== 'ios' || AppState.currentState !== 'background';
 }
 
+/**
+ * How long a recording may hold its place without moving a byte before it
+ * stops keeping the others waiting (2026-12-04).
+ *
+ * A place was given back only when the upload holding it ended, however long
+ * that took, so one that never ended held it for good -- and four of them, or
+ * one sent alone, stopped every other recording on the phone. On 2026-12-03 a
+ * move-in's last ten rooms were filmed and submitted, and not one of them was
+ * even started. Past this, the recording keeps its place, so it is never sent
+ * twice at once, but the others go beside it, and it is reported once.
+ *
+ * Longer than `STALLED_AFTER_MS`, which ends a transfer that sends nothing
+ * with the app on screen: this is for whatever else might never answer.
+ */
+export const SLOT_STALLED_AFTER_MS = 10 * 60_000;
+
+export interface UploadSlotsOptions {
+  now?: () => number;
+  stalledAfterMs?: number;
+  /** Whether the app is on screen: only that time counts towards `SLOT_STALLED_AFTER_MS`. */
+  watching?: () => boolean;
+  /** Called with a listener for the app coming back on screen; returns nothing to keep. */
+  onForeground?: (listener: () => void) => void;
+}
+
 /** The recordings in flight. Module state, like the lock it replaces: one queue per app. */
-export function createUploadSlots(limit = uploadsAtOnce()) {
-  /** Recording id → whether it goes alone. */
-  const held = new Map<string, boolean>();
-  const onlyOne = (id: string) => [...held.keys()].every((other) => other === id);
+export function createUploadSlots(
+  limit = uploadsAtOnce(),
+  {
+    now = Date.now,
+    stalledAfterMs = SLOT_STALLED_AFTER_MS,
+    watching = () => AppState.currentState === 'active',
+    onForeground = (listener) => {
+      AppState.addEventListener('change', (state) => state === 'active' && listener());
+    },
+  }: UploadSlotsOptions = {},
+) {
+  /** Recording id → whether it goes alone, when it last moved, and whether it was reported stalled. */
+  const held = new Map<string, { alone: boolean; movedAt: number; reported: boolean }>();
+  /**
+   * Time off screen is not time stalled: the platform sends behind the lock
+   * screen as it can, and JavaScript may not be awake to hear it. The clock
+   * starts again when the technician is back.
+   */
+  const restartClocks = () => {
+    for (const slot of held.values()) slot.movedAt = now();
+  };
+  onForeground(restartClocks);
+  const moving = (slot: { movedAt: number }) => {
+    if (!watching()) slot.movedAt = now();
+    return now() - slot.movedAt < stalledAfterMs;
+  };
+  /** The places still taken: a recording that has not moved for too long keeps its own, and no other. */
+  const going = () => [...held.values()].filter(moving);
+  const onlyOne = (id: string) => [...held].every(([other, slot]) => other === id || !moving(slot));
 
   return {
     get size() {
@@ -117,13 +167,19 @@ export function createUploadSlots(limit = uploadsAtOnce()) {
     },
     /** Whether a recording with this plan may start now. */
     mayStart(plan: UploadPlan, { filming, handOverNow }: UploadConditions): boolean {
-      if (held.size >= limit || [...held.values()].some(Boolean)) return false;
-      if (plan.alone && held.size > 0) return false;
+      const taken = going();
+      if (taken.length >= limit || taken.some((slot) => slot.alone)) return false;
+      if (plan.alone && taken.length > 0) return false;
       return plan.path === 'whole-file' ? handOverNow : !filming;
     },
     /** Claimed before anything is awaited, so two ticks never take the same recording. */
     start(id: string, plan: UploadPlan) {
-      held.set(id, plan.alone);
+      held.set(id, { alone: plan.alone, movedAt: now(), reported: false });
+    },
+    /** The recording moved: a session, a byte, an answer. */
+    moved(id: string) {
+      const slot = held.get(id);
+      if (slot) slot.movedAt = now();
     },
     /**
      * Asked before every chunk: alone, and not during a take. A recording that
@@ -132,6 +188,16 @@ export function createUploadSlots(limit = uploadsAtOnce()) {
     mayChunk(id: string, filming: boolean): boolean {
       return !filming && onlyOne(id);
     },
+    /** Recordings that stopped moving since last asked; each is named once. */
+    newlyStalled(): string[] {
+      const stalled: string[] = [];
+      for (const [id, slot] of held)
+        if (!slot.reported && !moving(slot)) {
+          slot.reported = true;
+          stalled.push(id);
+        }
+      return stalled;
+    },
     finish(id: string) {
       held.delete(id);
     },
@@ -139,3 +205,55 @@ export function createUploadSlots(limit = uploadsAtOnce()) {
 }
 
 export type UploadSlots = ReturnType<typeof createUploadSlots>;
+
+/**
+ * How long one pass of the upload runner may run before the next may start
+ * beside it (2026-12-04). See `createDrainLock`.
+ */
+export const DRAIN_STALLED_AFTER_MS = 10 * 60_000;
+
+/**
+ * Lets one pass of the upload runner run at a time, as `running` did -- until
+ * a pass has run for `DRAIN_STALLED_AFTER_MS`.
+ *
+ * A pass waits for what it sends. One that never ended kept every pass after
+ * it from starting, for as long as the app stayed open: no photograph went,
+ * no failed video was tried again, and nothing said so (2026-12-03, the last
+ * forty minutes of a move-in). Past that time the next pass starts beside it,
+ * and says how long the one before had run, once. The stuck pass still owns
+ * the recordings it holds (`createUploadSlots`), so nothing is sent twice at
+ * once; one that ends late changes nothing for the pass that replaced it.
+ *
+ * Only time on screen counts, as for the recordings' places: a pass left
+ * waiting behind the lock screen is the platform sending, not a stuck queue.
+ */
+export function createDrainLock({
+  now = Date.now,
+  stalledAfterMs = DRAIN_STALLED_AFTER_MS,
+  watching = () => AppState.currentState === 'active',
+  onForeground = (listener) => {
+    AppState.addEventListener('change', (state) => state === 'active' && listener());
+  },
+}: Omit<UploadSlotsOptions, 'stalledAfterMs'> & { stalledAfterMs?: number } = {}) {
+  let current: { token: number; since: number } | null = null;
+  let next = 0;
+  onForeground(() => {
+    if (current) current.since = now();
+  });
+  return {
+    /** A pass may run: its token, and how long a pass it replaced had run, if it replaced one. */
+    acquire(): { token: number; replacedAfterMs?: number } | null {
+      const at = now();
+      if (current && !watching()) current.since = at;
+      if (current && at - current.since < stalledAfterMs) return null;
+      const replacedAfterMs = current ? at - current.since : undefined;
+      next += 1;
+      current = { token: next, since: at };
+      return replacedAfterMs === undefined ? { token: next } : { token: next, replacedAfterMs };
+    },
+    /** The pass is over; a pass that was replaced changes nothing. */
+    release(token: number) {
+      if (current?.token === token) current = null;
+    },
+  };
+}

@@ -10,13 +10,15 @@ import { runRecordingRescueOnce } from '../media/recording-rescue';
 import { sendUnsentTakes } from '../media/unsent-takes.phone';
 import type { UnsentReason } from '../media/unsent-takes';
 import { backgroundUploader } from '../media/background-upload';
-import { uploadsAtOnce } from '../media/upload-slots';
+import { createDrainLock, platformStartsTransfersNow, uploadsAtOnce } from '../media/upload-slots';
 import { subscribeToVideoGate, videoGate } from '../media/video-hold';
 import { snapshotsAwaitingUpload, uploadSnapshotNow } from '../media/snapshot-upload';
 import { useDemoStore } from '../stores/demo.store';
 import { verifyQueries } from '../features/state-consistency';
 import { evaluateUploadGate } from '../lib/connectivity';
 import { reportError } from '../lib/error-log';
+import { reportQueueStalled } from '../lib/work-reports';
+import { STILL_SENDING } from '../media/videos-still-sending';
 import { repositories } from '../repositories';
 import { drainOfflineWrites } from '../repositories/api/offline-writes';
 import { sendQueuedWrite } from '../repositories/api/repositories';
@@ -47,6 +49,28 @@ const MAX_DRAIN_PASSES = 25;
  */
 const PHOTOS_HANDED_OVER_AT_ONCE = 3;
 
+/** One pass at a time, unless one has run far too long; see `createDrainLock`. One runner per app. */
+const drainLock = createDrainLock();
+/** Photographs a pass is sending, so a pass started beside a stuck one never sends the same one. */
+const claimedPhotos = new Set<string>();
+
+/** What is still on this phone, by job: for the report when the queue had stopped. */
+function waitingByJob(): Map<string, { videos: number; photos: number }> {
+  const { uploads, snapshots, selectedUserId } = useDemoStore.getState();
+  const jobs = new Map<string, { videos: number; photos: number }>();
+  const job = (id: string) => {
+    let entry = jobs.get(id);
+    if (!entry) jobs.set(id, (entry = { videos: 0, photos: 0 }));
+    return entry;
+  };
+  for (const item of uploads)
+    if (item.id.startsWith('local-upload-') && item.ownerUserId === selectedUserId && STILL_SENDING.has(item.status))
+      job(item.inspectionId).videos += 1;
+  for (const snapshot of snapshots ?? [])
+    if (snapshot.uploadStatus !== 'UPLOADED' && snapshot.ownerUserId === selectedUserId) job(snapshot.inspectionId).photos += 1;
+  return jobs;
+}
+
 /**
  * Runs the durable device queues independently of whichever screen is open.
  *
@@ -57,7 +81,6 @@ const PHOTOS_HANDED_OVER_AT_ONCE = 3;
  */
 export function UploadQueueRunner() {
   const client = useQueryClient();
-  const running = useRef(false);
   const autoUpload = usePreferencesStore((state) => state.autoUpload);
   const wifiOnlyUploads = usePreferencesStore((state) => state.wifiOnlyUploads);
   // Select primitives, never an object literal: zustand v5 compares with
@@ -83,8 +106,12 @@ export function UploadQueueRunner() {
     // requests that stop when the phone is locked, and picks up from
     // Cloudflare's confirmed offset when the app is next open -- with a fresh
     // upload link if the old one lapsed while it waited.
-    if (!allowed || running.current) return;
-    running.current = true;
+    if (!allowed) return;
+    const lease = drainLock.acquire();
+    if (!lease) return;
+    // The pass before never finished: said once, with what it left waiting.
+    if (lease.replacedAfterMs !== undefined)
+      reportQueueStalled(waitingByJob(), Math.round(lease.replacedAfterMs / 60_000));
     // The charge, for the video hold: at most one question to the phone a
     // minute, since Android announces it only near its low-battery warning.
     void readPowerState();
@@ -133,20 +160,27 @@ export function UploadQueueRunner() {
        * either way.
        */
       // Claimed before anything is awaited, so two drains never send the same one.
-      const claimed = new Set<string>();
       const drainPhotographs = async () => {
         let sentPhotographs = 0;
-        for (let pass = 0; pass < MAX_DRAIN_PASSES; pass += 1) {
+        for (let round = 0; round < MAX_DRAIN_PASSES; round += 1) {
           // Photographs wait for a take to end as the recordings do.
           if (isCaptureActive()) break;
+          /**
+           * And, on an iPhone, for the app to be on screen, as a whole video
+           * does (2026-12-04). iOS holds an upload handed to it from the
+           * background until it sees fit -- Wi-Fi, a charger -- and the pass
+           * waited on it. The ones handed over before the phone was put away
+           * carry on as before.
+           */
+          if (!platformStartsTransfersNow()) break;
           const { snapshots, updateSnapshot } = useDemoStore.getState();
-          const due = snapshotsAwaitingUpload(snapshots ?? []).find((snapshot) => !claimed.has(snapshot.id));
+          const due = snapshotsAwaitingUpload(snapshots ?? []).find((snapshot) => !claimedPhotos.has(snapshot.id));
           if (!due) break;
-          claimed.add(due.id);
+          claimedPhotos.add(due.id);
           try {
             await uploadSnapshotNow(due, { update: updateSnapshot });
           } finally {
-            claimed.delete(due.id);
+            claimedPhotos.delete(due.id);
           }
           sentPhotographs += 1;
           // No uploads-list refresh here. That list is the recordings' alone --
@@ -177,7 +211,7 @@ export function UploadQueueRunner() {
         queryKeys.dashboard,
       ]);
     } finally {
-      running.current = false;
+      drainLock.release(lease.token);
     }
   }, [allowed, client]);
 

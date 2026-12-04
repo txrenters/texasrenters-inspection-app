@@ -39,6 +39,11 @@ jest.mock('expo-file-system/legacy', () => ({
   getInfoAsync: async () => ({ exists: true, size: 12_000_000 }),
 }));
 jest.mock('../src/media/room-snapshot-flush', () => ({ flushRoomSnapshotsNow: async () => undefined }));
+const mockNeverStarted = jest.fn();
+jest.mock('../src/lib/work-reports', () => ({
+  ...jest.requireActual('../src/lib/work-reports'),
+  reportVideosNeverStarted: (...args: unknown[]) => mockNeverStarted(...args),
+}));
 
 const TECHNICIAN = 'tech-1';
 
@@ -119,6 +124,7 @@ function server(options: { refuseField?: boolean } = {}) {
 
 beforeEach(() => {
   mockStore.clear();
+  mockNeverStarted.mockClear();
   useNetworkStore.setState({ isOnline: true, isResolved: true });
   useDemoStore.setState({ selectedUserId: TECHNICIAN, uploads: [], media: [] } as never);
 });
@@ -178,5 +184,51 @@ describe('End job with videos still on the phone', () => {
 
     const ends = calls.filter((call) => call.url.endsWith('/complete'));
     expect(ends.map((call) => call.body)).toEqual([{ videosStillSending: ['local-media-1'] }, null]);
+  });
+});
+
+/**
+ * The only sign, on 2026-12-03, that the phone's queue had stopped forty
+ * minutes before: End job opening uploads for ten videos at once, the oldest
+ * filmed long before. The office now hears of it with the job.
+ */
+describe('End job naming videos the queue never started', () => {
+  const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+
+  it('tells the office when one of them was filmed long before', async () => {
+    useDemoStore.setState({
+      uploads: [upload(1, { createdAt: minutesAgo(38) }), upload(2, { createdAt: minutesAgo(2) })],
+      media: [media(1), media(2)],
+    } as never);
+    server();
+
+    await new ApiInspectionRepository().complete('job-1');
+
+    expect(mockNeverStarted).toHaveBeenCalledTimes(1);
+    expect(mockNeverStarted).toHaveBeenCalledWith('job-1', expect.objectContaining({ count: 2, oldestMinutes: 38 }));
+  });
+
+  it('says nothing about the last room or two, still waiting their turn', async () => {
+    useDemoStore.setState({
+      uploads: [upload(1, { createdAt: minutesAgo(4) }), upload(2, { createdAt: minutesAgo(1) })],
+      media: [media(1), media(2)],
+    } as never);
+    server();
+
+    await new ApiInspectionRepository().complete('job-1');
+
+    expect(mockNeverStarted).not.toHaveBeenCalled();
+  });
+
+  it('says nothing about a video the queue had started, however long ago it was filmed', async () => {
+    useDemoStore.setState({
+      uploads: [upload(1, { createdAt: minutesAgo(90), serverVideoId: 'video-1', streamUid: 'uid-1' })],
+      media: [media(1)],
+    } as never);
+    server();
+
+    await new ApiInspectionRepository().complete('job-1');
+
+    expect(mockNeverStarted).not.toHaveBeenCalled();
   });
 });
