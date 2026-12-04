@@ -329,7 +329,11 @@ export function compareJobberDay(input: DayInput): JobberDayComparison {
     if (!payload?.startAt || businessDate(new Date(payload.startAt)) !== input.date) continue;
     if (visit.status !== 'IMPORTED' && unseen(visit)) continue;
 
-    if (OTHER_WORK.has(visit.status)) {
+    // Its inspection on another day here. A work order follows a visit Jobber
+    // does not import (2026-12-04): one started here keeps its day, and its
+    // visit is that difference, not other work.
+    const elsewhere = visit.inspectionId ? input.linkedElsewhere.get(visit.inspectionId) : undefined;
+    if (OTHER_WORK.has(visit.status) && !elsewhere) {
       otherWork.push({
         jobberVisitId: visit.jobberVisitId,
         title: payload.title ?? null,
@@ -354,7 +358,6 @@ export function compareJobberDay(input: DayInput): JobberDayComparison {
     }
     countJobber(payload);
 
-    const elsewhere = visit.inspectionId ? input.linkedElsewhere.get(visit.inspectionId) : undefined;
     const people = peopleHere(payload);
     const state: JobberDayState = elsewhere ? 'DAY_DIFFERS' : 'ONLY_IN_JOBBER';
     rows.push({

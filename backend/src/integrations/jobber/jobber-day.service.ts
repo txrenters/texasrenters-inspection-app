@@ -4,6 +4,7 @@ import {
   InspectionStatus,
   JobberConnectionStatus,
   JobberOutboundStatus,
+  JobberVisitImportStatus,
   UserRole,
   WorkOrderImportStatus,
 } from '@prisma/client';
@@ -96,7 +97,25 @@ export class JobberDayService {
       this.technicians(organizationId),
     ]);
 
-    const linked = inspections.map((row) => row.jobberVisitId).filter((id): id is string => Boolean(id));
+    // The Jobber visit each work order of the day follows (2026-12-04): its row names the work
+    // order, which has no visit of its own, so the two are compared and drawn as one card.
+    const workOrderIds = inspections
+      .filter((row) => row.source === InspectionSource.WORK_ORDER && !row.jobberVisitId)
+      .map((row) => row.id);
+    const followed = workOrderIds.length
+      ? await this.prisma.jobberVisitImport.findMany({
+          where: {
+            organizationId,
+            inspectionId: { in: workOrderIds },
+            status: { not: JobberVisitImportStatus.IMPORTED },
+          },
+          select: { jobberVisitId: true, inspectionId: true },
+        })
+      : [];
+    const visitOfWorkOrder = new Map(followed.map((row) => [row.inspectionId!, row.jobberVisitId]));
+    const visitOf = (row: (typeof inspections)[number]) => row.jobberVisitId ?? visitOfWorkOrder.get(row.id) ?? null;
+
+    const linked = inspections.map(visitOf).filter((id): id is string => Boolean(id));
     const visitIds = [...new Set([...linked, ...(await this.visitIdsOn(organizationId, date, start, end))])];
     const visits = await this.storedVisits(organizationId, visitIds);
     const buildingOfProperty = await this.buildingsOf(organizationId, visits);
@@ -140,7 +159,7 @@ export class JobberDayService {
         status: row.status,
         inspectionType: row.inspectionType,
         scheduledStartAt: row.scheduledStartAt,
-        jobberVisitId: row.jobberVisitId,
+        jobberVisitId: visitOf(row),
         walkedAgain: Boolean(row.parentInspectionId || row.followUpInspections.length),
         property:
           row.propertywareBuilding?.addressLine1 ?? row.propertywareBuilding?.name ?? 'Property snapshot',
