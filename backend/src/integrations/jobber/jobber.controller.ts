@@ -30,6 +30,7 @@ import { JobberVisitDetailsService } from './jobber-visit-details.service';
 import { JobberDayService } from './jobber-day.service';
 import { JobberClientService } from './jobber-client.service';
 import { JobberJobService } from './jobber-job.service';
+import { JobberSchemaCheckService } from './jobber-schema-check.service';
 import { JobberMirrorService } from './jobber-mirror.service';
 import { JobberMismatchCheckService } from './jobber-mismatch-check.service';
 import {
@@ -73,6 +74,7 @@ export class JobberIntegrationController {
     private readonly scheduleItems: ScheduleItemService,
     private readonly jobs: JobberJobService,
     private readonly clients: JobberClientService,
+    private readonly schemaCheck: JobberSchemaCheckService,
     private readonly scheduleJobs: ScheduleJobberJobService,
     private readonly scheduleRequests: ScheduleJobberRequestService,
     private readonly mismatchChecks: JobberMismatchCheckService,
@@ -133,6 +135,13 @@ export class JobberIntegrationController {
    * Jobber, kept five minutes and held to a daily ceiling; the rest is this
    * app's own copies. The id is a query value, as a job's is.
    */
+  @Get('schema-check')
+  @RequirePermissions('integrations:manage')
+  schema(@Req() request: AuthenticatedRequest) {
+    // What Jobber's schema has for the names this app guessed at. Introspection only: no record read, nothing changed.
+    return this.schemaCheck.check(request.user.organizationId);
+  }
+
   @Get('clients/details')
   @RequirePermissions('inspections:read')
   clientDetails(@Req() request: AuthenticatedRequest, @Query('id') id?: string) {
