@@ -746,7 +746,7 @@ describe('the day with changes on it', () => {
   });
 
   it('gives a visit the place the office dragged it to, not the one Jobber has', () => {
-    const changes = [change('ORDER', { order: 2 })];
+    const changes = [change('ORDER', { order: 2, over: 16 })];
     const result = day(layChanges(payload({ overrideOrder: 16 }) as never, changes, people), pendingOf(changes));
     expect(result.otherWork[0]).toMatchObject({ order: 2 });
     // Nothing is waiting to be sent, so the card carries no tag for it.
@@ -839,6 +839,8 @@ describe('a card dragged up or down the Anytime list', () => {
     expect(layChanges(payload({ overrideOrder: 5 }) as never, dragged, people).overrideOrder).toBe(5);
     // One with no place in Jobber when it was dragged, and still none.
     expect(layChanges(payload() as never, [change('ORDER', { order: 2, over: null })], people).overrideOrder).toBe(2);
+    // One saved before Jobber's place was kept with it: Jobber refused those, and Jobber's order is shown.
+    expect(layChanges(payload({ overrideOrder: 16 }) as never, [change('ORDER', { order: 2 })], people).overrideOrder).toBe(16);
   });
 
   it('says nothing is waiting for a visit whose only change is its place, and still says so for its other changes', () => {
@@ -850,7 +852,7 @@ describe('a card dragged up or down the Anytime list', () => {
 
   it("is laid over Jobber's order, which is where the calendar and the map read the day's order from", () => {
     const stored: Record<string, unknown> = payload({ overrideOrder: 16 });
-    expect(layChanges(stored as never, [change('ORDER', { order: 2 })], people).overrideOrder).toBe(2);
+    expect(layChanges(stored as never, [change('ORDER', { order: 2, over: 16 })], people).overrideOrder).toBe(2);
     expect(stored.overrideOrder).toBe(16);
   });
 

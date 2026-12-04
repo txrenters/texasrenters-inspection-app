@@ -133,7 +133,9 @@ export function layChanges(
       // Where the office dragged it here: the calendar and the map read the day's order from this.
       // Only while Jobber still has it where it was then: a drag made in Jobber since is the newer word.
       const { order, over } = parsed.data as { order: number; over?: number | null };
-      if (over === undefined || (payload.overrideOrder ?? null) === over) visit = { ...visit, overrideOrder: order };
+      // One saved before Jobber's place was kept with it (v2.5.292 to v2.5.297) cannot say whether Jobber has
+      // moved the visit since, and those were the ones Jobber refused: Jobber's order is shown for them.
+      if (over !== undefined && (payload.overrideOrder ?? null) === over) visit = { ...visit, overrideOrder: order };
     }
   }
   return visit;
