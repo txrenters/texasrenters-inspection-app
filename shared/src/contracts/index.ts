@@ -61,6 +61,7 @@ export interface ApiErrorContract {
 
 export * from './admin.js';
 export * from './jobber-day.js';
+export * from './jobber-mismatch.js';
 export * from './jobber-job.js';
 export * from './jobber-visit-change.js';
 export * from './schedule-item.js';

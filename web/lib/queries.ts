@@ -94,6 +94,7 @@ import type {
   JobberDayComparison,
   JobberVisitDetails,
   JobberAssignee,
+  JobberMismatchCheck,
   JobberPropertyLink,
   JobberSyncResult,
   JobberVisitImport,
@@ -230,6 +231,7 @@ export const keys = {
   jobberQueue: ['admin', 'jobber', 'queue'] as const,
   jobberVisitImports: ['admin', 'jobber', 'visit-imports'] as const,
   jobberAssignees: ['admin', 'jobber', 'assignee-queue'] as const,
+  jobberMismatches: ['admin', 'jobber', 'mismatches'] as const,
   aiSettings: ['admin', 'ai-settings'] as const,
   aiGuidance: ['admin', 'ai-guidance'] as const,
   aiGuidanceSamples: ['admin', 'ai-guidance', 'samples'] as const,
@@ -1561,6 +1563,18 @@ export const useJobberAssignees = () =>
     refetchInterval: 60_000,
   });
 
+/**
+ * The last daily check that work here and in Jobber agree (2026-12-04). The
+ * server makes it once a day; a refetch now and then only picks up a check
+ * somebody else ran from another console.
+ */
+export const useJobberMismatches = () =>
+  useQuery({
+    queryKey: keys.jobberMismatches,
+    queryFn: ({ signal }) => api<{ check: JobberMismatchCheck | null }>(`${JOBBER}/mismatches`, { signal }),
+    refetchInterval: 5 * 60_000,
+  });
+
 export const useJobberVisitImports = () =>
   useQuery({
     queryKey: keys.jobberVisitImports,
@@ -1620,6 +1634,12 @@ export function useJobberMutations() {
           body: JSON.stringify({ reason: input.reason }),
         }),
       onSuccess: refresh,
+    }),
+    /** The daily check, run now: its answer replaces the one on screen. */
+    checkMismatches: useMutation({
+      mutationFn: () =>
+        api<{ check: JobberMismatchCheck | null }>(`${JOBBER}/mismatches/check`, { method: 'POST' }),
+      onSuccess: (data) => client.setQueryData(keys.jobberMismatches, data),
     }),
   };
 }

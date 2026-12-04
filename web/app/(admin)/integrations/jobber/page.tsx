@@ -6,6 +6,7 @@ import { isDemoProperty, type JobberAssignee } from '@texasrenters/shared';
 
 import { DataTable, DataTableSkeleton, type Column } from '@/components/data-table';
 import { DetailList } from '@/components/detail-list';
+import { JobberMismatches } from '@/components/jobber-mismatches';
 import { JobberSyncStatus } from '@/components/jobber-sync-status';
 import { PageHeader } from '@/components/page-header';
 import { Panel } from '@/components/panel';
@@ -56,6 +57,7 @@ import {
 import {
   useJobberAssignees,
   useJobberConnection,
+  useJobberMismatches,
   useJobberMutations,
   useJobberQueue,
   useJobberVisitImports,
@@ -225,12 +227,15 @@ const ASSIGNEE_COLUMNS: Array<Column<JobberAssignee>> = [
 ];
 
 export default function JobberIntegrationPage() {
-  const canManage = usePermissions().has('integrations:manage');
-  const [state, setState] = useUrlState({ tab: 'queue' });
+  const permissions = usePermissions();
+  const canManage = permissions.has('integrations:manage');
+  // The first thing the page answers: is Jobber in step with the console (2026-12-04).
+  const [state, setState] = useUrlState({ tab: 'mismatches' });
   const connection = useJobberConnection();
   const queue = useJobberQueue();
   const visits = useJobberVisitImports();
   const assignees = useJobberAssignees();
+  const mismatches = useJobberMismatches();
   const mutations = useJobberMutations();
   const [linking, setLinking] = useState<QueueRow | null>(null);
   const queueColumns = QUEUE_COLUMNS((row) => setLinking(row), canManage);
@@ -481,6 +486,10 @@ export default function JobberIntegrationPage() {
 
       <Tabs value={state.tab} onValueChange={(tab) => setState({ tab })}>
         <TabsList>
+          <TabsTrigger value="mismatches">
+            Out of step
+            {mismatches.data?.check?.mismatches.length ? ` (${mismatches.data.check.mismatches.length})` : ''}
+          </TabsTrigger>
           <TabsTrigger value="queue">
             Properties to map
             {queue.data?.length ? ` (${queue.data.length})` : ''}
@@ -497,6 +506,22 @@ export default function JobberIntegrationPage() {
             {assignees.data?.length ? ` (${assignees.data.length})` : ''}
           </TabsTrigger>
         </TabsList>
+
+        <TabsContent value="mismatches" className="mt-4">
+          {mismatches.isLoading ? (
+            <PageSkeleton cards={1} />
+          ) : mismatches.isError ? (
+            <ErrorState error={mismatches.error} retry={() => void mismatches.refetch()} />
+          ) : (
+            <JobberMismatches
+              canCheck={permissions.has('inspections:manage')}
+              check={mismatches.data?.check ?? null}
+              checkError={mutations.checkMismatches.error}
+              checking={mutations.checkMismatches.isPending}
+              onCheck={() => mutations.checkMismatches.mutate()}
+            />
+          )}
+        </TabsContent>
 
         <TabsContent value="queue" className="mt-4">
           {/* A failed list is said, not drawn as a table with only its header

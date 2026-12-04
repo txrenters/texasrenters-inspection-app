@@ -109,6 +109,9 @@ const ORDER: JobberDayState[] = [
   'MATCHES',
 ];
 
+/** The Day view's order, most pressing first. The daily check lists in the same one (2026-12-04). */
+export const JOBBER_DAY_STATE_ORDER: readonly JobberDayState[] = ORDER;
+
 const clock = new Intl.DateTimeFormat('en-US', {
   timeZone: BUSINESS_TIME_ZONE,
   hour: 'numeric',
