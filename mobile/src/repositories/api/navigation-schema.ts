@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { NAV_MANEUVERS, type NavManeuver } from '@texasrenters/shared';
+import { NAV_MANEUVERS, ROUTE_TIMING_SOURCES, type NavManeuver } from '@texasrenters/shared';
 
 /**
  * The leg the technician is actually driving, as the handset reads it.
@@ -89,16 +89,22 @@ export const navigationLegSchema = z
     /** The whole leg. Steps laid end to end. */
     polyline: z.array(latLngSchema).default([]),
     /**
-     * Strict, unlike the maneuver above, and the contrast is the point.
+     * Never guessed, unlike the maneuver above -- but never worth the leg.
      *
-     * This drives the caveat printed under every drive time. Guessing it is the
+     * This drives the caveat printed under a drive time. Guessing it is the
      * `estimated: true` bug over again -- that flag described the free-flow
      * router on every route long after Google had become the one answering, so
      * "does not account for traffic" was false on every route production drew.
-     * A third router means editing `NavigationLeg` in `shared/` anyway, and
-     * this line comes with it.
+     * So a router this build does not know reads as null, which says nothing,
+     * rather than as either known one.
+     *
+     * It used to be strict, on the reasoning that a third router means editing
+     * `shared/` and this line with it. That is what happened to the day route:
+     * `MAPBOX_FREE_FLOW` was added in `shared/`, the phones already installed
+     * could not be edited, and every one of them refused the whole route from
+     * 2026-11-06. A refused leg here is no turn-by-turn mid-drive.
      */
-    source: z.enum(['GOOGLE_TRAFFIC', 'OSRM_FREE_FLOW']),
+    source: z.enum(ROUTE_TIMING_SOURCES).nullable().catch(null),
     /** When it was drawn, so the screen can tell a fresh leg from a held one. */
     drawnAt: z.string(),
   })

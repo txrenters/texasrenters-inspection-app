@@ -26,6 +26,8 @@
  * each value, never its position.
  */
 
+import type { RouteTimingSource } from './route-plan.js';
+
 /**
  * What the driver has to do at a step, reduced to the set worth drawing.
  *
@@ -221,7 +223,11 @@ export interface NavigationLeg {
   steps: readonly NavigationStep[];
   /** The whole leg, `[latitude, longitude]`. Steps laid end to end. */
   polyline: readonly (readonly [number, number])[];
-  source: 'GOOGLE_TRAFFIC' | 'OSRM_FREE_FLOW';
+  /**
+   * Which router timed the leg. Null on a phone when the server names one this
+   * build does not know: a caption is not worth losing the turns over.
+   */
+  source: RouteTimingSource | null;
   /** When it was drawn, so the client can tell a fresh leg from a held one. */
   drawnAt: string;
 }
