@@ -424,3 +424,52 @@ describe("where a day's visits are on the map (2026-11-26)", () => {
     expect(result.rows[0].buildingId).toBeNull();
   });
 });
+
+describe('a work order and the Jobber visit it follows (2026-12-04)', () => {
+  const workOrder = inspection({
+    id: 'wo-1',
+    inspectionType: 'MAINTENANCE',
+    jobberVisitId: 'v-wo',
+    workOrder: { approved: true, estimate: null, emergency: false },
+  });
+  const followedVisit = (over: Parameters<typeof visit>[0] = {}) =>
+    visit({
+      jobberVisitId: 'v-wo',
+      status: 'SKIPPED_NOT_SYNCED',
+      failureMessage: 'Not named as an inspection',
+      inspectionId: 'wo-1',
+      ...over,
+      payload: { title: '1204 Cedar Hollow Dr - General Maintenance - #40001', ...over.payload },
+    });
+
+  it('is one card, compared like an inspection, and not other work as well', () => {
+    const result = day({ inspections: [workOrder], visits: [followedVisit()] });
+
+    expect(result.rows).toHaveLength(1);
+    expect(result.rows[0]).toMatchObject({ inspectionId: 'wo-1', jobberVisitId: 'v-wo', state: 'MATCHES' });
+    expect(result.otherWork).toEqual([]);
+  });
+
+  it('says when Jobber has it done and it is still open here', () => {
+    const result = day({
+      inspections: [{ ...workOrder, status: 'IN_PROGRESS' }],
+      visits: [followedVisit({ payload: { completedAt: ONE_PM } })],
+    });
+
+    expect(result.rows[0].state).toBe('DONE_IN_JOBBER');
+  });
+
+  it("reads its visit as on another day here when a technician started it on its own day", () => {
+    const result = day({
+      inspections: [],
+      visits: [followedVisit()],
+      linkedElsewhere: new Map([
+        ['wo-1', { date: '2026-10-08', status: 'IN_PROGRESS', property: '1204 Cedar Hollow Dr', technicianId: 't-moses' }],
+      ]),
+    });
+
+    expect(result.otherWork).toEqual([]);
+    expect(result.rows[0]).toMatchObject({ state: 'DAY_DIFFERS', inspectionId: 'wo-1', jobberVisitId: 'v-wo' });
+    expect(result.rows[0].differences[0]).toBe('Here on Thu, Oct 8, Jobber on this day');
+  });
+});

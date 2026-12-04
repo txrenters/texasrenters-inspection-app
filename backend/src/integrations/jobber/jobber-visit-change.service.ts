@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { JobberOutboundStatus, JobberVisitChangeMode, UserRole, type Prisma } from '@prisma/client';
+import { JobberOutboundStatus, JobberVisitChangeMode, JobberVisitImportStatus, UserRole, type Prisma } from '@prisma/client';
 import {
   JOBBER_VISIT_CHANGE_KINDS,
   JOBBER_VISIT_CHANGE_SCHEMAS,
@@ -322,16 +322,24 @@ export class JobberVisitChangeService {
     return mode;
   }
 
-  /** The visit as the sync stored it, of this organization only. */
+  /**
+   * The visit as the sync stored it, of this organization only, with the
+   * inspection it *is*. Only an imported visit is one: a work order that follows
+   * a visit (2026-12-04) holds it without being it, and the office deletes that
+   * visit from here as before -- the work order stays, on its last day.
+   */
   private async storedVisit(organizationId: string, jobberVisitId: string) {
     const row = await this.prisma.jobberVisitImport.findFirst({
       where: { organizationId, jobberVisitId },
-      select: { inspectionId: true, payload: true },
+      select: { inspectionId: true, status: true, payload: true },
     });
     const parsed = row?.payload ? jobberVisitSchema.safeParse(row.payload) : null;
     if (!row || !parsed?.success)
       throw new ApplicationError(404, 'JOBBER_VISIT_NOT_FOUND', 'The sync has not read this Jobber visit.');
-    return { inspectionId: row.inspectionId, payload: parsed.data as JobberVisit };
+    return {
+      inspectionId: row.status === JobberVisitImportStatus.IMPORTED ? row.inspectionId : null,
+      payload: parsed.data as JobberVisit,
+    };
   }
 }
 

@@ -40,6 +40,7 @@ import {
   VISIT_DETAILS_FIELD,
   VISITS_BY_IDS_QUERY,
 } from '../../integrations/jobber/jobber.queries';
+import { workOrderVisit, type WorkOrderVisit } from '../../integrations/jobber/jobber-work-order-visit';
 import { jobberVisitsPageSchema, type JobberVisit } from '../../integrations/jobber/jobber.schemas';
 import {
   allowsTechnicianCapture,
@@ -417,6 +418,18 @@ export class JobberSyncWorker {
               reason: error instanceof Error ? error.message : String(error),
             }),
           );
+
+      // Work orders take the day, technician and completion of the visit Jobber has for their job
+      // (2026-12-04). Only after the rolling window was read to the end, for the reason above: a
+      // visit it did not return has left its day. Nor does it fail the run.
+      if (!over && !result.truncated)
+        await this.followWorkOrders(organizationId, window, startedAt, result).catch((error) =>
+          this.logger.warn({
+            event: 'jobber_work_orders_follow_failed',
+            correlationId,
+            reason: error instanceof Error ? error.message : String(error),
+          }),
+        );
 
       await this.prisma.jobberConnection.update({
         where: { organizationId },
@@ -2326,6 +2339,249 @@ export class JobberSyncWorker {
       throw error;
     }
     result.assigned += 1;
+  }
+
+  /**
+   * Every open work order with a Jobber job, brought to the visit Jobber has
+   * for that job (2026-12-04; see `workOrderVisit` for why).
+   *
+   * Jobber's technician goes on it, its day moves to the visit's, and it closes
+   * when every visit of the job is done -- by the same rules an inspection
+   * follows its own visit: work started here keeps its technician and its day,
+   * and only a work order nobody started is closed. The visit's row names the
+   * work order (`inspectionId`), which is how the Day view and the map draw the
+   * two as one card.
+   *
+   * It never makes anything and never sends anything to Jobber: the maintenance
+   * app made the job, and the office books its visits there. A work order is
+   * never linked through `Inspection.jobberVisitId`, because the sync deletes
+   * an inspection whose linked visit is deleted or unscheduled, and a work
+   * order lives on in the maintenance app whatever happens to one visit.
+   *
+   * Reads stored visits only: one query for the open work orders and one for
+   * their jobs' visits, every run. No call to Jobber; the sync's assignment
+   * sends no email or push.
+   */
+  private async followWorkOrders(
+    organizationId: string,
+    window: JobberSyncWindow,
+    since: Date,
+    result: JobberSyncResult,
+  ) {
+    const orders = await this.prisma.inspection.findMany({
+      where: {
+        organizationId,
+        source: InspectionSource.WORK_ORDER,
+        jobberJobId: { not: null },
+        status: { in: UPCOMING_INSPECTION_STATUSES },
+      },
+      select: {
+        id: true,
+        status: true,
+        startedAt: true,
+        scheduledAt: true,
+        scheduledStartAt: true,
+        scheduledEndAt: true,
+        jobberJobId: true,
+        jobberJobNumber: true,
+        inspectionType: true,
+      },
+    });
+    if (!orders.length) return;
+
+    const jobIds = [...new Set(orders.map((order) => order.jobberJobId!))];
+    const rows = await this.prisma.jobberVisitImport.findMany({
+      where: { organizationId, jobberJobId: { in: jobIds } },
+      select: { jobberVisitId: true, jobberJobId: true, status: true, payload: true, lastAttemptAt: true, inspectionId: true },
+    });
+    const ordersOfJob = new Map<string, number>();
+    for (const order of orders) ordersOfJob.set(order.jobberJobId!, (ordersOfJob.get(order.jobberJobId!) ?? 0) + 1);
+    const today = businessDate();
+
+    let followed = 0;
+    for (const order of orders) {
+      // Two open work orders on one Jobber job: which visit is whose is for a person to say.
+      if ((ordersOfJob.get(order.jobberJobId!) ?? 0) > 1) continue;
+      const ofJob = rows.filter((row) => row.jobberJobId === order.jobberJobId);
+      // A visit an inspection holds is that inspection's, never a work order's.
+      const free = ofJob.filter(
+        (row) =>
+          row.status !== JobberVisitImportStatus.IMPORTED && (!row.inspectionId || row.inspectionId === order.id),
+      );
+      const decision = workOrderVisit(free, { today, readThrough: { ...window, since } });
+      // One work order this cannot handle does not stop the others.
+      const changed = await this.followWorkOrder(organizationId, order, decision, free, result).catch((error) => {
+        this.logger.warn({
+          event: 'jobber_work_order_follow_failed',
+          inspectionId: order.id,
+          reason: error instanceof Error ? error.message : String(error),
+        });
+        return false;
+      });
+      if (changed) followed += 1;
+    }
+    if (followed) {
+      this.logger.log({ event: 'jobber_work_orders_followed', followed });
+      await this.cacheInvalidation?.publish({ type: 'inspection.changed', organizationId });
+    }
+  }
+
+  /** One work order brought to its Jobber visit; whether anything changed. */
+  private async followWorkOrder(
+    organizationId: string,
+    order: {
+      id: string;
+      status: InspectionStatus;
+      startedAt: Date | null;
+      scheduledAt: Date;
+      scheduledStartAt: Date | null;
+      scheduledEndAt: Date | null;
+      jobberJobId: string | null;
+      jobberJobNumber: string | null;
+      inspectionType: InspectionType;
+    },
+    decision: WorkOrderVisit,
+    ofJob: ReadonlyArray<{ jobberVisitId: string; inspectionId: string | null }>,
+    result: JobberSyncResult,
+  ): Promise<boolean> {
+    const visit = decision.kind === 'NONE' ? null : decision.visit;
+    let changed = await this.linkWorkOrderVisit(organizationId, order, visit?.id ?? null, ofJob);
+    if (!visit) return changed;
+
+    const jobNumber = visitJobNumber(visit);
+    if (jobNumber && jobNumber !== order.jobberJobNumber)
+      await this.prisma.inspection.updateMany({
+        where: { id: order.id, organizationId },
+        data: { jobberJobNumber: jobNumber },
+      });
+
+    const assigned = result.assigned;
+    await this.applyAssignment(organizationId, visit, order.id, result);
+    if (result.assigned > assigned) changed = true;
+
+    // Its day was only ever "the day it came in" (`scheduledDayFor`): the visit's is the real one,
+    // and for a job done in Jobber, the day the work was done.
+    if (await this.moveWorkOrder(organizationId, order, visit, result)) changed = true;
+
+    if (decision.kind === 'DONE') {
+      const completed = result.completedFromJobber;
+      await this.completeFromJobber(organizationId, visit, order, result);
+      if (result.completedFromJobber > completed) changed = true;
+    }
+    return changed;
+  }
+
+  /**
+   * The visit's row names the work order, and no other row of its job does.
+   * Audited when it changes, so how a work order came by its day and
+   * technician can be traced to the visit that gave them.
+   */
+  private async linkWorkOrderVisit(
+    organizationId: string,
+    order: { id: string; jobberJobId: string | null },
+    jobberVisitId: string | null,
+    ofJob: ReadonlyArray<{ jobberVisitId: string; inspectionId: string | null }>,
+  ): Promise<boolean> {
+    const held = ofJob.filter((row) => row.inspectionId === order.id).map((row) => row.jobberVisitId);
+    if (jobberVisitId ? held.length === 1 && held[0] === jobberVisitId : !held.length) return false;
+    await this.prisma.$transaction(async (tx) => {
+      const others = held.filter((id) => id !== jobberVisitId);
+      if (others.length)
+        await tx.jobberVisitImport.updateMany({
+          where: {
+            organizationId,
+            jobberVisitId: { in: others },
+            inspectionId: order.id,
+            status: { not: JobberVisitImportStatus.IMPORTED },
+          },
+          data: { inspectionId: null },
+        });
+      if (jobberVisitId)
+        await tx.jobberVisitImport.updateMany({
+          where: {
+            organizationId,
+            jobberVisitId,
+            status: { not: JobberVisitImportStatus.IMPORTED },
+            OR: [{ inspectionId: null }, { inspectionId: order.id }],
+          },
+          data: { inspectionId: order.id },
+        });
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          action: jobberVisitId ? 'WORK_ORDER_FOLLOWS_JOBBER_VISIT' : 'WORK_ORDER_LEFT_JOBBER_VISIT',
+          entityType: 'Inspection',
+          entityId: order.id,
+          metadata: { jobberJobId: order.jobberJobId, jobberVisitId, previous: held },
+        },
+      });
+    });
+    return true;
+  }
+
+  /** A work order nobody has started, moved to its visit's day and hours. */
+  private async moveWorkOrder(
+    organizationId: string,
+    order: {
+      id: string;
+      status: InspectionStatus;
+      startedAt: Date | null;
+      scheduledAt: Date;
+      scheduledStartAt: Date | null;
+      scheduledEndAt: Date | null;
+      jobberJobId: string | null;
+    },
+    visit: JobberVisit,
+    result: JobberSyncResult,
+  ): Promise<boolean> {
+    // Under way here: the job must not jump days under the technician.
+    if (order.startedAt || !UPCOMING_INSPECTION_STATUSES.includes(order.status) || !visit.startAt) return false;
+    const window = visitWindow(visit);
+    const day = dayOf(visit.startAt);
+    if (
+      order.scheduledAt.getTime() === day.getTime() &&
+      sameInstant(order.scheduledStartAt, window.start) &&
+      sameInstant(order.scheduledEndAt, window.end)
+    )
+      return false;
+    try {
+      const moved = await this.prisma.$transaction(async (tx) => {
+        // The guard re-asserted: a technician who started it since the read keeps its day.
+        const { count } = await tx.inspection.updateMany({
+          where: { id: order.id, organizationId, startedAt: null, status: { in: UPCOMING_INSPECTION_STATUSES } },
+          data: { scheduledAt: day, scheduledStartAt: window.start, scheduledEndAt: window.end },
+        });
+        if (!count) return false;
+        // A technician who asked for another day is answered by the move the office made in Jobber.
+        const answered = await settleMovedInJobber(tx, { organizationId, inspectionId: order.id });
+        await tx.auditLog.create({
+          data: {
+            organizationId,
+            action: 'INSPECTION_RESCHEDULED_FROM_JOBBER',
+            entityType: 'Inspection',
+            entityId: order.id,
+            metadata: {
+              jobberVisitId: visit.id,
+              jobberJobId: order.jobberJobId,
+              scheduledAt: visit.startAt,
+              from: order.scheduledAt.toISOString().slice(0, 10),
+              workOrder: true,
+              ...(answered.count ? { answeredRescheduleRequests: answered.count } : {}),
+            },
+          },
+        });
+        return true;
+      });
+      if (moved) result.rescheduled += 1;
+      return moved;
+    } catch (error) {
+      // The same booking already on that day: for the office to sort out, never the end of the run.
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        this.logger.warn({ event: 'jobber_work_order_move_clashes', inspectionId: order.id, jobberVisitId: visit.id });
+        return false;
+      }
+      throw error;
+    }
   }
 
   /** Whether a tenancy at this building is on BX or MX, the plans that never take the HVAC inspection. */

@@ -177,7 +177,9 @@ describe('a change made in test', () => {
   });
 
   it('touches no inspection and no assignment, so no technician hears of it', async () => {
-    const { service, prisma } = serviceSetup({ visit: { inspectionId: 'inspection-1', payload: payload() } });
+    const { service, prisma } = serviceSetup({
+      visit: { inspectionId: 'inspection-1', status: 'IMPORTED', payload: payload() },
+    });
     await service.request(user(), VISIT, 'SCHEDULE', {
       startDate: '2026-12-03',
       endDate: '2026-12-03',
@@ -227,11 +229,24 @@ describe('what a change is refused for', () => {
   });
 
   it('will not delete a visit that is an inspection here', async () => {
-    const { service, prisma } = serviceSetup({ visit: { inspectionId: 'inspection-1', payload: payload() } });
+    const { service, prisma } = serviceSetup({
+      visit: { inspectionId: 'inspection-1', status: 'IMPORTED', payload: payload() },
+    });
     await expect(service.request(user(), VISIT, 'DELETE', {})).rejects.toMatchObject({
       code: 'JOBBER_VISIT_IS_AN_INSPECTION',
     });
     expect(prisma.jobberVisitChange.upsert).not.toHaveBeenCalled();
+  });
+
+  // A work order follows a visit it is not (2026-12-04): the office could delete
+  // that visit before the work order followed it, and still can.
+  it('deletes a visit a work order follows, and offers Delete for it', async () => {
+    const { service, prisma } = serviceSetup({
+      visit: { inspectionId: 'work-order-1', status: 'SKIPPED_NOT_SYNCED', payload: payload() },
+    });
+    await expect(service.request(user(), VISIT, 'DELETE', {})).resolves.toMatchObject({ kind: 'DELETE' });
+    expect(prisma.jobberVisitChange.upsert).toHaveBeenCalledTimes(1);
+    await expect(service.editable(ORG, VISIT)).resolves.toMatchObject({ inspectionId: null });
   });
 
   it('will not put somebody Jobber does not have on a visit', async () => {
