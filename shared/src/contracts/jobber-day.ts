@@ -165,6 +165,9 @@ export interface JobberDayTechnician {
  */
 export interface JobberVisitExtras {
   jobNumber?: string | null;
+  /** Jobber's ids for the visit's job and client (2026-12-04): their pages here. Absent on a day read before they were carried. */
+  jobId?: string | null;
+  clientId?: string | null;
   details?: string | null;
   address?: string | null;
   /**

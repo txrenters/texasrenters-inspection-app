@@ -28,6 +28,7 @@ import { JobberDayActionsService } from './jobber-day-actions.service';
 import { isVisitChangeKind, JobberVisitChangeService } from './jobber-visit-change.service';
 import { JobberVisitDetailsService } from './jobber-visit-details.service';
 import { JobberDayService } from './jobber-day.service';
+import { JobberClientService } from './jobber-client.service';
 import { JobberJobService } from './jobber-job.service';
 import { JobberMirrorService } from './jobber-mirror.service';
 import {
@@ -70,6 +71,7 @@ export class JobberIntegrationController {
     private readonly visitChanges: JobberVisitChangeService,
     private readonly scheduleItems: ScheduleItemService,
     private readonly jobs: JobberJobService,
+    private readonly clients: JobberClientService,
     private readonly scheduleJobs: ScheduleJobberJobService,
     private readonly scheduleRequests: ScheduleJobberRequestService,
   ) {}
@@ -120,6 +122,20 @@ export class JobberIntegrationController {
   jobDetails(@Req() request: AuthenticatedRequest, @Query('id') id?: string) {
     if (!id || id.length > 200) throw new ApplicationError(400, 'JOBBER_JOB_ID_REQUIRED', 'Say which job.');
     return this.jobs.details(request.user.organizationId, id);
+  }
+
+  /**
+   * One Jobber client as a page here (2026-12-04), laid out as Jobber's own.
+   * Read-only, and only for a client this organization already holds a visit,
+   * a property or an invoice of. Its name, contacts and notes are read from
+   * Jobber, kept five minutes and held to a daily ceiling; the rest is this
+   * app's own copies. The id is a query value, as a job's is.
+   */
+  @Get('clients/details')
+  @RequirePermissions('inspections:read')
+  clientDetails(@Req() request: AuthenticatedRequest, @Query('id') id?: string) {
+    if (!id || id.length > 200) throw new ApplicationError(400, 'JOBBER_CLIENT_ID_REQUIRED', 'Say which client.');
+    return this.clients.details(request.user.organizationId, id);
   }
 
   /*

@@ -33,7 +33,7 @@ import {
   useJobberVisitEditable,
   useScheduleEdits,
 } from '@/lib/jobber-visit-changes';
-import { jobberJobHref } from '@/lib/jobber-jobs';
+import { jobberClientHref, jobberJobHref } from '@/lib/jobber-jobs';
 import { useJobberVisitDetails } from '@/lib/queries';
 import { cn } from '@/lib/utils';
 
@@ -157,12 +157,31 @@ export function JobberVisitPopup({
         {jobber ? (
           <section>
             <h3 className="font-semibold">Details</h3>
+            {/* Each goes where Jobber's does (the office, 2026-12-04: "in inspection app it is not clickable it
+                should be clickable"): the property to its client's page, the number to the job's page. A day read
+                before the ids were carried has nowhere to send them, and they stay words. */}
             <p className="mt-0.5">
-              <span className="text-primary underline underline-offset-2">{row.property}</span>
+              {jobber.clientId ? (
+                <Link className="text-primary underline underline-offset-2" href={jobberClientHref(jobber.clientId)}>
+                  {row.property}
+                </Link>
+              ) : row.buildingId ? (
+                <Link className="text-primary underline underline-offset-2" href={`/properties/${row.buildingId}`}>
+                  {row.property}
+                </Link>
+              ) : (
+                <span>{row.property}</span>
+              )}
               {jobber.jobNumber ? (
                 <>
                   {' - '}
-                  <span className="text-primary underline underline-offset-2">Job #{jobber.jobNumber}</span>
+                  {jobber.jobId ? (
+                    <Link className="text-primary underline underline-offset-2" href={jobberJobHref(jobber.jobId)}>
+                      Job #{jobber.jobNumber}
+                    </Link>
+                  ) : (
+                    <span>Job #{jobber.jobNumber}</span>
+                  )}
                 </>
               ) : null}
             </p>

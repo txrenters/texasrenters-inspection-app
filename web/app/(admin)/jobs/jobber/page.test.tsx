@@ -134,6 +134,76 @@ describe("one Jobber job's page", () => {
     expect(screen.getByText('No notes on this job.')).toBeTruthy();
   });
 
+  /** The office, 2026-12-04: "make sure the notes are there, like complete copy, and full job details the same as jobber". */
+  it("has the rest of Jobber's page: who wrote each note and its pictures, the time tracked, the expenses, the costs and the invoices", async () => {
+    server.job = job({
+      clientId: 'client/7==',
+      notes: [
+        {
+          message: 'Key under the mat',
+          createdAt: '2026-11-27T15:00:00.000Z',
+          author: 'Ada Lane',
+          files: [
+            { name: 'door.jpg', contentType: 'image/jpeg', url: 'https://files.example.test/door.jpg', createdAt: null },
+            { name: 'meter.mp4', contentType: 'video/mp4', url: 'https://files.example.test/meter.mp4', createdAt: null },
+          ],
+        },
+      ],
+      notesTotal: 1,
+      noteFiles: [],
+      labor: [
+        { person: 'Ada Lane', date: '2026-11-28', startAt: '2026-11-28T15:00:00.000Z', endAt: '2026-11-28T15:14:00.000Z', seconds: 840, note: null },
+        { person: 'Ada Lane', date: '2026-12-02', startAt: '2026-12-02T15:44:00.000Z', endAt: null, seconds: null, note: null },
+      ],
+      expenses: [{ title: 'Lockbox', description: null, date: '2026-11-28', total: 20 }],
+      costing: { revenue: 75, cost: 20, profit: 55, profitPercent: 73.33 },
+      invoices: [
+        { id: 'invoice-1', number: '8560', subject: 'For Services Rendered', status: 'AWAITING_PAYMENT', issuedOn: '2026-10-17', dueOn: '2020-01-15', total: 75, balance: 75, jobNumber: '21089' },
+      ],
+    });
+    mount(<JobberJobPage />);
+    await screen.findByRole('heading', { name: 'Zone 1 - Move in Inspection' });
+
+    // The client's name opens the client's page here.
+    expect(screen.getByRole('link', { name: 'Sample Client' }).getAttribute('href')).toBe('/jobs/jobber/client?id=client%2F7%3D%3D');
+
+    const notes = screen.getByRole('list', { name: 'Notes' });
+    expect(within(notes).getByText('Ada Lane')).toBeTruthy();
+    // A picture opens Jobber's own file in a new tab; a video is not fetched until it is played.
+    const picture = within(notes).getByRole('img', { name: 'door.jpg' });
+    expect(picture.getAttribute('loading')).toBe('lazy');
+    expect(picture.closest('a')!.getAttribute('href')).toBe('https://files.example.test/door.jpg');
+    expect(within(notes).getByLabelText('meter.mp4').getAttribute('preload')).toBe('none');
+
+    expect(screen.getByText('0h 14m')).toBeTruthy();
+    expect(screen.getByText('On the clock')).toBeTruthy();
+    expect(screen.getByText('Lockbox')).toBeTruthy();
+
+    expect(screen.getByText('Total cost to date')).toBeTruthy();
+    const costs = screen.getByLabelText('Costs');
+    expect(costs.textContent).toContain('Revenue$75.00');
+    expect(costs.textContent).toContain('Profit73% · $55.00');
+
+    // The invoice is this app's own, and opens its page here.
+    const invoice = screen.getByRole('link', { name: 'Invoice #8560' });
+    expect(invoice.getAttribute('href')).toBe('/invoices/invoice-1');
+    expect(invoice.closest('tr')!.textContent).toContain('Past due');
+    // Still one request, and nothing written.
+    expect(server.calls).toHaveLength(1);
+  });
+
+  it('says which of those could not be read from Jobber, instead of an empty box that reads as none', async () => {
+    server.job = job({ labor: null, expenses: null, costing: null, noteFiles: null, invoices: [] });
+    mount(<JobberJobPage />);
+    await screen.findByRole('heading', { name: 'Zone 1 - Move in Inspection' });
+    const said = screen.getAllByRole('status').map((element) => element.textContent ?? '');
+    expect(said.some((text) => text.includes('time tracked to this job could not be read'))).toBe(true);
+    expect(said.some((text) => text.includes('expenses for this job could not be read'))).toBe(true);
+    expect(said.some((text) => text.includes('pictures and files on these notes could not be read'))).toBe(true);
+    expect(screen.getByText('Total price')).toBeTruthy();
+    expect(screen.getByText('No invoice for this job here yet.')).toBeTruthy();
+  });
+
   it('says so when no job is named, and asks the server nothing', () => {
     state.id = null;
     mount(<JobberJobPage />);

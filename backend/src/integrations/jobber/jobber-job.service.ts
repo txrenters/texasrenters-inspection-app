@@ -2,11 +2,17 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import {
   jobberJobStanding,
+  notesWithFiles,
+  type JobberBillingInvoice,
+  type JobberJobCosting,
   type JobberJobDetails,
+  type JobberJobExpense,
+  type JobberJobLabor,
   type JobberJobLineItem,
   type JobberJobList,
   type JobberJobListItem,
   type JobberJobVisit,
+  type JobberNoteFile,
 } from '@texasrenters/shared';
 
 import { businessDate } from '../../common/business-day';
@@ -30,9 +36,9 @@ const JOB_QUERY = `
   query JobPage($id: EncodedId!) {
     job(id: $id) {
       id jobNumber title instructions jobStatus jobType startAt endAt completedAt total jobberWebUri
-      client { name }
+      client { id name }
       property { address { street1 street2 city province postalCode } }
-      notes(first: 10) { totalCount nodes { __typename ... on JobNote { message createdAt } } }
+      notes(first: 50) { totalCount nodes { __typename ... on JobNote { id message createdAt } } }
     }
   }`;
 
@@ -42,7 +48,7 @@ const JOB_VISITS_QUERY = `
   query JobPageVisits($id: EncodedId!) {
     job(id: $id) {
       visits(first: 50) {
-        nodes { id title startAt allDay completedAt assignedUsers(first: 5) { nodes { name { full } } } }
+        nodes { id title instructions startAt allDay completedAt assignedUsers(first: 5) { nodes { name { full } } } }
       }
     }
   }`;
@@ -53,6 +59,44 @@ const JOB_LINE_ITEMS_QUERY = `
   query JobPageLineItems($id: EncodedId!) {
     job(id: $id) { lineItems(first: 50) { nodes { name description quantity unitPrice totalPrice } } }
   }`;
+
+// The files on the job's notes, by the names Visit details and the mirror's
+// file copy already read on Job.
+export const JOB_NOTE_FILES = 50;
+const JOB_NOTE_FILES_QUERY = `
+  query JobPageNoteFiles($id: EncodedId!) {
+    job(id: $id) { noteAttachments(first: ${JOB_NOTE_FILES}) { totalCount nodes { fileName contentType url createdAt } } }
+  }`;
+
+/*
+ * The rest of Jobber's job page (the office, 2026-12-04: "full job details the
+ * same as jobber"). NONE of the names below has been checked against Jobber's
+ * live schema -- there was no way to ask it when this was written. So each is
+ * a read of its own: one Jobber refuses costs that part of the page, which
+ * then says it could not be read and points to Jobber, and is not asked for
+ * again for UNREAD_REST_MS -- a name Jobber does not have is not sent on every
+ * open of every job.
+ */
+const JOB_NOTE_AUTHORS_QUERY = `
+  query JobPageNoteAuthors($id: EncodedId!) {
+    job(id: $id) {
+      notes(first: 50) { nodes { __typename ... on JobNote { id createdBy { __typename ... on User { name { full } } } } } }
+    }
+  }`;
+const JOB_LABOR_QUERY = `
+  query JobPageLabor($id: EncodedId!) {
+    job(id: $id) { timeSheetEntries(first: 50) { nodes { startAt endAt finalDuration note user { name { full } } } } }
+  }`;
+const JOB_EXPENSES_QUERY = `
+  query JobPageExpenses($id: EncodedId!) {
+    job(id: $id) { expenses(first: 50) { nodes { title description date total } } }
+  }`;
+const JOB_COSTING_QUERY = `
+  query JobPageCosting($id: EncodedId!) {
+    job(id: $id) { jobCosting { totalRevenue totalCost profitAmount profitPercentage } }
+  }`;
+/** How long a part Jobber refused is left alone. */
+export const UNREAD_REST_MS = 30 * 60_000;
 
 interface Address {
   street1?: string | null;
@@ -73,13 +117,53 @@ interface JobNode {
   completedAt?: string | null;
   total?: number | null;
   jobberWebUri?: string | null;
-  client?: { name?: string | null } | null;
+  client?: { id?: string | null; name?: string | null } | null;
   property?: { address?: Address | null } | null;
-  notes?: { totalCount?: number | null; nodes: { message?: string | null; createdAt?: string | null }[] } | null;
+  notes?: { totalCount?: number | null; nodes: { id?: string | null; message?: string | null; createdAt?: string | null }[] } | null;
+}
+interface FileNode {
+  fileName?: string | null;
+  contentType?: string | null;
+  url?: string | null;
+  createdAt?: string | null;
+}
+interface AuthorNode {
+  id?: string | null;
+  createdBy?: { name?: { full?: string | null } | null } | null;
+}
+interface LaborNode {
+  startAt?: string | null;
+  endAt?: string | null;
+  finalDuration?: number | null;
+  note?: string | null;
+  user?: { name?: { full?: string | null } | null } | null;
+}
+interface ExpenseNode {
+  title?: string | null;
+  description?: string | null;
+  date?: string | null;
+  total?: number | null;
+}
+interface CostingNode {
+  totalRevenue?: number | null;
+  totalCost?: number | null;
+  profitAmount?: number | null;
+  profitPercentage?: number | null;
+}
+/** What the page's other reads brought back; a part left out could not be read. */
+export interface JobPageParts {
+  files?: { totalCount?: number | null; nodes: FileNode[] } | null;
+  authors?: AuthorNode[];
+  labor?: LaborNode[];
+  expenses?: ExpenseNode[];
+  /** Null when Jobber has no costing for the job. */
+  costing?: CostingNode | null;
+  invoices?: JobberBillingInvoice[];
 }
 interface VisitNode {
   id: string;
   title?: string | null;
+  instructions?: string | null;
   startAt?: string | null;
   allDay?: boolean | null;
   completedAt?: string | null;
@@ -115,16 +199,20 @@ interface ListRow {
  * of, grouped from this app's own table and scoped to the organization, so it
  * can be searched and paged as often as anybody likes.
  *
- * One job's page reads Jobber: at most three queries an open, none for the
- * same job opened again within five minutes, and no more than
- * JOB_DAILY_CEILING a Texas day an organization. Only a job the sync has a
- * visit of for this organization is ever asked for.
+ * One job's page reads Jobber: at most eight queries an open (Jobber's API is
+ * rate-limited, not billed), none for the same job opened again within five
+ * minutes, and no more than JOB_DAILY_CEILING opens a Texas day an
+ * organization. Only a job the sync has a visit of for this organization is
+ * ever asked for. Its invoices are this app's own copy: one read of its
+ * database, and nothing asked of Jobber for them.
  */
 @Injectable()
 export class JobberJobService {
   private readonly logger = new Logger(JobberJobService.name);
   private readonly remembered = new Map<string, { at: number; details: JobberJobDetails }>();
   private readonly reads = new Map<string, { day: string; count: number }>();
+  /** Parts Jobber refused, and until when each is left alone. */
+  private readonly resting = new Map<string, number>();
 
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
@@ -230,15 +318,27 @@ export class JobberJobService {
 
     const ask = <T>(query: string) =>
       withTenant(organizationId, () => this.client.request<T>(organizationId, query, { id: jobberJobId }));
-    const [main, visits, lines] = await Promise.allSettled([
+    // A part Jobber refused lately is not asked for: it answers as refused.
+    const part = <T>(name: string, query: string): Promise<T> =>
+      (this.resting.get(name) ?? 0) > now.getTime() ? Promise.reject(new Error('resting')) : ask<T>(query);
+    const [main, visits, lines, files, authors, labor, expenses, costing, invoices] = await Promise.allSettled([
       ask<{ job: JobNode | null }>(JOB_QUERY),
       ask<{ job: { visits?: { nodes: VisitNode[] } | null } | null }>(JOB_VISITS_QUERY),
       ask<{ job: { lineItems?: { nodes: LineNode[] } | null } | null }>(JOB_LINE_ITEMS_QUERY),
+      ask<{ job: { noteAttachments?: JobPageParts['files'] } | null }>(JOB_NOTE_FILES_QUERY),
+      part<{ job: { notes?: { nodes: AuthorNode[] } | null } | null }>('note_authors', JOB_NOTE_AUTHORS_QUERY),
+      part<{ job: { timeSheetEntries?: { nodes: LaborNode[] } | null } | null }>('labor', JOB_LABOR_QUERY),
+      part<{ job: { expenses?: { nodes: ExpenseNode[] } | null } | null }>('expenses', JOB_EXPENSES_QUERY),
+      part<{ job: { jobCosting?: CostingNode | null } | null }>('costing', JOB_COSTING_QUERY),
+      this.invoices(organizationId, jobberJobId),
     ]);
     if (main.status === 'rejected') throw main.reason;
-    for (const [name, part] of [['visits', visits], ['line_items', lines]] as const)
-      if (part.status === 'rejected')
-        this.logger.warn({ event: `jobber_job_${name}_failed`, organizationId, message: String(part.reason?.message ?? part.reason) });
+    const named = { visits, line_items: lines, note_files: files, note_authors: authors, labor, expenses, costing, invoices };
+    for (const [name, answer] of Object.entries(named)) {
+      if (answer.status !== 'rejected' || answer.reason?.message === 'resting') continue;
+      this.logger.warn({ event: `jobber_job_${name}_failed`, organizationId, message: String(answer.reason?.message ?? answer.reason) });
+      if (['note_authors', 'labor', 'expenses', 'costing'].includes(name)) this.resting.set(name, now.getTime() + UNREAD_REST_MS);
+    }
 
     const node = main.value.job;
     if (!node) throw new ApplicationError(404, 'JOBBER_JOB_NOT_FOUND', 'Jobber no longer has that job.');
@@ -247,18 +347,133 @@ export class JobberJobService {
       visits.status === 'fulfilled' ? (visits.value.job?.visits?.nodes ?? []) : null,
       lines.status === 'fulfilled' ? (lines.value.job?.lineItems?.nodes ?? []) : null,
       now,
+      {
+        ...(files.status === 'fulfilled' ? { files: files.value?.job?.noteAttachments ?? null } : {}),
+        ...(authors.status === 'fulfilled' ? { authors: authors.value?.job?.notes?.nodes ?? [] } : {}),
+        ...(labor.status === 'fulfilled' ? { labor: labor.value?.job?.timeSheetEntries?.nodes ?? [] } : {}),
+        ...(expenses.status === 'fulfilled' ? { expenses: expenses.value?.job?.expenses?.nodes ?? [] } : {}),
+        ...(costing.status === 'fulfilled' ? { costing: costing.value?.job?.jobCosting ?? null } : {}),
+        ...(invoices.status === 'fulfilled' ? { invoices: invoices.value } : {}),
+      },
     );
 
     if (this.remembered.size >= REMEMBERED) this.remembered.delete(this.remembered.keys().next().value!);
     this.remembered.set(key, { at: now.getTime(), details });
     return details;
   }
+
+  /** The job's invoices as this app holds them. One read of its own database. */
+  private async invoices(organizationId: string, jobberJobId: string): Promise<JobberBillingInvoice[]> {
+    const rows = await withTenant(organizationId, () =>
+      this.prisma.invoice.findMany({
+        where: { organizationId, jobberJobId },
+        orderBy: [{ issuedOn: 'desc' }, { createdAt: 'desc' }],
+        take: 50,
+        select: BILLING_INVOICE_SELECT,
+      }),
+    );
+    return rows.map(toBillingInvoice);
+  }
 }
+
+export const BILLING_INVOICE_SELECT = {
+  id: true,
+  number: true,
+  subject: true,
+  status: true,
+  issuedOn: true,
+  dueOn: true,
+  totalCents: true,
+  balanceCents: true,
+  jobNumber: true,
+} as const;
+
+/** A `@db.Date` is the day itself at midnight UTC. */
+const dateOnly = (value: Date | null) => (value ? value.toISOString().slice(0, 10) : null);
+
+export function toBillingInvoice(row: {
+  id: string;
+  number: string | null;
+  subject: string;
+  status: string;
+  issuedOn: Date | null;
+  dueOn: Date | null;
+  totalCents: number;
+  balanceCents: number;
+  jobNumber: string | null;
+}): JobberBillingInvoice {
+  return {
+    id: row.id,
+    number: row.number,
+    subject: row.subject,
+    status: row.status,
+    issuedOn: dateOnly(row.issuedOn),
+    dueOn: dateOnly(row.dueOn),
+    total: row.totalCents / 100,
+    balance: row.balanceCents / 100,
+    jobNumber: row.jobNumber,
+  };
+}
+
+/** Jobber's own links over HTTPS, or the file is not shown: the browser opens what is here. */
+export function toNoteFiles(nodes: readonly FileNode[] | null | undefined): JobberNoteFile[] {
+  return (nodes ?? [])
+    .filter((file): file is FileNode & { url: string } => typeof file.url === 'string' && file.url.startsWith('https://'))
+    .map((file) => ({
+      name: file.fileName?.trim() || null,
+      contentType: file.contentType?.trim() || null,
+      url: file.url,
+      createdAt: file.createdAt ?? null,
+    }));
+}
+
+const amount = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : null);
 
 const dayOf = (instant: string | null | undefined) => (instant ? businessDate(new Date(instant)) : null);
 
 /** `visits` and `lines` are null when Jobber could not be read for them. */
-export function toJobDetails(node: JobNode, visits: VisitNode[] | null, lines: LineNode[] | null, now: Date): JobberJobDetails {
+export function toJobDetails(
+  node: JobNode,
+  visits: VisitNode[] | null,
+  lines: LineNode[] | null,
+  now: Date,
+  parts: JobPageParts = {},
+): JobberJobDetails {
+  const authorOf = new Map(
+    (parts.authors ?? []).flatMap((entry) => (entry.id ? [[entry.id, entry.createdBy?.name?.full?.trim() || null] as const] : [])),
+  );
+  const files = parts.files === undefined ? null : toNoteFiles(parts.files?.nodes);
+  const labor: JobberJobLabor[] | null =
+    parts.labor === undefined
+      ? null
+      : parts.labor
+          .map((entry) => ({
+            person: entry.user?.name?.full?.trim() || null,
+            date: dayOf(entry.startAt),
+            startAt: entry.startAt ? new Date(entry.startAt).toISOString() : null,
+            endAt: entry.endAt ? new Date(entry.endAt).toISOString() : null,
+            seconds: amount(entry.finalDuration),
+            note: entry.note?.trim() || null,
+          }))
+          .sort((a, b) => (b.startAt ?? '').localeCompare(a.startAt ?? ''));
+  const expenses: JobberJobExpense[] | null =
+    parts.expenses === undefined
+      ? null
+      : parts.expenses.map((expense) => ({
+          title: expense.title?.trim() || null,
+          description: expense.description?.trim() || null,
+          date: expense.date ? (/^\d{4}-\d{2}-\d{2}$/.test(expense.date) ? expense.date : dayOf(expense.date)) : null,
+          total: amount(expense.total),
+        }));
+  const costing: JobberJobCosting | null =
+    parts.costing === undefined || parts.costing === null
+      ? null
+      : {
+          revenue: amount(parts.costing.totalRevenue),
+          cost: amount(parts.costing.totalCost),
+          profit: amount(parts.costing.profitAmount),
+          profitPercent: amount(parts.costing.profitPercentage),
+        };
   const address = node.property?.address;
   const region = [address?.province, address?.postalCode].map((part) => part?.trim()).filter(Boolean).join(' ');
   const cityLine = [address?.city?.trim(), region].filter(Boolean).join(', ');
@@ -269,6 +484,7 @@ export function toJobDetails(node: JobNode, visits: VisitNode[] | null, lines: L
       .map((visit) => ({
         jobberVisitId: visit.id,
         title: visit.title?.trim() || null,
+        instructions: visit.instructions?.trim() || null,
         date: dayOf(visit.startAt),
         startAt: visit.startAt && !visit.allDay ? new Date(visit.startAt).toISOString() : null,
         completed: Boolean(visit.completedAt),
@@ -301,14 +517,28 @@ export function toJobDetails(node: JobNode, visits: VisitNode[] | null, lines: L
     total: typeof node.total === 'number' ? node.total : null,
     instructions: node.instructions?.trim() || null,
     client: node.client?.name?.trim() || null,
+    clientId: node.client?.id ?? null,
     addressLines: [address?.street1, address?.street2, cityLine].map((line) => line?.trim() ?? '').filter(Boolean),
     url: node.jobberWebUri ?? null,
     lineItems: jobLines,
     visits: jobVisits,
-    notes: (node.notes?.nodes ?? [])
-      .filter((note) => note.message?.trim())
-      .map((note) => ({ message: note.message!.trim(), createdAt: note.createdAt ?? null })),
+    // Each file with the note it was added with; a note that is only pictures is a note all the same.
+    notes: notesWithFiles(
+      (node.notes?.nodes ?? []).map((note) => ({
+        message: note.message?.trim() ?? '',
+        createdAt: note.createdAt ?? null,
+        author: (note.id ? authorOf.get(note.id) : null) ?? null,
+      })),
+      files ?? [],
+    ).filter((note) => note.message || note.files?.length),
     notesTotal: node.notes?.totalCount ?? node.notes?.nodes.length ?? 0,
+    // Null when the files could not be read: the notes above are then words only.
+    noteFiles: files === null ? null : [],
+    noteFilesTotal: parts.files?.totalCount ?? files?.length ?? 0,
+    labor,
+    expenses,
+    costing,
+    invoices: parts.invoices ?? [],
     readAt: now.toISOString(),
   };
 }

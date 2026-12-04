@@ -227,6 +227,8 @@ function workRow(work: JobberDayOtherWork): JobberDayRow {
       title: work.title,
       completed: Boolean(work.completed),
       jobNumber: work.jobNumber ?? null,
+      jobId: work.jobId ?? null,
+      clientId: work.clientId ?? null,
       details: work.details ?? null,
       address: work.address ?? null,
       order: work.order ?? null,

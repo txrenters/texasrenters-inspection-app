@@ -145,6 +145,8 @@ function extrasOf(payload: JobberVisit | null): JobberVisitExtras {
   const jobNumber = payload?.job?.jobNumber;
   return {
     jobNumber: jobNumber === null || jobNumber === undefined || jobNumber === '' ? null : String(jobNumber),
+    jobId: payload?.job?.id ?? null,
+    clientId: payload?.client?.id ?? null,
     details: payload?.instructions?.trim() || null,
     address: [street, address?.city?.trim(), region].filter(Boolean).join(', ') || null,
     order: payload?.overrideOrder ?? null,

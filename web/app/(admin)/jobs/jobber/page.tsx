@@ -1,11 +1,13 @@
 'use client';
 
 import { JOBBER_JOB_STANDING_LABEL, type JobberJobDetails } from '@texasrenters/shared';
-import { ClockIcon, ExternalLinkIcon, ReceiptIcon, StickyNoteIcon } from 'lucide-react';
+import { ExternalLinkIcon } from 'lucide-react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, type ReactNode } from 'react';
 
+import { BillingInvoices } from '@/components/jobs/jobber-billing';
+import { JobberNotes } from '@/components/jobs/jobber-notes';
 import { PageHeader } from '@/components/page-header';
 import { ErrorState, PageSkeleton } from '@/components/states';
 import { Badge } from '@/components/ui/badge';
@@ -13,7 +15,8 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { formatCurrency, formatDateTime, formatDay } from '@/lib/format';
-import { STANDING_BADGE, jobTypeLabel, useJobberJob } from '@/lib/jobber-jobs';
+import { businessToday } from '@/lib/clock';
+import { STANDING_BADGE, jobTypeLabel, jobberClientHref, laborDuration, useJobberJob } from '@/lib/jobber-jobs';
 
 /**
  * One Jobber job, laid out as Jobber's own job page (the office, 2026-12-02,
@@ -21,9 +24,15 @@ import { STANDING_BADGE, jobTypeLabel, useJobberJob } from '@/lib/jobber-jobs';
  * title and where it stands, the property, the job's facts, Product / Service,
  * Labor, Expenses, Scheduled visits, and the total and the notes at the side.
  *
- * Read-only: everything here is Jobber's, read when the page opens. What this
- * app does not read yet -- time entries and expenses -- says so and points to
- * Jobber, instead of showing an empty box that reads as "none".
+ * And the rest of it (2026-12-04: "make sure the notes are there, like
+ * complete copy, and full job details the same as jobber"): each note with who
+ * wrote it and its pictures, the time tracked, the expenses, what the job cost
+ * and brought in, and its invoices. The client's name opens the client's page.
+ *
+ * Read-only: everything here is Jobber's, read when the page opens -- but the
+ * invoices, which are this app's own copy of them. A part Jobber could not be
+ * read for says so and points to Jobber, instead of showing an empty box that
+ * reads as "none". One request to this app an open; nothing is polled.
  */
 export default function JobberJobPage() {
   return (
@@ -72,7 +81,15 @@ function JobView({ job }: { job: JobberJobDetails }) {
           <div className="grid items-start gap-4 md:grid-cols-2">
             <Card>
               <CardHeader>
-                <CardTitle>{job.client ?? 'Client'}</CardTitle>
+                <CardTitle>
+                  {job.clientId ? (
+                    <Link className="text-primary underline-offset-2 hover:underline" href={jobberClientHref(job.clientId)}>
+                      {job.client ?? 'Client'}
+                    </Link>
+                  ) : (
+                    (job.client ?? 'Client')
+                  )}
+                </CardTitle>
               </CardHeader>
               <CardContent className="text-sm">
                 <p className="text-muted-foreground">Property Address</p>
@@ -145,9 +162,46 @@ function JobView({ job }: { job: JobberJobDetails }) {
             <CardHeader>
               <CardTitle>Labor</CardTitle>
             </CardHeader>
-            <CardContent className="text-muted-foreground flex items-center gap-3 text-sm">
-              <ClockIcon aria-hidden className="size-4 shrink-0" />
-              <p>Time tracked to this job is not shown here yet. {inJobber('See it in Jobber')}</p>
+            <CardContent className="text-sm">
+              {!job.labor ? (
+                <p className="text-muted-foreground" role="status">
+                  The time tracked to this job could not be read from Jobber. {inJobber('See it in Jobber')}
+                </p>
+              ) : job.labor.length ? (
+                <div className="overflow-x-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Team</TableHead>
+                        <TableHead>Notes</TableHead>
+                        <TableHead>Date</TableHead>
+                        <TableHead className="text-right">Duration</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {job.labor.map((entry, index) => (
+                        <TableRow key={`${entry.startAt}-${index}`}>
+                          <TableCell className="font-medium">{entry.person ?? 'Somebody'}</TableCell>
+                          <TableCell className="max-w-64 whitespace-pre-line">{entry.note ?? ''}</TableCell>
+                          <TableCell className="whitespace-nowrap">
+                            {entry.date ? formatDay(entry.date, 'long') : '—'}
+                            {entry.startAt ? (
+                              <p className="text-muted-foreground">
+                                {entry.endAt ? `${formatDateTime(entry.startAt)} – ${formatDateTime(entry.endAt)}` : `Clocked in ${formatDateTime(entry.startAt)}`}
+                              </p>
+                            ) : null}
+                          </TableCell>
+                          <TableCell className="text-right tabular-nums">
+                            {entry.endAt || entry.seconds !== null ? laborDuration(entry.seconds) : 'On the clock'}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              ) : (
+                <p className="text-muted-foreground">No time tracked to this job.</p>
+              )}
             </CardContent>
           </Card>
 
@@ -155,9 +209,38 @@ function JobView({ job }: { job: JobberJobDetails }) {
             <CardHeader>
               <CardTitle>Expenses</CardTitle>
             </CardHeader>
-            <CardContent className="text-muted-foreground flex items-center gap-3 text-sm">
-              <ReceiptIcon aria-hidden className="size-4 shrink-0" />
-              <p>Expenses for this job are not shown here yet. {inJobber('See them in Jobber')}</p>
+            <CardContent className="text-sm">
+              {!job.expenses ? (
+                <p className="text-muted-foreground" role="status">
+                  The expenses for this job could not be read from Jobber. {inJobber('See them in Jobber')}
+                </p>
+              ) : job.expenses.length ? (
+                <div className="overflow-x-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Item</TableHead>
+                        <TableHead>Date</TableHead>
+                        <TableHead className="text-right">Amount</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {job.expenses.map((expense, index) => (
+                        <TableRow key={`${expense.title}-${index}`}>
+                          <TableCell>
+                            <p className="font-medium">{expense.title ?? 'Expense'}</p>
+                            {expense.description ? <p className="text-muted-foreground whitespace-pre-line">{expense.description}</p> : null}
+                          </TableCell>
+                          <TableCell className="whitespace-nowrap">{expense.date ? formatDay(expense.date, 'long') : '—'}</TableCell>
+                          <TableCell className="text-right tabular-nums">{expense.total === null ? '—' : formatCurrency(expense.total)}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              ) : (
+                <p className="text-muted-foreground">No expenses on this job.</p>
+              )}
             </CardContent>
           </Card>
 
@@ -194,7 +277,10 @@ function JobView({ job }: { job: JobberJobDetails }) {
                             )}
                             <p className="text-muted-foreground">{visit.startAt ? formatDateTime(visit.startAt) : visit.date ? 'Anytime' : ''}</p>
                           </TableCell>
-                          <TableCell className="max-w-72 truncate">{visit.title ?? 'Visit'}</TableCell>
+                          <TableCell className="max-w-72">
+                            <p className="truncate">{visit.title ?? 'Visit'}</p>
+                            {visit.instructions ? <p className="text-muted-foreground truncate">{visit.instructions}</p> : null}
+                          </TableCell>
                           <TableCell className="max-w-48 truncate">{visit.team.length ? visit.team.join(', ') : 'Unassigned'}</TableCell>
                           <TableCell>
                             <Badge variant={visit.completed ? 'success' : 'secondary'}>{visit.completed ? 'Completed' : 'To do'}</Badge>
@@ -209,45 +295,60 @@ function JobView({ job }: { job: JobberJobDetails }) {
               )}
             </CardContent>
           </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Billing</CardTitle>
+            </CardHeader>
+            <CardContent className="text-sm">
+              <BillingInvoices empty="No invoice for this job here yet." invoices={job.invoices ?? []} today={businessToday()} />
+            </CardContent>
+          </Card>
         </div>
 
         <aside className="space-y-4">
-          <Card>
-            <CardHeader>
-              <CardTitle>Total price</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <p className="text-heading text-3xl font-bold tabular-nums">{job.total === null ? '—' : formatCurrency(job.total)}</p>
-              <p className="text-muted-foreground mt-1 text-xs">
-                Jobber&apos;s total for the job. Cost and profit are not shown here yet. {inJobber('See them in Jobber')}
-              </p>
-            </CardContent>
-          </Card>
+          {job.costing ? (
+            <Card>
+              <CardHeader>
+                <CardTitle>Total cost to date</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <p className="text-heading text-3xl font-bold tabular-nums">{formatCurrency(job.costing.cost ?? 0)}</p>
+                <dl aria-label="Costs" className="mt-2 space-y-1 text-xs">
+                  <Sum label="Revenue">{formatCurrency(job.costing.revenue ?? 0)}</Sum>
+                  <Sum label="Cost">{formatCurrency(job.costing.cost ?? 0)}</Sum>
+                  <Sum label="Profit">
+                    {job.costing.profitPercent === null ? '' : `${Math.round(job.costing.profitPercent)}% · `}
+                    {formatCurrency(job.costing.profit ?? 0)}
+                  </Sum>
+                </dl>
+              </CardContent>
+            </Card>
+          ) : (
+            <Card>
+              <CardHeader>
+                <CardTitle>Total price</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <p className="text-heading text-3xl font-bold tabular-nums">{job.total === null ? '—' : formatCurrency(job.total)}</p>
+                <p className="text-muted-foreground mt-1 text-xs">
+                  Jobber&apos;s total for the job. Its cost and profit could not be read from Jobber. {inJobber('See them in Jobber')}
+                </p>
+              </CardContent>
+            </Card>
+          )}
           <Card>
             <CardHeader>
               <CardTitle>Notes</CardTitle>
             </CardHeader>
-            <CardContent className="space-y-3 text-sm">
-              {job.notes.length ? (
-                <ul aria-label="Notes" className="space-y-3">
-                  {job.notes.map((note, index) => (
-                    <li className="border-b pb-3 last:border-b-0 last:pb-0" key={`${note.createdAt}-${index}`}>
-                      <p className="whitespace-pre-line">{note.message}</p>
-                      {note.createdAt ? <p className="text-muted-foreground mt-1 text-xs">{formatDateTime(note.createdAt)}</p> : null}
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="text-muted-foreground flex items-center gap-2">
-                  <StickyNoteIcon aria-hidden className="size-4 shrink-0" />
-                  No notes on this job.
-                </p>
-              )}
-              {job.notesTotal > job.notes.length ? (
-                <p className="text-muted-foreground text-xs">
-                  {job.notes.length} of {job.notesTotal} notes shown. {inJobber('See them all in Jobber')}
-                </p>
-              ) : null}
+            <CardContent>
+              <JobberNotes
+                empty="No notes on this job."
+                filesUnread={job.noteFiles === null}
+                inJobber={inJobber}
+                notes={job.notes}
+                total={job.notesTotal}
+              />
             </CardContent>
           </Card>
           <p className="text-muted-foreground text-xs" role="note">
@@ -255,6 +356,15 @@ function JobView({ job }: { job: JobberJobDetails }) {
           </p>
         </aside>
       </div>
+    </div>
+  );
+}
+
+function Sum({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex justify-between gap-3">
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className="tabular-nums">{children}</dd>
     </div>
   );
 }

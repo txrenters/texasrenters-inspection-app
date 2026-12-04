@@ -289,6 +289,22 @@ describe('Jobber work that is not an inspection (2026-11-25)', () => {
     expect(within(popover).getByText('Hose bib on the left side of house needs to be replaced.')).toBeTruthy();
     expect(within(popover).getByText('74 San Simeon Dr, Manvel, TX 77578-3287')).toBeTruthy();
     expect(within(popover).getByText('Ada Lane')).toBeTruthy();
+    // A day read before the ids were carried: the property and the job are words, with nowhere to send them.
+    expect(within(popover).queryByRole('link', { name: 'Job #20907' })).toBeNull();
+  });
+
+  /** The office, 2026-12-04, with Jobber's popup beside ours: "in inspection app it is not clickable it should be clickable". */
+  it("opens the client's page from the property and the job's page from its number, as Jobber's popup does", async () => {
+    asked.days['2026-11-04'] = {
+      ...day('2026-11-04', []),
+      otherWork: [{ ...omega, jobNumber: '20907', jobId: 'job/20907==', clientId: 'client/7==' }],
+    };
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: /General Maintenance - WO#44805/ }));
+
+    const popover = await screen.findByRole('dialog');
+    expect(within(popover).getByRole('link', { name: 'Job #20907' }).getAttribute('href')).toBe('/jobs/jobber?id=job%2F20907%3D%3D');
+    expect(within(popover).getByRole('link', { name: omega.property }).getAttribute('href')).toBe('/jobs/jobber/client?id=client%2F7%3D%3D');
   });
 
   it("is laid out as Jobber's popup, its buttons there and none of them changing Jobber yet (2026-11-25)", async () => {
