@@ -1,12 +1,13 @@
 import { Module } from '@nestjs/common';
 
-import { ApiAuthGuard } from '../common/auth';
+import { ApiAuthGuard, PermissionsGuard } from '../common/auth';
 import { CloudflareStreamWebhookGuard } from './cloudflare-stream-webhook.guard';
 import { CloudflareStreamService } from './cloudflare-stream.service';
 import {
   CloudflareStreamWebhookController,
   FrameSuggestionController,
   InspectionVideoController,
+  VideoStorageController,
 } from './inspection-video.controller';
 import { InspectionVideoService } from './inspection-video.service';
 import { StreamReconcileScheduler } from './stream-reconcile.scheduler';
@@ -28,12 +29,14 @@ import { TechnicianModule } from '../technician/technician.module';
     InspectionVideoController,
     FrameSuggestionController,
     CloudflareStreamWebhookController,
+    VideoStorageController,
   ],
   providers: [
     InspectionVideoService,
     CloudflareStreamService,
     CloudflareStreamWebhookGuard,
     ApiAuthGuard,
+    PermissionsGuard,
     // The safety net for a webhook that never arrives. Registered here rather
     // than left as an uncalled method — see the class docstring for what a
     // lost delivery actually costs.

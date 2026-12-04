@@ -1,3 +1,5 @@
+import { MAX_TAKE_SECONDS } from '@texasrenters/shared';
+
 /**
  * How long one area's recording may run, and when the technician is told.
  *
@@ -8,10 +10,11 @@
  * garage found themselves on the review screen. The last minute now counts
  * down, and is announced once.
  *
- * The server accepts up to thirty minutes (`MAX_DURATION_SECONDS`), so this is
- * the limit that applies; raising it is a change here alone.
+ * The server accepts up to thirty minutes, so this is the limit that applies.
+ * It is the shared `MAX_TAKE_SECONDS` because the server reserves Cloudflare
+ * storage for every upload from it (2026-12-04): raise it there, and both move.
  */
-export const MAX_RECORDING_SECONDS = 10 * 60;
+export const MAX_RECORDING_SECONDS = MAX_TAKE_SECONDS;
 
 /** From how far out the time left is shown and said. */
 export const RECORDING_LIMIT_WARNING_SECONDS = 60;

@@ -10,6 +10,7 @@ import { JobberShell } from '@/components/jobber-shell/jobber-shell';
 import { NewJobProvider } from '@/components/jobs/new-job-context';
 import { PageSearchProvider } from '@/components/page-search';
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar';
+import { VideoStorageBanner } from '@/components/video-storage-banner';
 import { AdminGuard } from '@/lib/auth';
 import type { ConsoleShell } from '@/lib/console-shell';
 
@@ -30,6 +31,7 @@ function ClassicShell({ children, defaultSidebarOpen }: { children: ReactNode; d
         {/* The right margin a little wider than the left: the imports handle
             lives against the right edge, and this keeps it off the content. */}
         <main className="mx-auto w-full max-w-[1600px] min-w-0 flex-1 p-4 pr-6 sm:p-5 sm:pr-7">
+          <VideoStorageBanner />
           {children}
         </main>
       </SidebarInset>

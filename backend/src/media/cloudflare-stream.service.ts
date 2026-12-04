@@ -1,6 +1,7 @@
 import { createSign } from 'node:crypto';
 
 import { Injectable, Logger } from '@nestjs/common';
+import { videoStorageState, type VideoStorageUsage } from '@texasrenters/shared';
 
 import { ApplicationError } from '../common/errors';
 
@@ -46,6 +47,41 @@ const SAVE_LINK_TTL_SECONDS = 5 * 60;
 
 /** Cloudflare's rule for `?filename=`: these characters, at most 120, `.mp4` added by Cloudflare. */
 const MAX_SAVE_FILE_NAME_LENGTH = 120;
+
+/**
+ * How old a storage reading the console is shown, at most.
+ *
+ * The console asks on every page it opens, from every office desk; Cloudflare
+ * is asked at most this often however many ask here. The reading is free at
+ * Cloudflare, and still not worth asking for per page.
+ */
+const STORAGE_USAGE_MAX_AGE_MS = 15 * 60_000;
+
+/**
+ * How old a reading may be to explain a refused upload.
+ *
+ * A refusal is read against a fresh look, because a reading from before the
+ * plan filled would say there is room. A minute at most: a phone asks again
+ * every minute for each video it holds, and a whole fleet of them refused at
+ * once is still one look a minute.
+ */
+const REFUSAL_USAGE_MAX_AGE_MS = 60_000;
+
+/** Cloudflare's answers when an upload link would take the account past its plan. */
+const STORAGE_REFUSAL_STATUSES = new Set([413, 429]);
+
+/** What a refusal says when it is about room, in Cloudflare's own words. */
+const STORAGE_REFUSAL_WORDS = /storage|capacity|quota/i;
+
+/**
+ * What the phone shows under a video that cannot be sent for lack of room.
+ *
+ * Says that nothing is lost, because nothing is: the phone keeps the video and
+ * asks again every minute (any 5xx is worth asking again), so it goes the
+ * moment storage is added, with nobody touching the phone.
+ */
+export const STREAM_STORAGE_FULL_MESSAGE =
+  'Video storage is full. The video is kept on this phone and sends by itself once the office adds storage.';
 
 /** One look at a video's MP4, for a person waiting on it rather than a background job. */
 export type StreamSaveLink =
@@ -130,6 +166,10 @@ export function cloudflareStreamReadiness() {
 @Injectable()
 export class CloudflareStreamService {
   private readonly logger = new Logger(CloudflareStreamService.name);
+  /** The last storage reading, and when it was taken (epoch ms). */
+  private storageReading: { usage: VideoStorageUsage; at: number } | null = null;
+  /** One look at Cloudflare at a time; whoever asks meanwhile waits on it. */
+  private storageLook: Promise<VideoStorageUsage | null> | null = null;
 
   /**
    * Whether Stream is usable at all.
@@ -182,7 +222,12 @@ export class CloudflareStreamService {
           }),
         },
       },
+      [...STORAGE_REFUSAL_STATUSES],
     );
+    if (STORAGE_REFUSAL_STATUSES.has(response.status)) await this.refusedUpload(response, input);
+    // Room again, so a reading that said full is not shown for a quarter of an
+    // hour after storage was added.
+    if (this.storageReading?.usage.state === 'FULL') this.storageReading = null;
 
     const uploadUrl = response.headers.get('location');
     // The documented identifier, taken from the header Cloudflare provides
@@ -410,6 +455,90 @@ export class CloudflareStreamService {
       token: `${signingInput}.${signature.toString('base64url')}`,
       expiresAt: new Date(expiry * 1000).toISOString(),
     };
+  }
+
+  /**
+   * Stream storage as Cloudflare reports it, at most `maxAgeMs` old.
+   *
+   * Null where Stream is not configured, or Cloudflare did not answer: the
+   * console then shows nothing rather than a guess. Not billed by Cloudflare,
+   * and still asked at most once per `maxAgeMs`, one look at a time.
+   */
+  async storageUsage(maxAgeMs = STORAGE_USAGE_MAX_AGE_MS): Promise<VideoStorageUsage | null> {
+    if (!this.configured) return null;
+    if (this.storageReading && Date.now() - this.storageReading.at <= maxAgeMs)
+      return this.storageReading.usage;
+    this.storageLook ??= this.readStorageUsage().finally(() => {
+      this.storageLook = null;
+    });
+    return this.storageLook;
+  }
+
+  private async readStorageUsage(): Promise<VideoStorageUsage | null> {
+    try {
+      const response = await this.fetchStream(
+        `/accounts/${process.env.CLOUDFLARE_ACCOUNT_ID}/stream/storage-usage`,
+        { method: 'GET' },
+      );
+      const body = (await response.json()) as {
+        result?: {
+          totalStorageMinutes?: number;
+          totalStorageMinutesLimit?: number | null;
+          videoCount?: number;
+        };
+      };
+      const minutesStored = Number(body.result?.totalStorageMinutes);
+      if (!Number.isFinite(minutesStored)) return null;
+      const limit = Number(body.result?.totalStorageMinutesLimit);
+      const minutesLimit = Number.isFinite(limit) && limit > 0 ? limit : null;
+      const usage: VideoStorageUsage = {
+        minutesStored,
+        minutesLimit,
+        videoCount: Number(body.result?.videoCount) || 0,
+        state: videoStorageState(minutesStored, minutesLimit),
+        checkedAt: new Date().toISOString(),
+      };
+      this.storageReading = { usage, at: Date.now() };
+      return usage;
+    } catch (error) {
+      this.logger.warn({
+        event: 'stream_storage_usage_unread',
+        reason: error instanceof Error ? error.message : String(error),
+      });
+      return null;
+    }
+  }
+
+  /**
+   * An upload link Cloudflare would not make, named for what it is.
+   *
+   * Over its plan, Cloudflare refuses the link (413 or 429) and every room
+   * video with it. That reached the phone as "Cloudflare Stream rejected the
+   * request." on 2026-12-04, for two hours before anyone knew the plan was
+   * full. A refusal Cloudflare words as one about storage, or one made while
+   * the plan has no room for another take, is STREAM_STORAGE_FULL: a 507,
+   * which the phone asks again after, as it did the 502, now with words that
+   * say what is wrong and that the video is safe. Anything else stays the
+   * plain refusal it was.
+   */
+  private async refusedUpload(
+    response: Response,
+    input: { uploadLengthBytes: number; maxDurationSeconds: number },
+  ): Promise<never> {
+    const detail = (await response.text().catch(() => '')).slice(0, 500);
+    const usage = await this.storageUsage(REFUSAL_USAGE_MAX_AGE_MS);
+    const full = usage?.state === 'FULL' || STORAGE_REFUSAL_WORDS.test(detail);
+    this.logger.error({
+      event: full ? 'stream_storage_full' : 'stream_request_rejected',
+      path: 'stream?direct_user=true',
+      status: response.status,
+      detail,
+      maxDurationSeconds: input.maxDurationSeconds,
+      minutesStored: usage?.minutesStored ?? null,
+      minutesLimit: usage?.minutesLimit ?? null,
+    });
+    if (full) throw new ApplicationError(507, 'STREAM_STORAGE_FULL', STREAM_STORAGE_FULL_MESSAGE);
+    throw new ApplicationError(502, 'STREAM_REQUEST_FAILED', 'Cloudflare Stream rejected the request.');
   }
 
   private assertConfigured() {

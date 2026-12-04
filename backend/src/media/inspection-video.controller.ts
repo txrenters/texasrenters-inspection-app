@@ -2,9 +2,16 @@
 /* eslint-disable @typescript-eslint/consistent-type-imports */
 import { Body, Controller, Get, HttpCode, Inject, Param, Post, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiExcludeEndpoint, ApiTags } from '@nestjs/swagger';
+import type { VideoStorageResponse } from '@texasrenters/shared';
 
-import { ApiAuthGuard, type AuthenticatedRequest } from '../common/auth';
+import {
+  ApiAuthGuard,
+  type AuthenticatedRequest,
+  PermissionsGuard,
+  RequirePermissions,
+} from '../common/auth';
 import { CloudflareStreamWebhookGuard } from './cloudflare-stream-webhook.guard';
+import { CloudflareStreamService } from './cloudflare-stream.service';
 import {
   CaptureSnapshotDto,
   CreateUploadSessionDto,
@@ -148,6 +155,29 @@ export class FrameSuggestionController {
   @HttpCode(200)
   dismiss(@Req() request: AuthenticatedRequest, @Param('suggestionId') suggestionId: string) {
     return this.service.dismissFrameSuggestion(request.user, suggestionId);
+  }
+}
+
+/**
+ * How full Cloudflare Stream's storage is, for the console's warning.
+ *
+ * Every room video stops when the plan is full (2026-12-04), so the office is
+ * told on every console page once it nears the plan, before a technician's
+ * phone is the first to know. Read by anyone who reads inspections; the
+ * reading is cached in the Stream service, so the console asking from every
+ * desk is still one look at Cloudflare a quarter of an hour.
+ */
+@ApiTags('Inspection video')
+@ApiBearerAuth()
+@UseGuards(ApiAuthGuard, PermissionsGuard)
+@Controller('admin/video-storage')
+export class VideoStorageController {
+  constructor(@Inject(CloudflareStreamService) private readonly stream: CloudflareStreamService) {}
+
+  @Get()
+  @RequirePermissions('inspections:read')
+  async status(): Promise<VideoStorageResponse> {
+    return { usage: await this.stream.storageUsage() };
   }
 }
 

@@ -3,9 +3,17 @@ import { createHmac } from 'node:crypto';
 import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { UserRole } from '@texasrenters/shared';
 
-import { ApiAuthGuard, type AuthenticatedUser } from '../src/common/auth';
+import {
+  ApiAuthGuard,
+  type AuthenticatedUser,
+  PERMISSIONS_METADATA_KEY,
+  PermissionsGuard,
+} from '../src/common/auth';
 import { CloudflareStreamWebhookGuard } from '../src/media/cloudflare-stream-webhook.guard';
-import { InspectionVideoController } from '../src/media/inspection-video.controller';
+import {
+  InspectionVideoController,
+  VideoStorageController,
+} from '../src/media/inspection-video.controller';
 import { InspectionVideoService, recordingFileName } from '../src/media/inspection-video.service';
 
 const technician: AuthenticatedUser = {
@@ -1456,5 +1464,66 @@ describe('the name a saved recording gets', () => {
         label: 'Leak under sink',
       }),
     ).toBe('7_Example_Oak_Ct_Primary_Bedroom_Leak_under_sink_2026-10-27');
+  });
+});
+
+/**
+ * What Cloudflare is asked to hold for each upload (2026-12-04): a take and a
+ * minute. Thirty minutes an upload filled the plan with reservations for
+ * videos a fraction of that length.
+ */
+describe('storage held for an upload', () => {
+  it('asks for a full take and a minute for a new video, not thirty minutes', async () => {
+    const { service, stream } = build();
+    await service.createUploadSession(technician, { ...validInput, durationSeconds: 90 });
+    expect(stream.createDirectUpload).toHaveBeenCalledWith(
+      expect.objectContaining({ maxDurationSeconds: 660 }),
+    );
+  });
+
+  it('asks for the same when a lapsed upload is made again', async () => {
+    const { service, stream } = build({
+      existing: {
+        id: 'media-1',
+        streamUid: 'uid-old',
+        uploadStatus: 'UPLOADING',
+        inspectionAreaId: AREA_ID,
+        organizationId: technician.organizationId,
+        inspectionId: 'insp-1',
+        processingStatus: 'PENDING',
+        readyAt: null,
+      },
+      stream: {
+        getVideo: jest.fn().mockResolvedValue(null),
+        deleteVideo: jest.fn().mockResolvedValue(undefined),
+      } as never,
+    });
+    await service.createUploadSession(technician, { ...validInput, durationSeconds: 90 });
+    expect(stream.createDirectUpload).toHaveBeenCalledWith(
+      expect.objectContaining({ maxDurationSeconds: 660 }),
+    );
+  });
+
+  it('asks for more only for a longer video an older app declares', async () => {
+    const { service, stream } = build();
+    await service.createUploadSession(technician, { ...validInput, durationSeconds: 1200 });
+    expect(stream.createDirectUpload).toHaveBeenCalledWith(
+      expect.objectContaining({ maxDurationSeconds: 1260 }),
+    );
+  });
+});
+
+describe("the console's video storage reading", () => {
+  it('is for signed-in office users who read inspections', () => {
+    expect(Reflect.getMetadata(GUARDS_METADATA, VideoStorageController)).toEqual([ApiAuthGuard, PermissionsGuard]);
+    expect(Reflect.getMetadata(PERMISSIONS_METADATA_KEY, VideoStorageController.prototype.status)).toEqual([
+      'inspections:read',
+    ]);
+  });
+
+  it("answers with the Stream service's reading", async () => {
+    const usage = { minutesStored: 1003, minutesLimit: 1000, videoCount: 372, state: 'FULL', checkedAt: 'x' };
+    const controller = new VideoStorageController({ storageUsage: jest.fn().mockResolvedValue(usage) } as never);
+    await expect(controller.status()).resolves.toEqual({ usage });
   });
 });

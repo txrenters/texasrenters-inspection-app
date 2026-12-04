@@ -1,6 +1,11 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
-import type { RecordingDownload, RecordingTranscript } from '@texasrenters/shared';
+import {
+  MAX_VIDEO_SECONDS,
+  streamReservationSeconds,
+  type RecordingDownload,
+  type RecordingTranscript,
+} from '@texasrenters/shared';
 import {
   FrameSuggestionStatus,
   InspectionAreaCompletionStatus,
@@ -48,7 +53,6 @@ const MAX_UPLOAD_BYTES = 2_000_000_000;
  * client re-requests this endpoint and gets a fresh one.
  */
 const PLAYBACK_TTL_SECONDS = 2 * 60 * 60;
-const MAX_DURATION_SECONDS = 60 * 30;
 const ALLOWED_MIME_TYPES = new Set(['video/mp4', 'video/quicktime']);
 
 /**
@@ -823,7 +827,9 @@ export class InspectionVideoService {
 
     const upload = await this.stream.createDirectUpload({
       uploadLengthBytes: input.fileSize,
-      maxDurationSeconds: MAX_DURATION_SECONDS,
+      // What Cloudflare holds of the plan until the video lands: a take and a
+      // minute, where it was thirty minutes for every upload until 2026-12-04.
+      maxDurationSeconds: streamReservationSeconds(input.durationSeconds),
       metadata: {
         name: input.filename,
         inspectionid: area.inspectionId,
@@ -1594,7 +1600,7 @@ export class InspectionVideoService {
 
     const upload = await this.stream.createDirectUpload({
       uploadLengthBytes: input.fileSize,
-      maxDurationSeconds: MAX_DURATION_SECONDS,
+      maxDurationSeconds: streamReservationSeconds(input.durationSeconds),
       metadata: {
         name: input.filename,
         inspectionid: area.inspectionId,
@@ -1698,7 +1704,7 @@ export class InspectionVideoService {
     if (
       !Number.isFinite(input.durationSeconds) ||
       input.durationSeconds <= 0 ||
-      input.durationSeconds > MAX_DURATION_SECONDS
+      input.durationSeconds > MAX_VIDEO_SECONDS
     )
       throw new ApplicationError(
         422,
