@@ -460,3 +460,170 @@ describe('a full storage plan', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
+
+describe('letting go of upload placeholders that never got their video', () => {
+  // 2026-12-04 14:18Z, the moment the plan filled.
+  const NOW = Date.parse('2026-12-04T14:18:18Z');
+  const LIST_URL_START = 'https://api.cloudflare.com/client/v4/accounts/acct-1/stream?';
+
+  /** A pending placeholder as Cloudflare listed them on 2026-12-04. */
+  function placeholder(index: number, overrides: Record<string, unknown> = {}) {
+    return {
+      uid: `uid-${index}`,
+      created: `2026-12-03T21:58:${String(54 + (index % 6)).padStart(2, '0')}Z`,
+      status: { state: 'pendingupload', errorReasonText: '' },
+      readyToStream: false,
+      duration: -1,
+      maxDurationSeconds: 1800,
+      meta: {
+        inspectionid: '326288bd-ecd8-4764-a97c-6d81fd663864',
+        areaid: `area-${index}`,
+        name: `Room ${index}.mp4`,
+        technicianid: 'tech-1',
+      },
+      ...overrides,
+    };
+  }
+
+  /** Cloudflare: the list answers `listed`, every delete succeeds unless named in `refuse`. */
+  function cloudflare(listed: unknown[], refuse: string[] = []) {
+    const fetchMock = jest.fn(async (url: string, init: RequestInit) => {
+      if (init.method === 'DELETE') {
+        const refused = refuse.some((uid) => url.endsWith(`/stream/${uid}`));
+        return {
+          ok: !refused,
+          status: refused ? 500 : 200,
+          headers: new Headers(),
+          text: async () => (refused ? 'internal error' : ''),
+          json: async () => ({}),
+        };
+      }
+      if (url.endsWith('/stream/storage-usage'))
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          text: async () => '',
+          json: async () => ({ result: { totalStorageMinutes: 703, totalStorageMinutesLimit: 1000, videoCount: 362 } }),
+        };
+      return { ok: true, status: 200, headers: new Headers(), text: async () => '', json: async () => ({ result: listed }) };
+    });
+    global.fetch = fetchMock as never;
+    return fetchMock;
+  }
+
+  const deleted = (fetchMock: jest.Mock) =>
+    fetchMock.mock.calls
+      .filter(([, init]) => (init as RequestInit).method === 'DELETE')
+      .map(([url]) => String(url).split('/stream/')[1]);
+
+  it('frees the 300 minutes the ten empty links of 2026-12-03 held, with one list request and one delete each', async () => {
+    configure();
+    const fetchMock = cloudflare(Array.from({ length: 10 }, (_, index) => placeholder(index)));
+
+    const result = await new CloudflareStreamService().releaseNeverArrivedUploads(NOW);
+
+    expect(result.released).toHaveLength(10);
+    expect(result.failed).toBe(0);
+    expect(result.released.reduce((sum, item) => sum + item.reservedMinutes, 0)).toBe(300);
+    expect(result.released[0]).toMatchObject({
+      streamUid: 'uid-0',
+      inspectionId: '326288bd-ecd8-4764-a97c-6d81fd663864',
+      areaId: 'area-0',
+      name: 'Room 0.mp4',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(11);
+    expect(deleted(fetchMock)).toEqual(Array.from({ length: 10 }, (_, index) => `uid-${index}`));
+  });
+
+  it('asks only for pending uploads made before three hours ago, at most fifty', async () => {
+    configure();
+    const fetchMock = cloudflare([]);
+
+    await new CloudflareStreamService().releaseNeverArrivedUploads(NOW);
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(init.method).toBe('GET');
+    expect(url.startsWith(LIST_URL_START)).toBe(true);
+    const query = new URL(url).searchParams;
+    expect(query.get('status')).toBe('pendingupload');
+    expect(query.get('end')).toBe('2026-12-04T11:18:18.000Z');
+    expect(query.get('limit')).toBe('50');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('never deletes a video, whatever the list returned: only an empty placeholder of ours past three hours', async () => {
+    configure();
+    const fetchMock = cloudflare([
+      // A room video: ready, with a duration. Evidence, never deleted.
+      placeholder(1, { status: { state: 'ready' }, readyToStream: true, duration: 306 }),
+      // Its bytes arrived and it is encoding.
+      placeholder(2, { status: { state: 'inprogress' }, duration: -1 }),
+      placeholder(3, { status: { state: 'queued' } }),
+      // Pending, but with a duration, or already playable: kept.
+      placeholder(4, { duration: 12 }),
+      placeholder(5, { readyToStream: true }),
+      // Not made by this app for an inspection.
+      placeholder(6, { meta: { name: 'Something else.mp4' } }),
+      placeholder(7, { meta: null }),
+      // Made two hours and fifty-nine minutes ago: a phone may still be sending.
+      placeholder(8, { created: new Date(NOW - (3 * 60 - 1) * 60_000).toISOString() }),
+      placeholder(9, { created: 'not a date' }),
+      placeholder(10, { uid: undefined }),
+      // The one that goes.
+      placeholder(11),
+    ]);
+
+    const result = await new CloudflareStreamService().releaseNeverArrivedUploads(NOW);
+
+    expect(deleted(fetchMock)).toEqual(['uid-11']);
+    expect(result.released.map((item) => item.streamUid)).toEqual(['uid-11']);
+  });
+
+  it('lets the rest go when one delete fails, and counts the failure for the next run', async () => {
+    configure();
+    const fetchMock = cloudflare([placeholder(1), placeholder(2), placeholder(3)], ['uid-2']);
+
+    const result = await new CloudflareStreamService().releaseNeverArrivedUploads(NOW);
+
+    expect(deleted(fetchMock)).toEqual(['uid-1', 'uid-2', 'uid-3']);
+    expect(result.released.map((item) => item.streamUid)).toEqual(['uid-1', 'uid-3']);
+    expect(result.failed).toBe(1);
+  });
+
+  it('takes a new storage reading after letting placeholders go, so the console stops saying full', async () => {
+    configure();
+    const service = new CloudflareStreamService();
+    const fetchMock = cloudflare([placeholder(1)]);
+    await service.storageUsage();
+    await service.releaseNeverArrivedUploads(NOW);
+    await service.storageUsage();
+
+    const readings = fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/stream/storage-usage'));
+    expect(readings).toHaveLength(2);
+  });
+
+  it('keeps the reading when nothing was let go', async () => {
+    configure();
+    const service = new CloudflareStreamService();
+    const fetchMock = cloudflare([]);
+    await service.storageUsage();
+    await service.releaseNeverArrivedUploads(NOW);
+    await service.storageUsage();
+
+    const readings = fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/stream/storage-usage'));
+    expect(readings).toHaveLength(1);
+  });
+
+  it('asks nothing where Stream is not configured', async () => {
+    delete process.env.CLOUDFLARE_ACCOUNT_ID;
+    const fetchMock = mockFetch({});
+
+    await expect(new CloudflareStreamService().releaseNeverArrivedUploads(NOW)).resolves.toEqual({
+      listed: 0,
+      released: [],
+      failed: 0,
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});

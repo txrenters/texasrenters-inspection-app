@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { CronJob } from 'cron';
 
+import { CloudflareStreamService } from './cloudflare-stream.service';
 import { InspectionVideoService } from './inspection-video.service';
 
 /**
@@ -37,11 +38,15 @@ import { InspectionVideoService } from './inspection-video.service';
 export class StreamReconcileScheduler implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(StreamReconcileScheduler.name);
   private job?: CronJob;
+  /** Hourly: upload placeholders that never got their video (`releaseNeverArrived`). */
+  private releaseJob?: CronJob;
   /** One run at a time; a slow sweep must not stack on the next tick. */
   private running = false;
+  private releasing = false;
 
   constructor(
     @Inject(InspectionVideoService) private readonly videos: InspectionVideoService,
+    @Inject(CloudflareStreamService) private readonly stream: CloudflareStreamService,
   ) {}
 
   onModuleInit() {
@@ -49,10 +54,48 @@ export class StreamReconcileScheduler implements OnModuleInit, OnModuleDestroy {
     this.job = new CronJob(expression, () => void this.sweep());
     this.job.start();
     this.logger.log({ event: 'stream_reconcile_scheduled', cron: expression });
+
+    const releaseExpression = process.env.STREAM_RELEASE_CRON ?? '23 * * * *';
+    this.releaseJob = new CronJob(releaseExpression, () => void this.releaseNeverArrived());
+    this.releaseJob.start();
+    this.logger.log({ event: 'stream_placeholder_release_scheduled', cron: releaseExpression });
   }
 
   onModuleDestroy() {
     this.job?.stop();
+    this.releaseJob?.stop();
+  }
+
+  /**
+   * Frees the storage Cloudflare holds for upload links whose video never came
+   * (2026-12-04: ten such links held 300 of the plan's 1,000 minutes, and the
+   * plan filled on 703 minutes of real video). Hourly, not every five minutes:
+   * a placeholder is let go only after three hours, so an hour more or less
+   * changes little, and Cloudflare is asked once an hour rather than twelve.
+   */
+  private async releaseNeverArrived() {
+    if (this.releasing) return;
+    this.releasing = true;
+    try {
+      const result = await this.stream.releaseNeverArrivedUploads();
+      if (result.released.length || result.failed)
+        this.logger.warn({
+          event: 'stream_placeholders_released',
+          released: result.released.length,
+          failed: result.failed,
+          minutesFreed: Math.round(result.released.reduce((sum, item) => sum + item.reservedMinutes, 0)),
+          streamUids: result.released.map((item) => item.streamUid),
+          detail: 'Upload links whose video never arrived were let go; their phones get new ones when they ask again.',
+        });
+    } catch (error) {
+      // Never throw out of a cron callback (see `reconcile`).
+      this.logger.error({
+        event: 'stream_placeholder_release_failed',
+        message: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      this.releasing = false;
+    }
   }
 
   private async sweep() {

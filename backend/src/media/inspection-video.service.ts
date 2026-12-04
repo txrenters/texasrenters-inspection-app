@@ -1449,8 +1449,21 @@ export class InspectionVideoService {
 
     let reconciled = 0;
     for (const record of stuck) {
-      const video = await this.stream.getVideo(record.streamUid!).catch(() => null);
-      if (!video) continue;
+      // Undefined: Cloudflare could not be asked, so the same rows come up next run.
+      const video = await this.stream.getVideo(record.streamUid!).catch(() => undefined);
+      if (video === undefined) continue;
+      if (video === null) {
+        // Cloudflare no longer has it: an empty upload placeholder let go
+        // (`releaseNeverArrivedUploads`), its video still on the phone, which
+        // gets a new link when it asks again (`renewSession`). To the back of
+        // the queue, or rows like it would hold the first places for good and
+        // a lost webhook behind them would never be asked about.
+        await this.prisma.inspectionMedia.updateMany({
+          where: { id: record.id },
+          data: { updatedAt: new Date() },
+        });
+        continue;
+      }
       const applied = await this.applyWebhook({
         uid: video.streamUid,
         status: { state: video.state, errorReasonText: video.errorReasonText },
