@@ -27,6 +27,7 @@ import {
   REPORTABLE_VISIT_SERVICES,
   UserRole,
   type ReportableVisitService,
+  type RouteTimingSource,
 } from '@texasrenters/shared';
 import { diskStorage } from 'multer';
 
@@ -92,6 +93,30 @@ function tileOptions(mapType?: string, theme?: string, traffic?: string): MapTil
   };
 }
 
+/**
+ * Which router timed the day, named so that every installed phone reads it.
+ *
+ * Phones built through 1.4.1 parse `source` against `GOOGLE_TRAFFIC` and
+ * `OSRM_FREE_FLOW` alone and refuse the **whole route** over any other word.
+ * The day route is drawn by Mapbox first, so from 2026-11-06 every technician
+ * had no day route on the phone: 834 refusals in the Error log by 2026-12-04.
+ *
+ * Mapbox is asked for `driving`, not `driving-traffic`, so its times are
+ * free-flow exactly as OSRM's are, and the caption the phone prints for
+ * `OSRM_FREE_FLOW` -- "Estimate. Does not account for traffic." -- is true of
+ * it word for word. The console reads the route from its own endpoint and
+ * still sees `MAPBOX_FREE_FLOW`.
+ *
+ * A `Record` so that a router added to `RouteTimingSource` does not compile
+ * until somebody decides what the phones are told. Remove once every phone
+ * reads an unknown source as none (the build after 1.4.1 does).
+ */
+const PHONE_TIMING_SOURCE: Record<RouteTimingSource, 'GOOGLE_TRAFFIC' | 'OSRM_FREE_FLOW'> = {
+  GOOGLE_TRAFFIC: 'GOOGLE_TRAFFIC',
+  OSRM_FREE_FLOW: 'OSRM_FREE_FLOW',
+  MAPBOX_FREE_FLOW: 'OSRM_FREE_FLOW',
+};
+
 @ApiTags('Technician mobile application')
 @ApiBearerAuth()
 @UseGuards(ApiAuthGuard, RolesGuard)
@@ -141,8 +166,15 @@ export class TechnicianController {
      * day's suggested order with it -- the failure #220 fixed for
      * `recordedAt`. No phone reads the kind beyond that parse, so the name it
      * gets changes nothing it shows. Remove once every phone accepts `OFFICE`.
+     *
+     * `source` is renamed for the same phones and the same reason: see
+     * `PHONE_TIMING_SOURCE`.
      */
-    return route.originKind === 'OFFICE' ? { ...route, originKind: 'HOME' as const } : route;
+    return {
+      ...route,
+      originKind: route.originKind === 'OFFICE' ? ('HOME' as const) : route.originKind,
+      source: route.source ? PHONE_TIMING_SOURCE[route.source] : null,
+    };
   }
 
   /**

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ROUTE_TIMING_SOURCES } from '@texasrenters/shared';
 
 /**
  * The technician's own day, ordered from where they are.
@@ -76,8 +77,15 @@ export const technicianRouteSchema = z.object({
   /**
    * Which router timed the drive. Optional, so a handset on this bundle still
    * reads a route from a server that has not started sending it.
+   *
+   * A router this build does not know reads as null -- "says nothing about
+   * traffic" -- rather than refusing the route. As a plain enum of two it
+   * refused every route Mapbox drew: from 2026-11-06 no technician had a day
+   * route on the phone, over a word that only picks a caption. The list comes
+   * from `shared/` so this build knows every router the server can name today;
+   * `.catch` is for the ones added after it shipped.
    */
-  source: z.enum(['GOOGLE_TRAFFIC', 'OSRM_FREE_FLOW']).nullable().optional(),
+  source: z.enum(ROUTE_TIMING_SOURCES).nullable().optional().catch(null),
 
   /**
    * ## Everything below is optional or defaulted, and that is not defensiveness

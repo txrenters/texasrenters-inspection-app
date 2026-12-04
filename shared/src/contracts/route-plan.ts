@@ -330,8 +330,19 @@ export interface RouteLeg {
  * `driving` rather than `driving-traffic`: a plan for November should not be
  * shaped by whatever a Tuesday afternoon on I-45 happens to look like, and a
  * quarter rebuilt twice should come back the same.
+ *
+ * ## Adding one is a change to every installed phone
+ *
+ * The phone's schema named two of these. `MAPBOX_FREE_FLOW` was added here and
+ * the server began sending it; every handset refused the whole route over the
+ * one unknown word, and from 2026-11-06 no technician had a day route on the
+ * phone (834 logged errors by 2026-12-04). So the list is a value, not only a
+ * type: the phone's tests parse a route with every member, and the server's
+ * test checks each one reaches a phone as a value installed builds accept.
  */
-export type RouteTimingSource = 'GOOGLE_TRAFFIC' | 'OSRM_FREE_FLOW' | 'MAPBOX_FREE_FLOW';
+export const ROUTE_TIMING_SOURCES = ['GOOGLE_TRAFFIC', 'OSRM_FREE_FLOW', 'MAPBOX_FREE_FLOW'] as const;
+
+export type RouteTimingSource = (typeof ROUTE_TIMING_SOURCES)[number];
 
 /**
  * A technician's day, in the order it should be driven.

@@ -4,6 +4,7 @@ import type {
   SavePhoneCountResult,
   NavigationLeg,
   ReportableVisitService,
+  RouteTimingSource,
   VisitServicesReport,
   MyTrucks,
   PhoneCatalogItem,
@@ -198,8 +199,11 @@ export interface TechnicianDayRoute {
     /** Why. Absent from a server too old to say which of the two it was. */
     reason?: 'NO_COORDINATES' | 'OUTSIDE_SERVICE_AREA';
   }[];
-  /** Which router timed the drive; absent from a server too old to say. */
-  source?: 'GOOGLE_TRAFFIC' | 'OSRM_FREE_FLOW' | null;
+  /**
+   * Which router timed the drive; absent from a server too old to say, null
+   * from one naming a router this build does not know.
+   */
+  source?: RouteTimingSource | null;
   /**
    * The drive itself, along the road. Empty when it could not be drawn -- the
    * stops and the times are still worth having without the line.
