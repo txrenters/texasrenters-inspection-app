@@ -136,9 +136,10 @@ export class JobberIntegrationController {
    * app's own copies. The id is a query value, as a job's is.
    */
   @Get('schema-check')
-  @RequirePermissions('integrations:manage')
+  @RequirePermissions('inspections:read')
   schema(@Req() request: AuthenticatedRequest) {
     // What Jobber's schema has for the names this app guessed at. Introspection only: no record read, nothing changed.
+    // The names of a provider's fields are not this organization's data, so whoever reads the Schedule may read them.
     return this.schemaCheck.check(request.user.organizationId);
   }
 
