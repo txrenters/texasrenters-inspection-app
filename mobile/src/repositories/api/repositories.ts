@@ -67,9 +67,10 @@ import { technicianRouteSchema } from './technician-route-schema';
 import { mapAttributionSchema, navigationLegSchema } from './navigation-schema';
 import { reportError } from '../../lib/error-log';
 import { noteUploading } from '../../lib/session-breadcrumb';
-import { reportVideoProblem, VIDEO_STUCK_AFTER_ATTEMPTS } from '../../lib/work-reports';
+import { reportVideoProblem, reportVideosNeverStarted, VIDEO_STUCK_AFTER_ATTEMPTS } from '../../lib/work-reports';
+import { STALLED_MESSAGE } from '../../media/background-upload';
 import { isCaptureActive } from '../../media/capture-activity';
-import { createUploadSlots, platformStartsTransfersNow, uploadPlan } from '../../media/upload-slots';
+import { createUploadSlots, platformStartsTransfersNow, SLOT_STALLED_AFTER_MS, uploadPlan } from '../../media/upload-slots';
 import { videoGate } from '../../media/video-hold';
 import { nativeWholeFileSender } from '../../media/whole-file-upload';
 import { releaseUploadedRecording } from '../../media/local-recordings';
@@ -1880,6 +1881,17 @@ export class ApiUploadRepository implements UploadRepository {
     // Nothing goes up in Low Power Mode on a low battery over mobile data,
     // unless the technician said send now; see `video-hold`.
     if (!videoGate().allowed) return false;
+    // A recording that stopped moving no longer keeps the others waiting
+    // (`SLOT_STALLED_AFTER_MS`); the office hears of it once, with its job.
+    for (const id of uploadSlots.newlyStalled()) {
+      const stalled = localUploads().find((item) => item.id === id);
+      if (stalled)
+        reportVideoProblem(
+          stalled,
+          `It held its place for ${Math.round(SLOT_STALLED_AFTER_MS / 60_000)} minutes with the app open and moved nothing; the others go beside it. ${stalled.lastError ?? ''}`.trim(),
+          'stalled',
+        );
+    }
     const conditions = { filming: isCaptureActive(), handOverNow: platformStartsTransfersNow() };
     const nativeUploader = nativeWholeFileSender() !== undefined;
     const now = Date.now();
@@ -1978,7 +1990,10 @@ export class ApiUploadRepository implements UploadRepository {
             recordedAt: media.recordedAt,
             capture: streamCaptureOf(media, pending.recordingType ?? 'PRIMARY_AREA'),
           }),
-        persist: (patch) => store.updateUpload(pending.id, patch),
+        persist: (patch) => {
+          store.updateUpload(pending.id, patch);
+          uploadSlots.moved(pending.id);
+        },
       });
 
       if (streamOutcome.kind === 'uploaded') {
@@ -2008,6 +2023,10 @@ export class ApiUploadRepository implements UploadRepository {
         if (!streamOutcome.retryable) reportVideoProblem({ ...pending, attemptCount }, streamOutcome.message, 'failed');
         else if (attemptCount === VIDEO_STUCK_AFTER_ATTEMPTS)
           reportVideoProblem({ ...pending, attemptCount }, streamOutcome.message, 'stuck');
+        // Stopped for sending nothing with the app open: retried like any
+        // other, and said once, since it is the queue's own trouble.
+        else if (streamOutcome.message.includes(STALLED_MESSAGE))
+          reportVideoProblem({ ...pending, attemptCount }, streamOutcome.message, 'stalled');
         store.updateUpload(pending.id, {
           status: streamOutcome.retryable ? 'PENDING' : 'FAILED',
           lastError: streamOutcome.message,
@@ -2193,11 +2212,14 @@ async function videosStillSending(inspectionId: string): Promise<string[]> {
   const store = useDemoStore.getState();
   const baseUrl = environment.apiBaseUrls[0] ?? environment.apiBaseUrl;
   const keys: string[] = [];
+  /** How long each video opened here had waited in the queue without being started. */
+  const neverStartedMs: number[] = [];
   for (const item of waiting) {
     const media = store.media.find((entry) => entry.id === item.mediaId);
     if (!media?.uri) continue;
     if (!item.serverVideoId) {
       if (uploadSlots.holds(item.id) || !baseUrl) continue;
+      neverStartedMs.push(Date.now() - new Date(item.createdAt).getTime());
       const fileInfo = await LegacyFileSystem.getInfoAsync(media.uri);
       if (!fileInfo.exists) continue;
       const session = await getSession();
@@ -2229,8 +2251,25 @@ async function videosStillSending(inspectionId: string): Promise<string[]> {
     }
     keys.push(media.id);
   }
+  /**
+   * One or two waiting behind the videos going is the queue's normal order.
+   * Any that waited longer than this without being started means the queue
+   * was not moving, and the office hears of it with the job (2026-12-04).
+   */
+  const oldest = Math.max(0, ...neverStartedMs.filter(Number.isFinite));
+  if (oldest >= NEVER_STARTED_REPORT_AFTER_MS) {
+    const hold = videoGate();
+    reportVideosNeverStarted(inspectionId, {
+      count: neverStartedMs.length,
+      oldestMinutes: Math.round(oldest / 60_000),
+      held: hold.allowed ? undefined : hold.reason,
+    });
+  }
   return keys;
 }
+
+/** See `videosStillSending`: a video filmed this long ago and still never started. */
+export const NEVER_STARTED_REPORT_AFTER_MS = 10 * 60_000;
 
 /**
  * The areas the inspection inspects (`isInspectedArea`), read the same way the
