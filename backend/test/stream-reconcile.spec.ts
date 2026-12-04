@@ -16,10 +16,13 @@ describe('recovering recordings whose webhook never arrived', () => {
     reconcile: jest.Mock,
     retry: jest.Mock = jest.fn().mockResolvedValue({ checked: 0, queued: 0 }),
   ) {
-    return new StreamReconcileScheduler({
-      reconcileStuckVideos: reconcile,
-      retryFailedAnalysis: retry,
-    } as never);
+    return new StreamReconcileScheduler(
+      {
+        reconcileStuckVideos: reconcile,
+        retryFailedAnalysis: retry,
+      } as never,
+      { releaseNeverArrivedUploads: jest.fn() } as never,
+    );
   }
 
   afterEach(() => {
@@ -205,5 +208,106 @@ describe('playback asks Cloudflare before reporting "still processing"', () => {
     await expect(service.getPlayback(reviewer, 'media-1')).resolves.toMatchObject({
       status: 'processing',
     });
+  });
+});
+
+/**
+ * Upload placeholders that never got their video (2026-12-04): ten empty links
+ * held 300 of the plan's 1,000 minutes, and the plan filled on 703 minutes of
+ * real video.
+ */
+describe('letting go of upload links whose video never arrived', () => {
+  function scheduler(release: jest.Mock) {
+    return new StreamReconcileScheduler(
+      {
+        reconcileStuckVideos: jest.fn().mockResolvedValue({ checked: 0, reconciled: 0 }),
+        retryFailedAnalysis: jest.fn().mockResolvedValue({ checked: 0, queued: 0 }),
+        settleOverdueLateVideos: jest.fn().mockResolvedValue({ checked: 0, settled: 0 }),
+      } as never,
+      { releaseNeverArrivedUploads: release } as never,
+    );
+  }
+  const run = (instance: StreamReconcileScheduler) =>
+    (instance as unknown as { releaseNeverArrived(): Promise<void> }).releaseNeverArrived();
+
+  afterEach(() => {
+    delete process.env.STREAM_RELEASE_CRON;
+  });
+
+  it('runs on its own hourly job, started on init and stopped on destroy', () => {
+    const instance = scheduler(jest.fn());
+    instance.onModuleInit();
+    const job = (instance as unknown as { releaseJob?: { cronTime: { source: string } } }).releaseJob;
+    expect(job?.cronTime.source).toBe('23 * * * *');
+    expect(() => instance.onModuleDestroy()).not.toThrow();
+  });
+
+  it('is not part of the five-minute sweep', async () => {
+    const release = jest.fn().mockResolvedValue({ listed: 0, released: [], failed: 0 });
+    const instance = scheduler(release);
+    await (instance as unknown as { sweep(): Promise<void> }).sweep();
+    expect(release).not.toHaveBeenCalled();
+  });
+
+  it('lets placeholders go when the job fires, one run at a time', async () => {
+    let finish!: (value: unknown) => void;
+    const release = jest
+      .fn()
+      .mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
+      .mockResolvedValue({ listed: 0, released: [], failed: 0 });
+    const instance = scheduler(release);
+
+    const first = run(instance);
+    await run(instance);
+    expect(release).toHaveBeenCalledTimes(1);
+
+    finish({ listed: 1, released: [{ streamUid: 'uid-1', reservedMinutes: 30 }], failed: 0 });
+    await first;
+    await run(instance);
+    expect(release).toHaveBeenCalledTimes(2);
+  });
+
+  it('swallows a failure rather than taking the process down', async () => {
+    const instance = scheduler(jest.fn().mockRejectedValue(new Error('cloudflare unreachable')));
+    await expect(run(instance)).resolves.toBeUndefined();
+  });
+});
+
+describe('a recording whose upload link Cloudflare no longer has', () => {
+  function build(answers: Record<string, unknown>) {
+    const stuck = Object.keys(answers).map((uid, index) => ({ id: `media-${index}`, streamUid: uid }));
+    const prisma = {
+      inspectionMedia: {
+        findMany: jest.fn().mockResolvedValue(stuck),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+    };
+    const stream = {
+      getVideo: jest.fn(async (uid: string) => {
+        const answer = answers[uid];
+        if (answer instanceof Error) throw answer;
+        return answer;
+      }),
+    };
+    return { prisma, stream, service: new InspectionVideoService(prisma as never, stream as never) };
+  }
+
+  it('goes to the back of the queue, so it cannot keep a lost webhook from being asked about', async () => {
+    const { prisma, service } = build({ 'uid-released': null });
+
+    await service.reconcileStuckVideos();
+
+    expect(prisma.inspectionMedia.updateMany).toHaveBeenCalledWith({
+      where: { id: 'media-0' },
+      data: { updatedAt: expect.any(Date) },
+    });
+  });
+
+  it('is left as it was when Cloudflare could not be asked', async () => {
+    const { prisma, service } = build({ 'uid-1': new Error('cloudflare unreachable') });
+
+    await expect(service.reconcileStuckVideos()).resolves.toEqual({ checked: 1, reconciled: 0 });
+
+    expect(prisma.inspectionMedia.updateMany).not.toHaveBeenCalled();
   });
 });

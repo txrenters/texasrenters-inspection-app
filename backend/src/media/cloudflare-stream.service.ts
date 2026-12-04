@@ -67,6 +67,79 @@ const STORAGE_USAGE_MAX_AGE_MS = 15 * 60_000;
  */
 const REFUSAL_USAGE_MAX_AGE_MS = 60_000;
 
+/**
+ * How long an empty upload placeholder is kept before it is let go: three hours.
+ *
+ * Every upload link Cloudflare makes reserves storage the moment it is made,
+ * and holds it until the video arrives or the link lapses -- a day later. On
+ * 2026-12-03 a phone's queue stopped with ten room videos unsent; End job had
+ * opened their links, so ten empty placeholders held 30 minutes each, 300 of
+ * the plan's 1,000, until the plan filled the next morning on 703 minutes of
+ * real video and every technician's videos were refused.
+ *
+ * Three hours is well past any link a phone still uses. A phone starts or
+ * resumes an upload only on a link under 55 minutes old (the server says it
+ * lapses then), so a placeholder this old is filled only by a transfer that
+ * began in its first hour and has been running ever since. Even that loses
+ * nothing: Cloudflare answers its next chunk 404, the phone asks again, and the
+ * server makes a new link for the same recording (`renewSession`). The video is
+ * on the phone until Cloudflare has it.
+ */
+export const NEVER_ARRIVED_AFTER_MS = 3 * 60 * 60_000;
+
+/** Placeholders let go in one run, at most; an hourly run catches up on more. */
+export const PLACEHOLDERS_RELEASED_PER_RUN = 50;
+
+/** An empty upload placeholder let go, as the log names it. */
+export interface StreamPlaceholder {
+  streamUid: string;
+  createdAt: string;
+  /** Storage Cloudflare was holding for it. */
+  reservedMinutes: number;
+  inspectionId: string;
+  areaId: string | null;
+  name: string | null;
+}
+
+/** A video as Cloudflare's list reports it; only what the placeholder rule reads. */
+export interface CloudflareListedVideo {
+  uid?: string;
+  created?: string;
+  status?: { state?: string };
+  duration?: number | null;
+  readyToStream?: boolean;
+  maxDurationSeconds?: number | null;
+  meta?: Record<string, unknown> | null;
+}
+
+/**
+ * The placeholder in a listed video, or null if it must be kept.
+ *
+ * Every condition is required, and each is checked here on what Cloudflare
+ * said, never taken from the list's own filter: room videos are move-in
+ * evidence and are never deleted to make room. Only an upload still waiting
+ * for its first video (`pendingupload`, no duration, not playable), made by
+ * this app for an inspection, and older than `NEVER_ARRIVED_AFTER_MS`.
+ */
+export function neverArrivedPlaceholder(video: CloudflareListedVideo, now: number): StreamPlaceholder | null {
+  if (!video.uid) return null;
+  if (video.status?.state !== 'pendingupload') return null;
+  if (video.readyToStream) return null;
+  if (typeof video.duration === 'number' && video.duration > 0) return null;
+  const inspectionId = typeof video.meta?.inspectionid === 'string' ? video.meta.inspectionid : '';
+  if (!inspectionId) return null;
+  const created = Date.parse(video.created ?? '');
+  if (!Number.isFinite(created) || now - created < NEVER_ARRIVED_AFTER_MS) return null;
+  return {
+    streamUid: video.uid,
+    createdAt: new Date(created).toISOString(),
+    reservedMinutes: Math.max(0, Number(video.maxDurationSeconds) || 0) / 60,
+    inspectionId,
+    areaId: typeof video.meta?.areaid === 'string' ? video.meta.areaid : null,
+    name: typeof video.meta?.name === 'string' ? video.meta.name : null,
+  };
+}
+
 /** Cloudflare's answers when an upload link would take the account past its plan. */
 const STORAGE_REFUSAL_STATUSES = new Set([413, 429]);
 
@@ -254,9 +327,12 @@ export class CloudflareStreamService {
   /**
    * Permanently remove a video from Stream.
    *
-   * Only reached by inspection deletion. Cloudflare bills for stored minutes,
-   * so dropping the database row without this leaves the footage paid for and
-   * unreachable — an orphan nothing in the product can ever surface again.
+   * Reached by inspection deletion, and for uploads that never got their video:
+   * a lapsed link a phone asks again for (`renewSession`) and an empty
+   * placeholder let go (`releaseNeverArrivedUploads`). Never for a room video
+   * to make room. Cloudflare bills for stored minutes, so dropping the database
+   * row without this leaves the footage paid for and unreachable — an orphan
+   * nothing in the product can ever surface again.
    *
    * A 404 counts as success: the caller's goal is "this video is gone", and a
    * video Cloudflare has already lost satisfies that. Treating it as a failure
@@ -269,6 +345,54 @@ export class CloudflareStreamService {
       { method: 'DELETE' },
       [404],
     );
+  }
+
+  /**
+   * Let go of upload placeholders that never got their video, so the storage
+   * Cloudflare holds for them is free again (`NEVER_ARRIVED_AFTER_MS`).
+   *
+   * One list request for the oldest-but-recent pending uploads, then one delete
+   * per placeholder, at most `PLACEHOLDERS_RELEASED_PER_RUN`. Neither is billed
+   * by Cloudflare, and it runs hourly. Only what `neverArrivedPlaceholder` names
+   * is deleted, whatever the list returned. The recording's row is left as it
+   * is: a phone that still holds the video asks again, Cloudflare no longer
+   * has the old link, and the server makes a new one (`renewSession`).
+   */
+  async releaseNeverArrivedUploads(now = Date.now()) {
+    if (!this.configured) return { listed: 0, released: [] as StreamPlaceholder[], failed: 0 };
+    const query = new URLSearchParams({
+      status: 'pendingupload',
+      // Cloudflare's `end`: created before this.
+      end: new Date(now - NEVER_ARRIVED_AFTER_MS).toISOString(),
+      limit: String(PLACEHOLDERS_RELEASED_PER_RUN),
+    });
+    const response = await this.fetchStream(
+      `/accounts/${process.env.CLOUDFLARE_ACCOUNT_ID}/stream?${query.toString()}`,
+      { method: 'GET' },
+    );
+    const body = (await response.json()) as { result?: CloudflareListedVideo[] };
+    const listed = Array.isArray(body.result) ? body.result : [];
+    const placeholders = listed
+      .map((video) => neverArrivedPlaceholder(video, now))
+      .filter((placeholder): placeholder is StreamPlaceholder => placeholder !== null)
+      .slice(0, PLACEHOLDERS_RELEASED_PER_RUN);
+
+    const released: StreamPlaceholder[] = [];
+    let failed = 0;
+    for (const placeholder of placeholders) {
+      try {
+        await this.deleteVideo(placeholder.streamUid);
+        released.push(placeholder);
+        this.logger.log({ event: 'stream_placeholder_released', ...placeholder });
+      } catch {
+        // `fetchStream` has logged why; the next run tries it again.
+        failed += 1;
+      }
+    }
+    // Room again, so the console's reading is a new look rather than a quarter
+    // of an hour of the old one.
+    if (released.length) this.storageReading = null;
+    return { listed: listed.length, released, failed };
   }
 
   /**
