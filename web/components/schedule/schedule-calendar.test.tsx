@@ -561,7 +561,9 @@ describe('the Unassigned drawer', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Unassigned\s*3/ }));
     const drawer = await screen.findByRole('dialog');
-    expect(within(drawer).getByRole('link', { name: /5 Unassigned Way/ }).getAttribute('href')).toBe('/inspections/insp-u');
+    // A row opens the visit's card (2026-12-08), not the inspection page; the card is unassigned-drawer.test's.
+    expect(within(drawer).getByRole('button', { name: /5 Unassigned Way/ })).toBeTruthy();
+    expect(within(drawer).queryByRole('link', { name: /5 Unassigned Way/ })).toBeNull();
     expect(lists.calls[0]).toEqual({ unassignedOnly: true, page: 1, pageSize: 50, scheduledOrder: 'asc' });
   });
 });

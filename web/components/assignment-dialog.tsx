@@ -45,6 +45,7 @@ export function AssignmentDialog({
   current,
   afterVisit = false,
   bookedWith,
+  subject = 'inspection',
   onClose,
 }: {
   inspectionId: string;
@@ -53,6 +54,8 @@ export function AssignmentDialog({
   afterVisit?: boolean;
   /** The other inspection on the same Jobber visit, "HVAC", which changes with this one. */
   bookedWith?: string | null;
+  /** What is being assigned, for the title: a work order is not an inspection. */
+  subject?: string;
   onClose: () => void;
 }) {
   const [technicianId, setTechnicianId] = useState('');
@@ -86,7 +89,7 @@ export function AssignmentDialog({
     }
   }
 
-  const title = afterVisit ? 'Change technician' : current ? 'Reassign inspection' : 'Assign inspection';
+  const title = afterVisit ? 'Change technician' : current ? `Reassign ${subject}` : `Assign ${subject}`;
   const action = afterVisit ? 'Change technician' : current ? 'Reassign' : 'Assign';
 
   return (
