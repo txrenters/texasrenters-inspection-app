@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import { dayWithOrders, droppedClock, jobberUserOf, movedSchedule, movedTeam, reorderedVisits } from './schedule-drag';
+import {
+  dayWithOrders,
+  droppedClock,
+  jobberUserOf,
+  movedSchedule,
+  movedTeam,
+  movedToDay,
+  reorderedVisits,
+} from './schedule-drag';
 
 /** The office, 2026-12-03: "can we make the card likee draggable? the same as in jobber". People invented. */
 describe('a visit card dragged to another column', () => {
@@ -66,6 +74,54 @@ describe('a visit card dropped on the hours', () => {
     expect(movedSchedule(timed, null)).toEqual(anytime);
     expect(movedSchedule(anytime, null)).toBeNull();
     expect(movedSchedule(timed, '08:00')).toBeNull();
+  });
+});
+
+/** The office, 2026-12-08, on the Week view: "drag to date or technician to reasign or reschedule". */
+describe('a visit card dropped on a day of the Week view', () => {
+  const anytime = { startDate: '2026-12-07', endDate: '2026-12-07', startTime: null, endTime: null };
+  const timed = { ...anytime, startTime: '09:00', endTime: '11:00' };
+
+  it('starts on the day it is dropped on', () => {
+    expect(movedToDay(anytime, '2026-12-09', null)).toEqual({ ...anytime, startDate: '2026-12-09', endDate: '2026-12-09' });
+    // An earlier day is a day like any other.
+    expect(movedToDay(anytime, '2026-12-06', null)).toEqual({ ...anytime, startDate: '2026-12-06', endDate: '2026-12-06' });
+  });
+
+  it('has no clock time on the Anytime row, and starts at the hour it lands on', () => {
+    expect(movedToDay(timed, '2026-12-09', null)).toEqual({ ...anytime, startDate: '2026-12-09', endDate: '2026-12-09' });
+    // As long as it was: two hours.
+    expect(movedToDay(timed, '2026-12-09', '13:30')).toEqual({
+      startDate: '2026-12-09',
+      endDate: '2026-12-09',
+      startTime: '13:30',
+      endTime: '15:30',
+    });
+    // One with no time gets an hour, as on the Day view.
+    expect(movedToDay(anytime, '2026-12-09', '08:00')).toEqual({
+      startDate: '2026-12-09',
+      endDate: '2026-12-09',
+      startTime: '08:00',
+      endTime: '09:00',
+    });
+  });
+
+  it('lasts as many days as it did, over the end of a month and of a year', () => {
+    const long = { startDate: '2026-12-07', endDate: '2026-12-09', startTime: null, endTime: null };
+    expect(movedToDay(long, '2026-12-30', null)).toEqual({ ...long, startDate: '2026-12-30', endDate: '2027-01-01' });
+    // The night the clocks go forward in Texas is a day like any other: a date has no clock in it.
+    expect(movedToDay({ ...long, startDate: '2027-03-12', endDate: '2027-03-13' }, '2027-03-14', null)).toEqual({
+      ...long,
+      startDate: '2027-03-14',
+      endDate: '2027-03-15',
+    });
+  });
+
+  it('changes only the time on its own day, and nothing where nothing would change', () => {
+    expect(movedToDay(timed, '2026-12-07', null)).toEqual(anytime);
+    expect(movedToDay(timed, '2026-12-07', '13:00')).toEqual({ ...timed, startTime: '13:00', endTime: '15:00' });
+    expect(movedToDay(anytime, '2026-12-07', null)).toBeNull();
+    expect(movedToDay(timed, '2026-12-07', '09:00')).toBeNull();
   });
 });
 
