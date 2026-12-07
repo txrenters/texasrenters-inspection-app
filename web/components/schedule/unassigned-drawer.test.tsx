@@ -28,7 +28,13 @@ const visit = (over: Partial<AdminInspection>): AdminInspection =>
     ...over,
   }) as AdminInspection;
 
-const repair = visit({ id: 'repair-1', workOrderNumber: 90001 });
+const repair = visit({
+  id: 'repair-1',
+  workOrderNumber: 90001,
+  jobberClientId: 'client 1',
+  jobberJobId: 'job 1',
+  jobberJobNumber: '90210',
+});
 const occupied = visit({
   id: 'occupied-1',
   inspectionType: 'OCCUPIED',
@@ -93,6 +99,21 @@ describe('the Unassigned drawer', () => {
     expect(screen.getByText('12 Sample St / Humble, TX')).toBeInTheDocument();
     expect(screen.getByText('Unassigned', { selector: 'span.truncate' })).toBeInTheDocument();
     expect(new Set(state.workOrderReads)).toEqual(new Set(['repair-1']));
+  });
+
+  it('sends the property to its Jobber client’s page, with Jobber’s job number beside it', () => {
+    openDrawer();
+    fireEvent.click(row(/12 Sample St.*Maintenance/));
+    expect(screen.getByRole('link', { name: '12 Sample St' })).toHaveAttribute('href', '/jobs/jobber/client?id=client%201');
+    // And Jobber's number for the job beside it, to the job's page.
+    expect(screen.getByRole('link', { name: 'Job #90210' })).toHaveAttribute('href', '/jobs/jobber?id=job%201');
+  });
+
+  it('sends the property to its page here where no client is known, and names no job Jobber has not numbered', () => {
+    openDrawer();
+    fireEvent.click(row(/34 Example Ave.*Occupied/));
+    expect(screen.getByRole('link', { name: '34 Example Ave' })).toHaveAttribute('href', '/properties/b-2');
+    expect(screen.queryByText(/Job #/)).toBeNull();
   });
 
   it('sends Details of a work order to the work order window', () => {

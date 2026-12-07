@@ -24,6 +24,7 @@ import { isWorkOrderVisit, WorkOrderDialog } from '@/components/work-order-dialo
 import { usePermissions } from '@/lib/auth';
 import { formatScheduledDate } from '@/lib/format';
 import { typeTitle, typeTone } from '@/lib/inspection-type-tone';
+import { jobberClientHref, jobberJobHref } from '@/lib/jobber-jobs';
 import { useInspectionWorkOrder, useInspections, useUnassignedCount } from '@/lib/queries';
 import { cn } from '@/lib/utils';
 
@@ -237,14 +238,33 @@ function UnassignedCard({
         <section>
           <h3 className="font-semibold">Details</h3>
           <p className="mt-0.5">
-            {building ? (
-              <Link className="text-primary underline underline-offset-2" href={`/properties/${building.id}`} onClick={onNavigate}>
+            {/* Where Jobber's goes: the client's page (the office, 2026-12-08: "it should go here not in inspection").
+                The property's page here only where no link names its client. */}
+            {inspection.jobberClientId || building ? (
+              <Link
+                className="text-primary underline underline-offset-2"
+                href={inspection.jobberClientId ? jobberClientHref(inspection.jobberClientId) : `/properties/${building!.id}`}
+                onClick={onNavigate}
+              >
                 {placeOf(inspection)}
               </Link>
             ) : (
               <span>{placeOf(inspection)}</span>
             )}
-            {inspection.job ? (
+            {/* Jobber's number for the job, as its popup has it ("there should be job number id also"); the job
+                made here where Jobber has none. */}
+            {inspection.jobberJobNumber ? (
+              <>
+                {' - '}
+                {inspection.jobberJobId ? (
+                  <Link className="text-primary underline underline-offset-2" href={jobberJobHref(inspection.jobberJobId)} onClick={onNavigate}>
+                    Job #{inspection.jobberJobNumber}
+                  </Link>
+                ) : (
+                  <span>Job #{inspection.jobberJobNumber}</span>
+                )}
+              </>
+            ) : inspection.job ? (
               <>
                 {' - '}
                 <Link className="text-primary underline underline-offset-2" href={`/jobs/${inspection.job.id}`} onClick={onNavigate}>
