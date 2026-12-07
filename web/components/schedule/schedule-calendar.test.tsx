@@ -554,17 +554,40 @@ describe('a day picked for the map', () => {
   });
 });
 
-describe('the Unassigned drawer', () => {
-  it('reads the list only once it is opened, oldest first', async () => {
+describe('the Unassigned panel', () => {
+  it('reads the list only once it is opened, oldest first, and stands beside the calendar, not over the page', async () => {
     mount();
     expect(lists.calls).toHaveLength(0);
 
     fireEvent.click(screen.getByRole('button', { name: /Unassigned\s*3/ }));
-    const drawer = await screen.findByRole('dialog');
-    // A row opens the visit's card (2026-12-08), not the inspection page; the card is unassigned-drawer.test's.
-    expect(within(drawer).getByRole('button', { name: /5 Unassigned Way/ })).toBeTruthy();
-    expect(within(drawer).queryByRole('link', { name: /5 Unassigned Way/ })).toBeNull();
+    // A column of the page, as Jobber's Unscheduled (2026-12-08): no dialog is opened over it.
+    const panel = await screen.findByRole('region', { name: 'Unassigned' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    // A row opens the visit's popup, not the inspection page; the popup is unassigned-panel.test's.
+    expect(within(panel).getByRole('button', { name: /5 Unassigned Way/ })).toBeTruthy();
+    expect(within(panel).queryByRole('link', { name: /5 Unassigned Way/ })).toBeNull();
     expect(lists.calls[0]).toEqual({ unassignedOnly: true, page: 1, pageSize: 50, scheduledOrder: 'asc' });
+  });
+
+  it('is put away by its own button and by its close', async () => {
+    mount();
+    const button = screen.getByRole('button', { name: /Unassigned\s*3/ });
+    fireEvent.click(button);
+    fireEvent.click(within(await screen.findByRole('region', { name: 'Unassigned' })).getByRole('button', { name: 'Close Unassigned' }));
+    expect(screen.queryByRole('region', { name: 'Unassigned' })).toBeNull();
+
+    fireEvent.click(button);
+    expect(await screen.findByRole('region', { name: 'Unassigned' })).toBeTruthy();
+    fireEvent.click(button);
+    expect(screen.queryByRole('region', { name: 'Unassigned' })).toBeNull();
+  });
+
+  it('shares its column with the AI suggestions: opening one puts the other away', async () => {
+    mount();
+    fireEvent.click(screen.getByRole('button', { name: 'AI suggestions' }));
+    fireEvent.click(screen.getByRole('button', { name: /Unassigned\s*3/ }));
+    expect(await screen.findByRole('region', { name: 'Unassigned' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Unassigned\s*3/ }).getAttribute('aria-pressed')).toBe('true');
   });
 });
 

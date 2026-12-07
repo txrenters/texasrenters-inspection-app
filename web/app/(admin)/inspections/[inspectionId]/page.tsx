@@ -40,6 +40,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { VisitCard } from '@/components/visit-card';
+import { isWorkOrderVisit, WorkOrderSummary, WorkOrderTabs } from '@/components/work-order-dialog';
 import { usePermissions } from '@/lib/auth';
 import { EMPTY, formatDateTime, humanize } from '@/lib/format';
 import { typeTitle, typeTone } from '@/lib/inspection-type-tone';
@@ -51,6 +52,7 @@ import {
   useInspection,
   useInspectionAudit,
   useInspectionFindings,
+  useInspectionWorkOrder,
 } from '@/lib/queries';
 import { reschedulesHref } from '@/lib/reschedule-queries';
 import { useUrlState } from '@/lib/url-state';
@@ -89,6 +91,17 @@ function InspectionDetail() {
   const id = useParams<{ inspectionId: string }>().inspectionId;
   const permissions = usePermissions();
   const inspection = useInspection(id);
+  /**
+   * A repair or pest-control work order the maintenance app handed over is kept
+   * as a visit, and every list, card and notice that links to a visit links
+   * here -- some forty of them. So this page tells the two apart itself (the
+   * office, 2026-12-08: "the system should differentiate between maintenance,
+   * tbp, inspection"): a work order is shown as one -- what is broken, the
+   * estimate, the approval, the notes -- and never as rooms to walk. Its copy
+   * is this app's own, read once; nothing is read for an inspection.
+   */
+  const workOrderVisit = isWorkOrderVisit(inspection.data ?? {});
+  const workOrderRead = useInspectionWorkOrder(workOrderVisit ? id : '');
   const [state, setState] = useUrlState({ assignmentPage: 1, auditPage: 1 });
   const assignments = useAssignments({
     inspectionId: id,
@@ -186,9 +199,12 @@ function InspectionDetail() {
     inspection: item,
     technicianName: current?.technician?.displayName ?? null,
     baseline: comparesToMoveIn ? baseline : undefined,
-    areas: areaSummary.data
-      ? { reviewed: areaSummary.data.totals.areasReviewed, total: areaSummary.data.totals.areas }
-      : null,
+    // A work order has no rooms to inspect or review, whatever layout its property carries.
+    areas: workOrderVisit
+      ? null
+      : areaSummary.data
+        ? { reviewed: areaSummary.data.totals.areasReviewed, total: areaSummary.data.totals.areas }
+        : null,
     pendingFindings: showsFindings && pendingFindings.data ? pendingFindings.data.total : null,
   });
   /**
@@ -255,7 +271,26 @@ function InspectionDetail() {
    * marking the Jobber visit incomplete and restarting their paid time. Marking
    * a job done survives in the More menu.
    */
-  const areas = (
+  const technicianName = current?.technician?.displayName ?? null;
+  const areas = workOrderVisit ? (
+    // The work order, where an inspection has its rooms: the same summary and tabs as the work order window.
+    <section aria-label="Work order" className="bg-card mt-4 overflow-hidden rounded-xl border" key="work-order">
+      {workOrderRead.isLoading ? (
+        <div className="p-6">
+          <PageSkeleton cards={1} />
+        </div>
+      ) : (
+        <>
+          {workOrderRead.data ? (
+            <div className="grid gap-3 border-b p-6 pb-4">
+              <WorkOrderSummary technician={technicianName} visit={item} workOrder={workOrderRead.data} />
+            </div>
+          ) : null}
+          <WorkOrderTabs technician={technicianName} visit={item} workOrder={workOrderRead.data} />
+        </>
+      )}
+    </section>
+  ) : (
     <div className="mt-4" key="areas">
       <AreaEvidenceWorkspace inspectionId={id} />
     </div>
@@ -305,7 +340,7 @@ function InspectionDetail() {
                     <>
                       <DropdownMenuSeparator />
                       <DropdownMenuItem onSelect={() => setCancelling(true)} variant="destructive">
-                        Cancel inspection
+                        {workOrderVisit ? 'Cancel work order' : 'Cancel inspection'}
                       </DropdownMenuItem>
                     </>
                   ) : null}
@@ -344,9 +379,9 @@ function InspectionDetail() {
         record={{
           icon: ClipboardCheckIcon,
           tone: typeTone(item.inspectionType).text,
-          label: `${typeTitle(item.inspectionType)} inspection`,
+          label: `${typeTitle(item.inspectionType)} ${workOrderVisit ? 'work order' : 'inspection'}`,
         }}
-        title={item.propertywareBuilding?.name ?? 'Inspection'}
+        title={item.propertywareBuilding?.name ?? (workOrderVisit ? 'Work order' : 'Inspection')}
         titleHref={item.propertywareBuilding ? `/properties/${item.propertywareBuilding.id}` : undefined}
       />
 
@@ -570,7 +605,12 @@ function InspectionDetail() {
       </div>
 
       {assigning ? (
-        <AssignmentDialog current={current} inspectionId={id} onClose={() => setAssigning(false)} />
+        <AssignmentDialog
+          current={current}
+          inspectionId={id}
+          onClose={() => setAssigning(false)}
+          subject={workOrderVisit ? 'work order' : 'inspection'}
+        />
       ) : null}
       {changingTechnician ? (
         <AssignmentDialog

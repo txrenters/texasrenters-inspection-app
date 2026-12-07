@@ -71,7 +71,7 @@ import { AiSuggestionsButton, AiSuggestionsCard } from './ai-suggestions-card';
 import { CalendarVisit, PersonDisc, personOf } from './calendar-visit';
 import { NewWorkGround } from './new-work-popover';
 import { ScheduleMap } from './schedule-map';
-import { UnassignedDrawer } from './unassigned-drawer';
+import { UnassignedButton, UnassignedPanel } from './unassigned-panel';
 
 /** Height of one hour on the time grid. */
 const HOUR_PX = 48;
@@ -136,6 +136,8 @@ export function ScheduleCalendar({
   // The AI suggestions card beside the calendar (2026-12-01). Closed until asked for: nothing is read while it is.
   const [suggestions, setSuggestions] = useState(false);
   const canSuggest = has('inspections:read');
+  // The Unassigned panel, in the same column (2026-12-08): where Jobber has Unscheduled. One of the two at a time.
+  const [unassigned, setUnassigned] = useState(false);
   // The suggestion the map is pointing to (2026-12-01): picked on the card, shown on the map beside it.
   const [picked, setPicked] = useState<WorkOrderSuggestion | null>(null);
   // The one person the map shows (2026-12-01): picked by a click on their column's name in the Day view.
@@ -220,7 +222,9 @@ export function ScheduleCalendar({
   const mapOn = map && canMap;
   // Which card the pointer is on, for the map to mark. Its own store, so a hover draws the mark and not the calendar.
   const [hoverStore] = useState(createHoverStore);
-  const cardOn = suggestions && canSuggest;
+  const suggestionsOn = suggestions && canSuggest && !unassigned;
+  const unassignedOn = unassigned && canSuggest;
+  const cardOn = suggestionsOn || unassignedOn;
   // Picking a suggestion opens the map if it is not open: there is nowhere to point otherwise.
   const pick = canMap
     ? (item: WorkOrderSuggestion) => {
@@ -233,7 +237,7 @@ export function ScheduleCalendar({
     setPicked(null);
   };
   const focus =
-    cardOn && picked
+    suggestionsOn && picked
       ? {
           buildingId: picked.buildingId,
           label: picked.property,
@@ -256,7 +260,7 @@ export function ScheduleCalendar({
     : null;
   // While a suggestion is picked the map is its person's day; letting go of them lets go of the suggestion.
   const suggestedOnMap =
-    suggested && mapOn && cardOn
+    suggested && mapOn && suggestionsOn
       ? { key: suggested.key, name: `${suggested.name} on ${formatDay(suggested.date, 'long')}`, onClear: () => setPicked(null) }
       : null;
   const mapDate = suggestedOnMap && suggested ? suggested.date : anchor;
@@ -336,8 +340,24 @@ export function ScheduleCalendar({
               options={CALENDAR_VIEWS}
               value={view}
             />
-            <UnassignedDrawer />
-            {canSuggest ? <AiSuggestionsButton onToggle={() => (suggestions ? closeCard() : setSuggestions(true))} open={suggestions} /> : null}
+            <UnassignedButton
+              onToggle={() => {
+                // The column holds one of the two: Unassigned takes it from the suggestions.
+                if (!unassigned) closeCard();
+                setUnassigned(!unassigned);
+              }}
+              open={unassignedOn}
+            />
+            {canSuggest ? (
+              <AiSuggestionsButton
+                onToggle={() => {
+                  if (suggestionsOn) return closeCard();
+                  setUnassigned(false);
+                  setSuggestions(true);
+                }}
+                open={suggestionsOn}
+              />
+            ) : null}
             {canMap ? (
               <Button
                 aria-pressed={map}
@@ -364,7 +384,7 @@ export function ScheduleCalendar({
         className={cn(
           (mapOn || cardOn) && 'grid items-start gap-4',
           /*
-           * The card sits where Jobber has Unscheduled: between the calendar and
+           * The card -- Unassigned, or the AI suggestions -- sits where Jobber has Unscheduled: between the calendar and
            * the map. With both open it is three columns, as Jobber's, on any
            * window a laptop has -- the map is never put under the card (the
            * office, 2026-12-01: "i dont like the map under, i want the layout the
@@ -374,10 +394,13 @@ export function ScheduleCalendar({
            *   narrow       the calendar, then the card and the map side by side under it
            *   wide         three columns: the calendar, the card, the map
            */
-          mapOn && cardOn && 'lg:grid-cols-[minmax(0,1fr)_16rem_minmax(18rem,30%)] 2xl:grid-cols-[minmax(0,1fr)_18rem_minmax(20rem,32%)]',
+          mapOn && suggestionsOn && 'lg:grid-cols-[minmax(0,1fr)_16rem_minmax(18rem,30%)] 2xl:grid-cols-[minmax(0,1fr)_18rem_minmax(20rem,32%)]',
+          // Unassigned is Jobber's Unscheduled: a narrow column of cards, so the calendar keeps more of the row.
+          mapOn && unassignedOn && 'lg:grid-cols-[minmax(0,1fr)_12rem_minmax(18rem,30%)] 2xl:grid-cols-[minmax(0,1fr)_13rem_minmax(20rem,32%)]',
           // A third of the row, not 38% (2026-12-07): beside it a week had room for four of its seven days.
           mapOn && !cardOn && 'lg:grid-cols-[minmax(0,1fr)_minmax(18rem,32%)]',
-          !mapOn && cardOn && 'lg:grid-cols-[minmax(0,1fr)_20rem]',
+          !mapOn && suggestionsOn && 'lg:grid-cols-[minmax(0,1fr)_20rem]',
+          !mapOn && unassignedOn && 'lg:grid-cols-[minmax(0,1fr)_14rem]',
         )}
       >
         <div className="min-w-0">
@@ -423,7 +446,11 @@ export function ScheduleCalendar({
         {mapOn && cardOn ? (
           // One cell that holds both side by side under the calendar, until the window has a column for each, when it steps aside.
           <div className="grid min-w-0 items-start gap-4 sm:grid-cols-2 lg:contents">
-            <AiSuggestionsCard beside onClose={closeCard} onPick={pick} pickedId={picked?.inspectionId ?? null} />
+            {unassignedOn ? (
+              <UnassignedPanel beside onClose={() => setUnassigned(false)} />
+            ) : (
+              <AiSuggestionsCard beside onClose={closeCard} onPick={pick} pickedId={picked?.inspectionId ?? null} />
+            )}
             <ScheduleMap
               date={mapDate}
               focus={focus}
@@ -433,6 +460,8 @@ export function ScheduleCalendar({
               rows={shownOn(mapDate).filter((row) => !row.item)}
             />
           </div>
+        ) : unassignedOn ? (
+          <UnassignedPanel onClose={() => setUnassigned(false)} />
         ) : cardOn ? (
           <AiSuggestionsCard onClose={closeCard} onPick={pick} pickedId={picked?.inspectionId ?? null} />
         ) : mapOn ? (
