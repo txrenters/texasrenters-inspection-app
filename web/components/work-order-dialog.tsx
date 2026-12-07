@@ -1,6 +1,6 @@
 'use client';
 
-import { isUpcomingVisit, visitStateOf, type AdminWorkOrder } from '@texasrenters/shared';
+import { isUpcomingVisit, visitStateOf, type AdminInspection, type AdminWorkOrder } from '@texasrenters/shared';
 import {
   ExternalLinkIcon,
   KeyRoundIcon,
@@ -225,6 +225,222 @@ function EstimatePanel({ workOrder: wo }: { workOrder: AdminWorkOrder }) {
 }
 
 /**
+ * The work order at a glance: Priority / Status / Emergency / Approved, then
+ * what it costs, whether it is approved and who is going, and how it was
+ * matched. Shared by the window and the work order's own page.
+ */
+export function WorkOrderSummary({
+  workOrder: wo,
+  visit: data,
+  technician,
+}: {
+  workOrder: AdminWorkOrder;
+  visit: AdminInspection | undefined;
+  technician: string | null;
+}) {
+  const approval = approvalState(wo);
+  return (
+    <>
+      <div className="flex flex-wrap gap-2">
+        <Badge variant={/high|urgent|emergency/i.test(wo.priority ?? '') ? 'destructive' : 'outline'}>
+          Priority: {wo.priority ?? EMPTY}
+        </Badge>
+        <Badge variant="outline">Status: {wo.status ?? EMPTY}</Badge>
+        {wo.isEmergency !== null ? (
+          <Badge variant={wo.isEmergency ? 'destructive' : 'outline'}>
+            {wo.isEmergency ? 'Emergency' : 'Non-emergency'}
+          </Badge>
+        ) : null}
+        {approval.tone === 'success' ? <Badge variant="success">Approved</Badge> : null}
+      </div>
+
+      {data ? (
+        <div className="bg-muted/40 grid gap-3 rounded-lg px-4 py-3 text-sm sm:grid-cols-3 sm:gap-0 sm:divide-x">
+          <div className="flex items-center gap-2.5 sm:pr-4">
+            <ReceiptIcon aria-hidden className="text-muted-foreground size-4 shrink-0" />
+            <div className="grid">
+              <span className="text-muted-foreground text-xs">Crew estimate</span>
+              <span className="font-medium tabular-nums">{money(wo.costEstimate)}</span>
+            </div>
+          </div>
+          <div className="flex items-center gap-2.5 sm:px-4">
+            <ShieldCheckIcon
+              aria-hidden
+              className={cn('size-4 shrink-0', approval.tone === 'success' ? 'text-success' : 'text-muted-foreground')}
+            />
+            <div className="grid min-w-0">
+              <span className="text-muted-foreground text-xs">Approval</span>
+              <span className="truncate font-medium">{approval.words}</span>
+            </div>
+          </div>
+          <div className="flex items-center gap-2.5 sm:pl-4">
+            <UserRoundIcon aria-hidden className="text-muted-foreground size-4 shrink-0" />
+            <div className="grid min-w-0">
+              <span className="text-muted-foreground text-xs">{humanize(data.inspectionType)} crew</span>
+              <span className={cn('truncate font-medium', !technician && 'text-warning')}>
+                {technician ?? 'Nobody assigned yet'}
+              </span>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {wo.matching ? <MatchingNote matching={wo.matching} /> : null}
+    </>
+  );
+}
+
+/**
+ * The work order's tabs: Details, Estimate, Notes, Messages and Crew visit.
+ * Shared by the window and the work order's own page. `workOrder` is absent
+ * when the maintenance app's copy could not be read: the visit's own notes
+ * stand in on Details, and the other tabs say so.
+ */
+export function WorkOrderTabs({
+  workOrder: wo,
+  visit: data,
+  technician,
+}: {
+  workOrder: AdminWorkOrder | undefined;
+  visit: AdminInspection | undefined;
+  technician: string | null;
+}) {
+  const state = data ? visitStateOf(data) : null;
+  return (
+    <Tabs className="min-h-0 flex-1 gap-0" defaultValue="details">
+      <div className="overflow-x-auto px-6 pt-4">
+        <TabsList>
+          <TabsTrigger value="details">Details</TabsTrigger>
+          <TabsTrigger value="estimate">Estimate</TabsTrigger>
+          <TabsTrigger value="notes">Notes{wo?.notes.length ? ` (${wo.notes.length})` : ''}</TabsTrigger>
+          <TabsTrigger value="messages">Messages</TabsTrigger>
+          <TabsTrigger value="visit">Crew visit</TabsTrigger>
+        </TabsList>
+      </div>
+
+      <TabsContent className="overflow-y-auto px-6 pt-4 pb-6" value="details">
+        {wo ? (
+          <div className="grid gap-6">
+            <p className="border-primary/40 border-l-2 pl-4 text-base leading-relaxed break-words whitespace-pre-wrap">
+              {wo.description ?? 'The maintenance app sent no description.'}
+            </p>
+            <Section icon={WrenchIcon} title="The problem">
+              <Field label="Category">{wo.category ?? EMPTY}</Field>
+              <Field label="Type">{wo.type ?? EMPTY}</Field>
+              <Field label="Location">{wo.specificLocation ?? EMPTY}</Field>
+              <Field label="Emergency">
+                {wo.isEmergency === null ? EMPTY : wo.isEmergency ? 'Emergency' : 'Non-emergency'}
+              </Field>
+            </Section>
+            <Section icon={KeyRoundIcon} title="Getting in">
+              <Field label="Authorized to enter">{wo.authorizedToEnter ?? EMPTY}</Field>
+              <Field label="Occupancy">{wo.occupied ? 'Occupied' : 'Vacant'}</Field>
+              <Field label="Tenants">
+                {wo.tenants.length
+                  ? wo.tenants.map((tenant) => [tenant.name, tenant.phone].filter(Boolean).join(', ')).join('\n')
+                  : EMPTY}
+              </Field>
+              <Field label="Zone">{wo.zone ?? EMPTY}</Field>
+            </Section>
+            <Section icon={UserRoundIcon} title="Who and when">
+              <Field label="Vendors">
+                {wo.vendors.length
+                  ? wo.vendors.map((vendor) => `${vendor.name ?? EMPTY}${vendor.inHouse ? ' (in-house)' : ''}`).join(', ')
+                  : EMPTY}
+              </Field>
+              <Field label="Service status">{wo.serviceStatus ?? EMPTY}</Field>
+              <Field label="Source">{wo.source ?? EMPTY}</Field>
+              <Field label="Created">{day(wo.createdDate)}</Field>
+              <Field label="Scheduled end">{day(wo.scheduledEndDate)}</Field>
+            </Section>
+          </div>
+        ) : data?.internalNotes?.trim() ? (
+          <p className="text-sm break-words whitespace-pre-wrap">{data.internalNotes.trim()}</p>
+        ) : (
+          <p className="text-muted-foreground text-sm">The maintenance app sent no details.</p>
+        )}
+      </TabsContent>
+
+      <TabsContent className="overflow-y-auto px-6 pt-4 pb-6" value="estimate">
+        {wo ? <EstimatePanel workOrder={wo} /> : <Unsent />}
+      </TabsContent>
+
+      <TabsContent className="overflow-y-auto px-6 pt-4 pb-6" value="notes">
+        {!wo ? (
+          <Unsent />
+        ) : wo.notes.length ? (
+          // Oldest first, as the maintenance app's Notes tab lists them: a
+          // timeline, so the rule down the side is the order itself.
+          <ol className="border-border ml-1.5 grid gap-5 border-l pl-5">
+            {wo.notes.map((note, index) => (
+              <li className="relative grid gap-1" key={`${note.date ?? ''}-${index}`}>
+                <span
+                  aria-hidden
+                  className="bg-background border-primary absolute top-1.5 -left-[1.6rem] size-2.5 rounded-full border-2"
+                />
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span className="text-sm font-medium">{note.subject ?? 'Note'}</span>
+                  <span className="text-muted-foreground text-xs">
+                    {[note.author, note.date ? day(note.date) : null].filter(Boolean).join(', ') || EMPTY}
+                  </span>
+                  {note.isPrivate ? (
+                    <Badge variant="outline">
+                      <LockIcon aria-hidden className="size-3" />
+                      Private
+                    </Badge>
+                  ) : null}
+                </div>
+                <p className="text-sm leading-relaxed break-words whitespace-pre-wrap">{note.body}</p>
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <p className="text-muted-foreground text-sm">No notes on this work order. Notes added in the maintenance app show here after its next send.</p>
+        )}
+      </TabsContent>
+
+      <TabsContent className="overflow-y-auto px-6 pt-4 pb-6" value="messages">
+        {!wo ? (
+          <Unsent />
+        ) : wo.messagesSummary ? (
+          <figure className="grid gap-3">
+            <blockquote className="bg-muted/40 rounded-lg p-4 text-base leading-relaxed break-words whitespace-pre-wrap">
+              {wo.messagesSummary.summary}
+            </blockquote>
+            <figcaption className="text-muted-foreground flex items-start gap-2 text-xs">
+              <SparklesIcon aria-hidden className="mt-px size-3.5 shrink-0" />
+              <span>
+                AI summary of {wo.messagesSummary.messagesRead} message
+                {wo.messagesSummary.messagesRead === 1 ? '' : 's'} with the tenant, owner and vendors
+                {wo.messagesSummary.readAt ? `, written ${day(wo.messagesSummary.readAt)}` : ''}. It is written again
+                when a new message arrives. Read the messages themselves in the maintenance app before acting on it.
+              </span>
+            </figcaption>
+          </figure>
+        ) : (
+          <p className="text-muted-foreground text-sm">
+            No messages summary yet. One is written once the work order has texts or emails, and arrives with the next send.
+          </p>
+        )}
+      </TabsContent>
+
+      <TabsContent className="overflow-y-auto px-6 pt-4 pb-6" value="visit">
+        {data ? (
+          <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-2">
+            <Field label="Status">{state ? <StatusBadge value={state} /> : EMPTY}</Field>
+            <Field label="Crew">{humanize(data.inspectionType)}</Field>
+            <Field label="Scheduled">{formatScheduledDate(data.scheduledAt)}</Field>
+            <Field label="Technician">
+              {technician ?? (state && isUpcomingVisit(state) ? <StatusBadge value="UNASSIGNED" /> : EMPTY)}
+            </Field>
+          </dl>
+        ) : null}
+      </TabsContent>
+    </Tabs>
+  );
+}
+
+/**
  * A handed-over work order, read where it was clicked.
  *
  * Not the inspection page: a work order has no rooms, baseline or report, and
@@ -241,7 +457,6 @@ export function WorkOrderDialog({ inspectionId, onClose }: { inspectionId: strin
   const workOrder = useInspectionWorkOrder(inspectionId);
   const wo: AdminWorkOrder | undefined = workOrder.data;
   const data = visit.data;
-  const state = data ? visitStateOf(data) : null;
   const technician = data?.assignments?.find((assignment) => assignment.isCurrent)?.technician?.displayName ?? null;
   const number = wo?.number ?? data?.workOrderNumber ?? null;
   const loading = visit.isLoading || workOrder.isLoading;
@@ -250,7 +465,6 @@ export function WorkOrderDialog({ inspectionId, onClose }: { inspectionId: strin
     [data?.propertywareBuilding?.name, data?.propertywareUnit?.name ? `Unit ${data.propertywareUnit.name}` : null]
       .filter(Boolean)
       .join(', ');
-  const approval = wo ? approvalState(wo) : null;
 
   return (
     <Dialog open onOpenChange={(open) => (open ? undefined : onClose())}>
@@ -277,53 +491,7 @@ export function WorkOrderDialog({ inspectionId, onClose }: { inspectionId: strin
             </DialogDescription>
           </div>
 
-          {wo ? (
-            <div className="flex flex-wrap gap-2">
-              <Badge variant={/high|urgent|emergency/i.test(wo.priority ?? '') ? 'destructive' : 'outline'}>
-                Priority: {wo.priority ?? EMPTY}
-              </Badge>
-              <Badge variant="outline">Status: {wo.status ?? EMPTY}</Badge>
-              {wo.isEmergency !== null ? (
-                <Badge variant={wo.isEmergency ? 'destructive' : 'outline'}>
-                  {wo.isEmergency ? 'Emergency' : 'Non-emergency'}
-                </Badge>
-              ) : null}
-              {approval?.tone === 'success' ? <Badge variant="success">Approved</Badge> : null}
-            </div>
-          ) : null}
-
-          {wo && data ? (
-            <div className="bg-muted/40 grid gap-3 rounded-lg px-4 py-3 text-sm sm:grid-cols-3 sm:gap-0 sm:divide-x">
-              <div className="flex items-center gap-2.5 sm:pr-4">
-                <ReceiptIcon aria-hidden className="text-muted-foreground size-4 shrink-0" />
-                <div className="grid">
-                  <span className="text-muted-foreground text-xs">Crew estimate</span>
-                  <span className="font-medium tabular-nums">{money(wo.costEstimate)}</span>
-                </div>
-              </div>
-              <div className="flex items-center gap-2.5 sm:px-4">
-                <ShieldCheckIcon
-                  aria-hidden
-                  className={cn('size-4 shrink-0', approval?.tone === 'success' ? 'text-success' : 'text-muted-foreground')}
-                />
-                <div className="grid min-w-0">
-                  <span className="text-muted-foreground text-xs">Approval</span>
-                  <span className="truncate font-medium">{approval?.words}</span>
-                </div>
-              </div>
-              <div className="flex items-center gap-2.5 sm:pl-4">
-                <UserRoundIcon aria-hidden className="text-muted-foreground size-4 shrink-0" />
-                <div className="grid min-w-0">
-                  <span className="text-muted-foreground text-xs">{humanize(data.inspectionType)} crew</span>
-                  <span className={cn('truncate font-medium', !technician && 'text-warning')}>
-                    {technician ?? 'Nobody assigned yet'}
-                  </span>
-                </div>
-              </div>
-            </div>
-          ) : null}
-
-          {wo?.matching ? <MatchingNote matching={wo.matching} /> : null}
+          {wo ? <WorkOrderSummary technician={technician} visit={data} workOrder={wo} /> : null}
         </DialogHeader>
 
         {loading ? (
@@ -337,136 +505,7 @@ export function WorkOrderDialog({ inspectionId, onClose }: { inspectionId: strin
             <ErrorState error={visit.error} retry={() => void visit.refetch()} />
           </div>
         ) : (
-          <Tabs className="min-h-0 flex-1 gap-0" defaultValue="details">
-            <div className="overflow-x-auto px-6 pt-4">
-              <TabsList>
-                <TabsTrigger value="details">Details</TabsTrigger>
-                <TabsTrigger value="estimate">Estimate</TabsTrigger>
-                <TabsTrigger value="notes">Notes{wo?.notes.length ? ` (${wo.notes.length})` : ''}</TabsTrigger>
-                <TabsTrigger value="messages">Messages</TabsTrigger>
-                <TabsTrigger value="visit">Crew visit</TabsTrigger>
-              </TabsList>
-            </div>
-
-            <TabsContent className="overflow-y-auto px-6 pt-4 pb-6" value="details">
-              {wo ? (
-                <div className="grid gap-6">
-                  <p className="border-primary/40 border-l-2 pl-4 text-base leading-relaxed break-words whitespace-pre-wrap">
-                    {wo.description ?? 'The maintenance app sent no description.'}
-                  </p>
-                  <Section icon={WrenchIcon} title="The problem">
-                    <Field label="Category">{wo.category ?? EMPTY}</Field>
-                    <Field label="Type">{wo.type ?? EMPTY}</Field>
-                    <Field label="Location">{wo.specificLocation ?? EMPTY}</Field>
-                    <Field label="Emergency">
-                      {wo.isEmergency === null ? EMPTY : wo.isEmergency ? 'Emergency' : 'Non-emergency'}
-                    </Field>
-                  </Section>
-                  <Section icon={KeyRoundIcon} title="Getting in">
-                    <Field label="Authorized to enter">{wo.authorizedToEnter ?? EMPTY}</Field>
-                    <Field label="Occupancy">{wo.occupied ? 'Occupied' : 'Vacant'}</Field>
-                    <Field label="Tenants">
-                      {wo.tenants.length
-                        ? wo.tenants.map((tenant) => [tenant.name, tenant.phone].filter(Boolean).join(', ')).join('\n')
-                        : EMPTY}
-                    </Field>
-                    <Field label="Zone">{wo.zone ?? EMPTY}</Field>
-                  </Section>
-                  <Section icon={UserRoundIcon} title="Who and when">
-                    <Field label="Vendors">
-                      {wo.vendors.length
-                        ? wo.vendors.map((vendor) => `${vendor.name ?? EMPTY}${vendor.inHouse ? ' (in-house)' : ''}`).join(', ')
-                        : EMPTY}
-                    </Field>
-                    <Field label="Service status">{wo.serviceStatus ?? EMPTY}</Field>
-                    <Field label="Source">{wo.source ?? EMPTY}</Field>
-                    <Field label="Created">{day(wo.createdDate)}</Field>
-                    <Field label="Scheduled end">{day(wo.scheduledEndDate)}</Field>
-                  </Section>
-                </div>
-              ) : data?.internalNotes?.trim() ? (
-                <p className="text-sm break-words whitespace-pre-wrap">{data.internalNotes.trim()}</p>
-              ) : (
-                <p className="text-muted-foreground text-sm">The maintenance app sent no details.</p>
-              )}
-            </TabsContent>
-
-            <TabsContent className="overflow-y-auto px-6 pt-4 pb-6" value="estimate">
-              {wo ? <EstimatePanel workOrder={wo} /> : <Unsent />}
-            </TabsContent>
-
-            <TabsContent className="overflow-y-auto px-6 pt-4 pb-6" value="notes">
-              {!wo ? (
-                <Unsent />
-              ) : wo.notes.length ? (
-                // Oldest first, as the maintenance app's Notes tab lists them: a
-                // timeline, so the rule down the side is the order itself.
-                <ol className="border-border ml-1.5 grid gap-5 border-l pl-5">
-                  {wo.notes.map((note, index) => (
-                    <li className="relative grid gap-1" key={`${note.date ?? ''}-${index}`}>
-                      <span
-                        aria-hidden
-                        className="bg-background border-primary absolute top-1.5 -left-[1.6rem] size-2.5 rounded-full border-2"
-                      />
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                        <span className="text-sm font-medium">{note.subject ?? 'Note'}</span>
-                        <span className="text-muted-foreground text-xs">
-                          {[note.author, note.date ? day(note.date) : null].filter(Boolean).join(', ') || EMPTY}
-                        </span>
-                        {note.isPrivate ? (
-                          <Badge variant="outline">
-                            <LockIcon aria-hidden className="size-3" />
-                            Private
-                          </Badge>
-                        ) : null}
-                      </div>
-                      <p className="text-sm leading-relaxed break-words whitespace-pre-wrap">{note.body}</p>
-                    </li>
-                  ))}
-                </ol>
-              ) : (
-                <p className="text-muted-foreground text-sm">No notes on this work order. Notes added in the maintenance app show here after its next send.</p>
-              )}
-            </TabsContent>
-
-            <TabsContent className="overflow-y-auto px-6 pt-4 pb-6" value="messages">
-              {!wo ? (
-                <Unsent />
-              ) : wo.messagesSummary ? (
-                <figure className="grid gap-3">
-                  <blockquote className="bg-muted/40 rounded-lg p-4 text-base leading-relaxed break-words whitespace-pre-wrap">
-                    {wo.messagesSummary.summary}
-                  </blockquote>
-                  <figcaption className="text-muted-foreground flex items-start gap-2 text-xs">
-                    <SparklesIcon aria-hidden className="mt-px size-3.5 shrink-0" />
-                    <span>
-                      AI summary of {wo.messagesSummary.messagesRead} message
-                      {wo.messagesSummary.messagesRead === 1 ? '' : 's'} with the tenant, owner and vendors
-                      {wo.messagesSummary.readAt ? `, written ${day(wo.messagesSummary.readAt)}` : ''}. It is written again
-                      when a new message arrives. Read the messages themselves in the maintenance app before acting on it.
-                    </span>
-                  </figcaption>
-                </figure>
-              ) : (
-                <p className="text-muted-foreground text-sm">
-                  No messages summary yet. One is written once the work order has texts or emails, and arrives with the next send.
-                </p>
-              )}
-            </TabsContent>
-
-            <TabsContent className="overflow-y-auto px-6 pt-4 pb-6" value="visit">
-              {data ? (
-                <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-2">
-                  <Field label="Status">{state ? <StatusBadge value={state} /> : EMPTY}</Field>
-                  <Field label="Crew">{humanize(data.inspectionType)}</Field>
-                  <Field label="Scheduled">{formatScheduledDate(data.scheduledAt)}</Field>
-                  <Field label="Technician">
-                    {technician ?? (state && isUpcomingVisit(state) ? <StatusBadge value="UNASSIGNED" /> : EMPTY)}
-                  </Field>
-                </dl>
-              ) : null}
-            </TabsContent>
-          </Tabs>
+          <WorkOrderTabs technician={technician} visit={data} workOrder={wo} />
         )}
       </DialogContent>
     </Dialog>
