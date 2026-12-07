@@ -9,8 +9,10 @@ import {
   InspectionStatus,
   InspectionType,
   JobberConnectionStatus,
+  JobberLinkStatus,
   JobberOutboundKind,
   JobberOutboundStatus,
+  JobberRecordKind,
   JobberVisitImportStatus,
   MediaProcessingStatus,
   Prisma,
@@ -1986,9 +1988,65 @@ export class AdminService {
         );
     }
 
+    /**
+     * The Unassigned list's card (2026-12-08): the property's name opens its
+     * Jobber client's page, as on Jobber's own visit popup, so each row says
+     * which client that is. From the links the sync and the office made. Read
+     * only for that list -- one query over the page's buildings -- so no other
+     * list pays for it; no call to Jobber.
+     */
+    const clientLinks =
+      query.unassignedOnly === 'true' && buildingIds.length
+        ? await this.prisma.jobberPropertyLink.findMany({
+            where: {
+              organizationId: user.organizationId,
+              status: JobberLinkStatus.LINKED,
+              propertywareBuildingId: { in: buildingIds },
+              jobberClientId: { not: null },
+            },
+            select: { propertywareBuildingId: true, propertywareUnitId: true, jobberClientId: true },
+          })
+        : [];
+    /**
+     * The unit's own client where a link names the unit; otherwise the
+     * building's, and only when its links agree on one. A building whose units
+     * are different clients has no single answer, and a guess would open the
+     * wrong client's page.
+     */
+    const jobberClientOf = (buildingId?: string | null, unitId?: string | null): string | null => {
+      if (!buildingId) return null;
+      const ofBuilding = clientLinks.filter((link) => link.propertywareBuildingId === buildingId);
+      const ofUnit = unitId ? ofBuilding.filter((link) => link.propertywareUnitId === unitId) : [];
+      const clients = new Set((ofUnit.length ? ofUnit : ofBuilding).map((link) => link.jobberClientId));
+      return clients.size === 1 ? ([...clients][0] ?? null) : null;
+    };
+
+    /**
+     * And the job itself, for a visit that names one (2026-12-08). A work order
+     * comes with the Jobber job the maintenance app made when the crew was
+     * assigned, but not with Jobber's number for it: that is only copied from
+     * a visit, and an unassigned work order has none yet. This app's own copy
+     * of Jobber's jobs has the number, and whose job it is. Read only for the
+     * Unassigned list -- one query over the page's jobs; no call to Jobber. A
+     * job made since the copy was last read has no row yet, and no number.
+     */
+    const jobRecords =
+      query.unassignedOnly === 'true' && jobIds.length
+        ? await this.prisma.jobberRecord.findMany({
+            where: { organizationId: user.organizationId, kind: JobberRecordKind.JOB, jobberId: { in: jobIds } },
+            select: { jobberId: true, number: true, clientJobberId: true },
+          })
+        : [];
+    const jobRecordOf = new Map(jobRecords.map((record) => [record.jobberId, record]));
+
     const listed = this.page(
       items.map(({ rescheduleRequests, jobberCompanionOf, jobberCompanions, ...item }) => ({
         ...item,
+        jobberJobNumber: item.jobberJobNumber ?? jobRecordOf.get(item.jobberJobId ?? '')?.number ?? null,
+        // The job's own client first: it is the client Jobber's popup opens.
+        jobberClientId:
+          jobRecordOf.get(item.jobberJobId ?? '')?.clientJobberId ??
+          jobberClientOf(item.propertywareBuilding?.id, item.propertywareUnit?.id),
         workOrder: standingByInspection.get(item.id) ?? null,
         jobberSchedule: item.jobberJobId ? (scheduleByJob.get(item.jobberJobId) ?? null) : null,
         openWork: visitOpenWork({ status: item.status, rescheduleRequests, jobberCompanionOf, jobberCompanions }),

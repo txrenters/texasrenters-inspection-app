@@ -28,9 +28,16 @@ const visit = (over: Partial<AdminInspection>): AdminInspection =>
     ...over,
   }) as AdminInspection;
 
-const repair = visit({ id: 'repair-1', workOrderNumber: 90001 });
+const repair = visit({
+  id: 'repair-1',
+  workOrderNumber: 90001,
+  jobberClientId: 'client 1',
+  jobberJobId: 'job 1',
+  jobberJobNumber: '90210',
+});
 const occupied = visit({
   id: 'occupied-1',
+  jobberJobId: null,
   inspectionType: 'OCCUPIED',
   propertywareBuilding: { id: 'b-2', name: '34 Example Ave', addressLine1: '34 Example Ave', city: 'Katy', state: 'TX' },
 });
@@ -95,6 +102,21 @@ describe('the Unassigned drawer', () => {
     expect(new Set(state.workOrderReads)).toEqual(new Set(['repair-1']));
   });
 
+  it('sends the property to its Jobber client’s page, with Jobber’s job number beside it', () => {
+    openDrawer();
+    fireEvent.click(row(/12 Sample St.*Maintenance/));
+    expect(screen.getByRole('link', { name: '12 Sample St' })).toHaveAttribute('href', '/jobs/jobber/client?id=client%201');
+    // And Jobber's number for the job beside it, to the job's page.
+    expect(screen.getByRole('link', { name: 'Job #90210' })).toHaveAttribute('href', '/jobs/jobber?id=job%201');
+  });
+
+  it('sends the property to its page here where no client is known, and names no job Jobber has not numbered', () => {
+    openDrawer();
+    fireEvent.click(row(/34 Example Ave.*Occupied/));
+    expect(screen.getByRole('link', { name: '34 Example Ave' })).toHaveAttribute('href', '/properties/b-2');
+    expect(screen.queryByText(/Job #/)).toBeNull();
+  });
+
   it('sends Details of a work order to the work order window', () => {
     openDrawer();
     fireEvent.click(row(/12 Sample St.*Maintenance/));
@@ -103,11 +125,30 @@ describe('the Unassigned drawer', () => {
     expect(document.querySelector('a[href="/inspections/repair-1"]')).toBeNull();
   });
 
-  it('sends Details of an inspection to its page, and reads no work order for it', () => {
+  it('never sends Details to the inspection page: an inspection Jobber has no job for has only Open inspection', () => {
     openDrawer();
     fireEvent.click(row(/34 Example Ave.*Occupied/));
-    expect(screen.getByRole('link', { name: 'Details' })).toHaveAttribute('href', '/inspections/occupied-1');
+    expect(screen.queryByRole('link', { name: 'Details' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Open inspection' })).toHaveAttribute('href', '/inspections/occupied-1');
     expect(state.workOrderReads).toEqual([]);
+  });
+
+  it('sends Details of an inspection to its Jobber job, with the inspection page beside it by name', () => {
+    occupied.jobberJobId = 'job 2';
+    try {
+      openDrawer();
+      fireEvent.click(row(/34 Example Ave.*Occupied/));
+      expect(screen.getByRole('link', { name: 'Details' })).toHaveAttribute('href', '/jobs/jobber?id=job%202');
+      expect(screen.getByRole('link', { name: 'Open inspection' })).toHaveAttribute('href', '/inspections/occupied-1');
+    } finally {
+      occupied.jobberJobId = null;
+    }
+  });
+
+  it('offers a work order no way to the inspection page', () => {
+    openDrawer();
+    fireEvent.click(row(/12 Sample St.*Maintenance/));
+    expect(screen.queryByRole('link', { name: 'Open inspection' })).toBeNull();
   });
 
   it('assigns from the card, naming a work order as one', () => {

@@ -607,6 +607,13 @@ export interface AdminInspection {
   jobberVisitDetails?: string | null;
   /** Jobber's number for the visit's job, "20625" (2026-11-06); null for one Jobber has not numbered or the sync has not seen. */
   jobberJobNumber?: string | null;
+  /** Jobber's id for that job, on the lists: with it the number opens the job's page here. */
+  jobberJobId?: string | null;
+  /**
+   * The property's Jobber client (2026-12-08), for the link to that client's page.
+   * On the Unassigned list only; null where no link names one client.
+   */
+  jobberClientId?: string | null;
   /** What the technician reported at submission about the services the visit booked. */
   servicesReport?: VisitServicesReport | null;
   servicesReportedAt?: string | null;
