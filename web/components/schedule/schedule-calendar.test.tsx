@@ -792,7 +792,12 @@ describe('a visit Jobber has given to somebody else', () => {
 });
 
 /** The office, 2026-12-03: "can we make the card likee draggable? the same as in jobber ... just drag". People invented. */
-const sent = vi.hoisted(() => ({ calls: [] as Array<{ path: string; method: string; body: unknown }>, team: ['user-ada'] }));
+const sent = vi.hoisted(() => ({
+  calls: [] as Array<{ path: string; method: string; body: unknown }>,
+  team: ['user-ada'],
+  /** The visit's schedule as the office left it; null for one day, Anytime. */
+  schedule: null as { startDate: string; endDate: string; startTime: string | null; endTime: string | null } | null,
+}));
 vi.mock('@/lib/api', async (original) => ({
   ...(await original<Record<string, unknown>>()),
   api: async (path: string, init: { method?: string; body?: string } = {}) => {
@@ -807,7 +812,7 @@ vi.mock('@/lib/api', async (original) => ({
         jobberVisitId: 'v-9',
         title: '40 Jobber St - Zone 2',
         instructions: '',
-        schedule: { startDate: '2026-11-04', endDate: '2026-11-04', startTime: null, endTime: null },
+        schedule: sent.schedule ?? { startDate: '2026-11-04', endDate: '2026-11-04', startTime: null, endTime: null },
         team: sent.team.map((jobberUserId) => ({ jobberUserId, name: jobberUserId, email: null })),
         completed: false,
         inspectionId: null,
@@ -964,5 +969,135 @@ describe("a card dragged up or down its own Anytime list", () => {
     at('drop', zoe, -1);
     await waitFor(() => expect(writes()).toHaveLength(1));
     expect(writes()[0]!.path).toBe('/api/v1/admin/integrations/jobber/day/visits/v-3/team');
+  });
+});
+
+/**
+ * The office, 2026-12-08, on production's Week view, after the tutorial had
+ * shown a card dragged on the Day view: "the schedules are dragabble but here
+ * in the current version, it's not dragable ... drag to date or technician to
+ * reasign or reschedule". A day's column is a day there, so a card let go on
+ * another one is that day's. Places invented.
+ */
+describe('a card dragged to another day on the Week view', () => {
+  const data = () => ({ dataTransfer: { setData: vi.fn(), effectAllowed: '', dropEffect: '' } });
+  // jsdom has no DragEvent, so where the pointer is has to be put on the event by hand.
+  const at = (kind: 'dragOver' | 'drop', target: Element, clientY: number) => {
+    const event = createEvent[kind](target, data());
+    Object.defineProperty(event, 'clientY', { value: clientY });
+    fireEvent(target, event);
+  };
+  const switchOn = (mode: 'test' | 'off') => {
+    (asked.days['2026-11-04'] as { scheduleEdits?: string }).scheduleEdits = mode;
+  };
+  const writes = () => sent.calls.filter((call) => call.method !== 'GET');
+  const reads = () => sent.calls.filter((call) => call.method === 'GET').map((call) => call.path.split('/day/')[1]);
+  beforeEach(() => {
+    sent.calls = [];
+    sent.team = ['user-ada'];
+    sent.schedule = null;
+  });
+
+  it("moves Jobber's visit to the day it is let go on, by the visit's own schedule change, and nothing until then", async () => {
+    switchOn('test');
+    mount({ view: 'week' });
+    const card = await screen.findByRole('button', { name: /40 Jobber St - Zone 2/ });
+    expect(card.getAttribute('draggable')).toBe('true');
+    // A visit only here has no Jobber visit to move.
+    expect(screen.getByRole('button', { name: /12 Elm Ct/ }).getAttribute('draggable')).toBeNull();
+    // A day is somewhere to drop only while a card is in the air.
+    expect(document.querySelector('[data-drop-day]')).toBeNull();
+
+    fireEvent.dragStart(card, data());
+    const friday = document.querySelector('[data-drop-day="2026-11-06"]')!;
+    fireEvent.dragOver(friday, data());
+    expect(friday.className).toContain('ring-2');
+    expect(sent.calls).toEqual([]);
+
+    fireEvent.drop(friday, data());
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0]).toEqual({
+      path: '/api/v1/admin/integrations/jobber/day/visits/v-9/schedule',
+      method: 'PUT',
+      body: { startDate: '2026-11-06', endDate: '2026-11-06', startTime: null, endTime: null },
+    });
+    // One read, of the visit as the office left it. Who is on it is neither read nor changed.
+    expect(reads()).toEqual(['visits/v-9/editable']);
+    expect(document.querySelector('[data-drop-day]')).toBeNull();
+  });
+
+  it('reads nothing and sends nothing when it is let go on its own day', async () => {
+    switchOn('test');
+    mount({ view: 'week' });
+    const card = await screen.findByRole('button', { name: /40 Jobber St - Zone 2/ });
+    fireEvent.dragStart(card, data());
+    const own = document.querySelector('[data-drop-day="2026-11-04"]')!;
+    fireEvent.dragOver(own, data());
+    // Not lit: letting it go here changes nothing.
+    expect(own.className).not.toContain('ring-2');
+    fireEvent.drop(own, data());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(sent.calls).toEqual([]);
+  });
+
+  it('keeps the length of a visit of several days, and takes its clock time off on the Anytime row', async () => {
+    switchOn('test');
+    // As the office left it: two days, from nine. The card is drawn on its first.
+    sent.schedule = { startDate: '2026-11-04', endDate: '2026-11-05', startTime: '09:00', endTime: '10:00' };
+    mount({ view: 'week' });
+    const card = await screen.findByRole('button', { name: /40 Jobber St - Zone 2/ });
+    fireEvent.dragStart(card, data());
+    fireEvent.drop(document.querySelector('[data-drop-day="2026-11-02"]')!, data());
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0]!.body).toEqual({ startDate: '2026-11-02', endDate: '2026-11-03', startTime: null, endTime: null });
+  });
+
+  it("starts at the hour it is let go on, on another day's hours", async () => {
+    switchOn('test');
+    // Somebody's visit at 10 AM in Texas, so the week has hours to drop on: 8 AM to 5 PM.
+    asked.days['2026-11-05'] = day('2026-11-05', [
+      row({
+        inspectionId: null,
+        jobberVisitId: 'v-10',
+        key: 'jobber:v-10',
+        property: '7 Timed Trl',
+        status: null,
+        here: null,
+        jobber: { startAt: '2026-11-05T16:00:00.000Z', technician: 'Ada Lane', title: '7 Timed Trl - Zone 4', completed: false },
+      }),
+    ]);
+    mount({ view: 'week' });
+    const card = await screen.findByRole('button', { name: /40 Jobber St - Zone 2/ });
+    await screen.findByRole('button', { name: /7 Timed Trl/ });
+    fireEvent.dragStart(card, data());
+    const friday = document.querySelector('[data-drop-hours="2026-11-06"]')!;
+    // Two and a half hours down a grid that starts at eight: half past ten.
+    at('dragOver', friday, 120);
+    expect(friday.textContent).toContain('10:30');
+    expect(sent.calls).toEqual([]);
+    at('drop', friday, 120);
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0]).toEqual({
+      path: '/api/v1/admin/integrations/jobber/day/visits/v-9/schedule',
+      method: 'PUT',
+      body: { startDate: '2026-11-06', endDate: '2026-11-06', startTime: '10:30', endTime: '11:30' },
+    });
+  });
+
+  it('cannot be dragged while the Schedule changes nothing, nor once it is done', async () => {
+    switchOn('off');
+    const { unmount } = mount({ view: 'week' });
+    const card = await screen.findByRole('button', { name: /40 Jobber St - Zone 2/ });
+    expect(card.getAttribute('draggable')).toBeNull();
+    fireEvent.dragStart(card, data());
+    expect(document.querySelector('[data-drop-day]')).toBeNull();
+    unmount();
+
+    switchOn('test');
+    const rows = (asked.days['2026-11-04'] as JobberDayComparison).rows;
+    const visit = rows.find((entry) => entry.jobberVisitId === 'v-9')!;
+    visit.jobber = { ...visit.jobber!, completed: true };
+    mount({ view: 'week' });
+    expect((await screen.findByRole('button', { name: /40 Jobber St - Zone 2/ })).getAttribute('draggable')).toBeNull();
   });
 });

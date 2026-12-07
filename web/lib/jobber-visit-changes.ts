@@ -12,7 +12,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createContext, useContext } from 'react';
 
 import { api } from './api';
-import { dayWithOrders, jobberUserOf, movedSchedule, movedTeam } from './schedule-drag';
+import { dayWithOrders, jobberUserOf, movedSchedule, movedTeam, movedToDay } from './schedule-drag';
 
 /**
  * The Schedule's visit windows (2026-12-01): the team, the schedule, the title
@@ -170,6 +170,45 @@ export const useJobberVisitDrop = () => {
       return { team: Boolean(nextTeam), schedule: Boolean(nextSchedule) };
     },
     onSettled: refresh,
+  });
+};
+
+/** Where on the Week view a dragged card was dropped: the day, and its Anytime row (null) or a clock time. */
+export interface VisitDayDrop {
+  jobberVisitId: string;
+  /** The day it was let go on, `yyyy-MM-dd`. */
+  day: string;
+  /** Null for Anytime; else "HH:MM". */
+  start: string | null;
+}
+
+/**
+ * A card dragged to another day on the Week view (2026-12-08). The whole new
+ * schedule, sent by the request the visit's Edit window sends for a new day --
+ * so the switch, the guard, the audit line and the queue to Jobber are its.
+ * Who is on the visit is not touched: that is the Day view's columns.
+ *
+ * One drop: the visit as the office left it, one write if its schedule
+ * changes, then the read of the days on screen that every save makes (seven
+ * on the Week view). All of this app's own database; nothing here calls
+ * Jobber, Mapbox or any billed provider. The card stays dimmed until those
+ * days are read, so it is not seen back on its old day in between.
+ */
+export const useJobberVisitDayDrop = () => {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ jobberVisitId, day, start }: VisitDayDrop) => {
+      const visitPath = `${JOBBER}/day/visits/${encodeURIComponent(jobberVisitId)}`;
+      const visit = await api<JobberVisitEditable>(`${visitPath}/editable`);
+      const next = movedToDay(visit.schedule, day, start);
+      if (next) await api(`${visitPath}/schedule`, { method: 'PUT', body: JSON.stringify(next) });
+      return { day: next ? next.startDate !== visit.schedule.startDate : false, schedule: Boolean(next) };
+    },
+    onSettled: () =>
+      Promise.all([
+        client.invalidateQueries({ queryKey: ['admin', 'jobber', 'day'] }),
+        client.invalidateQueries({ queryKey: ['admin', 'jobber', 'visit-editable'] }),
+      ]),
   });
 };
 
