@@ -12,6 +12,7 @@ import {
   JobberLinkStatus,
   JobberOutboundKind,
   JobberOutboundStatus,
+  JobberRecordKind,
   JobberVisitImportStatus,
   MediaProcessingStatus,
   Prisma,
@@ -2020,10 +2021,32 @@ export class AdminService {
       return clients.size === 1 ? ([...clients][0] ?? null) : null;
     };
 
+    /**
+     * And the job itself, for a visit that names one (2026-12-08). A work order
+     * comes with the Jobber job the maintenance app made when the crew was
+     * assigned, but not with Jobber's number for it: that is only copied from
+     * a visit, and an unassigned work order has none yet. This app's own copy
+     * of Jobber's jobs has the number, and whose job it is. Read only for the
+     * Unassigned list -- one query over the page's jobs; no call to Jobber. A
+     * job made since the copy was last read has no row yet, and no number.
+     */
+    const jobRecords =
+      query.unassignedOnly === 'true' && jobIds.length
+        ? await this.prisma.jobberRecord.findMany({
+            where: { organizationId: user.organizationId, kind: JobberRecordKind.JOB, jobberId: { in: jobIds } },
+            select: { jobberId: true, number: true, clientJobberId: true },
+          })
+        : [];
+    const jobRecordOf = new Map(jobRecords.map((record) => [record.jobberId, record]));
+
     const listed = this.page(
       items.map(({ rescheduleRequests, jobberCompanionOf, jobberCompanions, ...item }) => ({
         ...item,
-        jobberClientId: jobberClientOf(item.propertywareBuilding?.id, item.propertywareUnit?.id),
+        jobberJobNumber: item.jobberJobNumber ?? jobRecordOf.get(item.jobberJobId ?? '')?.number ?? null,
+        // The job's own client first: it is the client Jobber's popup opens.
+        jobberClientId:
+          jobRecordOf.get(item.jobberJobId ?? '')?.clientJobberId ??
+          jobberClientOf(item.propertywareBuilding?.id, item.propertywareUnit?.id),
         workOrder: standingByInspection.get(item.id) ?? null,
         jobberSchedule: item.jobberJobId ? (scheduleByJob.get(item.jobberJobId) ?? null) : null,
         openWork: visitOpenWork({ status: item.status, rescheduleRequests, jobberCompanionOf, jobberCompanions }),

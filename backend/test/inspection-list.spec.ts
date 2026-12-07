@@ -34,12 +34,14 @@ function listing() {
     inspectionPhoto: { groupBy: jest.fn().mockResolvedValue([]) },
     propertywareTenant: { findMany: jest.fn().mockResolvedValue([]) },
     jobberPropertyLink: { findMany: jest.fn().mockResolvedValue([]) },
+    jobberRecord: { findMany: jest.fn().mockResolvedValue([]) },
   };
   const service = new AdminService(prisma as never, new PresenceService());
   const rows = async (query: Record<string, unknown>) =>
     (await service.inspections(user, { page: 1, pageSize: 20, ...query } as never)).items as unknown as Array<{
       id: string;
       jobberClientId: string | null;
+      jobberJobNumber: string | null;
     }>;
   const list = async (query: Record<string, unknown>) => {
     await service.inspections(user, { page: 1, pageSize: 20, ...query } as never);
@@ -160,6 +162,34 @@ describe('the Jobber client of an unassigned visit (2026-12-08)', () => {
     expect(items.map((item) => item.jobberClientId)).toEqual(['client-2', null]);
   });
 
+  it('takes the number and the client of a work order’s Jobber job from this app’s copy of it', async () => {
+    const { prisma, rows } = listing();
+    prisma.inspection.findMany.mockResolvedValue([
+      // A work order: its job, and no number yet -- no visit has been seen to copy it from.
+      { ...visit('a', 'b-1'), jobberJobId: 'job-1', jobberJobNumber: null },
+      // The sync's own number is kept, whatever the copy says.
+      { ...visit('b', 'b-2'), jobberJobId: 'job-2', jobberJobNumber: '500' },
+      // A job made since the copy was last read: no number, and the property's client.
+      { ...visit('c', 'b-1'), jobberJobId: 'job-new', jobberJobNumber: null },
+    ]);
+    prisma.jobberPropertyLink.findMany.mockResolvedValue([link('b-1', 'client-of-link')]);
+    prisma.jobberRecord.findMany.mockResolvedValue([
+      { jobberId: 'job-1', number: '21071', clientJobberId: 'client-of-job' },
+      { jobberId: 'job-2', number: '999', clientJobberId: null },
+    ]);
+
+    const items = await rows({ unassignedOnly: 'true' });
+
+    expect(items.map((item) => item.jobberJobNumber)).toEqual(['21071', '500', null]);
+    expect(items.map((item) => item.jobberClientId)).toEqual(['client-of-job', null, 'client-of-link']);
+    expect(prisma.jobberRecord.findMany).toHaveBeenCalledTimes(1);
+    expect(prisma.jobberRecord.findMany.mock.calls[0][0].where).toEqual({
+      organizationId: user.organizationId,
+      kind: 'JOB',
+      jobberId: { in: ['job-1', 'job-2', 'job-new'] },
+    });
+  });
+
   it('is not read for any other list', async () => {
     const { prisma, rows } = listing();
     prisma.inspection.findMany.mockResolvedValue([visit('a', 'b-1')]);
@@ -167,6 +197,7 @@ describe('the Jobber client of an unassigned visit (2026-12-08)', () => {
     const items = await rows({});
 
     expect(prisma.jobberPropertyLink.findMany).not.toHaveBeenCalled();
+    expect(prisma.jobberRecord.findMany).not.toHaveBeenCalled();
     expect(items[0].jobberClientId).toBeNull();
   });
 });

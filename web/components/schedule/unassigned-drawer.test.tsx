@@ -37,6 +37,7 @@ const repair = visit({
 });
 const occupied = visit({
   id: 'occupied-1',
+  jobberJobId: null,
   inspectionType: 'OCCUPIED',
   propertywareBuilding: { id: 'b-2', name: '34 Example Ave', addressLine1: '34 Example Ave', city: 'Katy', state: 'TX' },
 });

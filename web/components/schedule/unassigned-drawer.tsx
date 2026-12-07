@@ -264,6 +264,14 @@ function UnassignedCard({
                   <span>Job #{inspection.jobberJobNumber}</span>
                 )}
               </>
+            ) : inspection.jobberJobId ? (
+              // Its Jobber job, not numbered here yet: one made since this app last read Jobber's jobs.
+              <>
+                {' - '}
+                <Link className="text-primary underline underline-offset-2" href={jobberJobHref(inspection.jobberJobId)} onClick={onNavigate}>
+                  Jobber job
+                </Link>
+              </>
             ) : inspection.job ? (
               <>
                 {' - '}
