@@ -259,7 +259,8 @@ describe('the ground of a column', () => {
     for (const name of ['Add Instructions', 'Add Line Item', 'Assign', 'More Options', 'Save'])
       expect(within(window_).getByRole('button', { name })).toBeTruthy();
     expect(within(window_).getByText('Ada Lane')).toBeTruthy();
-    expect(within(window_).getByLabelText('Start Date').textContent).toContain('December 1, 2026');
+    expect(within(window_).getByLabelText('Start Date').textContent).toContain('Dec 1, 2026');
+    expect(within(window_).getByLabelText('Start Date').getAttribute('title')).toContain('December 1, 2026');
     // It opens Anytime: no clock time, and no length asked for, since Jobber keeps none for one.
     expect(within(window_).getByRole('checkbox', { name: 'Anytime' }).getAttribute('aria-checked')).toBe('true');
     expect((within(window_).getByLabelText('Duration in hours') as HTMLInputElement).disabled).toBe(true);
@@ -655,7 +656,8 @@ describe('the ground of a column', () => {
     for (const name of ['Add Instructions', 'Assign', 'Save']) expect(within(window_).getByRole('button', { name })).toBeTruthy();
     for (const name of ['Add Line Item', 'Import WO']) expect(within(window_).queryByRole('button', { name })).toBeNull();
     expect(within(window_).getByText('Ada Lane')).toBeTruthy();
-    expect(within(window_).getByLabelText('Start Date').textContent).toContain('December 1, 2026');
+    expect(within(window_).getByLabelText('Start Date').textContent).toContain('Dec 1, 2026');
+    expect(within(window_).getByLabelText('Start Date').getAttribute('title')).toContain('December 1, 2026');
     expect((within(window_).getByLabelText('Duration in hours') as HTMLInputElement).disabled).toBe(true);
     // There is no bigger window for a request yet.
     expect((within(window_).getByRole('button', { name: 'More Options' }) as HTMLButtonElement).disabled).toBe(true);

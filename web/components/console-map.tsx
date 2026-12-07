@@ -2,7 +2,7 @@
 
 import 'mapbox-gl/dist/mapbox-gl.css';
 
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, type ReactNode, type RefObject } from 'react';
 import Map, { FullscreenControl, NavigationControl, useMap } from 'react-map-gl/mapbox';
 import { useTheme } from 'next-themes';
 
@@ -96,12 +96,53 @@ function MapPitch({ degrees }: { degrees: number }) {
   return null;
 }
 
+/**
+ * The map redrawn to the size of its box whenever the box changes (2026-12-07).
+ *
+ * Mapbox follows the browser window and nothing else. A box that changes size
+ * on its own -- the Schedule's map is as tall as the room under it, a card
+ * opens beside it, a sidebar closes -- kept the picture of the old box: cut off
+ * where the box shrank, an empty strip where it grew. The Schedule's map was
+ * drawn 456px tall in a box of 400.
+ *
+ * `resize()` redraws the map that is already loaded: it is not a map load, is
+ * not billed, and does nothing when the box is the size it was.
+ *
+ * A page that changes the box itself, frame after frame as it scrolls, is
+ * handed `fit` to call as it does: a redraw asked for from a scroll is drawn
+ * in that same frame, while one found here, after the layout, is drawn a frame
+ * late with an empty map in between.
+ */
+function MapFitsItsBox({ fit: handed }: { fit?: RefObject<(() => void) | null> }) {
+  const { current: map } = useMap();
+
+  useEffect(() => {
+    if (!map) return;
+    const fit = () => {
+      const canvas = map.getCanvas();
+      const was = `${canvas.width}x${canvas.height}`;
+      map.resize();
+      if (`${canvas.width}x${canvas.height}` !== was) map.triggerRepaint();
+    };
+    if (handed) handed.current = fit;
+    const watcher = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(fit);
+    watcher?.observe(map.getContainer());
+    return () => {
+      watcher?.disconnect();
+      if (handed) handed.current = null;
+    };
+  }, [map, handed]);
+
+  return null;
+}
+
 /** Stable empties, so a map with nothing on it does not re-render its layers. */
 const NO_PROPERTIES: readonly never[] = [];
 
 export function ConsoleMap({
   children,
   crew,
+  fit,
   initialView,
   portfolio,
   radiusPoints = [],
@@ -117,6 +158,11 @@ export function ConsoleMap({
    * labels printed on top of each other (v2.5.183).
    */
   controls?: ReactNode;
+  /**
+   * Filled with "redraw the map to its box now", for a page that changes the
+   * height of the box as it scrolls. Every other change of size is seen here.
+   */
+  fit?: RefObject<(() => void) | null>;
   /** Where the map opens, before anything has been framed. */
   initialView: { longitude: number; latitude: number; zoom: number };
   /**
@@ -205,6 +251,7 @@ export function ConsoleMap({
       >
         {/* 45° is the angle a vector basemap has buildings modelled for. */}
         <MapPitch degrees={preferences.tilted ? 45 : 0} />
+        <MapFitsItsBox fit={fit} />
 
         {/* Before the children, so the circles sit under whatever the page
             draws on top of them. Layer order is mount order.

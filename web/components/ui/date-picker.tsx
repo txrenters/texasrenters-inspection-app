@@ -24,6 +24,7 @@ export function DatePicker({
   className,
   min,
   max,
+  format = 'long',
   'aria-label': label,
   'aria-describedby': describedBy,
 }: {
@@ -39,6 +40,13 @@ export function DatePicker({
   /** `yyyy-MM-dd`. Later days are greyed out in the calendar. */
   max?: string;
   /**
+   * `short` reads "Dec 7, 2026", for a field half a column wide. The long form
+   * needs about 165px, and where it had less it was cut to "Mon, …"
+   * (Edit visit and the Schedule's new-work window, 2026-12-07). The whole
+   * date is then the button's tooltip.
+   */
+  format?: 'long' | 'short';
+  /**
    * Needed wherever the trigger has no visible label of its own — once a date
    * is picked the button reads "Wed, 3 September 2026", which does not say
    * which end of a range it is.
@@ -48,6 +56,7 @@ export function DatePicker({
 }) {
   const [open, setOpen] = useState(false);
   const selected = fromDateValue(value);
+  const long = selected?.toLocaleDateString(undefined, { weekday: 'short', year: 'numeric', month: 'long', day: 'numeric' });
   const lowerBound = fromDateValue(min);
   const upperBound = fromDateValue(max);
   /**
@@ -73,18 +82,16 @@ export function DatePicker({
           )}
           disabled={disabled}
           id={id}
+          title={format === 'short' ? long : undefined}
           type="button"
           variant="outline"
         >
           <CalendarIcon className="size-4 shrink-0" aria-hidden />
           <span className="truncate">
             {selected
-              ? selected.toLocaleDateString(undefined, {
-                  weekday: 'short',
-                  year: 'numeric',
-                  month: 'long',
-                  day: 'numeric',
-                })
+              ? format === 'short'
+                ? selected.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
+                : long
               : placeholder}
           </span>
         </Button>

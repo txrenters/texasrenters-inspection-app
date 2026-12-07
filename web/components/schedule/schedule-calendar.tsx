@@ -50,6 +50,7 @@ import {
   stepAnchor,
   technicianKey,
   texasMinutes,
+  timedLanes,
   typeKeyOf,
   visitName,
   visitStart,
@@ -68,6 +69,13 @@ import { UnassignedDrawer } from './unassigned-drawer';
 
 /** Height of one hour on the time grid. */
 const HOUR_PX = 48;
+/**
+ * The narrowest a day of the week is drawn before the week scrolls sideways.
+ * It was 9rem, which is 1064px for the week: beside the map the office's
+ * screens have 800px for it, so four days showed and the fifth was cut in
+ * half (2026-12-07). At 6.5rem the seven fit there.
+ */
+const WEEK_DAY_MIN = '6.5rem';
 /** Anytime visits a week's day shows before "+N more". */
 const WEEK_SHOWN = 6;
 /** And a technician's column on the Day view. */
@@ -361,7 +369,8 @@ export function ScheduleCalendar({
            *   wide         three columns: the calendar, the card, the map
            */
           mapOn && cardOn && 'lg:grid-cols-[minmax(0,1fr)_16rem_minmax(18rem,30%)] 2xl:grid-cols-[minmax(0,1fr)_18rem_minmax(20rem,32%)]',
-          mapOn && !cardOn && 'lg:grid-cols-[minmax(0,1fr)_minmax(20rem,38%)]',
+          // A third of the row, not 38% (2026-12-07): beside it a week had room for four of its seven days.
+          mapOn && !cardOn && 'lg:grid-cols-[minmax(0,1fr)_minmax(18rem,32%)]',
           !mapOn && cardOn && 'lg:grid-cols-[minmax(0,1fr)_20rem]',
         )}
       >
@@ -701,6 +710,7 @@ function TimeGrid({
           .map((row) => ({ row, start: visitStart(row) }))
           .filter((entry): entry is { row: JobberDayRow; start: string } => Boolean(entry.start))
           .sort((a, b) => a.start.localeCompare(b.start));
+        const lanes = timedLanes(placed.map((entry) => texasMinutes(entry.start)));
         return menu(
           column,
           <div
@@ -761,19 +771,22 @@ function TimeGrid({
               />
             ) : null}
             {placed.map(({ row, start }, index) => {
-              // Two at the same time sit side by side, slightly in.
-              const overlap = placed
-                .slice(0, index)
-                .filter((other) => Math.abs(texasMinutes(other.start) - texasMinutes(start)) < 45).length;
+              // Those at the same time stand side by side, each a share of the column: none covers another.
+              const { lane, lanes: of } = lanes[index]!;
               return (
                 <CalendarVisit
-                  className="absolute w-auto shadow-xs"
+                  className="absolute shadow-xs"
                   date={column.date}
                   drag={dragOf?.(row, column)}
                   key={row.key}
                   person={nameOf(row)}
                   row={row}
-                  style={{ top: offset(texasMinutes(start)) + 2, left: 4 + overlap * 10, right: 4 }}
+                  style={{
+                    top: offset(texasMinutes(start)) + 2,
+                    // 4px clear of the column's edges, 2px between two side by side.
+                    left: `calc(4px + (100% - 8px) * ${lane} / ${of})`,
+                    width: `calc((100% - 8px) / ${of} - ${of > 1 ? 2 : 0}px)`,
+                  }}
                 />
               );
             })}
@@ -1103,7 +1116,7 @@ function WeekView({
   today: string;
 }) {
   const onMap = (date: string) => mapDay === date;
-  const template = `3.5rem repeat(${days.length}, minmax(9rem, 1fr))`;
+  const template = `3.5rem repeat(${days.length}, minmax(${WEEK_DAY_MIN}, 1fr))`;
   const grid = days.map((date) => ({
     key: date,
     date,
@@ -1117,7 +1130,7 @@ function WeekView({
 
   return (
     <div className="bg-card overflow-x-auto rounded-xl border">
-      <div style={{ minWidth: `calc(3.5rem + ${days.length} * 9rem)` }}>
+      <div style={{ minWidth: `calc(3.5rem + ${days.length} * ${WEEK_DAY_MIN})` }}>
         <div className="grid border-b" style={{ gridTemplateColumns: template }}>
           <span />
           {grid.map((column) => menu(column,
