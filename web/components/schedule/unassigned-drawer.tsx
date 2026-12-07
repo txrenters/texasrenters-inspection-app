@@ -191,8 +191,8 @@ function UnassignedList({ onOpen }: { onOpen: () => void }) {
  * something here is drawn -- Jobber's Completed, Find a time and Edit have
  * nothing to act on for a visit nobody is on.
  *
- * Details is the work order window for a work order and the inspection page
- * for an inspection. A work order's description is this app's stored copy of
+ * Details is the work order window for a work order and the Jobber job's page
+ * for an inspection; the inspection page is under "Open inspection". A work order's description is this app's stored copy of
  * what the maintenance app last sent, read once as its card opens.
  */
 function UnassignedCard({
@@ -324,17 +324,27 @@ function UnassignedCard({
             Assign
           </Button>
         ) : null}
+        {/* Details is never the inspection page (the office, 2026-12-08: "i dont understand why we keep on going
+            to inspection page"): the work order's window, or the Jobber job's page. The inspection page is its
+            own, plainly named button -- and the only one for an inspection Jobber has no job for. */}
+        {!workOrder ? (
+          <Button asChild size="sm" variant={inspection.jobberJobId ? 'ghost' : 'default'}>
+            <Link href={`/inspections/${inspection.id}`} onClick={onNavigate}>
+              Open inspection
+            </Link>
+          </Button>
+        ) : null}
         {workOrder ? (
           <Button onClick={onWorkOrder} size="sm">
             Details
           </Button>
-        ) : (
+        ) : inspection.jobberJobId ? (
           <Button asChild size="sm">
-            <Link href={`/inspections/${inspection.id}`} onClick={onNavigate}>
+            <Link href={jobberJobHref(inspection.jobberJobId)} onClick={onNavigate}>
               Details
             </Link>
           </Button>
-        )}
+        ) : null}
       </div>
     </div>
   );
