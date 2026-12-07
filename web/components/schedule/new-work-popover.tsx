@@ -45,6 +45,7 @@ import { useDebouncedValue } from '@/lib/use-debounced-value';
 import { cn } from '@/lib/utils';
 
 import { COMING_NEXT } from './edit-visit-dialog';
+import { POPUP_EDGE_PX, SCROLLED_AWAY, keptOnScreen, popupSide, useScrolledAway } from './popup-placement';
 import { PersonDisc } from './person-disc';
 
 interface Person {
@@ -60,6 +61,11 @@ interface Person {
  * Only while the Schedule's windows change anything (JOBBER_SCHEDULE_EDITS) and
  * for somebody who may make work; otherwise it is the plain cell it was, and a
  * click on the ground does nothing, as before.
+ *
+ * The window opens at the click (2026-12-07), not at the column's corner, and
+ * is never taller than the screen has room for: it stood under the whole
+ * column, so low on the screen it opened upwards with its tabs, Close and
+ * handle off the top.
  */
 export function NewWorkGround({
   date,
@@ -83,6 +89,12 @@ export function NewWorkGround({
   const [open, setOpen] = useState(false);
   // How far the window has been dragged from where it opened.
   const [moved, setMoved] = useState<Offset>(NOT_MOVED);
+  // Where on the ground the click was: the window opens beside that point.
+  const [at, setAt] = useState<Offset>(NOT_MOVED);
+  const point = useRef<HTMLSpanElement>(null);
+  const away = useScrolledAway(point, open);
+  // Which side of the click the window is on: settled as it opens, and kept while it closes.
+  const [side, setSide] = useState<'right' | 'bottom'>('bottom');
   if (mode === 'off' || !enabled)
     return (
       <div className={className} onClick={onClick} {...props}>
@@ -95,29 +107,38 @@ export function NewWorkGround({
     // A visit, a button, or anything inside a window that opened from one is not the ground.
     if ((event.target as HTMLElement).closest('button, a, input, textarea, [role="button"], [role="dialog"], [role="alertdialog"]'))
       return;
-    // Each opening starts under the place that was clicked.
+    // Each opening starts at the place that was clicked.
+    const ground = event.currentTarget.getBoundingClientRect();
+    setAt({ x: event.clientX - ground.left, y: event.clientY - ground.top });
     setMoved(NOT_MOVED);
+    setSide(popupSide());
     setOpen(true);
   };
   const person = technician?.id ? { id: technician.id, name: technician.name } : null;
 
   return (
     <Popover onOpenChange={setOpen} open={open}>
-      <PopoverAnchor asChild>
-        <div
-          aria-label={`${person ? person.name : 'Unassigned'}, ${formatScheduledDate(date)}: click empty space to add work`}
-          className={cn(className, 'min-h-16 cursor-cell pb-8')}
-          onClick={onGround}
-          {...props}
-        >
-          {children}
-        </div>
-      </PopoverAnchor>
+      <div
+        aria-label={`${person ? person.name : 'Unassigned'}, ${formatScheduledDate(date)}: click empty space to add work`}
+        className={cn(className, 'relative min-h-16 cursor-cell pb-8')}
+        onClick={onGround}
+        {...props}
+      >
+        {children}
+        <PopoverAnchor asChild>
+          <span aria-hidden className="pointer-events-none absolute size-0" ref={point} style={{ left: at.x, top: at.y }} />
+        </PopoverAnchor>
+      </div>
       <PopoverContent
         align="start"
         aria-label="New work"
-        className="relative w-[19rem] p-3"
-        side="bottom"
+        className={cn(
+          'relative flex max-h-(--radix-popover-content-available-height) w-[19rem] flex-col p-3',
+          away && SCROLLED_AWAY,
+        )}
+        collisionPadding={POPUP_EDGE_PX}
+        side={side}
+        sideOffset={8}
         style={{ left: moved.x, top: moved.y }}
       >
         <MoveHandle moved={moved} onMove={setMoved} />
@@ -165,12 +186,8 @@ function MoveHandle({ moved, onMove }: { moved: Offset; onMove: (next: Offset) =
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
     const start = drag.current;
     if (!start) return;
-    const { rect } = start;
-    const within = (by: number, least: number, most: number) => Math.min(Math.max(by, least), Math.max(least, most));
-    onMove({
-      x: start.from.x + within(event.clientX - start.pointer.x, -rect.left, window.innerWidth - rect.right),
-      y: start.from.y + within(event.clientY - start.pointer.y, -rect.top, window.innerHeight - rect.top - 32),
-    });
+    const kept = keptOnScreen(start.rect, { x: event.clientX - start.pointer.x, y: event.clientY - start.pointer.y });
+    onMove({ x: start.from.x + kept.x, y: start.from.y + kept.y });
   };
   const onPointerUp = () => {
     drag.current = null;
@@ -178,7 +195,7 @@ function MoveHandle({ moved, onMove }: { moved: Offset; onMove: (next: Offset) =
 
   return (
     <div
-      className="text-muted-foreground hover:text-heading -mt-2 mb-1 flex h-4 cursor-grab touch-none items-center justify-center select-none active:cursor-grabbing"
+      className="text-muted-foreground hover:text-heading -mt-2 mb-1 flex h-4 shrink-0 cursor-grab touch-none items-center justify-center select-none active:cursor-grabbing"
       data-testid="move-new-work"
       onPointerCancel={onPointerUp}
       onPointerDown={onPointerDown}
@@ -190,6 +207,12 @@ function MoveHandle({ moved, onMove }: { moved: Offset; onMove: (next: Offset) =
     </div>
   );
 }
+
+/**
+ * A form's part of the small window: what scrolls. Out to the window's own
+ * edges and padded back in, so the ring around a field in focus is not cut off.
+ */
+const FORM_AREA = '-mx-3 min-h-0 overflow-y-auto overscroll-contain px-3 pt-3 pb-1';
 
 function NewWorkForm({
   date,
@@ -204,32 +227,42 @@ function NewWorkForm({
 }) {
   const mode = useScheduleEdits();
   return (
-    <Tabs defaultValue="job">
-      <div className="flex items-center gap-2">
-        <TabsList className="grid flex-1 grid-cols-4">
-          <TabsTrigger value="job">Job</TabsTrigger>
-          <TabsTrigger value="request">Request</TabsTrigger>
-          <TabsTrigger value="task">Task</TabsTrigger>
-          <TabsTrigger value="event">Event</TabsTrigger>
+    // The tabs and Close stay put; the form under them scrolls when the screen is short (2026-12-07).
+    <Tabs className="min-h-0 flex-1" defaultValue="job">
+      <div className="flex shrink-0 items-center gap-2">
+        {/* Four across in 248px: the shell's 20px between tabs, or the classic 8px of padding, cut "Request" short. */}
+        <TabsList className="jobber:gap-2 grid flex-1 grid-cols-4">
+          <TabsTrigger className="px-1" value="job">
+            Job
+          </TabsTrigger>
+          <TabsTrigger className="px-1" value="request">
+            Request
+          </TabsTrigger>
+          <TabsTrigger className="px-1" value="task">
+            Task
+          </TabsTrigger>
+          <TabsTrigger className="px-1" value="event">
+            Event
+          </TabsTrigger>
         </TabsList>
         <button aria-label="Close" className="text-muted-foreground hover:text-heading rounded p-1" onClick={onDone} type="button">
           <XIcon className="size-4" />
         </button>
       </div>
-      <TabsContent className="pt-3" value="job">
+      <TabsContent className={FORM_AREA} value="job">
         <JobForm date={date} onDone={onDone} onMoreOptions={onNewJob} person={person} />
       </TabsContent>
-      <TabsContent className="pt-3" value="request">
+      <TabsContent className={FORM_AREA} value="request">
         <RequestForm date={date} onDone={onDone} person={person} />
       </TabsContent>
-      <TabsContent className="pt-3" value="task">
+      <TabsContent className={FORM_AREA} value="task">
         <ItemForm date={date} kind="TASK" onDone={onDone} person={person} />
       </TabsContent>
-      <TabsContent className="pt-3" value="event">
+      <TabsContent className={FORM_AREA} value="event">
         <ItemForm date={date} kind="EVENT" onDone={onDone} person={null} />
       </TabsContent>
       {mode === 'test' ? (
-        <p className="bg-muted mt-3 rounded-md px-2 py-1.5 text-[11px]" role="note">
+        <p className="bg-muted mt-1 shrink-0 rounded-md px-2 py-1.5 text-[11px]" role="note">
           Test: a task or an event is saved in this app only.
         </p>
       ) : null}
@@ -854,7 +887,7 @@ function WhenFields({
       <div className="grid grid-cols-2 gap-2">
         <div className="space-y-1">
           <Label htmlFor={`${idPrefix}-date`}>Start Date</Label>
-          <DatePicker id={`${idPrefix}-date`} onChange={onDay} value={day} />
+          <DatePicker format="short" id={`${idPrefix}-date`} onChange={onDay} value={day} />
         </div>
         <div className="space-y-1">
           <Label htmlFor={`${idPrefix}-hours`}>Duration in hours</Label>
@@ -1173,7 +1206,7 @@ function ItemForm({
       <div className="grid grid-cols-2 gap-2">
         <div className="space-y-1">
           <Label htmlFor={`new-${kind}-date`}>Start Date</Label>
-          <DatePicker id={`new-${kind}-date`} onChange={setDay} value={day} />
+          <DatePicker format="short" id={`new-${kind}-date`} onChange={setDay} value={day} />
         </div>
         <div className="space-y-1">
           <Label htmlFor={`new-${kind}-hours`}>Duration in hours</Label>

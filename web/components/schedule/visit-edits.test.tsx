@@ -1,11 +1,12 @@
 import type { JobberDayRow, JobberScheduleEdits, JobberVisitEditable } from '@texasrenters/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ScheduleEditsContext } from '@/lib/jobber-visit-changes';
 
-import { JobberVisitPopup } from './jobber-visit-popup';
+import { JobberVisitPopup, VisitWindows, type VisitWindow } from './jobber-visit-popup';
 
 /**
  * The Schedule's visit windows once they change something (2026-12-01): the
@@ -75,20 +76,32 @@ const row = (over: Partial<JobberDayRow> = {}): JobberDayRow => ({
   ...over,
 });
 
+/** The popup with its two windows beside it, as a card on the calendar draws them. */
+function PopupAndWindows({ visit }: { visit: JobberDayRow }) {
+  const [shown, setShown] = useState<VisitWindow | null>(null);
+  return (
+    <>
+      <JobberVisitPopup
+        date="2026-12-01"
+        done={false}
+        onClose={() => undefined}
+        onHandle={() => undefined}
+        onWindow={setShown}
+        row={visit}
+        team={['Ada Lane']}
+        time={null}
+      />
+      <VisitWindows date="2026-12-01" onShown={setShown} row={visit} shown={shown} />
+    </>
+  );
+}
+
 function mount(mode: JobberScheduleEdits, visit: JobberDayRow = row()) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <ScheduleEditsContext.Provider value={mode}>
-        <JobberVisitPopup
-          date="2026-12-01"
-          done={false}
-          onClose={() => undefined}
-          onHandle={() => undefined}
-          row={visit}
-          team={['Ada Lane']}
-          time={null}
-        />
+        <PopupAndWindows visit={visit} />
       </ScheduleEditsContext.Provider>
     </QueryClientProvider>,
   );

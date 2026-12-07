@@ -55,23 +55,32 @@ export const editsNote = (mode: 'test' | 'live') =>
  *
  * Save sends only what was changed, one kind at a time. Where it goes is the
  * server's: this app only in test, this app and Jobber once live.
+ *
+ * Its title and Close stay at the top and Delete, Cancel and Save at the
+ * bottom, with the form scrolling between them (2026-12-07): on the office's
+ * screens the form is taller than the window, and Save was out of sight.
  */
 export function EditVisitDialog({
   jobberVisitId,
   row,
   open,
   onOpenChange,
+  onCloseAutoFocus,
 }: {
   jobberVisitId: string;
   row: JobberDayRow;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onCloseAutoFocus?: (event: Event) => void;
 }) {
   const query = useJobberVisitEditable(jobberVisitId, open);
   return (
     <Dialog onOpenChange={onOpenChange} open={open}>
-      <DialogContent className="max-h-[90vh] w-[46rem] max-w-[calc(100vw-2rem)] overflow-y-auto p-0 sm:max-w-[46rem]">
-        <div className="border-b px-5 py-4">
+      <DialogContent
+        className="flex max-h-[90vh] w-[46rem] max-w-[calc(100vw-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[46rem]"
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
+        <div className="shrink-0 border-b px-5 py-4">
           <DialogTitle className="text-heading text-xl">Edit visit</DialogTitle>
         </div>
         {query.data ? (
@@ -153,12 +162,13 @@ function EditVisitForm({ visit, row, onDone }: { visit: JobberVisitEditable; row
 
   return (
     <form
-      className="space-y-5 px-5 py-4 text-sm"
+      className="flex min-h-0 flex-1 flex-col text-sm"
       onSubmit={(event) => {
         event.preventDefault();
         void save();
       }}
     >
+      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">
       <div className="grid gap-5 sm:grid-cols-[minmax(0,1fr)_13rem]">
         <div className="space-y-2">
           <div className="space-y-1">
@@ -188,13 +198,16 @@ function EditVisitForm({ visit, row, onDone }: { visit: JobberVisitEditable; row
         </section>
       </div>
 
-      <div className="grid gap-5 sm:grid-cols-3">
+      {/* Not three equal columns: Schedule holds two dates and two times side by side, and in a third of the
+          window the dates read "Mon, …" and the times were cut off (2026-12-07). */}
+      <div className="grid gap-5 sm:grid-cols-[minmax(0,5fr)_minmax(0,3fr)_minmax(0,2fr)]">
         <section className="space-y-2">
           <h3 className="font-semibold">Schedule</h3>
           <div className="grid grid-cols-2 gap-2">
             <div className="space-y-1">
               <Label htmlFor="visit-start-date">Start date</Label>
               <DatePicker
+                format="short"
                 id="visit-start-date"
                 onChange={(startDate) =>
                   // The end follows a start moved past it, as Jobber's does.
@@ -206,6 +219,7 @@ function EditVisitForm({ visit, row, onDone }: { visit: JobberVisitEditable; row
             <div className="space-y-1">
               <Label htmlFor="visit-end-date">End date</Label>
               <DatePicker
+                format="short"
                 id="visit-end-date"
                 min={schedule.startDate}
                 onChange={(endDate) => setSchedule((now) => ({ ...now, endDate }))}
@@ -213,9 +227,11 @@ function EditVisitForm({ visit, row, onDone }: { visit: JobberVisitEditable; row
               />
             </div>
           </div>
-          <label className="text-muted-foreground flex w-fit items-center gap-2" title={COMING_NEXT}>
-            <Checkbox checked={false} disabled />
-            Schedule later <span className="text-xs italic">({COMING_NEXT})</span>
+          <label className="text-muted-foreground flex w-fit items-start gap-2" title={COMING_NEXT}>
+            <Checkbox checked={false} className="mt-0.5" disabled />
+            <span>
+              Schedule later <span className="text-xs italic">({COMING_NEXT})</span>
+            </span>
           </label>
           <div className="grid grid-cols-2 gap-2">
             <div className="space-y-1">
@@ -285,9 +301,12 @@ function EditVisitForm({ visit, row, onDone }: { visit: JobberVisitEditable; row
               <span className="text-muted-foreground">Nobody yet</span>
             )}
           </div>
-          <label className="text-muted-foreground flex w-fit items-center gap-2" title={COMING_NEXT}>
-            <Checkbox checked={false} disabled />
-            Email team when assigned <span className="text-xs italic">({COMING_NEXT})</span>
+          {/* One run of words beside the box: as three flex children they wrapped as two ragged columns. */}
+          <label className="text-muted-foreground flex w-fit items-start gap-2" title={COMING_NEXT}>
+            <Checkbox checked={false} className="mt-0.5" disabled />
+            <span>
+              Email team when assigned <span className="text-xs italic">({COMING_NEXT})</span>
+            </span>
           </label>
           <p className="text-muted-foreground">
             Team reminder <span className="text-xs italic">({COMING_NEXT})</span>
@@ -304,7 +323,10 @@ function EditVisitForm({ visit, row, onDone }: { visit: JobberVisitEditable; row
         <h3 className="font-semibold">Line items</h3>
         <p className="text-muted-foreground mt-1 italic">{COMING_NEXT}</p>
       </section>
+      </div>
 
+      {/* Where a save goes, why one was refused, and the buttons: always in sight. */}
+      <div className="shrink-0 space-y-3 border-t px-5 py-3">
       {mode !== 'off' ? (
         <p className="bg-muted rounded-md px-3 py-2 text-xs" role="note">
           {editsNote(mode)}
@@ -316,7 +338,7 @@ function EditVisitForm({ visit, row, onDone }: { visit: JobberVisitEditable; row
         </p>
       ) : null}
 
-      <div className="flex items-center gap-2 border-t pt-4">
+      <div className="flex items-center gap-2">
         {visit.inspectionId ? (
           <p className="text-muted-foreground text-xs">This visit is an inspection: cancel it from the inspection’s page.</p>
         ) : (
@@ -330,6 +352,7 @@ function EditVisitForm({ visit, row, onDone }: { visit: JobberVisitEditable; row
         <Button disabled={saving} type="submit">
           {saving ? 'Saving…' : 'Save'}
         </Button>
+      </div>
       </div>
 
       <AlertDialog onOpenChange={setConfirmDelete} open={confirmDelete}>

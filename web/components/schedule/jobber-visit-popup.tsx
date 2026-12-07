@@ -39,6 +39,7 @@ import { cn } from '@/lib/utils';
 
 import { EditVisitDialog } from './edit-visit-dialog';
 import { PersonDisc } from './person-disc';
+import { keptOnScreen } from './popup-placement';
 import { TeamPicker } from './team-picker';
 
 /** Jobber's own calendar on a day: where anything not done here yet is done (2026-11-25). */
@@ -50,15 +51,24 @@ export const NOT_HERE_YET = 'Not in this app yet. Do it in Jobber for now.';
 /**
  * Moving the popup by its handle, as Jobber's is moved (2026-11-25). The
  * offset is the popup's own and starts again each time it opens.
+ *
+ * Since 2026-12-07 it stays on the screen, as the new-work window does: it
+ * could be dragged off it and left there. And it is given to the popup as
+ * `left` and `top`, not as a transform: the closing animation sets a transform
+ * of its own, and a dragged popup flew back to where it opened while it faded.
  */
 export function useDragged() {
   const [offset, setOffset] = useState({ x: 0, y: 0 });
-  const from = useRef<{ x: number; y: number; at: { x: number; y: number } } | null>(null);
+  const from = useRef<{ x: number; y: number; at: { x: number; y: number }; rect: DOMRect | null } | null>(null);
   const onPointerDown = (event: ReactPointerEvent<HTMLElement>) => {
-    from.current = { x: event.clientX, y: event.clientY, at: offset };
+    const popup = event.currentTarget.closest<HTMLElement>('[data-slot="popover-content"]');
+    from.current = { x: event.clientX, y: event.clientY, at: offset, rect: popup?.getBoundingClientRect() ?? null };
     const move = (moved: PointerEvent) => {
-      if (!from.current) return;
-      setOffset({ x: from.current.at.x + moved.clientX - from.current.x, y: from.current.at.y + moved.clientY - from.current.y });
+      const start = from.current;
+      if (!start) return;
+      const by = { x: moved.clientX - start.x, y: moved.clientY - start.y };
+      const kept = start.rect ? keptOnScreen(start.rect, by) : by;
+      setOffset({ x: start.at.x + kept.x, y: start.at.y + kept.y });
     };
     const up = () => {
       from.current = null;
@@ -83,6 +93,12 @@ export function useDragged() {
  * they work and the change stays in this app; live, it is sent to Jobber as
  * well. Find a time is not here yet in any mode. Details opens the Visit
  * details window, read from Jobber.
+ *
+ * It is no taller than the screen has room for (2026-12-07): the handle and
+ * Close stay at the top, the buttons and anything said about them at the
+ * bottom, and what is between scrolls. Details and Edit are asked of whoever
+ * drew the popup (`onWindow`), which closes it and opens the window, so the
+ * popup is not left open behind it.
  */
 export function JobberVisitPopup({
   row,
@@ -92,6 +108,7 @@ export function JobberVisitPopup({
   time,
   onClose,
   onHandle,
+  onWindow,
   more,
 }: {
   row: JobberDayRow;
@@ -101,13 +118,13 @@ export function JobberVisitPopup({
   time: string | null;
   onClose: () => void;
   onHandle: (event: ReactPointerEvent<HTMLElement>) => void;
+  /** Details or Edit was pressed: the window is drawn outside the popup (VisitWindows). */
+  onWindow: (which: VisitWindow) => void;
   /** The app's own ways on from this visit -- the inspection, the comparison -- under ···. */
   more?: ReactNode;
 }) {
   const jobber = row.jobber;
   const [notice, setNotice] = useState(false);
-  const [details, setDetails] = useState(false);
-  const [editing, setEditing] = useState(false);
   const notHere = () => setNotice(true);
   // The visit as the office left it, read only once the windows change anything.
   const mode = useScheduleEdits();
@@ -122,8 +139,8 @@ export function JobberVisitPopup({
   };
 
   return (
-    <div className="text-sm">
-      <div className="flex items-center justify-between px-3 pt-2">
+    <div className="flex min-h-0 flex-1 flex-col text-sm">
+      <div className="flex shrink-0 items-center justify-between px-3 pt-2">
         <button
           aria-label="Move"
           className="text-muted-foreground hover:text-heading cursor-grab touch-none rounded p-1 active:cursor-grabbing"
@@ -136,7 +153,7 @@ export function JobberVisitPopup({
           <XIcon className="size-4" />
         </button>
       </div>
-      <div className="space-y-3 px-4 pb-3">
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 pb-3">
         <div>
           <p className="text-heading leading-snug font-semibold">{jobber?.title ?? row.property}</p>
           <p className="text-muted-foreground text-xs">Visit</p>
@@ -265,7 +282,7 @@ export function JobberVisitPopup({
         </section>
       </div>
       {notice ? (
-        <p className="bg-muted mx-3 mb-2 rounded-md px-3 py-2 text-xs" role="status">
+        <p className="bg-muted mx-3 mb-2 shrink-0 rounded-md px-3 py-2 text-xs" role="status">
           {NOT_HERE_YET}{' '}
           <a className="text-primary font-medium underline" href={jobberDayUrl(date)} rel="noreferrer" target="_blank">
             Open Jobber’s calendar
@@ -274,14 +291,16 @@ export function JobberVisitPopup({
       ) : null}
       {edits && visitId ? <VisitChangeNote change={editable.data?.change ?? row.change ?? null} jobberVisitId={visitId} /> : null}
       {change.isError ? (
-        <p className="text-destructive mx-3 mb-2 text-xs" role="alert">
+        <p className="text-destructive mx-3 mb-2 shrink-0 text-xs" role="alert">
           {change.error instanceof Error ? change.error.message : 'The change could not be saved.'}
         </p>
       ) : null}
-      <div className="flex items-center gap-2 px-3 pb-3">
+      {/* The four in the popup's 300px, with 6px to spare: they needed 323 and Details stood 13px out of it.
+          Should a wider font want more, "Find a time" is cut short before anything is pushed out. */}
+      <div className="flex shrink-0 items-center gap-1 px-3 pb-3">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button aria-label="More" className="text-primary px-2" size="sm" variant="ghost">
+            <Button aria-label="More" className="text-primary has-[>svg]:px-1.5" size="sm" variant="ghost">
               <EllipsisIcon className="size-4" />
             </Button>
           </DropdownMenuTrigger>
@@ -294,24 +313,67 @@ export function JobberVisitPopup({
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
-        <Button className="flex-1" onClick={notHere} size="sm" variant="outline">
+        <Button className="min-w-0 flex-1 shrink has-[>svg]:px-2" onClick={notHere} size="sm" variant="outline">
           <ClockIcon className="size-4" />
-          Find a time
+          <span className="truncate">Find a time</span>
         </Button>
-        <Button onClick={edits ? () => setEditing(true) : notHere} size="sm" variant="outline">
+        <Button className="px-2.5" onClick={edits ? () => onWindow('edit') : notHere} size="sm" variant="outline">
           Edit
         </Button>
-        <Button disabled={!row.jobberVisitId} onClick={() => setDetails(true)} size="sm">
+        <Button className="px-2.5" disabled={!row.jobberVisitId} onClick={() => onWindow('details')} size="sm">
           Details
         </Button>
       </div>
-      {row.jobberVisitId ? (
-        <VisitDetailsDialog date={date} jobberVisitId={row.jobberVisitId} onOpenChange={setDetails} open={details} row={row} />
-      ) : null}
-      {edits && visitId ? (
-        <EditVisitDialog jobberVisitId={visitId} onOpenChange={setEditing} open={editing} row={row} />
-      ) : null}
     </div>
+  );
+}
+
+/** A visit's windows, opened from its popup. */
+export type VisitWindow = 'details' | 'edit';
+
+/**
+ * A visit's two windows, Visit details and Edit visit, drawn outside its popup
+ * (2026-12-07). They were inside it, so the popup stayed open behind whichever
+ * was opened. Whoever draws the popup draws these beside it and closes the
+ * popup as one opens.
+ */
+export function VisitWindows({
+  row,
+  date,
+  shown,
+  onShown,
+  onCloseAutoFocus,
+}: {
+  row: JobberDayRow;
+  date: string;
+  shown: VisitWindow | null;
+  onShown: (shown: VisitWindow | null) => void;
+  /** Where the keyboard goes when a window closes: the popup it was opened from is gone by then. */
+  onCloseAutoFocus?: (event: Event) => void;
+}) {
+  const mode = useScheduleEdits();
+  const visitId = row.jobberVisitId;
+  if (!visitId) return null;
+  return (
+    <>
+      <VisitDetailsDialog
+        date={date}
+        jobberVisitId={visitId}
+        onCloseAutoFocus={onCloseAutoFocus}
+        onOpenChange={(open) => onShown(open ? 'details' : null)}
+        open={shown === 'details'}
+        row={row}
+      />
+      {mode !== 'off' ? (
+        <EditVisitDialog
+          jobberVisitId={visitId}
+          onCloseAutoFocus={onCloseAutoFocus}
+          onOpenChange={(open) => onShown(open ? 'edit' : null)}
+          open={shown === 'edit'}
+          row={row}
+        />
+      ) : null}
+    </>
   );
 }
 
@@ -319,6 +381,11 @@ export function JobberVisitPopup({
  * Jobber's "Visit details" window (2026-11-25): the title and address, the day
  * and Directions, Mark Complete and More Actions, then Info, Client, Notes and
  * Checklists -- read from Jobber when it opens, all of it read-only here.
+ *
+ * It hangs from the top of the screen rather than sitting in the middle
+ * (2026-12-07): each tab is a different height, and a window kept in the
+ * middle moved its own tabs up to 134px from under the pointer at every
+ * click. Its title and Close stay put while the rest scrolls.
  */
 export function VisitDetailsDialog({
   jobberVisitId,
@@ -326,12 +393,14 @@ export function VisitDetailsDialog({
   date,
   open,
   onOpenChange,
+  onCloseAutoFocus,
 }: {
   jobberVisitId: string;
   row: JobberDayRow;
   date: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onCloseAutoFocus?: (event: Event) => void;
 }) {
   const query = useJobberVisitDetails(jobberVisitId, open);
   const visit = query.data;
@@ -352,11 +421,16 @@ export function VisitDetailsDialog({
 
   return (
     <Dialog onOpenChange={onOpenChange} open={open}>
-      <DialogContent className="max-h-[90vh] w-[40rem] max-w-[calc(100vw-2rem)] overflow-y-auto p-0 sm:max-w-[40rem]">
-        <div className="border-b px-5 py-4">
+      <DialogContent
+        className="top-[5vh] flex max-h-[90vh] w-[40rem] max-w-[calc(100vw-2rem)] translate-y-0 flex-col gap-0 overflow-hidden p-0 sm:max-w-[40rem]"
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
+        <div className="shrink-0 border-b px-5 py-4">
           <DialogTitle className="text-heading text-xl">Visit details</DialogTitle>
         </div>
-        <div className="space-y-4 px-5 py-4 text-sm">
+        {/* Room for the scrollbar is kept whether or not there is one: a tab tall enough to scroll made the
+            window 15px narrower inside, the title above took another line, and the tabs moved 22px after all. */}
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4 text-sm [scrollbar-gutter:stable]">
           <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_12rem]">
             <div>
               <p className="text-heading text-base leading-snug font-semibold">{title}</p>
@@ -619,7 +693,7 @@ export function VisitChangeNote({
         ? `Jobber has not taken the change: ${change.error ?? 'it could not be sent'}.`
         : 'Sending to Jobber…';
   return (
-    <p className={cn('bg-muted mb-2 rounded-md px-3 py-2 text-xs', !flush && 'mx-3', refused && 'text-destructive')} role="status">
+    <p className={cn('bg-muted mb-2 shrink-0 rounded-md px-3 py-2 text-xs', !flush && 'mx-3', refused && 'text-destructive')} role="status">
       {words}{' '}
       {change.mode === 'live' && refused ? (
         <button

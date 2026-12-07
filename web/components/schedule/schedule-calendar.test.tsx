@@ -341,7 +341,9 @@ describe('Jobber work that is not an inspection (2026-11-25)', () => {
     fireEvent.pointerDown(within(popover).getByRole('button', { name: 'Move' }), { clientX: 10, clientY: 10 });
     fireEvent.pointerMove(window, { clientX: 60, clientY: 40 });
     fireEvent.pointerUp(window);
-    expect(popover.style.transform).toBe('translate(50px, 30px)');
+    // As `left` and `top`: a transform is what the closing animation sets, and the popup flew back as it faded.
+    expect([popover.style.left, popover.style.top]).toEqual(['50px', '30px']);
+    expect(popover.style.transform).toBe('');
   });
 
   it('opens Visit details from Details -- the whole instructions, the job, the team and the tabs -- read only then', async () => {

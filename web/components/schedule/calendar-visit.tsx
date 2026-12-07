@@ -3,7 +3,7 @@
 import type { JobberDayRow } from '@texasrenters/shared';
 import { CheckIcon, SirenIcon } from 'lucide-react';
 import Link from 'next/link';
-import { useState, type CSSProperties } from 'react';
+import { useRef, useState, type CSSProperties } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
@@ -16,8 +16,9 @@ import { statusGroup, visitName, visitStart, weekdayOf } from '@/lib/schedule-ca
 import { useHoverStore } from '@/lib/schedule-hover';
 import { cn } from '@/lib/utils';
 
-import { JobberVisitPopup, useDragged } from './jobber-visit-popup';
+import { JobberVisitPopup, VisitWindows, useDragged, type VisitWindow } from './jobber-visit-popup';
 import { PersonDisc } from './person-disc';
+import { POPUP_EDGE_PX, SCROLLED_AWAY, popupSide, useScrolledAway } from './popup-placement';
 import { ScheduleItemPopup } from './schedule-item-popup';
 import { EMERGENCY_CARD } from './work-order-tag';
 
@@ -50,11 +51,17 @@ const STATUS_WORDS: Record<string, string> = {
  * one. A visit that differs from Jobber carries a dot; one that exists on only
  * one side is dashed, as on the comparison. Jobber's work that is not an
  * inspection is Jobber's green card. A name too long for the card goes on to a
- * second line, as Jobber's does, and no further.
+ * second line, as Jobber's does, and no further. It breaks between words; only
+ * a word longer than the card itself is cut (2026-12-07: every name was cut
+ * wherever the line ended, "Maintena" over "nce").
  *
  * A click on a visit Jobber has opens Jobber's own popup (JobberVisitPopup):
  * the same size, moved by its handle, with its buttons -- none of which change
  * Jobber yet. A visit only here opens what it is and the way to it.
+ *
+ * The popup is never taller than the screen has room for, and is put away
+ * while its card is scrolled out of the calendar (2026-12-07). Visit details
+ * and Edit visit are drawn here, outside it, and it closes as one opens.
  */
 export function CalendarVisit({
   date,
@@ -93,7 +100,15 @@ export function CalendarVisit({
   // A task or an event of the office's own (2026-12-01): not a visit, so nothing to set beside Jobber.
   const item = row.item ?? null;
   const [open, setOpen] = useState(false);
+  // Which side of the card the popup is on. Settled as it opens and kept while it closes: it must not change sides as it fades.
+  const [side, setSide] = useState<'right' | 'bottom'>('bottom');
   const dragged = useDragged();
+  // The card: where the keyboard comes back to when one of its windows closes, and what the popup is hidden with.
+  const card = useRef<HTMLButtonElement>(null);
+  const away = useScrolledAway(card, open);
+  // Visit details or Edit visit. Drawn only once one has been asked for: a week is a hundred cards.
+  const [shown, setShown] = useState<VisitWindow | null>(null);
+  const [windows, setWindows] = useState(false);
   // The map beside the calendar marks the property of the card the pointer is on, as Jobber's does (2026-12-01).
   const hover = useHoverStore();
   const hoverKey = `${row.key}|${date}`;
@@ -110,15 +125,20 @@ export function CalendarVisit({
   const more = row.job ? row.job.kinds.length - 1 : 0;
 
   return (
+    <>
     <Popover
       onOpenChange={(next) => {
         setOpen(next);
-        if (next) dragged.reset();
+        if (next) {
+          dragged.reset();
+          setSide(popupSide());
+        }
       }}
       open={open}
     >
       <PopoverTrigger asChild>
         <button
+          ref={card}
           draggable={drag ? true : undefined}
           onDragEnd={drag?.onEnd}
           onDragStart={
@@ -161,7 +181,7 @@ export function CalendarVisit({
           ) : null}
           <span
             className={cn(
-              'line-clamp-2 min-w-0 font-medium break-all',
+              'line-clamp-2 min-w-0 font-medium wrap-anywhere',
               work ? 'text-jobber-visit-foreground' : 'text-heading',
               (group === 'cancelled' || row.change?.deleted) && 'line-through',
             )}
@@ -214,8 +234,16 @@ export function CalendarVisit({
       </PopoverTrigger>
       <PopoverContent
         align="start"
-        className={cn('max-w-[calc(100vw-2rem)] p-0', row.jobber || item ? 'w-[300px]' : 'w-80')}
-        style={row.jobber ? { transform: `translate(${dragged.offset.x}px, ${dragged.offset.y}px)` } : undefined}
+        className={cn(
+          'relative flex max-h-(--radix-popover-content-available-height) max-w-[calc(100vw-2rem)] flex-col p-0',
+          row.jobber || item ? 'w-[300px]' : 'w-80',
+          // What is not Jobber's popup has no parts to keep in place: all of it scrolls.
+          !(row.jobber && !item) && 'overflow-y-auto',
+          away && SCROLLED_AWAY,
+        )}
+        collisionPadding={POPUP_EDGE_PX}
+        side={side}
+        style={row.jobber ? { left: dragged.offset.x, top: dragged.offset.y } : undefined}
       >
         {item ? (
           <ScheduleItemPopup item={item} onClose={() => setOpen(false)} />
@@ -244,6 +272,11 @@ export function CalendarVisit({
             }
             onClose={() => setOpen(false)}
             onHandle={dragged.onPointerDown}
+            onWindow={(which) => {
+              setOpen(false);
+              setWindows(true);
+              setShown(which);
+            }}
             row={row}
             team={team}
             time={time}
@@ -313,6 +346,19 @@ export function CalendarVisit({
         )}
       </PopoverContent>
     </Popover>
+      {windows && row.jobber && !item ? (
+        <VisitWindows
+          date={date}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            card.current?.focus();
+          }}
+          onShown={setShown}
+          row={row}
+          shown={shown}
+        />
+      ) : null}
+    </>
   );
 }
 

@@ -16,6 +16,8 @@ import { dayOfMonth, peopleOf, sortVisits, statusGroup, technicianKey, visitName
 import { useHoveredVisit } from '@/lib/schedule-hover';
 import { cn } from '@/lib/utils';
 
+import { useHeightToScreenBottom } from './panel-height';
+
 type Point = [number, number];
 type Path = Point[];
 
@@ -234,6 +236,10 @@ export function ScheduleMap({
   const ringed = useMemo(() => (pointed ? new Set([pointed.id]) : null), [pointed]);
   // Everything pinned is framed, not only what an arrow reaches: a visit nobody is on is on the day too.
   const framed = useMemo(() => dayProperties.map((place): Point => [place.latitude, place.longitude]), [dayProperties]);
+  // As tall as the room under it: its foot was off the bottom of the screen until the page was scrolled.
+  // The map is told of each new height as it is set: it redraws to its box only when asked.
+  const fit = useRef<(() => void) | null>(null);
+  const panel = useHeightToScreenBottom<HTMLElement>(() => fit.current?.());
   // The card the pointer is on in the calendar: its property is marked here. Read last, so a hover redraws only the mark.
   const hovered = useHoveredVisit();
   const hoveredPlace = hovered ? (positions.get(hovered.buildingId) ?? null) : null;
@@ -243,9 +249,10 @@ export function ScheduleMap({
       aria-label={`Map of ${weekdayOf(date)}, ${formatScheduledDate(date)}`}
       className={cn(
         'bg-card flex h-[28rem] min-w-0 flex-col overflow-hidden rounded-xl border',
-        // Always a column of its own beside the calendar, the height of the screen -- never under the AI suggestions card.
-        'lg:sticky lg:top-[calc(var(--app-header-height)+1rem)] lg:h-[calc(100svh-var(--app-header-height)-2rem)]',
+        // Always a column of its own beside the calendar, down to the bottom of the screen -- never under the AI suggestions card.
+        'lg:sticky lg:top-[calc(var(--app-header-height)+1rem)] lg:h-[var(--panel-height,calc(100svh-var(--app-header-height)-2rem))]',
       )}
+      ref={panel}
     >
       {/* The day and whose arrows are drawn, above the map: below it, the
           panel's foot sits past the bottom of the screen until the page is scrolled. */}
@@ -292,6 +299,7 @@ export function ScheduleMap({
       </div>
       <div className="min-h-0 flex-1">
         <ConsoleMap
+          fit={fit}
           initialView={{ latitude: OFFICE.latitude, longitude: OFFICE.longitude, zoom: 9 }}
           // Ringed, drawn over the rest and its window opened, as a property picked from a list is.
           portfolio={{ properties: dayProperties, highlighted, visits, pins, searched: ringed, selectedPropertyId: pointed?.id ?? null }}
@@ -313,10 +321,51 @@ export function ScheduleMap({
 }
 
 /**
- * Frames the day's stops when the day changes or its stops first arrive --
- * and only then, so the map does not jump while somebody is looking at a street.
- * And when one person is picked in the calendar, or let go: the map was asked
- * for their stops, so it goes to them once.
+ * How far from the top of the map a pin must be for its label to go over it:
+ * the map's own buttons are in the first 48px, and the label and the ring
+ * under it take 44 more.
+ */
+const HOVER_LABEL_ROOM_PX = 96;
+/** Half the widest label, "Wed 10 12:30 PM" with its tick: nearer a side of the map than this, a centred label is cut. */
+const HOVER_LABEL_HALF_PX = 60;
+
+/**
+ * Where a pin's label goes so that all of it is on the map: under the pin when
+ * the pin is near the top, and from the pin's own edge inwards when it is near
+ * a side. `at` is the pin on the map, in pixels from its top left corner.
+ */
+export function hoverLabelPlace(at: { x: number; y: number } | null, mapWidth: number) {
+  if (!at) return { under: false, side: 'centre' as const };
+  const side = at.x < HOVER_LABEL_HALF_PX ? 'left' : at.x > mapWidth - HOVER_LABEL_HALF_PX ? 'right' : 'centre';
+  return { under: at.y < HOVER_LABEL_ROOM_PX, side } as const;
+}
+
+const stopKey = ([latitude, longitude]: Point) => `${latitude},${longitude}`;
+
+/**
+ * Whether a stop has joined the day that the map is not showing: one not among
+ * those it had `before`, and out of view. Stops that leave, and stops that
+ * arrive where the map is already looking, move nothing.
+ */
+export function joinedOutOfView(
+  before: ReadonlySet<string>,
+  points: readonly Point[],
+  inView: (point: Point) => boolean,
+): boolean {
+  return points.some((point) => !before.has(stopKey(point)) && !inView(point));
+}
+
+/**
+ * Frames the day's stops when the day changes or its stops first arrive, so
+ * the map does not jump while somebody is looking at a street. And when one
+ * person is picked in the calendar, or let go: the map was asked for their
+ * stops, so it goes to them once.
+ *
+ * It also widens to the day again when a stop joins it out of view
+ * (2026-12-07): a Type, Team or Status brought back in the calendar's filters
+ * added pins the map did not show, and nothing said they were there. A re-read
+ * that brings the same stops, a stop that leaves, and one that arrives where
+ * the map is already looking still move nothing.
  */
 function FrameDay({ date, only, points }: { date: string; only: string | null; points: readonly Point[] }) {
   const { current: map } = useMap();
@@ -327,6 +376,20 @@ function FrameDay({ date, only, points }: { date: string; only: string | null; p
     if (!map || !latest.current.length) return;
     fitTo(map, latest.current, 48);
   }, [map, key]);
+
+  // The stops themselves, as words: the same stops read again are the same words, and nothing runs.
+  const stops = points.map(stopKey).sort().join('|');
+  const framed = useRef<{ key: string; stops: ReadonlySet<string> } | null>(null);
+  useEffect(() => {
+    if (!map) return;
+    const before = framed.current;
+    framed.current = { key, stops: new Set(latest.current.map(stopKey)) };
+    // The day, or whose it is, has just been framed above.
+    if (!before || before.key !== key) return;
+    const bounds = map.getBounds();
+    if (!bounds || !joinedOutOfView(before.stops, latest.current, ([latitude, longitude]) => bounds.contains([longitude, latitude]))) return;
+    fitTo(map, latest.current, 48);
+  }, [map, key, stops]);
   return null;
 }
 
@@ -335,15 +398,29 @@ function FrameDay({ date, only, points }: { date: string; only: string | null; p
  * ring round it and a small label over it with the day and the time, a tick
  * once it is done. Drawn over the pins, and never in the pointer's way. The map
  * does not move for it -- the pointer crosses cards too fast for that.
+ *
+ * The label goes under the pin where there is no room over it (2026-12-07):
+ * for a pin near the top of the map it lay under the map's own buttons. Beside
+ * a side of the map it starts at the pin's edge, where centred it was cut off.
  */
 export function HoverMark({ place, label, done }: { place: PropertyPosition; label: string; done: boolean }) {
+  const { current: map } = useMap();
+  const { under, side } = hoverLabelPlace(
+    map ? map.project([place.longitude, place.latitude]) : null,
+    map ? map.getContainer().clientWidth : 0,
+  );
   return (
     <Marker anchor="center" latitude={place.latitude} longitude={place.longitude} style={{ zIndex: 120, pointerEvents: 'none' }}>
       <span className="pointer-events-none relative block size-9" data-hover-mark={place.id}>
         {/* The pin's own colours, not the theme's: it is read on the map's ground, light or dark, as the pins are. */}
         <span className="absolute inset-0 rounded-full" style={{ border: '3px solid #fff', boxShadow: '0 0 0 2px rgba(0,0,0,0.35)' }} />
         <span
-          className="absolute bottom-full left-1/2 mb-1 flex -translate-x-1/2 items-center gap-1 rounded-sm px-1.5 py-0.5 text-[11px] leading-4 font-medium whitespace-nowrap shadow-md"
+          className={cn(
+            'absolute flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-[11px] leading-4 font-medium whitespace-nowrap shadow-md',
+            under ? 'top-full mt-1' : 'bottom-full mb-1',
+            side === 'left' ? 'left-0' : side === 'right' ? 'right-0' : 'left-1/2 -translate-x-1/2',
+          )}
+          data-hover-label={under ? 'under' : 'over'}
           style={
             done
               ? { border: '1px solid #3f6f3c', background: '#d9f5cf', color: '#234a21' }

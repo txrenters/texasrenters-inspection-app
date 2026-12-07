@@ -13,6 +13,7 @@ import { api } from '@/lib/api';
 import { formatScheduledDate } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
+import { useHeightToScreenBottom } from './panel-height';
 import { PersonDisc } from './person-disc';
 import { WorkOrderTag } from './work-order-tag';
 
@@ -96,17 +97,20 @@ export function AiSuggestionsCard({
   const found = items.filter((item) => matchesSearch(item, search));
   const picks = found.filter((item) => item.kind === 'SUGGESTED');
   const stuck = found.filter((item) => item.kind !== 'SUGGESTED');
+  const panel = useHeightToScreenBottom<HTMLElement>();
 
   return (
     <section
       aria-label="AI suggestions"
       className={cn(
-        'bg-card flex min-h-40 min-w-0 flex-col overflow-hidden rounded-xl border',
-        // In its own column it is as tall as the screen allows, and stays in view as the calendar scrolls.
-        'max-h-[calc(100svh-var(--app-header-height)-2rem)] lg:sticky lg:top-[calc(var(--app-header-height)+1rem)]',
+        // A container, so a suggestion lays its buttons out by the card's own width, not the window's.
+        'bg-card @container flex min-h-40 min-w-0 flex-col overflow-hidden rounded-xl border',
+        // In its own column it goes no lower than the bottom of the screen, and stays in view as the calendar scrolls.
+        'max-h-[calc(100svh-var(--app-header-height)-2rem)] lg:sticky lg:top-[calc(var(--app-header-height)+1rem)] lg:max-h-[var(--panel-height,calc(100svh-var(--app-header-height)-2rem))]',
         // Under the calendar, with the map beside it, it is as tall as the map.
         beside && 'h-[28rem] lg:h-auto',
       )}
+      ref={panel}
     >
       <div className="flex items-center gap-2 border-b px-3 py-2">
         <SparklesIcon aria-hidden className="text-primary size-4 shrink-0" />
@@ -136,7 +140,8 @@ export function AiSuggestionsCard({
             aria-label="Search AI suggestions"
             className="h-8 pl-7 text-sm"
             onChange={(event) => setSearch(event.target.value)}
-            placeholder="Address, WO number or technician"
+            // Short enough to read whole in the card's narrowest column, 16rem.
+            placeholder="Address, WO or technician"
             type="search"
             value={search}
           />
@@ -259,19 +264,22 @@ function Suggestion({
           <CalendarIcon aria-hidden className="text-primary size-3.5 shrink-0" />
           Suggested:
         </dt>
-        <dd className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-          <span className="text-heading font-medium">{formatScheduledDate(item.suggestedDate)}</span>
-          {item.emergency ? (
-            <span className="border-destructive/50 bg-destructive/10 text-destructive rounded-full border px-1.5 text-[10px] leading-4 font-semibold">
-              Emergency · same day
-            </span>
-          ) : null}
-          {item.overdue ? (
-            <span className="border-destructive/50 bg-destructive/10 text-destructive rounded-full border px-1.5 text-[10px] leading-4 font-semibold">
-              Late
-            </span>
-          ) : null}
-        </dd>
+        <dd className="text-heading font-medium">{formatScheduledDate(item.suggestedDate)}</dd>
+        {/* On a line of their own, across both columns: beside the date they wrapped under it, ragged, in a narrow card. */}
+        {item.emergency || item.overdue ? (
+          <dd className="col-span-2 flex flex-wrap items-center gap-1">
+            {item.emergency ? (
+              <span className="border-destructive/50 bg-destructive/10 text-destructive rounded-full border px-1.5 text-[10px] leading-4 font-semibold">
+                Emergency · same day
+              </span>
+            ) : null}
+            {item.overdue ? (
+              <span className="border-destructive/50 bg-destructive/10 text-destructive rounded-full border px-1.5 text-[10px] leading-4 font-semibold">
+                Late
+              </span>
+            ) : null}
+          </dd>
+        ) : null}
       </dl>
       <p className="text-muted-foreground text-xs">{dayWords(item)}</p>
       {item.summary ? <p className="mt-1 line-clamp-2 text-xs">{item.summary}</p> : null}
@@ -290,7 +298,8 @@ function Suggestion({
       </div>
       <p className="text-muted-foreground mt-0.5 text-xs">{item.reason}</p>
       {/* Buttons, not underlined words (the office, 2026-12-02): the two things to do with a suggestion. */}
-      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+      {/* One under the other, each the card's width, until the card is wide enough for both on a line. */}
+      <div className="mt-2 grid gap-1.5 @[19rem]:flex @[19rem]:flex-wrap @[19rem]:items-center">
         {onPick ? (
           <Button
             aria-pressed={onMap}

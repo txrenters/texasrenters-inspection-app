@@ -118,6 +118,52 @@ export function hourWindow(minutes: readonly number[]): { from: number; to: numb
 }
 
 /**
+ * How much of the hours a timed card covers: its two lines of words are 36px,
+ * which is 45 minutes of the grid. A card has no end on the calendar, so this
+ * is what "at the same time" means when two are laid out.
+ */
+export const TIMED_CARD_MINUTES = 45;
+
+/**
+ * Timed visits in one column, side by side wherever they would cover each
+ * other (2026-12-07). They were drawn full width, each 10px further in than
+ * the one before, so of three at 9:00, 9:15 and 9:30 only the last could be
+ * read or clicked.
+ *
+ * Given each visit's start in minutes, in any order, gives each its lane and
+ * how many lanes its group has -- a group being a run of visits each covering
+ * the next. A visit takes the first lane that is free again by the time it
+ * starts, so a group is never wider than the most that overlap at once.
+ */
+export function timedLanes(
+  starts: readonly number[],
+  minutes: number = TIMED_CARD_MINUTES,
+): { lane: number; lanes: number }[] {
+  const placed: { lane: number; lanes: number }[] = starts.map(() => ({ lane: 0, lanes: 1 }));
+  const byStart = starts.map((start, index) => ({ start, index })).sort((a, b) => a.start - b.start || a.index - b.index);
+  let group: number[] = [];
+  /** When each lane of the group is free again. */
+  let free: number[] = [];
+  let groupEnds = -Infinity;
+  const close = () => {
+    for (const index of group) placed[index]!.lanes = free.length;
+    group = [];
+    free = [];
+  };
+  for (const { start, index } of byStart) {
+    if (start >= groupEnds) close();
+    let lane = free.findIndex((at) => at <= start);
+    if (lane < 0) lane = free.length;
+    free[lane] = start + minutes;
+    groupEnds = Math.max(groupEnds, start + minutes);
+    placed[index]!.lane = lane;
+    group.push(index);
+  }
+  close();
+  return placed;
+}
+
+/**
  * Where a visit stands, as the Status filter offers it. "Only in Jobber" is a
  * visit named as an inspection in Jobber that has no inspection here.
  */

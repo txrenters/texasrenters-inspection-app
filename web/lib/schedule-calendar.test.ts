@@ -6,6 +6,7 @@ import {
   dayColumns,
   daysToRead,
   hourWindow,
+  timedLanes,
   isShown,
   monthOf,
   monthTitle,
@@ -104,6 +105,39 @@ describe('visit times', () => {
     expect(hourWindow([])).toBeNull();
     expect(hourWindow([10 * 60])).toEqual({ from: 8, to: 17 });
     expect(hourWindow([6 * 60 + 30, 19 * 60 + 15])).toEqual({ from: 6, to: 20 });
+  });
+
+  it('lays visits at the same time side by side, and gives a visit on its own the whole column (2026-12-07)', () => {
+    const at = (clock: string) => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3));
+    // Nothing timed, and one on its own.
+    expect(timedLanes([])).toEqual([]);
+    expect(timedLanes([at('09:00')])).toEqual([{ lane: 0, lanes: 1 }]);
+    // Three within the 45 minutes a card covers: three lanes, in the order of their starts.
+    expect(timedLanes([at('09:00'), at('09:15'), at('09:30')])).toEqual([
+      { lane: 0, lanes: 3 },
+      { lane: 1, lanes: 3 },
+      { lane: 2, lanes: 3 },
+    ]);
+    // Far enough apart to stand one under the other: each the whole column.
+    expect(timedLanes([at('09:00'), at('09:45'), at('13:00')])).toEqual([
+      { lane: 0, lanes: 1 },
+      { lane: 0, lanes: 1 },
+      { lane: 0, lanes: 1 },
+    ]);
+    // A chain: 9:50 is clear of 9:00 and takes its lane back, so two lanes are enough for the three.
+    expect(timedLanes([at('09:00'), at('09:30'), at('09:50')])).toEqual([
+      { lane: 0, lanes: 2 },
+      { lane: 1, lanes: 2 },
+      { lane: 0, lanes: 2 },
+    ]);
+    // Answered in the order asked, whatever order that was; two at the very same minute keep theirs.
+    expect(timedLanes([at('14:00'), at('09:00'), at('09:00')])).toEqual([
+      { lane: 0, lanes: 1 },
+      { lane: 0, lanes: 2 },
+      { lane: 1, lanes: 2 },
+    ]);
+    // A group is closed before the next begins: the afternoon's pair does not narrow the morning's one.
+    expect(timedLanes([at('09:00'), at('15:00'), at('15:10')]).map((placed) => placed.lanes)).toEqual([1, 2, 2]);
   });
 });
 

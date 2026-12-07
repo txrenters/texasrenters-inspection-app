@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createHoverStore, ScheduleHoverContext } from '@/lib/schedule-hover';
 
-import { bearing, dayRuns, pinsOf, runArrows, ScheduleMap } from './schedule-map';
+import { bearing, dayRuns, hoverLabelPlace, joinedOutOfView, pinsOf, runArrows, ScheduleMap } from './schedule-map';
 
 /**
  * The map beside the Schedule: only the shown day's properties, drawn as
@@ -345,6 +345,47 @@ describe('the card the pointer is on in the calendar (2026-12-01)', () => {
     act(() => store.set({ key: 'k', buildingId: 'b-unknown', date: '2026-11-02', time: null, done: false }));
     expect(container.querySelector('[data-hover-mark]')).toBeNull();
     expect(seen.routesRead).toBe(0);
+  });
+});
+
+describe('a stop that joins the day (2026-12-07)', () => {
+  // The map is looking at the north-west: only the first place is in view.
+  const inView = ([latitude]: readonly [number, number]) => latitude > 29.85;
+  const had = new Set(['29.9,-95.6']);
+
+  it('moves the map only when it is new and out of view', () => {
+    // A filter brought back a stop the map is not showing.
+    expect(joinedOutOfView(had, [[29.9, -95.6], [29.7, -95.4]], inView)).toBe(true);
+    // The same stops read again, and a stop that left: nothing.
+    expect(joinedOutOfView(had, [[29.9, -95.6]], inView)).toBe(false);
+    expect(joinedOutOfView(had, [], inView)).toBe(false);
+    // A new stop where the map is already looking: nothing.
+    expect(joinedOutOfView(had, [[29.9, -95.6], [29.95, -95.7]], inView)).toBe(false);
+    // A stop it already had, since scrolled out of view by whoever is looking: left alone.
+    expect(joinedOutOfView(new Set(['29.7,-95.4']), [[29.7, -95.4]], inView)).toBe(false);
+  });
+});
+
+describe("where a pin's label goes on the map (2026-12-07)", () => {
+  it('goes over the pin, centred, where there is room for it', () => {
+    expect(hoverLabelPlace({ x: 180, y: 200 }, 365)).toEqual({ under: false, side: 'centre' });
+  });
+
+  it("goes under a pin near the top, where the map's own buttons are", () => {
+    // The pins of 2026-12-07 at 81px and 89px from the top of a 400px map.
+    expect(hoverLabelPlace({ x: 180, y: 81 }, 365).under).toBe(true);
+    expect(hoverLabelPlace({ x: 180, y: 96 }, 365).under).toBe(false);
+  });
+
+  it('starts at the pin beside a side of the map, where centred it was cut off', () => {
+    // A pin 34px from the left of the map: its 85px label, centred, began 8px outside it.
+    expect(hoverLabelPlace({ x: 34, y: 236 }, 365)).toEqual({ under: false, side: 'left' });
+    expect(hoverLabelPlace({ x: 340, y: 236 }, 365)).toEqual({ under: false, side: 'right' });
+    expect(hoverLabelPlace({ x: 20, y: 40 }, 365)).toEqual({ under: true, side: 'left' });
+  });
+
+  it('is over the pin and centred until the map can say where the pin is', () => {
+    expect(hoverLabelPlace(null, 0)).toEqual({ under: false, side: 'centre' });
   });
 });
 
