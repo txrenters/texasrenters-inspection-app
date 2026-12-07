@@ -117,6 +117,16 @@ describe('a visit card dropped on a day of the Week view', () => {
     });
   });
 
+  it('keeps its clock time on a day of the Month view, which has no hours to drop on', () => {
+    expect(movedToDay(timed, '2026-12-21')).toEqual({ ...timed, startDate: '2026-12-21', endDate: '2026-12-21' });
+    expect(movedToDay(anytime, '2026-12-21')).toEqual({ ...anytime, startDate: '2026-12-21', endDate: '2026-12-21' });
+    // Two days from nine: still two days from nine.
+    const long = { startDate: '2026-12-07', endDate: '2026-12-08', startTime: '09:00', endTime: '08:00' };
+    expect(movedToDay(long, '2026-12-31')).toEqual({ ...long, startDate: '2026-12-31', endDate: '2027-01-01' });
+    // Its own day: nothing to change.
+    expect(movedToDay(timed, '2026-12-07')).toBeNull();
+  });
+
   it('changes only the time on its own day, and nothing where nothing would change', () => {
     expect(movedToDay(timed, '2026-12-07', null)).toEqual(anytime);
     expect(movedToDay(timed, '2026-12-07', '13:00')).toEqual({ ...timed, startTime: '13:00', endTime: '15:00' });

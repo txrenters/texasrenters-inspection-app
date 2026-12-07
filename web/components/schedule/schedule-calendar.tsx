@@ -1109,6 +1109,65 @@ function pickOnGround(mapDay: string | null, date: string, onPick: (date: string
   };
 }
 
+/**
+ * A card dragged to another day, as Jobber's week and month let a visit be
+ * moved (the office, 2026-12-08, on finding the Week view's cards would not
+ * move: "drag to date or technician to reasign or reschedule"). The cards the
+ * Day view lets go, and the change the visit's Edit window makes for a new
+ * day. Where a day has an Anytime row and hours -- the Week view -- let go on
+ * the row it has no clock time (`start` null) and on the hours it starts
+ * then. Where it has neither -- the Month view -- `start` is undefined and
+ * its clock time stays. Who is on it is not changed here -- a column is a
+ * day, not a person -- and neither is the order of a day, which is one
+ * person's.
+ */
+function useDayDrag(canCreate: boolean) {
+  const edits = useScheduleEdits();
+  const moveDay = useJobberVisitDayDrop();
+  const [dragging, setDragging] = useState<{ row: JobberDayRow; from: string } | null>(null);
+  const [over, setOver] = useState<{ date: string; start: string | null } | null>(null);
+  const dragFrom =
+    (from: string): DragOf =>
+    (row) =>
+      canDragVisit(row, edits, canCreate)
+        ? {
+            moving:
+              dragging?.row.key === row.key ||
+              (moveDay.isPending && moveDay.variables?.jobberVisitId === row.jobberVisitId),
+            onStart: () => setDragging({ row, from }),
+            onEnd: () => {
+              setDragging(null);
+              setOver(null);
+            },
+          }
+        : undefined;
+  /** Whether a card would stay as it is, let go there: its own day, and no clock time to lose (or none asked of it). */
+  const unmoved = (moved: { row: JobberDayRow; from: string }, date: string, start: string | null | undefined) =>
+    moved.from === date && (start === undefined || (start === null && !visitStart(moved.row)));
+  const stays = (date: string, start: string | null | undefined) => Boolean(dragging && unmoved(dragging, date, start));
+  const dropOn = (date: string, start: string | null | undefined) => {
+    const moved = dragging;
+    setDragging(null);
+    setOver(null);
+    if (!moved?.row.jobberVisitId) return;
+    // Let go where it already was: nothing read and nothing sent.
+    if (unmoved(moved, date, start)) return;
+    moveDay.mutate(
+      { jobberVisitId: moved.row.jobberVisitId, from: moved.from, day: date, start },
+      {
+        onSuccess: (changed) => {
+          if (!changed.schedule) return;
+          toast.success(changed.day ? `Moved to ${formatDay(date)}` : 'Time changed', {
+            description: edits === 'test' ? 'Test: saved in this app only.' : 'Sending to Jobber.',
+          });
+        },
+        onError: (error) => toast.error(error instanceof Error ? error.message : 'The visit could not be moved.'),
+      },
+    );
+  };
+  return { dragging, over, setOver, dragFrom, dropOn, stays };
+}
+
 /** Jobber's Week view: Sunday to Saturday, a column a day. */
 function WeekView({
   dayMenu,
@@ -1130,56 +1189,8 @@ function WeekView({
 }) {
   const onMap = (date: string) => mapDay === date;
   const template = `3.5rem repeat(${days.length}, minmax(${WEEK_DAY_MIN}, 1fr))`;
-  /**
-   * A card dragged to another day, as Jobber's week lets a visit be moved (the
-   * office, 2026-12-08, on finding the Week view's cards would not move: "drag
-   * to date or technician to reasign or reschedule"). The cards the Day view
-   * lets go, and the change the visit's Edit window makes for a new day: let go
-   * on a day's Anytime row it is that day's with no clock time, on its hours it
-   * starts then. Who is on it is not changed here -- a column is a day, not a
-   * person -- and neither is the order of a day, which is one person's.
-   */
-  const edits = useScheduleEdits();
-  const moveDay = useJobberVisitDayDrop();
-  const [dragging, setDragging] = useState<{ row: JobberDayRow; from: string } | null>(null);
-  const [over, setOver] = useState<{ date: string; start: string | null } | null>(null);
-  const dragFrom =
-    (from: string): DragOf =>
-    (row) =>
-      canDragVisit(row, edits, dayMenu.canCreate)
-        ? {
-            moving:
-              dragging?.row.key === row.key ||
-              (moveDay.isPending && moveDay.variables?.jobberVisitId === row.jobberVisitId),
-            onStart: () => setDragging({ row, from }),
-            onEnd: () => {
-              setDragging(null);
-              setOver(null);
-            },
-          }
-        : undefined;
-  /** Whether the card being dragged would stay as it is on a day's Anytime row: its own day, and no clock time to lose. */
-  const staysOn = (date: string) => Boolean(dragging && dragging.from === date && !visitStart(dragging.row));
-  const dropOn = (date: string, start: string | null) => {
-    const moved = dragging;
-    setDragging(null);
-    setOver(null);
-    if (!moved?.row.jobberVisitId) return;
-    // Let go where it already was: nothing read and nothing sent.
-    if (moved.from === date && start === null && !visitStart(moved.row)) return;
-    moveDay.mutate(
-      { jobberVisitId: moved.row.jobberVisitId, day: date, start },
-      {
-        onSuccess: (changed) => {
-          if (!changed.schedule) return;
-          toast.success(changed.day ? `Moved to ${formatDay(date)}` : 'Time changed', {
-            description: edits === 'test' ? 'Test: saved in this app only.' : 'Sending to Jobber.',
-          });
-        },
-        onError: (error) => toast.error(error instanceof Error ? error.message : 'The visit could not be moved.'),
-      },
-    );
-  };
+  // Its cards can be dragged to another day (2026-12-08): on a day's Anytime row, or on its hours.
+  const { dragging, over, setOver, dragFrom, dropOn, stays } = useDayDrag(dayMenu.canCreate);
   const grid = days.map((date) => ({
     key: date,
     date,
@@ -1241,7 +1252,7 @@ function WeekView({
                 dragging &&
                   over?.date === column.date &&
                   over.start === null &&
-                  !staysOn(column.date) &&
+                  !stays(column.date, null) &&
                   'bg-primary/10 ring-primary ring-2 ring-inset',
               )}
               data-drop-day={dragging ? column.date : undefined}
@@ -1327,6 +1338,8 @@ function MonthView({
 }) {
   const { days, grid } = monthOf(anchor);
   const inMonth = new Set(days);
+  // Its cards can be dragged to another of the month's days (2026-12-08). A day has no hours here, so the clock time stays.
+  const { dragging, over, setOver, dragFrom, dropOn, stays } = useDayDrag(dayMenu.canCreate);
 
   return (
     <div className="bg-card overflow-x-auto rounded-xl border">
@@ -1352,9 +1365,34 @@ function MonthView({
                   !own && 'bg-muted/40',
                   own && mapDay !== null && 'cursor-pointer',
                   own && mapDay === date && 'bg-primary/10',
+                  // Lit as the day a card would go to; not its own day, where letting it go changes nothing.
+                  own &&
+                    dragging &&
+                    over?.date === date &&
+                    !stays(date, undefined) &&
+                    'bg-primary/10 ring-primary ring-2 ring-inset',
                 )}
+                // The month's own days take a drop; the grey days of the weeks around it show no visits, and take none.
+                data-drop-day={own && dragging ? date : undefined}
                 key={date}
                 onClick={own ? pickOnGround(mapDay, date, onOpenDay) : undefined}
+                onDragOver={
+                  own && dragging
+                    ? (event) => {
+                        event.preventDefault();
+                        event.dataTransfer.dropEffect = 'move';
+                        if (over?.date !== date) setOver({ date, start: null });
+                      }
+                    : undefined
+                }
+                onDrop={
+                  own && dragging
+                    ? (event) => {
+                        event.preventDefault();
+                        dropOn(date, undefined);
+                      }
+                    : undefined
+                }
               >
                 <div className="flex items-center justify-between gap-1">
                   <button
@@ -1382,7 +1420,7 @@ function MonthView({
                   ) : null}
                 </div>
                 {rows.slice(0, MONTH_SHOWN).map((row) => (
-                  <CalendarVisit date={date} key={row.key} person={nameOf(row)} row={row} />
+                  <CalendarVisit date={date} drag={dragFrom(date)(row)} key={row.key} person={nameOf(row)} row={row} />
                 ))}
                 {rows.length > MONTH_SHOWN ? (
                   <button

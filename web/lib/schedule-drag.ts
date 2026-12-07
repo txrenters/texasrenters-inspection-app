@@ -72,17 +72,19 @@ const daysBetween = (from: string, to: string) =>
   Math.round((Date.parse(`${to}T00:00:00.000Z`) - Date.parse(`${from}T00:00:00.000Z`)) / 86_400_000);
 
 /**
- * A card dropped on a day of the Week view (the office, 2026-12-08: "drag to
- * date or technician to reasign or reschedule", as Jobber's week lets a visit
- * be moved). The visit starts on the day it is let go on and lasts as many
- * days as it did. Its clock time follows where on that day it landed, as on
- * the Day view: none on the Anytime row (`start` null), that hour on the
- * hours. Null when nothing changes.
+ * A card dropped on a day of the Week view or the Month view (the office,
+ * 2026-12-08: "drag to date or technician to reasign or reschedule", as
+ * Jobber's week and month let a visit be moved). The visit starts on the day
+ * it is let go on and lasts as many days as it did. Its clock time follows
+ * where on that day it landed, as on the Day view: none on the Anytime row
+ * (`start` null), that hour on the hours. Where a day has neither -- a day of
+ * the Month view -- `start` is left out and the clock time stays as it was.
+ * Null when nothing changes.
  */
-export function movedToDay(schedule: JobberVisitSchedule, day: string, start: string | null): JobberVisitSchedule | null {
+export function movedToDay(schedule: JobberVisitSchedule, day: string, start?: string | null): JobberVisitSchedule | null {
   const length = Math.max(daysBetween(schedule.startDate, schedule.endDate), 0);
   const onDay = schedule.startDate === day ? schedule : { ...schedule, startDate: day, endDate: shiftDay(day, length) };
-  const next = movedSchedule(onDay, start) ?? onDay;
+  const next = (start === undefined ? null : movedSchedule(onDay, start)) ?? onDay;
   return next === schedule ? null : next;
 }
 
