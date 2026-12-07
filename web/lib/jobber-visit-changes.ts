@@ -173,26 +173,31 @@ export const useJobberVisitDrop = () => {
   });
 };
 
-/** Where on the Week view a dragged card was dropped: the day, and its Anytime row (null) or a clock time. */
+/** Where a card dragged on the Week or the Month view was dropped: the day, and on the Week view its Anytime row or a clock time. */
 export interface VisitDayDrop {
   jobberVisitId: string;
+  /** The day its card was drawn on, `yyyy-MM-dd`. */
+  from: string;
   /** The day it was let go on, `yyyy-MM-dd`. */
   day: string;
-  /** Null for Anytime; else "HH:MM". */
-  start: string | null;
+  /** Null for Anytime; "HH:MM" for an hour; left out on the Month view, where a day has neither and the clock time stays. */
+  start?: string | null;
 }
 
 /**
- * A card dragged to another day on the Week view (2026-12-08). The whole new
- * schedule, sent by the request the visit's Edit window sends for a new day --
- * so the switch, the guard, the audit line and the queue to Jobber are its.
- * Who is on the visit is not touched: that is the Day view's columns.
+ * A card dragged to another day on the Week view or the Month view
+ * (2026-12-08). The whole new schedule, sent by the request the visit's Edit
+ * window sends for a new day -- so the switch, the guard, the audit line and
+ * the queue to Jobber are its. Who is on the visit is not touched: that is
+ * the Day view's columns.
  *
  * One drop: the visit as the office left it, one write if its schedule
- * changes, then the read of the days on screen that every save makes (seven
- * on the Week view). All of this app's own database; nothing here calls
- * Jobber, Mapbox or any billed provider. The card stays dimmed until those
- * days are read, so it is not seen back on its old day in between.
+ * changes, then one read each of the day it left and the day it landed on.
+ * Not of every day on screen, as the other saves make: the Month view shows
+ * thirty, and only those two have changed. All of this app's own database;
+ * nothing here calls Jobber, Mapbox or any billed provider. The card stays
+ * dimmed until the two days are read, so it is not seen back on its old day
+ * in between.
  */
 export const useJobberVisitDayDrop = () => {
   const client = useQueryClient();
@@ -204,9 +209,9 @@ export const useJobberVisitDayDrop = () => {
       if (next) await api(`${visitPath}/schedule`, { method: 'PUT', body: JSON.stringify(next) });
       return { day: next ? next.startDate !== visit.schedule.startDate : false, schedule: Boolean(next) };
     },
-    onSettled: () =>
+    onSettled: (_changed, _error, { from, day }) =>
       Promise.all([
-        client.invalidateQueries({ queryKey: ['admin', 'jobber', 'day'] }),
+        ...[...new Set([from, day])].map((date) => client.invalidateQueries({ queryKey: ['admin', 'jobber', 'day', date] })),
         client.invalidateQueries({ queryKey: ['admin', 'jobber', 'visit-editable'] }),
       ]),
   });

@@ -1101,3 +1101,91 @@ describe('a card dragged to another day on the Week view', () => {
     expect((await screen.findByRole('button', { name: /40 Jobber St - Zone 2/ })).getAttribute('draggable')).toBeNull();
   });
 });
+
+/**
+ * The office, 2026-12-08, once the Week view's cards could be dragged: the
+ * Month view's too. A day there has no Anytime row and no hours, so a card let
+ * go on another day is that day's at the time it had. Places invented.
+ */
+describe('a card dragged to another day on the Month view', () => {
+  const data = () => ({ dataTransfer: { setData: vi.fn(), effectAllowed: '', dropEffect: '' } });
+  const writes = () => sent.calls.filter((call) => call.method !== 'GET');
+  const reads = () => sent.calls.filter((call) => call.method === 'GET').map((call) => call.path.split('/day/')[1]);
+  const fourth = (scheduleEdits: 'test' | 'off') => ({
+    // Two cards, so both show: a day of the month shows three.
+    ...day('2026-11-04', [
+      row({ inspectionId: 'insp-ada', property: '12 Elm Ct' }),
+      row({
+        inspectionId: null,
+        jobberVisitId: 'v-9',
+        key: 'jobber:v-9',
+        property: '40 Jobber St',
+        status: null,
+        here: null,
+        jobber: { startAt: null, technician: 'Ada Lane', title: '40 Jobber St - Zone 2', completed: false },
+        state: 'ONLY_IN_JOBBER',
+        differences: ['Only in Jobber'],
+      }),
+    ]),
+    scheduleEdits,
+  });
+  beforeEach(() => {
+    sent.calls = [];
+    sent.team = ['user-ada'];
+    sent.schedule = null;
+    asked.days['2026-11-04'] = fourth('test');
+  });
+
+  it("moves Jobber's visit to the day it is let go on, at the time it had, and nothing until then", async () => {
+    // As the office left it: from nine, for an hour and a half.
+    sent.schedule = { startDate: '2026-11-04', endDate: '2026-11-04', startTime: '09:00', endTime: '10:30' };
+    mount({ view: 'month' });
+    const card = await screen.findByRole('button', { name: /40 Jobber St - Zone 2/ });
+    expect(card.getAttribute('draggable')).toBe('true');
+    // A visit only here has no Jobber visit to move.
+    expect(screen.getByRole('button', { name: /12 Elm Ct/ }).getAttribute('draggable')).toBeNull();
+    expect(document.querySelector('[data-drop-day]')).toBeNull();
+
+    fireEvent.dragStart(card, data());
+    // November's own thirty days take a drop; the grey days of December in its last week do not.
+    expect(document.querySelectorAll('[data-drop-day]')).toHaveLength(30);
+    expect(document.querySelector('[data-drop-day="2026-12-01"]')).toBeNull();
+    const twentieth = document.querySelector('[data-drop-day="2026-11-20"]')!;
+    fireEvent.dragOver(twentieth, data());
+    expect(twentieth.className).toContain('ring-2');
+    expect(sent.calls).toEqual([]);
+
+    fireEvent.drop(twentieth, data());
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0]).toEqual({
+      path: '/api/v1/admin/integrations/jobber/day/visits/v-9/schedule',
+      method: 'PUT',
+      body: { startDate: '2026-11-20', endDate: '2026-11-20', startTime: '09:00', endTime: '10:30' },
+    });
+    // One read, of the visit as the office left it. Who is on it is neither read nor changed.
+    expect(reads()).toEqual(['visits/v-9/editable']);
+    expect(document.querySelector('[data-drop-day]')).toBeNull();
+  });
+
+  it('reads nothing and sends nothing when it is let go on its own day', async () => {
+    mount({ view: 'month' });
+    const card = await screen.findByRole('button', { name: /40 Jobber St - Zone 2/ });
+    fireEvent.dragStart(card, data());
+    const own = document.querySelector('[data-drop-day="2026-11-04"]')!;
+    fireEvent.dragOver(own, data());
+    // Not lit: letting it go here changes nothing.
+    expect(own.className).not.toContain('ring-2');
+    fireEvent.drop(own, data());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(sent.calls).toEqual([]);
+  });
+
+  it('cannot be dragged while the Schedule changes nothing', async () => {
+    asked.days['2026-11-04'] = fourth('off');
+    mount({ view: 'month' });
+    const card = await screen.findByRole('button', { name: /40 Jobber St - Zone 2/ });
+    expect(card.getAttribute('draggable')).toBeNull();
+    fireEvent.dragStart(card, data());
+    expect(document.querySelector('[data-drop-day]')).toBeNull();
+  });
+});
