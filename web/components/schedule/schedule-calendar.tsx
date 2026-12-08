@@ -616,9 +616,21 @@ const canDragVisit = (row: JobberDayRow, edits: ReturnType<typeof useScheduleEdi
   Boolean(row.jobberVisitId) &&
   !row.item &&
   !row.change?.deleted &&
-  !row.jobber?.completed &&
-  row.status !== 'COMPLETED' &&
+  !visitDone(row) &&
   row.status !== 'CANCELLED';
+
+/** Done in Jobber, or done here. */
+const visitDone = (row: JobberDayRow) => Boolean(row.jobber?.completed) || row.status === 'COMPLETED';
+
+/**
+ * A done visit on the Day view can be picked up too (the office, 2026-12-08:
+ * "can we able to drag it even though it is done?"), to be put in order on its
+ * own Anytime list: the order is this app's and is never sent to Jobber. It
+ * stays on its day and with its person -- a drop anywhere else changes nothing,
+ * so a finished visit is never rescheduled or reassigned by a slip of the hand.
+ */
+const canReorderDone = (row: JobberDayRow, edits: ReturnType<typeof useScheduleEdits>, canCreate: boolean) =>
+  edits !== 'off' && canCreate && Boolean(row.jobberVisitId) && !row.item && !row.change?.deleted && row.status !== 'CANCELLED' && visitDone(row) && !visitStart(row);
 
 /**
  * Where in a person's Anytime list a dragged card would land: how many of the
@@ -893,7 +905,7 @@ function DayView({
   const [dragging, setDragging] = useState<{ row: JobberDayRow; from: { technicianId: string | null; name: string } } | null>(null);
   /** `at`: on its own Anytime list, how many of the list's other cards the dragged one is under. */
   const [over, setOver] = useState<{ key: string; start: string | null; at?: number } | null>(null);
-  const canDrag = (row: JobberDayRow) => canDragVisit(row, edits, dayMenu.canCreate);
+  const canDrag = (row: JobberDayRow) => canDragVisit(row, edits, dayMenu.canCreate) || canReorderDone(row, edits, dayMenu.canCreate);
   const dragFrom =
     (from: { technicianId: string | null; name: string }): DragOf =>
     (row) =>
@@ -941,6 +953,11 @@ function DayView({
           onError: (error) => toast.error(error instanceof Error ? error.message : 'The order could not be changed.'),
         },
       );
+      return;
+    }
+    // A done visit is only ever put in order: let go on another person or an hour, it stays where it was and nothing is sent.
+    if (visitDone(moved.row)) {
+      toast.info('A completed visit stays on its day and person', { description: 'Its place in the Anytime list can still be changed.' });
       return;
     }
     moveVisit.mutate(

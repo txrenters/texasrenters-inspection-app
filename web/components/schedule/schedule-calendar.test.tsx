@@ -897,6 +897,27 @@ describe('a card dragged to another column', () => {
     expect(writes()[0]!.body).toEqual({ jobberUserIds: [] });
   });
 
+  // The office, 2026-12-08: "can we able to drag it even though it is done?"
+  it('can be picked up once it is done, to be put in order, and stays with its person: dropped on another, nothing is sent', async () => {
+    switchOn('test');
+    const rows = (asked.days['2026-11-04'] as JobberDayComparison).rows;
+    const visit = rows.find((entry) => entry.jobberVisitId === 'v-9')!;
+    const before = visit.jobber;
+    visit.jobber = { ...visit.jobber!, completed: true };
+    try {
+      mount();
+      const card = await screen.findByRole('button', { name: /40 Jobber St - Zone 2/ });
+      expect(card.getAttribute('draggable')).toBe('true');
+
+      fireEvent.dragStart(card, data());
+      fireEvent.drop(document.querySelector('[data-drop-anytime="tech-z"]')!, data());
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(sent.calls).toEqual([]);
+    } finally {
+      visit.jobber = before;
+    }
+  });
+
   it('cannot be dragged while the Schedule changes nothing', async () => {
     switchOn('off');
     mount();
