@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  MAX_LIVE_ROUTE_AGE_MS,
+  MIN_OFF_ROUTE_REDRAW_MS,
   needsReroute,
   OFF_ROUTE_M,
   projectOntoPath,
@@ -96,7 +96,7 @@ describe('deciding whether to ask Google again', () => {
      */
     expect(
       needsReroute(
-        drawn({ originKind: 'LIVE', computedAt: NOW - 3 * MAX_LIVE_ROUTE_AGE_MS }),
+        drawn({ originKind: 'LIVE', computedAt: NOW - 15 * 60_000 }),
         { originKind: 'LAST_KNOWN', stopIds: ['a', 'b'], position: null },
         NOW,
       ),
@@ -142,9 +142,42 @@ describe('deciding whether to ask Google again', () => {
   it('redraws when they leave the line', () => {
     const offRoad = { latitude: 29.905, longitude: -95.497 }; // ~290 m east
     expect(
-      needsReroute(drawn(), { originKind: 'LIVE', stopIds: ['a', 'b'], position: offRoad }, NOW)
-        .reason,
+      needsReroute(
+        drawn({ computedAt: NOW - MIN_OFF_ROUTE_REDRAW_MS }),
+        { originKind: 'LIVE', stopIds: ['a', 'b'], position: offRoad },
+        NOW,
+      ).reason,
     ).toBe('OFF_ROUTE');
+  });
+
+  it('does not redraw for leaving a line drawn under two minutes ago', () => {
+    /**
+     * The floor. A technician working their day in another order than the one
+     * drawn is off the new line seconds after every redraw, and each redraw is
+     * a billed matrix and drive. However far off they are, the line just drawn
+     * stands until it is two minutes old.
+     */
+    const farOff = { latitude: 29.905, longitude: -95.45 }; // ~4.8 km east
+    expect(
+      needsReroute(drawn(), { originKind: 'LIVE', stopIds: ['a', 'b'], position: farOff }, NOW),
+    ).toEqual({ reroute: false, reason: null });
+    expect(
+      needsReroute(
+        drawn({ computedAt: NOW - MIN_OFF_ROUTE_REDRAW_MS + 1 }),
+        { originKind: 'LIVE', stopIds: ['a', 'b'], position: farOff },
+        NOW,
+      ).reroute,
+    ).toBe(false);
+    expect(MIN_OFF_ROUTE_REDRAW_MS).toBe(2 * 60_000);
+  });
+
+  it('still redraws at once for a changed day inside those two minutes', () => {
+    // The floor is on leaving the line only: a finished stop is the day changing.
+    const farOff = { latitude: 29.905, longitude: -95.45 };
+    expect(
+      needsReroute(drawn({ computedAt: NOW - 1_000 }), { originKind: 'LIVE', stopIds: ['b'], position: farOff }, NOW)
+        .reason,
+    ).toBe('STOPS_CHANGED');
   });
 
   it('does not redraw for ordinary GPS wander beside the road', () => {
@@ -157,20 +190,25 @@ describe('deciding whether to ask Google again', () => {
     expect(OFF_ROUTE_M).toBeGreaterThan(30);
   });
 
-  it('redraws a live route once traffic has had time to change', () => {
+  it('never redraws a live route for its age', () => {
+    /**
+     * It used to, every five minutes, "for traffic" -- from a router that is
+     * free-flow and so gives the same line back. On the line, same stops: a
+     * route three hours old is still the route.
+     */
     expect(
       needsReroute(
-        drawn({ computedAt: NOW - MAX_LIVE_ROUTE_AGE_MS - 1 }),
+        drawn({ computedAt: NOW - 3 * 60 * 60_000 }),
         { originKind: 'LIVE', stopIds: ['a', 'b'], position: onRoad },
         NOW,
-      ).reason,
-    ).toBe('STALE');
+      ),
+    ).toEqual({ reroute: false, reason: null });
   });
 
   it('redraws a route nobody is following only when the day changes', () => {
     // Everybody's dashed route on the technician map: context, not navigation.
     const offRoad = { latitude: 29.905, longitude: -95.497 };
-    const stale = drawn({ computedAt: NOW - MAX_LIVE_ROUTE_AGE_MS - 1 });
+    const stale = drawn({ computedAt: NOW - 60 * 60_000 });
     expect(
       needsReroute(stale, { originKind: 'LIVE', stopIds: ['a', 'b'], position: offRoad }, NOW, {
         follow: false,
@@ -188,7 +226,7 @@ describe('deciding whether to ask Google again', () => {
     ).toBe('ORIGIN_CHANGED');
   });
 
-  it('never redraws an office route for age or position', () => {
+  it('never redraws an office route for position', () => {
     /**
      * "Only recalculate once they are online and sending." Before the handset
      * reports, there is no drive in progress to follow, so an office route stays
