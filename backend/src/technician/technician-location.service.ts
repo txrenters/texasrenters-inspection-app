@@ -16,6 +16,25 @@ import { TechnicianEventsGateway } from '../realtime/technician-events.gateway';
 import type { TechnicianLocationBatchDto, TechnicianLocationStatusDto } from './technician.dto';
 import { TrackingStatusStore } from './tracking-status.store';
 
+/** What the sign-in records say about one account's use of the app. */
+interface AppSignIn {
+  lastUsedAt: string | null;
+  everSignedIn: boolean;
+}
+
+/** An account the records hold nothing for. */
+const NEVER_SIGNED_IN: AppSignIn = { lastUsedAt: null, everSignedIn: false };
+
+/**
+ * How long one reading of the sign-in records serves the map.
+ *
+ * Five minutes. The map asks for the phones once a minute from every console
+ * that has it open, and what these records answer -- "Friday", "never" -- does
+ * not change by the minute. Somebody who opens the app is on the map by its
+ * live connection at once, whatever this still holds.
+ */
+const SIGN_INS_FRESH_FOR_MS = 5 * 60_000;
+
 /**
  * Where technicians have been, and where they are now.
  *
@@ -39,6 +58,15 @@ export class TechnicianLocationService {
     @Inject(TrackingStatusStore)
     private readonly tracking?: TrackingStatusStore,
   ) {}
+
+  /**
+   * The last reading of the sign-in records, per organization. The reading
+   * itself and not its answer, so consoles asking in the same moment share one.
+   */
+  private readonly signInReadings = new Map<
+    string,
+    { at: number; accounts: ReadonlySet<string>; said: Promise<ReadonlyMap<string, AppSignIn> | null> }
+  >();
 
   /**
    * Keeps what the phone said about how it is recording: in memory for the
@@ -92,7 +120,8 @@ export class TechnicianLocationService {
    * never gave a location was "Offline" with the app open in their hand.
    *
    * Two small reads and no provider call: the organization's technicians and
-   * their one row each.
+   * their one row each. Every five minutes, two more: those technicians'
+   * sign-in records, for the rows that have nothing newer to say.
    */
   async phones(user: AuthenticatedUser): Promise<TechnicianPhone[]> {
     const kept = await this.keptPhones(user.organizationId);
@@ -107,26 +136,126 @@ export class TechnicianLocationService {
           ...(kept.statuses.size ? [{ id: { in: [...kept.statuses.keys()] } }] : []),
         ],
       },
-      select: { id: true, displayName: true },
+      select: { id: true, displayName: true, authUserId: true },
       orderBy: { displayName: 'asc' },
     });
+    const signIns = await this.signIns(
+      user.organizationId,
+      people.map((person) => person.authUserId),
+    );
     return people.map((person) => {
       const tracking = this.trackingFor(person.id, kept.statuses);
       const live = this.presence?.presenceFor(person.id);
+      const connected = live?.isOnline ?? false;
+      // Whichever is latest: the connection this process has seen, the
+      // phone's last report, and the connection time kept in its row, which
+      // is the only one of the three a restart leaves for a phone that
+      // connected and never reported.
+      const lastSeenAt = latestOf(live?.lastSeenAt, tracking?.reportedAt, kept.seen.get(person.id));
+      const signIn =
+        signIns && person.authUserId ? (signIns.get(person.authUserId) ?? NEVER_SIGNED_IN) : null;
       return {
         technicianId: person.id,
         displayName: person.displayName,
         app: {
-          connected: live?.isOnline ?? false,
-          // Whichever is latest: the connection this process has seen, the
-          // phone's last report, and the connection time kept in its row,
-          // which is the only one of the three a restart leaves for a phone
-          // that connected and never reported.
-          lastSeenAt: latestOf(live?.lastSeenAt, tracking?.reportedAt, kept.seen.get(person.id)),
+          connected,
+          lastSeenAt,
+          // Left out when the records could not be read, so the console says
+          // nothing rather than "never".
+          ...(signIn
+            ? {
+                lastUsedAt: signIn.lastUsedAt,
+                // A phone that has said anything at all has signed in,
+                // whatever the record of it says.
+                everSignedIn:
+                  signIn.everSignedIn || connected || lastSeenAt !== null || tracking !== null,
+              }
+            : {}),
         },
         tracking,
       };
     });
+  }
+
+  /**
+   * What the sign-in records say about each of these accounts' phones
+   * (2026-12-09).
+   *
+   * The map's rows said when an app was last open only from 2026-12-08, when
+   * that began to be kept. The sign-in records go back as far as each account:
+   * a phone renews its sign-in while the app runs, so the newest renewal is the
+   * last time that phone was in touch, and an account with no sign-in and no
+   * session has never been used at all. Both were already here, and the office
+   * had to be told them from a database read.
+   *
+   * A console session is not the app, so it counts towards having signed in
+   * and never towards when the phone was last in touch. (A console session
+   * from before the two were told apart reads as a phone's: nothing on the
+   * row says which it was.)
+   *
+   * Null when there is nobody to ask about, and when the read fails -- logged,
+   * never thrown: the map is not worth losing for this. A reading that failed
+   * is not kept, so the next ask reads again.
+   */
+  private signIns(
+    organizationId: string,
+    authUserIds: (string | null | undefined)[],
+  ): Promise<ReadonlyMap<string, AppSignIn> | null> {
+    const accounts = [...new Set(authUserIds.filter((id): id is string => Boolean(id)))];
+    if (!accounts.length) return Promise.resolve(null);
+
+    const now = Date.now();
+    const reading = this.signInReadings.get(organizationId);
+    if (
+      reading &&
+      now - reading.at < SIGN_INS_FRESH_FOR_MS &&
+      accounts.every((id) => reading.accounts.has(id))
+    )
+      return reading.said;
+
+    const said: Promise<ReadonlyMap<string, AppSignIn> | null> = this.readSignIns(accounts).catch(
+      (error: unknown) => {
+        this.logger.warn({
+          event: 'app_sign_ins_not_read',
+          message: error instanceof Error ? error.message : String(error),
+        });
+        if (this.signInReadings.get(organizationId)?.said === said)
+          this.signInReadings.delete(organizationId);
+        return null;
+      },
+    );
+    this.signInReadings.set(organizationId, { at: now, accounts: new Set(accounts), said });
+    return said;
+  }
+
+  /** Two reads: each account's first sign-in, and its newest session of each kind. */
+  private async readSignIns(accounts: string[]): Promise<ReadonlyMap<string, AppSignIn>> {
+    const credentials = await this.prisma.authCredential.findMany({
+      where: { authUserId: { in: accounts } },
+      select: { authUserId: true, lastSignInAt: true },
+    });
+    const sessions = await this.prisma.authRefreshToken.groupBy({
+      by: ['authUserId', 'fromConsole'],
+      where: { authUserId: { in: accounts } },
+      _max: { createdAt: true },
+    });
+
+    const said = new Map<string, AppSignIn>();
+    for (const credential of credentials)
+      said.set(credential.authUserId, {
+        lastUsedAt: null,
+        everSignedIn: credential.lastSignInAt !== null,
+      });
+    for (const session of sessions) {
+      const before = said.get(session.authUserId) ?? NEVER_SIGNED_IN;
+      said.set(session.authUserId, {
+        everSignedIn: true,
+        lastUsedAt: session.fromConsole
+          ? before.lastUsedAt
+          : latestOf(before.lastUsedAt, session._max.createdAt?.toISOString()),
+      });
+    }
+    return said;
   }
 
   /** The newer of what the phone said since the API started and what its row holds. */

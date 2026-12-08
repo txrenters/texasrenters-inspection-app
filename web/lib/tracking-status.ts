@@ -127,6 +127,13 @@ function rowReason(tracking: ReportedTrackingStatus | null | undefined): string 
   return null;
 }
 
+/** Whether the phone itself has said why it gives no position. */
+export const phoneGivesReason = (phone: Pick<TechnicianPhone, 'tracking'> | null | undefined) =>
+  rowReason(phone?.tracking) !== null;
+
+/** The row of somebody whose account has never signed in at all. */
+export const NEVER_SIGNED_IN = 'Never signed in to the app';
+
 const DAY_MS = 24 * 60 * 60_000;
 
 /** "9:14 AM" today, "Fri 5:04 PM" this week, "Nov 30" before that -- Texas's clock and calendar. */
@@ -150,8 +157,21 @@ function whenLastOpen(seenAt: string, now: number): string {
  * opened the map on a Tuesday to five of them at once and could not tell a
  * fault from a quiet day.
  *
- * Null when the phone has never reported -- there is nothing truer to say
- * than what the row already says -- and while the phones are still loading.
+ * Before any of that was kept (2026-12-09), the sign-in records still say
+ * two things, and the row falls back to them: when the phone was last in
+ * touch with the server, and that an account has never signed in at all. On a
+ * week of work orders done in Jobber those were the whole story -- one
+ * technician had last opened the app on Friday, another had never signed in
+ * -- and both rows read "Offline" with nothing else.
+ *
+ * "Phone last seen" and not "app last used": a phone renews its sign-in on its
+ * own while the app runs, in a pocket and at five on a Sunday morning, so the
+ * newest renewal is not a person looking at the app. And short, because the
+ * map's column leaves a row about 170 pixels and the time has to fit in them
+ * (measured in a browser: "Phone last seen Fri 5:03 PM" does).
+ *
+ * Null when there is nothing to say -- there is nothing truer than what the
+ * row already says -- and while the phones are still loading.
  */
 export function phoneLine(
   phone: Pick<TechnicianPhone, 'app' | 'tracking'> | null | undefined,
@@ -166,7 +186,17 @@ export function phoneLine(
     return offHours ? 'App open · outside office hours' : 'App open · no position yet';
   }
   const seenAt = phone.app.lastSeenAt;
-  if (!seenAt || Number.isNaN(Date.parse(seenAt))) return null;
-  const lastOpen = `App last open ${whenLastOpen(seenAt, now)}`;
-  return reason ? `${lastOpen} · ${reason}` : lastOpen;
+  if (isTime(seenAt)) {
+    const lastOpen = `App last open ${whenLastOpen(seenAt, now)}`;
+    return reason ? `${lastOpen} · ${reason}` : lastOpen;
+  }
+  // Nothing kept of the app being open: what the sign-in records say instead.
+  const usedAt = phone.app.lastUsedAt;
+  if (isTime(usedAt)) return `Phone last seen ${whenLastOpen(usedAt, now)}`;
+  // Only on the server's word. Absent means it could not tell.
+  return phone.app.everSignedIn === false ? NEVER_SIGNED_IN : null;
 }
+
+const isTime = (value: string | null | undefined): value is string =>
+  Boolean(value) && !Number.isNaN(Date.parse(value as string));
+
