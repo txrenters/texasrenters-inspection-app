@@ -6,6 +6,7 @@ import { ActivityIndicator, Platform, Pressable, RefreshControl, SectionList, Te
 import { DayStrip } from '@/src/components/DayStrip';
 import { JobRow } from '@/src/components/JobRow';
 import { MonthCalendarSheet } from '@/src/components/MonthCalendarSheet';
+import { DayTasks } from '@/src/components/TaskRow';
 import { SegmentedControl } from '@/src/components/ui';
 import { InspectionListSkeleton } from '@/src/components/ui/Skeleton';
 import type { Inspection } from '@/src/domain/models';
@@ -13,6 +14,7 @@ import {
   useInspectionPages,
   useJobDays,
   usePrefetchInspectionPages,
+  useTechnicianTasks,
 } from '@/src/features/queries';
 import { useDebounced } from '@/src/features/useDebounced';
 import { useLocalNow } from '@/src/features/useLocalNow';
@@ -43,6 +45,10 @@ registerIcons(CalendarDaysIcon, SearchIcon);
  * own round sat below eleven of them. Typing an address shows every match,
  * today's first -- the same search as the Search tab, which he had not found
  * in its button beside the tab bar.
+ *
+ * And the day's tasks, above its jobs (2026-12-08): what the office made on
+ * the Schedule that is not a visit -- "bring the tall ladder". They are on the
+ * schedule only, for the day chosen; a day with none shows nothing for them.
  */
 
 /** Typing pause before the search reaches the server; the Search tab's. */
@@ -154,6 +160,10 @@ export default function JobsScreen() {
     { keepPrevious: true, enabled: query.length > 0 },
   );
 
+  // The chosen day's tasks. Asked only while the schedule is what is on screen.
+  const tasks = useTechnicianTasks(day, { enabled: view === 'schedule' });
+  const dayTasks = view === 'schedule' ? (tasks.data?.tasks ?? []) : [];
+
   const prefetch = usePrefetchInspectionPages();
   useEffect(() => {
     if (view !== 'schedule') return;
@@ -168,6 +178,9 @@ export default function JobsScreen() {
   const pull = usePullToRefresh([
     main.refetch,
     dayCounts.refetch,
+    async () => {
+      if (view === 'schedule') await tasks.refetch();
+    },
     async () => {
       if (stillOpenWanted) await stillOpen.refetch();
     },
@@ -350,6 +363,7 @@ export default function JobsScreen() {
                   </Text>
                 </View>
               ) : null}
+              <DayTasks tasks={dayTasks} />
             </View>
           )
         }
@@ -384,7 +398,8 @@ export default function JobsScreen() {
             )
           ) : main.isLoading ? (
             <InspectionListSkeleton rows={3} />
-          ) : (
+          ) : dayTasks.length ? null : (
+            // Only with no tasks either: a day of tasks and no visits is not an empty day.
             <EmptyJobs
               view={view}
               heading={view === 'schedule' ? dayHeading(day, today) : historyDay ? dayHeading(historyDay, today) : null}

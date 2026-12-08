@@ -8,6 +8,8 @@ import type {
   VisitServicesReport,
   MyTrucks,
   PhoneCatalogItem,
+  TechnicianTask,
+  TechnicianTasks,
 } from '@texasrenters/shared';
 
 import type { VideoPlaybackResponse } from '../media/playback-source';
@@ -471,6 +473,32 @@ export interface CountRepository {
   dismissRefusal(countId: string): Promise<void>;
 }
 
+/** A photograph taken for a task, and the key that makes sending it twice one photograph. */
+export interface TaskPhotoToSend {
+  uri: string;
+  idempotencyKey: string;
+  mimeType?: string;
+}
+
+/**
+ * The Schedule's tasks (2026-12-08): a title, instructions, perhaps a place,
+ * a photograph before it is completed, and its time when the office asked for
+ * it. There is no technician in these: the server knows who is asking.
+ *
+ * `start` keeps its time on the phone before it is sent, so the clock begins
+ * with no signal; `heldStart` is that time while the server has not had it,
+ * and `sendHeldStart` sends it (null when there is none to send).
+ */
+export interface TaskRepository {
+  forDay(day: string): Promise<TechnicianTasks>;
+  one(taskId: string): Promise<TechnicianTask>;
+  start(taskId: string, at: string): Promise<TechnicianTask>;
+  heldStart(taskId: string): Promise<string | null>;
+  sendHeldStart(taskId: string): Promise<TechnicianTask | null>;
+  addPhoto(taskId: string, photo: TaskPhotoToSend): Promise<TechnicianTask>;
+  complete(taskId: string, at: string): Promise<TechnicianTask>;
+}
+
 export interface Repositories {
   auth: AuthRepository;
   properties: PropertyRepository;
@@ -483,4 +511,5 @@ export interface Repositories {
   home: HomeRepository;
   stock: StockRepository;
   counts: CountRepository;
+  tasks: TaskRepository;
 }

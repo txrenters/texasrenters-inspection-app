@@ -1,4 +1,4 @@
-import { jobStockProblem, jobStockTaken, type JobStock, type MyTrucks, type NavigationLeg, type PhoneCatalogItem, type PhoneCounts, type SavePhoneCountResult } from '@texasrenters/shared';
+import { jobStockProblem, jobStockTaken, taskBlocker, TASK_BLOCKER_WORDS, type JobStock, type MyTrucks, type NavigationLeg, type PhoneCatalogItem, type PhoneCounts, type SavePhoneCountResult, type TechnicianTask, type TechnicianTasks } from '@texasrenters/shared';
 
 import type {
   AddAreaInput,
@@ -15,6 +15,7 @@ import type {
   PropertyRepository,
   CountRepository,
   StockRepository,
+  TaskRepository,
   TechnicianHome,
   UploadRepository,
 } from '../contracts';
@@ -33,6 +34,7 @@ import type {
 } from '../../domain/models';
 import { useDemoStore } from '../../stores/demo.store';
 import { isRoomSummary } from '../../utils/ai-review';
+import { texasToday } from '../../utils/job-day';
 import { demoUsers, inspections, properties, rooms } from './data';
 import { houstonNavigationLeg } from './nav-fixtures';
 
@@ -630,6 +632,67 @@ const DEMO_CATALOG: PhoneCatalogItem[] = [
   { itemId: 'demo-battery', code: 'PRT-0001', name: 'Battery, 9 V', unit: 'each' },
   { itemId: 'demo-alarm', code: 'SMK-0010', name: 'Smoke alarm, 10 year', unit: 'each' },
 ];
+
+/**
+ * In-memory, so the demo build can show a task without an API: one for today,
+ * with its time tracked. Its photographs are counted, not kept, and nothing is
+ * held for want of signal: there is no signal to want.
+ */
+export class MockTaskRepository implements TaskRepository {
+  private task: TechnicianTask = {
+    id: 'demo-task',
+    title: 'Bring the tall ladder to the office',
+    details: 'Leave it by the side door, and take a photo of where it is.',
+    date: texasToday(),
+    startAt: null,
+    durationMinutes: 60,
+    address: null,
+    team: ['Demo Technician'],
+    photoRequired: true,
+    trackTime: true,
+    startedAt: null,
+    completedAt: null,
+    photos: [],
+  };
+
+  async forDay(day: string): Promise<TechnicianTasks> {
+    return { date: day, tasks: day === this.task.date ? [this.task] : [] };
+  }
+
+  async one(taskId: string): Promise<TechnicianTask> {
+    if (taskId !== this.task.id) throw new Error('That task is not one of yours.');
+    return this.task;
+  }
+
+  async start(taskId: string, at: string): Promise<TechnicianTask> {
+    await this.one(taskId);
+    if (!this.task.startedAt) this.task = { ...this.task, startedAt: at };
+    return this.task;
+  }
+
+  async heldStart(): Promise<string | null> {
+    return null;
+  }
+
+  async sendHeldStart(): Promise<TechnicianTask | null> {
+    return null;
+  }
+
+  async addPhoto(taskId: string): Promise<TechnicianTask> {
+    await this.one(taskId);
+    const photo = { id: `demo-photo-${this.task.photos.length + 1}`, takenAt: new Date().toISOString(), takenBy: 'Demo Technician' };
+    this.task = { ...this.task, photos: [...this.task.photos, photo] };
+    return this.task;
+  }
+
+  async complete(taskId: string, at: string): Promise<TechnicianTask> {
+    await this.one(taskId);
+    const blocker = taskBlocker(this.task);
+    if (blocker) throw new Error(TASK_BLOCKER_WORDS[blocker]);
+    if (!this.task.completedAt) this.task = { ...this.task, completedAt: at };
+    return this.task;
+  }
+}
 
 /**
  * In-memory, so the demo build can exercise the truck count without an API:

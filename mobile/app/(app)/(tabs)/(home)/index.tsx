@@ -13,12 +13,14 @@ import {
   InspectionUrgencyBadge,
   useInspectionUrgency,
 } from '@/src/components/InspectionUrgencyBadge';
-import { useCurrentUser, useDashboard, useDayRoute } from '@/src/features/queries';
+import { useCurrentUser, useDashboard, useDayRoute, useTechnicianTasks } from '@/src/features/queries';
 import { InspectionListSkeleton } from '@/src/components/ui/Skeleton';
 import { HomeEmptyState } from '@/src/components/HomeEmptyState';
 import { DayRouteSummary } from '@/src/components/DayRouteSummary';
 import { MyTruckCard } from '@/src/components/MyTruckCard';
 import { TruckCountCard } from '@/src/components/TruckCountCard';
+import { DayTasks } from '@/src/components/TaskRow';
+import { texasToday } from '@/src/utils/job-day';
 import { hasNeverBeenAssigned } from '@/src/utils/home-state';
 import { useLocalNow } from '@/src/features/useLocalNow';
 import { usePullToRefresh } from '@/src/features/usePullToRefresh';
@@ -101,7 +103,7 @@ export default function HomeScreen() {
   const dayRoute = useDayRoute();
   // Bound to a user-initiated pull only. Wiring this to `isRefetching` made the
   // spinner appear on its own every 60s, when the assignment poll ran.
-  const pull = usePullToRefresh([dashboard.refetch, dayRoute.refetch]);
+  const pull = usePullToRefresh([dashboard.refetch, dayRoute.refetch, () => tasks.refetch()]);
   const user = useCurrentUser();
   const theme = useThemeColors();
   const firstName = user.data?.name.split(/\s+/)[0] || 'Technician';
@@ -111,6 +113,8 @@ export default function HomeScreen() {
   // saying "Good morning" into the evening and show yesterday's date after
   // midnight.
   const now = useLocalNow();
+  // Today's tasks from the Schedule (2026-12-08), above the jobs: the Texas day, as the Jobs list's days are.
+  const tasks = useTechnicianTasks(texasToday(now));
   const greeting = greetingFor(now);
   const today = now.toLocaleDateString('en-US', {
     weekday: 'long',
@@ -268,6 +272,11 @@ export default function HomeScreen() {
         ) : null}
 
         <DayRouteSummary route={dayRoute.data} />
+        {tasks.data?.tasks.length ? (
+          <View className="mt-6">
+            <DayTasks tasks={tasks.data.tasks} title="Tasks today" />
+          </View>
+        ) : null}
         {/* Turn-by-turn navigation is off for now (the office, 2026-09-29):
             bugs and small adjustments first. Put `<StartDrivingButton
             route={dayRoute.data} />` back here to bring it back; the

@@ -12,6 +12,7 @@ import {
   ApiUploadRepository,
 } from './api/repositories';
 import { ApiStockRepository } from './api/job-stock';
+import { ApiTaskRepository } from './api/tasks';
 import { ApiCountRepository } from './api/truck-counts';
 import {
   MockAuthRepository,
@@ -19,6 +20,7 @@ import {
   MockFloorPlanRepository,
   MockHomeRepository,
   MockCountRepository,
+  MockTaskRepository,
   MockStockRepository,
   MockInspectionRepository,
   MockMediaRepository,
@@ -46,6 +48,7 @@ const mockRepositories: Repositories = {
   home: new MockHomeRepository(),
   stock: new MockStockRepository(),
   counts: new MockCountRepository(),
+  tasks: new MockTaskRepository(),
 };
 
 const apiRepositories: Repositories = {
@@ -60,6 +63,7 @@ const apiRepositories: Repositories = {
   home: new ApiHomeRepository(),
   stock: new ApiStockRepository(),
   counts: new ApiCountRepository(),
+  tasks: new ApiTaskRepository(),
 };
 
 export const repositories = environment.dataSource === 'api' ? apiRepositories : mockRepositories;

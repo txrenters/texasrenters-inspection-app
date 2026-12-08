@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { JobberVisitChangeMode, Prisma, UserRole, type ScheduleItem } from '@prisma/client';
 import {
   scheduleItemCompleteSchema,
@@ -11,13 +11,26 @@ import type { AuthenticatedUser } from '../../common/auth';
 import { businessInstant } from '../../common/business-day';
 import { ApplicationError } from '../../common/errors';
 import { PrismaService } from '../../common/prisma.service';
+import { InspectionMediaStorageService } from '../../technician/inspection-media-storage.service';
 import { getJobberConfig } from './jobber.config';
+
+/** A task's photographs, oldest first, as the calendar and its popup read them. */
+const WITH_PHOTOS = {
+  photos: { select: { id: true, createdAt: true, takenById: true }, orderBy: { createdAt: 'asc' } },
+} satisfies Prisma.ScheduleItemInclude;
+
+type ItemPhotos = { photos?: { id: string; createdAt: Date; takenById: string | null }[] };
 
 /**
  * Tasks and events made on the Schedule (2026-12-01), as Jobber's calendar has
  * them. The app's own records, scoped to the organization: nothing here is a
- * Jobber visit, calls Jobber, or touches an inspection, so nothing reaches a
- * technician's phone.
+ * Jobber visit, calls Jobber, or touches an inspection.
+ *
+ * A task reaches the phone of whoever it is for since 2026-12-08
+ * (`TechnicianTasksService`): they start it when the office asked for its
+ * time, photograph the work, and complete it. Every task made since needs that
+ * photograph, and the office's own tick is held to it too. What is made here
+ * and what the phone reads are the same rows.
  *
  * Made and read only under JOBBER_SCHEDULE_EDITS, and only in the mode it is
  * at: an item made while the office was testing is not read once the switch
@@ -25,7 +38,12 @@ import { getJobberConfig } from './jobber.config';
  */
 @Injectable()
 export class ScheduleItemService {
-  constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
+  private readonly logger = new Logger(ScheduleItemService.name);
+
+  constructor(
+    @Inject(PrismaService) private readonly prisma: PrismaService,
+    @Inject(InspectionMediaStorageService) private readonly storage: InspectionMediaStorageService,
+  ) {}
 
   /** One press of Save makes one item: the same `requestKey` again returns the one it made. */
   async create(user: AuthenticatedUser, body: unknown): Promise<ScheduleDayItem> {
@@ -71,6 +89,9 @@ export class ScheduleItemService {
               technicianIds: input.technicianIds,
               propertywareBuildingId: place?.id ?? null,
               address: place ? addressOf(place) : null,
+              // A task is proved by a photograph of the work (the office, 2026-12-08). An event is not done by anybody.
+              photoRequired: input.kind === 'TASK',
+              trackTime: input.kind === 'TASK' && input.trackTime,
               requestKey: input.requestKey,
               createdById: user.id,
             },
@@ -91,6 +112,8 @@ export class ScheduleItemService {
                 durationMinutes: made.durationMinutes,
                 technicianIds: made.technicianIds,
                 propertywareBuildingId: made.propertywareBuildingId,
+                photoRequired: made.photoRequired,
+                trackTime: made.trackTime,
               },
             },
           });
@@ -106,16 +129,35 @@ export class ScheduleItemService {
     return toDayItem(item, new Map(assignees.map((person) => [person.technicianId, person.name])));
   }
 
-  /** A task ticked done, or opened again. */
+  /**
+   * A task ticked done, or opened again.
+   *
+   * The office's tick is held to the photograph, as the phone's button is: a
+   * task that needs one is not completed without it, by anybody. The clock is
+   * the technician's own, so the office may close a tracked task nobody
+   * started. A task already completed keeps the time it was completed at.
+   */
   async complete(user: AuthenticatedUser, id: string, body: unknown) {
     const mode = this.requireMode();
     const parsed = scheduleItemCompleteSchema.safeParse(body ?? {});
     if (!parsed.success) throw new ApplicationError(400, 'SCHEDULE_ITEM_INVALID', 'Say whether it is completed.');
     const { completed } = parsed.data;
     return this.prisma.$transaction(async (tx) => {
+      const item = await tx.scheduleItem.findFirst({
+        where: { id, organizationId: user.organizationId, mode },
+        select: { photoRequired: true, completedAt: true, _count: { select: { photos: true } } },
+      });
+      if (!item) throw new ApplicationError(404, 'SCHEDULE_ITEM_NOT_FOUND', 'That task or event is not on the Schedule.');
+      if (completed && item.completedAt) return { completed };
+      if (completed && item.photoRequired && item._count.photos === 0)
+        throw new ApplicationError(
+          409,
+          'SCHEDULE_ITEM_PHOTO_NEEDED',
+          'This task needs a photo before it is completed. Whoever it is for adds one on their phone.',
+        );
       const { count } = await tx.scheduleItem.updateMany({
         where: { id, organizationId: user.organizationId, mode },
-        data: { completedAt: completed ? new Date() : null },
+        data: { completedAt: completed ? new Date() : null, completedById: completed ? user.id : null },
       });
       if (!count) throw new ApplicationError(404, 'SCHEDULE_ITEM_NOT_FOUND', 'That task or event is not on the Schedule.');
       await tx.auditLog.create({
@@ -134,12 +176,14 @@ export class ScheduleItemService {
 
   async remove(user: AuthenticatedUser, id: string) {
     const mode = this.requireMode();
-    return this.prisma.$transaction(async (tx) => {
+    const stored: string[] = [];
+    const result = await this.prisma.$transaction(async (tx) => {
       const item = await tx.scheduleItem.findFirst({
         where: { id, organizationId: user.organizationId, mode },
-        select: { kind: true, title: true, day: true },
+        select: { kind: true, title: true, day: true, photos: { select: { storageKey: true } } },
       });
       if (!item) throw new ApplicationError(404, 'SCHEDULE_ITEM_NOT_FOUND', 'That task or event is not on the Schedule.');
+      stored.push(...(item.photos ?? []).map((photo) => photo.storageKey));
       await tx.scheduleItem.deleteMany({ where: { id, organizationId: user.organizationId, mode } });
       await tx.auditLog.create({
         data: {
@@ -148,11 +192,29 @@ export class ScheduleItemService {
           action: 'SCHEDULE_ITEM_DELETED',
           entityType: 'ScheduleItem',
           entityId: id,
-          metadata: { mode, kind: item.kind, title: item.title, date: item.day.toISOString().slice(0, 10) },
+          metadata: { mode, kind: item.kind, title: item.title, date: item.day.toISOString().slice(0, 10), photos: stored.length },
         },
       });
       return { deleted: true };
     });
+    // Its photographs' rows went with it; the stored copies go too, once the delete has held.
+    await Promise.all(
+      stored.map((key) =>
+        this.storage.delete(key).catch(() => this.logger.warn({ event: 'schedule_item_photo_not_deleted', itemId: id })),
+      ),
+    );
+    return result;
+  }
+
+  /** A task's photograph, for the office reading the Schedule in the mode the switch is at. */
+  async photoContent(user: AuthenticatedUser, id: string, photoId: string) {
+    const mode = this.requireMode();
+    const photo = await this.prisma.scheduleItemPhoto.findFirst({
+      where: { id: photoId, scheduleItemId: id, organizationId: user.organizationId, item: { organizationId: user.organizationId, mode } },
+      select: { id: true, storageKey: true, mimeType: true },
+    });
+    if (!photo) throw new ApplicationError(404, 'SCHEDULE_ITEM_PHOTO_NOT_FOUND', 'That photo is not on this task.');
+    return { bytes: await this.storage.get(photo.storageKey), mimeType: photo.mimeType, fileName: `task-photo-${photo.id}` };
   }
 
   /** A Texas day's tasks and events, in the mode the switch is at. Nothing while it is off. */
@@ -165,11 +227,16 @@ export class ScheduleItemService {
     if (!mode) return [];
     const items = await this.prisma.scheduleItem.findMany({
       where: { organizationId, mode, day: new Date(`${date}T00:00:00.000Z`) },
+      include: WITH_PHOTOS,
       orderBy: [{ startTime: 'asc' }, { createdAt: 'asc' }],
     });
     if (!items.length) return [];
-    // Somebody on a task who has since left still has a name on it.
-    const missing = [...new Set(items.flatMap((item) => item.technicianIds))].filter((id) => !names.has(id));
+    // Somebody on a task who has since left still has a name on it, and so does whoever photographed it.
+    const named = items.flatMap((item) => [
+      ...item.technicianIds,
+      ...(item.photos ?? []).flatMap((photo) => (photo.takenById ? [photo.takenById] : [])),
+    ]);
+    const missing = [...new Set(named)].filter((id) => !names.has(id));
     const others = missing.length
       ? await this.prisma.userProfile.findMany({
           where: { id: { in: missing }, memberships: { some: { organizationId } } },
@@ -221,7 +288,7 @@ function addressOf(place: {
   return [place.addressLine1, place.addressLine2, locality].filter(Boolean).join(', ') || place.name;
 }
 
-function toDayItem(item: ScheduleItem, names: ReadonlyMap<string, string>): ScheduleDayItem {
+function toDayItem(item: ScheduleItem & ItemPhotos, names: ReadonlyMap<string, string>): ScheduleDayItem {
   const date = item.day.toISOString().slice(0, 10);
   return {
     id: item.id,
@@ -236,5 +303,14 @@ function toDayItem(item: ScheduleItem, names: ReadonlyMap<string, string>): Sche
     address: item.address ?? null,
     buildingId: item.propertywareBuildingId ?? null,
     mode: item.mode === JobberVisitChangeMode.TEST ? 'test' : 'live',
+    photoRequired: Boolean(item.photoRequired),
+    trackTime: Boolean(item.trackTime),
+    startedAt: item.startedAt?.toISOString() ?? null,
+    completedAt: item.completedAt?.toISOString() ?? null,
+    photos: (item.photos ?? []).map((photo) => ({
+      id: photo.id,
+      takenAt: photo.createdAt.toISOString(),
+      takenBy: photo.takenById ? (names.get(photo.takenById) ?? null) : null,
+    })),
   };
 }

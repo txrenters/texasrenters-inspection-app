@@ -1115,6 +1115,8 @@ function ItemForm({
   const [startTime, setStartTime] = useState<string | null>(null);
   // Where a task is, when it is somewhere (the office, 2026-12-03: "add address here"). Not asked of an event.
   const [place, setPlace] = useState<AdminProperty | null>(null);
+  // The office, 2026-12-08: "add an option to track time too on this task, just a checkbox". Off until ticked.
+  const [trackTime, setTrackTime] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const task = kind === 'TASK';
   const words = task ? 'Instructions' : 'Details';
@@ -1131,6 +1133,7 @@ function ItemForm({
       durationHours: Number(hours),
       propertywareBuildingId: task ? (place?.id ?? null) : null,
       technicianIds: task ? team.map((member) => member.id) : [],
+      trackTime: task && trackTime,
     });
     if (!parsed.success) return setProblem(parsed.error.issues[0]?.message ?? 'That is not valid.');
     create.mutate(parsed.data, {
@@ -1237,6 +1240,18 @@ function ItemForm({
         <Checkbox checked={startTime === null} onCheckedChange={(ticked) => setStartTime(ticked === true ? null : '09:00')} />
         Anytime
       </label>
+      {task ? (
+        <>
+          <label className="flex w-fit cursor-pointer items-center gap-2">
+            <Checkbox checked={trackTime} onCheckedChange={(ticked) => setTrackTime(ticked === true)} />
+            Track time
+          </label>
+          <p className="text-muted-foreground text-xs" data-testid="task-proof">
+            {trackTime ? 'It is started on the phone, and its time runs until it is completed, as a job’s does. ' : ''}
+            It needs a photo, taken on the phone of whoever it is for, before it can be completed.
+          </p>
+        </>
+      ) : null}
       <p className="text-muted-foreground text-xs">
         Show availability <span className="italic">({COMING_NEXT})</span>
       </p>

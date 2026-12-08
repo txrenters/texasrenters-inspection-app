@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import type { TaskPhoto } from './technician-task.js';
+
 /**
  * A task or an event made on the Schedule (2026-12-01), as Jobber's calendar
  * has them: a click on a person's empty ground, a title, a day, how long.
@@ -32,6 +34,12 @@ export const scheduleItemCreateSchema = z
       .refine((hours) => Number.isInteger(hours * 4), 'To the quarter hour.'),
     /** Where a task is, when it is somewhere: one of this app's properties. Never for an event. */
     propertywareBuildingId: z.string().uuid().nullable().default(null),
+    /**
+     * The office wants the task's time (2026-12-08): whoever it is for starts
+     * it on their phone and its clock runs until they complete it, as a job's
+     * does. Never for an event.
+     */
+    trackTime: z.boolean().default(false),
     technicianIds: z
       .array(z.string().uuid())
       .max(50)
@@ -42,6 +50,8 @@ export const scheduleItemCreateSchema = z
       context.addIssue({ code: 'custom', path: ['technicianIds'], message: 'An event is for everyone: nobody is assigned to it.' });
     if (value.kind === 'EVENT' && value.propertywareBuildingId)
       context.addIssue({ code: 'custom', path: ['propertywareBuildingId'], message: 'An event has no address.' });
+    if (value.kind === 'EVENT' && value.trackTime)
+      context.addIssue({ code: 'custom', path: ['trackTime'], message: 'An event has no time to track: nobody does it.' });
   });
 export type ScheduleItemCreate = z.infer<typeof scheduleItemCreateSchema>;
 
@@ -67,6 +77,19 @@ export interface ScheduleDayItem {
   buildingId?: string | null;
   /** Made while the office was testing: here only until go-live, then left behind. */
   mode: 'test' | 'live';
+  /**
+   * It cannot be completed without a photograph (2026-12-08): every task made
+   * in this app since then. Absent or false for an older task, an event, and
+   * one of Jobber's.
+   */
+  photoRequired?: boolean;
+  /** The office asked for its time: it is started on the phone, and its clock runs to Completed. */
+  trackTime?: boolean;
+  /** When whoever it is for started it. Only with `trackTime`. */
+  startedAt?: string | null;
+  completedAt?: string | null;
+  /** The photographs of the work, oldest first. */
+  photos?: TaskPhoto[];
   /**
    * Jobber's own task, as the sync last read it (2026-12-08): "Key
    * information". Shown and never changed here -- it cannot be ticked or
