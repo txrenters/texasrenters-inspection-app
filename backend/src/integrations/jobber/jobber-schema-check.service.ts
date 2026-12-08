@@ -3,9 +3,23 @@ import { Inject, Injectable } from '@nestjs/common';
 import { withTenant } from '../../database/tenant-context';
 import { JobberClient } from './jobber.client';
 
-/** The inputs a visit is edited with, and the records the job and client pages read. */
-export const SCHEMA_CHECK_INPUTS = ['VisitEditAttributes', 'VisitEditScheduleInput', 'VisitCreateAttributes', 'ScheduledItemAttributes'] as const;
-export const SCHEMA_CHECK_TYPES = ['Visit', 'Job', 'JobNote', 'Client', 'ClientNote', 'TimeSheetEntry', 'Expense', 'JobCosting'] as const;
+/**
+ * The inputs a visit is edited with, and the records the job and client pages read.
+ *
+ * And a task's (2026-12-08): the office asked for Jobber's "Key information"
+ * task on the Schedule. `Query.tasks(filter: TaskFilterAttributes, sort:
+ * TaskSortInput)` is known to exist; how it is asked for one day is not, and is
+ * read here before a query is written against it.
+ */
+export const SCHEMA_CHECK_INPUTS = [
+  'VisitEditAttributes',
+  'VisitEditScheduleInput',
+  'VisitCreateAttributes',
+  'ScheduledItemAttributes',
+  'TaskFilterAttributes',
+  'TaskSortInput',
+] as const;
+export const SCHEMA_CHECK_TYPES = ['Visit', 'Job', 'JobNote', 'Client', 'ClientNote', 'TimeSheetEntry', 'Expense', 'JobCosting', 'Task'] as const;
 /** Mutations worth reading for a way to give a visit a new place in the day. */
 const MUTATION_WORDS = /visit|schedul|order|sort|position|route|assign/i;
 /** One reading is kept this long: the schema does not change by the minute. */
@@ -41,7 +55,7 @@ export interface JobberSchemaCheck {
  * way to ask Jobber first. This asks: introspection only, of a fixed list of
  * names. It reads no record and changes nothing.
  *
- * Thirteen queries a reading, one reading an hour an organization however often
+ * Sixteen queries a reading, one reading an hour an organization however often
  * it is opened. Jobber's API is rate-limited, not billed.
  */
 @Injectable()

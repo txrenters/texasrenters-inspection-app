@@ -52,8 +52,8 @@ describe("a reading of Jobber's schema", () => {
     const { service, client } = setup();
     await service.check(ORG, NOW);
     await service.check(ORG, new Date(NOW.getTime() + 59 * 60_000));
-    expect(client.request).toHaveBeenCalledTimes(13);
+    expect(client.request).toHaveBeenCalledTimes(16);
     await service.check(ORG, new Date(NOW.getTime() + 61 * 60_000));
-    expect(client.request).toHaveBeenCalledTimes(26);
+    expect(client.request).toHaveBeenCalledTimes(32);
   });
 });
