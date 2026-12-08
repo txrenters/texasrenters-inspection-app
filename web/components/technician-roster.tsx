@@ -19,7 +19,7 @@ import { Button } from '@/components/ui/button';
 import { INSPECTION_TYPE_CHILDREN } from '@/lib/admin-navigation';
 import { businessTimeOfDay } from '@/lib/clock';
 import { formatDistance, formatDuration, formatRelative, humanize } from '@/lib/format';
-import { phoneLine } from '@/lib/tracking-status';
+import { NEVER_SIGNED_IN, phoneGivesReason, phoneLine } from '@/lib/tracking-status';
 import { cn } from '@/lib/utils';
 import {
   arrivalTime,
@@ -98,8 +98,18 @@ export function rosterLine(entry: Pick<RosterEntry, 'position' | 'phone'>, now =
     return `App open · location paused since ${
       businessTimeOfDay(position.recordedAt) ?? formatRelative(position.recordedAt)
     }`;
-  const phone = rosterPresence(entry, now) === 'ONLINE' && position ? null : phoneLine(entry.phone, now);
-  if (!position) return phone ?? 'No position reported';
+  const said = rosterPresence(entry, now) === 'ONLINE' && position ? null : phoneLine(entry.phone, now);
+  // Somebody with a position has signed in, whatever the record of it says.
+  const phone = position && said === NEVER_SIGNED_IN ? null : said;
+  if (!position) {
+    if (!phone) return 'No position reported';
+    // Open now, never signed in, or the phone's own reason: the line already
+    // says why there is no position. Otherwise it would read as a phone in
+    // working order, which one that has never given a position is not.
+    const explained =
+      entry.phone?.app.connected || phone === NEVER_SIGNED_IN || phoneGivesReason(entry.phone);
+    return explained ? phone : `${phone} · no position reported`;
+  }
   const heard = formatRelative(position.recordedAt);
   return phone ? `${phone} · position ${heard}` : heard;
 }

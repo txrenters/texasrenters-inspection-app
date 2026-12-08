@@ -831,3 +831,113 @@ describe('a technician whose phone gives no position', () => {
     expect(rosterLine(buildRoster([], [assignment])[0]!, now)).toBe('No position reported');
   });
 });
+
+/**
+ * A technician whose app nobody has seen open (2026-12-09).
+ *
+ * The office looked at the map on a Tuesday of work orders done in Jobber and
+ * saw five rows that said "Offline" and "No position reported", or a position
+ * four days old. What a read of the database then said -- this phone was last
+ * in touch on Friday, that account has never signed in -- is what each row
+ * says now.
+ */
+describe('a technician whose app nobody has seen open', () => {
+  // Tuesday 2026-12-08, noon in Texas.
+  const now = Date.parse('2026-12-08T18:00:00.000Z');
+  beforeEach(() => {
+    vi.useFakeTimers({ now, toFake: ['Date'] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  type Phone = NonNullable<Parameters<typeof buildRoster>[2]>[number];
+  const assignment = { technicianId: 'tech-1', displayName: 'Amy Example', stops: [STOP] };
+  const phone = (app: Partial<Phone['app']>, tracking: Phone['tracking'] = null): Phone => ({
+    technicianId: 'tech-1',
+    displayName: 'Amy Example',
+    app: { connected: false, lastSeenAt: null, ...app },
+    tracking,
+  });
+  const refusing = {
+    recording: 'OFF',
+    stoppedBecause: 'FOREGROUND_DENIED',
+    foregroundPermission: 'DENIED',
+    backgroundPermission: 'DENIED',
+    servicesEnabled: true,
+    platform: 'ios',
+    appVersion: '1.4.1',
+    updateId: null,
+    appState: 'active',
+    lastFixAt: null,
+    queuedFixes: 0,
+    reportedAt: '2026-12-03T21:59:00.000Z',
+  } as Phone['tracking'];
+  const fridays = {
+    technicianId: 'tech-1',
+    latitude: 29.9,
+    longitude: -95.5,
+    recordedAt: '2026-12-04T23:04:00.000Z',
+    app: { connected: false, lastSeenAt: null },
+  } as RosterEntry['position'];
+  const lineOf = (phones: Phone[], positions: RosterEntry['position'][] = []) =>
+    rosterLine(buildRoster(positions as never, [assignment], phones)[0]!, now);
+
+  it('says when the phone was last in touch, and that it has given no position', () => {
+    expect(lineOf([phone({ lastUsedAt: '2026-12-04T23:03:00.000Z', everSignedIn: true })])).toBe(
+      'Phone last seen Fri 5:03 PM · no position reported',
+    );
+  });
+
+  it('says the account has never signed in, and nothing more', () => {
+    const roster = buildRoster([], [assignment], [phone({ lastUsedAt: null, everSignedIn: false })]);
+
+    expect(rosterLine(roster[0]!, now)).toBe('Never signed in to the app');
+    // Still offline: the line says why, it does not change what is true.
+    expect(rosterPresence(roster[0]!, now)).toBe('OFFLINE');
+
+    render(<TechnicianRoster entries={roster} onSelect={() => {}} selectedId={null} />);
+    expect(screen.getByText('Never signed in to the app')).toBeInTheDocument();
+    expect(screen.queryByText('No position reported')).not.toBeInTheDocument();
+  });
+
+  it('says when the phone was last in touch, before how old the position is', () => {
+    expect(lineOf([phone({ lastUsedAt: '2026-12-04T23:03:00.000Z', everSignedIn: true })], [fridays])).toMatch(
+      /^Phone last seen Fri 5:03 PM · position /,
+    );
+  });
+
+  it('never says "never signed in" over a position: somebody who sent one has signed in', () => {
+    const line = lineOf([phone({ lastUsedAt: null, everSignedIn: false })], [fridays]);
+
+    expect(line).not.toMatch(/Never/);
+    expect(line).not.toMatch(/No position reported/);
+    // The age of the position, as the row read before.
+    expect(line).toBe(lineOf([], [fridays]));
+  });
+
+  it('says there is no position after "App last open" too, when the phone has not said why', () => {
+    // The app held a connection that morning and the phone never reported.
+    expect(lineOf([phone({ lastSeenAt: '2026-12-08T15:47:00.000Z', everSignedIn: true })])).toBe(
+      'App last open 9:47 AM · no position reported',
+    );
+  });
+
+  it('does not add it when the phone has said why', () => {
+    expect(lineOf([phone({ lastSeenAt: '2026-12-03T21:59:00.000Z', everSignedIn: true }, refusing)])).toBe(
+      'App last open Thu 3:59 PM · the phone does not allow location',
+    );
+  });
+
+  it('does not add it while the app is open', () => {
+    expect(lineOf([phone({ connected: true, lastUsedAt: null, everSignedIn: false })])).toBe(
+      'App open · no position yet',
+    );
+  });
+
+  it('says only "No position reported" when the server could not read the sign-in records', () => {
+    expect(lineOf([phone({})])).toBe('No position reported');
+    // And for an account that has signed in somewhere with no phone session to date it by.
+    expect(lineOf([phone({ lastUsedAt: null, everSignedIn: true })])).toBe('No position reported');
+  });
+});

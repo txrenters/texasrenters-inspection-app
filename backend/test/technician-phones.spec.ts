@@ -1,3 +1,5 @@
+import { Logger } from '@nestjs/common';
+
 import type { AuthenticatedUser } from '../src/common/auth';
 import { PresenceService } from '../src/realtime/presence.service';
 import { TechnicianLocationService } from '../src/technician/technician-location.service';
@@ -387,5 +389,272 @@ describe('a position after a restart', () => {
 
     expect(position!.app).toEqual({ connected: false, lastSeenAt: '2026-12-08T15:47:55.000Z' });
     expect(position!.tracking).toBeNull();
+  });
+});
+
+/**
+ * What the sign-in records say about a phone (2026-12-09).
+ *
+ * On a week of work orders done in Jobber the map read five people "Offline"
+ * and nothing else. A read of the database said what each row could have: one
+ * technician's phone had last been in touch on Friday, another's the Monday
+ * before, and one account had never signed in at all. All of it was in the
+ * sign-in records, which go back as far as each account does.
+ */
+describe('what the sign-in records say about a phone', () => {
+  const amyAccount = 'auth-amy';
+  const kevinAccount = 'auth-kevin';
+
+  interface Records {
+    credentials?: { authUserId: string; lastSignInAt: Date | null }[];
+    sessions?: { authUserId: string; fromConsole: boolean; _max: { createdAt: Date | null } }[];
+  }
+
+  /** The same database, with each technician's account and the records of its sign-ins. */
+  function withAccounts(records: Records = {}) {
+    const { prisma, rows } = database();
+    prisma.userProfile.findMany.mockResolvedValue([
+      { id: amy.id, displayName: 'Amy Example', authUserId: amyAccount },
+      { id: kevin, displayName: 'Kevin Example', authUserId: kevinAccount },
+    ]);
+    const signIns = {
+      authCredential: { findMany: jest.fn().mockResolvedValue(records.credentials ?? []) },
+      authRefreshToken: { groupBy: jest.fn().mockResolvedValue(records.sessions ?? []) },
+    };
+    return { prisma: Object.assign(prisma, signIns), rows };
+  }
+
+  const appOf = async (service: TechnicianLocationService, technicianId: string) =>
+    (await service.phones(office)).find((phone) => phone.technicianId === technicianId)!.app;
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('gives the newest time that technician’s phone signed in or renewed', async () => {
+    const { prisma } = withAccounts({
+      credentials: [{ authUserId: amyAccount, lastSignInAt: new Date('2026-11-02T14:00:00.000Z') }],
+      sessions: [
+        { authUserId: amyAccount, fromConsole: false, _max: { createdAt: new Date('2026-12-04T23:03:00.000Z') } },
+      ],
+    });
+    const { service } = start(prisma);
+
+    expect(await appOf(service, amy.id)).toEqual({
+      connected: false,
+      lastSeenAt: null,
+      lastUsedAt: '2026-12-04T23:03:00.000Z',
+      everSignedIn: true,
+    });
+  });
+
+  it('does not take a console session for the phone, and still counts it as having signed in', async () => {
+    const { prisma } = withAccounts({
+      sessions: [
+        // The same person at a desk on Tuesday, and on the phone the Monday before.
+        { authUserId: amyAccount, fromConsole: true, _max: { createdAt: new Date('2026-12-08T15:00:00.000Z') } },
+        { authUserId: amyAccount, fromConsole: false, _max: { createdAt: new Date('2026-11-30T17:53:00.000Z') } },
+        // Only ever the console.
+        { authUserId: kevinAccount, fromConsole: true, _max: { createdAt: new Date('2026-12-08T15:00:00.000Z') } },
+      ],
+    });
+    const { service } = start(prisma);
+
+    expect(await appOf(service, amy.id)).toMatchObject({
+      lastUsedAt: '2026-11-30T17:53:00.000Z',
+      everSignedIn: true,
+    });
+    expect(await appOf(service, kevin)).toMatchObject({ lastUsedAt: null, everSignedIn: true });
+  });
+
+  it('says an account has never signed in only when it has no sign-in and no session', async () => {
+    const { prisma } = withAccounts({
+      // Amy: an account made for her and never used. Kevin: no credential row at all.
+      credentials: [{ authUserId: amyAccount, lastSignInAt: null }],
+    });
+    const { service } = start(prisma);
+
+    const never = { connected: false, lastSeenAt: null, lastUsedAt: null, everSignedIn: false };
+    expect(await appOf(service, amy.id)).toEqual(never);
+    expect(await appOf(service, kevin)).toEqual(never);
+  });
+
+  it('counts a sign-in recorded on the account, though no session of it is left', async () => {
+    const { prisma } = withAccounts({
+      credentials: [{ authUserId: amyAccount, lastSignInAt: new Date('2026-09-10T14:00:00.000Z') }],
+    });
+    const { service } = start(prisma);
+
+    expect(await appOf(service, amy.id)).toMatchObject({ lastUsedAt: null, everSignedIn: true });
+  });
+
+  it('counts a phone that has said anything as signed in, whatever the records say', async () => {
+    // Nothing in the records for either of them.
+    const { prisma, rows } = withAccounts();
+    // Kevin's app held a connection before this process started.
+    rows.set(`${organizationId}/${kevin}`, {
+      organizationId,
+      technicianId: kevin,
+      appSeenAt: new Date('2026-12-08T15:47:55.000Z'),
+    });
+    const { service, presence } = start(prisma);
+    // Amy's is open now.
+    presence.connected(amy.id);
+
+    expect(await appOf(service, amy.id)).toMatchObject({ connected: true, everSignedIn: true });
+    expect(await appOf(service, kevin)).toMatchObject({
+      connected: false,
+      lastSeenAt: '2026-12-08T15:47:55.000Z',
+      everSignedIn: true,
+    });
+  });
+
+  it('asks only about the accounts of the asking organization’s technicians', async () => {
+    const { prisma } = withAccounts();
+    const { service } = start(prisma);
+
+    await service.phones(office);
+
+    const accounts = { authUserId: { in: [amyAccount, kevinAccount] } };
+    expect(prisma.authCredential.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: accounts }));
+    expect(prisma.authRefreshToken.groupBy).toHaveBeenCalledWith(expect.objectContaining({ where: accounts }));
+    // And reads only two columns of the account: never the password or the email.
+    expect(prisma.authCredential.findMany.mock.calls[0]![0].select).toEqual({
+      authUserId: true,
+      lastSignInAt: true,
+    });
+  });
+
+  it('leaves both out when the records cannot be read, says so in the log, and the map still answers', async () => {
+    const warned = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const { prisma } = withAccounts({
+      credentials: [{ authUserId: amyAccount, lastSignInAt: null }],
+    });
+    prisma.authRefreshToken.groupBy.mockRejectedValueOnce(new Error('database is away'));
+    const { service } = start(prisma);
+
+    const phones = await service.phones(office);
+
+    expect(phones).toHaveLength(2);
+    // Not "never signed in": nothing at all.
+    expect(phones[0]!.app).toEqual({ connected: false, lastSeenAt: null });
+    expect(warned).toHaveBeenCalledWith(
+      expect.objectContaining({ event: 'app_sign_ins_not_read', message: 'database is away' }),
+    );
+
+    // A reading that failed is not kept: the next ask reads again.
+    expect(await appOf(service, amy.id)).toEqual({
+      connected: false,
+      lastSeenAt: null,
+      lastUsedAt: null,
+      everSignedIn: false,
+    });
+  });
+
+  it('reads the records once for five minutes of the map asking, then again', async () => {
+    const started = Date.parse('2026-12-09T15:00:00.000Z');
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(started);
+    const { prisma } = withAccounts({
+      sessions: [
+        { authUserId: amyAccount, fromConsole: false, _max: { createdAt: new Date('2026-12-04T23:03:00.000Z') } },
+      ],
+    });
+    const { service } = start(prisma);
+
+    // Three consoles with the map open, each asking once a minute, for five minutes.
+    for (let minute = 0; minute < 5; minute += 1) {
+      clock.mockReturnValue(started + minute * 60_000);
+      await Promise.all([service.phones(office), service.phones(office), service.phones(office)]);
+    }
+    // Fifteen asks, one reading: the three that asked together shared it too.
+    expect(prisma.authRefreshToken.groupBy).toHaveBeenCalledTimes(1);
+    expect(prisma.authCredential.findMany).toHaveBeenCalledTimes(1);
+
+    clock.mockReturnValue(started + 4 * 60_000 + 59_000);
+    expect(await appOf(service, amy.id)).toMatchObject({ lastUsedAt: '2026-12-04T23:03:00.000Z' });
+    expect(prisma.authRefreshToken.groupBy).toHaveBeenCalledTimes(1);
+
+    clock.mockReturnValue(started + 5 * 60_000);
+    await service.phones(office);
+    expect(prisma.authRefreshToken.groupBy).toHaveBeenCalledTimes(2);
+    expect(prisma.authCredential.findMany).toHaveBeenCalledTimes(2);
+  });
+
+  it('a whole working day of the map open costs two reads every five minutes, whoever is looking', async () => {
+    const started = Date.parse('2026-12-09T13:00:00.000Z');
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(started);
+    const { prisma } = withAccounts();
+    const { service } = start(prisma);
+
+    // 7 AM to 6 PM Texas, five consoles, one ask a minute each: 3,300 asks.
+    for (let minute = 0; minute < 11 * 60; minute += 1) {
+      clock.mockReturnValue(started + minute * 60_000);
+      await Promise.all(Array.from({ length: 5 }, () => service.phones(office)));
+    }
+
+    expect(prisma.authRefreshToken.groupBy).toHaveBeenCalledTimes(132);
+    expect(prisma.authCredential.findMany).toHaveBeenCalledTimes(132);
+  });
+
+  it('reads again at once for a technician it has not asked about', async () => {
+    const { prisma } = withAccounts();
+    const { service } = start(prisma);
+    await service.phones(office);
+
+    prisma.userProfile.findMany.mockResolvedValue([
+      { id: amy.id, displayName: 'Amy Example', authUserId: amyAccount },
+      { id: kevin, displayName: 'Kevin Example', authUserId: kevinAccount },
+      { id: '00000000-0000-4000-8000-00000000000c', displayName: 'Nina Example', authUserId: 'auth-nina' },
+    ]);
+    await service.phones(office);
+
+    expect(prisma.authRefreshToken.groupBy).toHaveBeenCalledTimes(2);
+    expect(prisma.authRefreshToken.groupBy.mock.calls[1]![0].where).toEqual({
+      authUserId: { in: [amyAccount, kevinAccount, 'auth-nina'] },
+    });
+  });
+
+  it('keeps one organization’s reading from answering for another', async () => {
+    const { prisma } = withAccounts({
+      credentials: [{ authUserId: amyAccount, lastSignInAt: new Date('2026-09-10T14:00:00.000Z') }],
+    });
+    const { service } = start(prisma);
+    await service.phones(office);
+
+    const elsewhere = {
+      id: '00000000-0000-4000-8000-0000000000ee',
+      organizationId: '00000000-0000-4000-8000-0000000000aa',
+    } as AuthenticatedUser;
+    await service.phones(elsewhere);
+
+    // Asked again, under its own organization, though the accounts are the same in this fake.
+    expect(prisma.authRefreshToken.groupBy).toHaveBeenCalledTimes(2);
+  });
+
+  it('reads nothing, and claims nothing, when nobody listed has an account', async () => {
+    const { prisma } = withAccounts();
+    prisma.userProfile.findMany.mockResolvedValue([
+      { id: amy.id, displayName: 'Amy Example', authUserId: null },
+      { id: kevin, displayName: 'Kevin Example', authUserId: null },
+    ]);
+    const { service } = start(prisma);
+
+    expect(await appOf(service, amy.id)).toEqual({ connected: false, lastSeenAt: null });
+    expect(prisma.authCredential.findMany).not.toHaveBeenCalled();
+    expect(prisma.authRefreshToken.groupBy).not.toHaveBeenCalled();
+  });
+
+  it('claims nothing for somebody with no account among others who have one', async () => {
+    const { prisma } = withAccounts({
+      credentials: [{ authUserId: amyAccount, lastSignInAt: null }],
+    });
+    prisma.userProfile.findMany.mockResolvedValue([
+      { id: amy.id, displayName: 'Amy Example', authUserId: amyAccount },
+      { id: kevin, displayName: 'Kevin Example', authUserId: null },
+    ]);
+    const { service } = start(prisma);
+
+    expect(await appOf(service, amy.id)).toMatchObject({ everSignedIn: false });
+    expect(await appOf(service, kevin)).toEqual({ connected: false, lastSeenAt: null });
   });
 });

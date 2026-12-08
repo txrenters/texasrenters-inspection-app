@@ -335,8 +335,29 @@ export interface TechnicianPhone {
    * open. `lastSeenAt` is kept across a restart of the API, to within the few
    * minutes between a phone's reports; null means it has not been open since
    * that began to be kept.
+   *
+   * `lastUsedAt` and `everSignedIn` come from the sign-in records instead
+   * (2026-12-09), which go back as far as the account does. `lastSeenAt`
+   * began on 2026-12-08, so on a week of work orders done in Jobber every row
+   * had nothing to say but "Offline" -- for somebody who last opened the app on
+   * Friday and for somebody who had never signed in to it alike.
+   *
+   * - `lastUsedAt`: when this technician's phone last signed in or renewed
+   *   its sign-in. A phone renews on its own while the app runs, in a pocket
+   *   too, so this is the phone in touch with the server, not a person looking
+   *   at the app. Null when it never has.
+   * - `everSignedIn`: false only for an account that has never signed in
+   *   anywhere and whose phone has never said anything.
+   *
+   * Both are absent when the server could not read the records: the console
+   * then claims nothing, rather than "never".
    */
-  app: { connected: boolean; lastSeenAt: string | null };
+  app: {
+    connected: boolean;
+    lastSeenAt: string | null;
+    lastUsedAt?: string | null;
+    everSignedIn?: boolean;
+  };
   /** The phone's last report of how it records; null when it has never sent one. */
   tracking: ReportedTrackingStatus | null;
 }
@@ -369,7 +390,17 @@ export function applyPresenceToPhones(
     return {
       ...phone,
       // A close with no time of its own keeps the last one known.
-      app: { connected: event.connected, lastSeenAt: event.lastSeenAt ?? phone.app.lastSeenAt },
+      // The rest of what is known about the app -- its sign-in record -- is
+      // not the event's to say, and stays.
+      app: {
+        ...phone.app,
+        connected: event.connected,
+        lastSeenAt: event.lastSeenAt ?? phone.app.lastSeenAt,
+        // An app that connects has signed in, whatever the records said when
+        // the console last asked: without this, a close that carries no time
+        // would put "never signed in" back on a row that had just been open.
+        ...(event.connected && phone.app.everSignedIn === false ? { everSignedIn: true } : {}),
+      },
     };
   });
   return changed ? next : phones;

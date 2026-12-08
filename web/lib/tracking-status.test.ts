@@ -1,7 +1,13 @@
 import type { ReportedTrackingStatus } from '@texasrenters/shared';
 import { describe, expect, it } from 'vitest';
 
-import { phoneLine, trackingProblem, trackingSummary } from './tracking-status';
+import {
+  NEVER_SIGNED_IN,
+  phoneGivesReason,
+  phoneLine,
+  trackingProblem,
+  trackingSummary,
+} from './tracking-status';
 
 /**
  * Why a technician's marker is not moving, when their phone can say.
@@ -177,5 +183,103 @@ describe('what a phone says for a row with no fresh position', () => {
     expect(phoneLine(null, now)).toBeNull();
     expect(phoneLine(undefined, now)).toBeNull();
     expect(phoneLine({ app: { connected: false, lastSeenAt: 'not a time' }, tracking: null }, now)).toBeNull();
+  });
+});
+
+/**
+ * A row with nothing kept of its app being open (2026-12-09).
+ *
+ * When an app was last open began to be kept on 2026-12-08. On a week of work
+ * orders done in Jobber, five rows read "Offline" and nothing else, for a
+ * technician whose phone had last been in touch on Friday and for one whose
+ * account had never signed in. The sign-in records had both, back to the day
+ * each account was made.
+ */
+describe('what the sign-in records add to a row with nothing else to say', () => {
+  // Tuesday 2026-12-08, noon in Texas.
+  const now = Date.parse('2026-12-08T18:00:00.000Z');
+  const closed = (over: { lastSeenAt?: string | null; lastUsedAt?: string | null; everSignedIn?: boolean }) => ({
+    app: { connected: false, lastSeenAt: null, ...over },
+    tracking: null,
+  });
+
+  it('says when the phone was last in touch, by Texas’s clock', () => {
+    // 9:25 AM that morning.
+    expect(phoneLine(closed({ lastUsedAt: '2026-12-08T15:25:00.000Z', everSignedIn: true }), now)).toBe(
+      'Phone last seen 9:25 AM',
+    );
+  });
+
+  it('gives the day when that was earlier in the week, and only the date before that', () => {
+    expect(phoneLine(closed({ lastUsedAt: '2026-12-04T23:03:00.000Z', everSignedIn: true }), now)).toBe(
+      'Phone last seen Fri 5:03 PM',
+    );
+    expect(phoneLine(closed({ lastUsedAt: '2026-11-30T17:53:00.000Z', everSignedIn: true }), now)).toBe(
+      'Phone last seen Nov 30',
+    );
+  });
+
+  it('does not call it the app being used: a phone renews its sign-in on its own', () => {
+    // 5:17 on a Sunday morning, in nobody's hand.
+    const line = phoneLine(closed({ lastUsedAt: '2026-12-06T11:17:00.000Z', everSignedIn: true }), now);
+
+    expect(line).toBe('Phone last seen Sun 5:17 AM');
+    expect(line).not.toMatch(/used|open/i);
+  });
+
+  it('prefers when the app was last open, once that is kept', () => {
+    expect(
+      phoneLine(
+        closed({
+          lastSeenAt: '2026-12-08T15:47:00.000Z',
+          lastUsedAt: '2026-12-08T16:10:00.000Z',
+          everSignedIn: true,
+        }),
+        now,
+      ),
+    ).toBe('App last open 9:47 AM');
+  });
+
+  it('says an account has never signed in, on the server’s word alone', () => {
+    expect(phoneLine(closed({ lastUsedAt: null, everSignedIn: false }), now)).toBe(NEVER_SIGNED_IN);
+    expect(NEVER_SIGNED_IN).toBe('Never signed in to the app');
+    // Signed in somewhere, and no phone session to date it by: nothing to claim.
+    expect(phoneLine(closed({ lastUsedAt: null, everSignedIn: true }), now)).toBeNull();
+    // The server could not read the records: nothing, rather than "never".
+    expect(phoneLine(closed({}), now)).toBeNull();
+    expect(phoneLine(closed({ lastUsedAt: null }), now)).toBeNull();
+  });
+
+  it('says the app is open before any of it', () => {
+    expect(
+      phoneLine({ app: { connected: true, lastSeenAt: null, lastUsedAt: null, everSignedIn: false }, tracking: null }, now),
+    ).toBe('App open · no position yet');
+  });
+
+  it('claims nothing from a time that is not one', () => {
+    expect(phoneLine(closed({ lastUsedAt: 'not a time', everSignedIn: true }), now)).toBeNull();
+    expect(phoneLine(closed({ lastSeenAt: 'not a time', lastUsedAt: '2026-12-08T15:25:00.000Z' }), now)).toBe(
+      'Phone last seen 9:25 AM',
+    );
+  });
+});
+
+describe('whether the phone itself has said why it gives no position', () => {
+  it('has, when it refuses location, is paused, or is switched off', () => {
+    expect(
+      phoneGivesReason({
+        tracking: { ...healthy, recording: 'OFF', stoppedBecause: 'FOREGROUND_DENIED', foregroundPermission: 'DENIED' },
+      }),
+    ).toBe(true);
+    expect(phoneGivesReason({ tracking: { ...healthy, recording: 'OFF', stoppedBecause: 'PAUSED' } })).toBe(true);
+    expect(phoneGivesReason({ tracking: { ...healthy, servicesEnabled: false } })).toBe(true);
+  });
+
+  it('has not, when it is recording, stopped for office hours, or has never reported', () => {
+    expect(phoneGivesReason({ tracking: healthy })).toBe(false);
+    expect(phoneGivesReason({ tracking: { ...healthy, recording: 'OFF', stoppedBecause: 'OFF_HOURS' } })).toBe(false);
+    expect(phoneGivesReason({ tracking: null })).toBe(false);
+    expect(phoneGivesReason(null)).toBe(false);
+    expect(phoneGivesReason(undefined)).toBe(false);
   });
 });
