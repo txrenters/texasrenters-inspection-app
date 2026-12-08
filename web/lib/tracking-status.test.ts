@@ -1,7 +1,7 @@
 import type { ReportedTrackingStatus } from '@texasrenters/shared';
 import { describe, expect, it } from 'vitest';
 
-import { trackingProblem, trackingSummary } from './tracking-status';
+import { phoneLine, trackingProblem, trackingSummary } from './tracking-status';
 
 /**
  * Why a technician's marker is not moving, when their phone can say.
@@ -78,5 +78,104 @@ describe('the phone in one line', () => {
     expect(trackingSummary({ ...healthy, platform: 'android', updateId: null })).toMatch(
       /^Android · app 1.1.0 · embedded build/,
     );
+  });
+});
+
+/**
+ * A row with no fresh position, and what its phone has to say (2026-12-08).
+ *
+ * The office opened the map on a Tuesday morning to five technicians
+ * "Offline" and "No position reported", and could not tell a phone that will
+ * not give its location from an app nobody had opened since Friday.
+ */
+describe('what a phone says for a row with no fresh position', () => {
+  // Tuesday 2026-12-08, 9:30 AM in Texas.
+  const now = Date.parse('2026-12-08T15:30:00.000Z');
+  const refused: ReportedTrackingStatus = {
+    ...healthy,
+    recording: 'OFF',
+    stoppedBecause: 'FOREGROUND_DENIED',
+    foregroundPermission: 'DENIED',
+    reportedAt: '2026-12-08T15:29:00.000Z',
+  };
+
+  it('says the app is open and why there is no position, for a phone that refuses location', () => {
+    expect(
+      phoneLine({ app: { connected: true, lastSeenAt: '2026-12-08T15:29:00.000Z' }, tracking: refused }, now),
+    ).toBe('App open · the phone does not allow location');
+  });
+
+  it.each([
+    ['PAUSED', 'App open · location sharing is paused in the app'],
+    ['UNAVAILABLE', 'App open · location is turned off on the phone'],
+    ['UNSUPPORTED', 'App open · this app version cannot record location'],
+    [null, 'App open · the phone is not recording location'],
+  ] as const)('names why recording is off with the app open: %s', (stoppedBecause, line) => {
+    expect(
+      phoneLine(
+        { app: { connected: true, lastSeenAt: null }, tracking: { ...refused, stoppedBecause, foregroundPermission: 'GRANTED' } },
+        now,
+      ),
+    ).toBe(line);
+  });
+
+  it('says the app is open and waiting, for a phone recording that has sent nothing yet', () => {
+    expect(phoneLine({ app: { connected: true, lastSeenAt: null }, tracking: healthy }, now)).toBe(
+      'App open · no position yet',
+    );
+    // Before the phone has said anything about itself either.
+    expect(phoneLine({ app: { connected: true, lastSeenAt: null }, tracking: null }, now)).toBe(
+      'App open · no position yet',
+    );
+  });
+
+  it('reads the app open outside office hours as the rule, not as waiting', () => {
+    expect(
+      phoneLine(
+        { app: { connected: true, lastSeenAt: null }, tracking: { ...healthy, recording: 'OFF', stoppedBecause: 'OFF_HOURS' } },
+        now,
+      ),
+    ).toBe('App open · outside office hours');
+  });
+
+  it('gives the time the app was last open today, in Texas', () => {
+    // 8:14 AM in Texas the same morning.
+    expect(
+      phoneLine({ app: { connected: false, lastSeenAt: '2026-12-08T14:14:00.000Z' }, tracking: healthy }, now),
+    ).toBe('App last open 8:14 AM');
+  });
+
+  it('gives the day too when the app has not been opened today', () => {
+    // Friday 2026-12-04, 5:04 PM in Texas: the last anybody was seen before that Monday.
+    expect(
+      phoneLine({ app: { connected: false, lastSeenAt: '2026-12-04T23:04:00.000Z' }, tracking: healthy }, now),
+    ).toBe('App last open Fri 5:04 PM');
+  });
+
+  it('gives only the date once it is more than a week back', () => {
+    expect(
+      phoneLine({ app: { connected: false, lastSeenAt: '2026-11-30T17:53:00.000Z' }, tracking: null }, now),
+    ).toBe('App last open Nov 30');
+  });
+
+  it('counts the day by Texas, not by the reader: late evening in Manila is still that morning', () => {
+    // 11:50 PM Monday in Texas is Tuesday already in UTC and in Manila.
+    const lateMonday = '2026-12-08T05:50:00.000Z';
+    expect(phoneLine({ app: { connected: false, lastSeenAt: lateMonday }, tracking: null }, now)).toBe(
+      'App last open Mon 11:50 PM',
+    );
+  });
+
+  it('keeps the reason the phone last gave, after the app has closed', () => {
+    expect(
+      phoneLine({ app: { connected: false, lastSeenAt: '2026-12-03T21:59:00.000Z' }, tracking: refused }, now),
+    ).toBe('App last open Thu 3:59 PM · the phone does not allow location');
+  });
+
+  it('claims nothing for a phone that has never reported, or while the phones load', () => {
+    expect(phoneLine({ app: { connected: false, lastSeenAt: null }, tracking: null }, now)).toBeNull();
+    expect(phoneLine(null, now)).toBeNull();
+    expect(phoneLine(undefined, now)).toBeNull();
+    expect(phoneLine({ app: { connected: false, lastSeenAt: 'not a time' }, tracking: null }, now)).toBeNull();
   });
 });

@@ -13,6 +13,7 @@ import type {
   TechnicianAssignments,
   TechnicianDayTimeline,
   TechnicianRoute,
+  TechnicianPhone,
   TechnicianPosition,
   TechnicianTrail,
   AdminAuditEvent,
@@ -196,6 +197,7 @@ export const keys = {
   inspectionFindings: (id: string, page: number, reviewStatus: string, kind = 'ALL') =>
     ['admin', 'inspection', id, 'findings', page, reviewStatus, kind] as const,
   technicianLocations: ['technician-locations'] as const,
+  technicianPhones: ['technician-phones'] as const,
   propertyLocations: ['property-locations'] as const,
   technicianRoute: (id: string, date: string) => ['technician-route', id, date] as const,
   technicianTimeline: (id: string, date: string) =>
@@ -943,6 +945,22 @@ export const useTechnicianLocations = (enabled = true) =>
     // identical to nobody moving. A minute rather than five: two consoles
     // fetching five minutes apart showed one technician online on one and
     // offline on the other.
+    refetchInterval: 60_000,
+    enabled,
+  });
+/**
+ * Every technician's phone: whether the app is open, when it last was, and
+ * what the phone says about recording (2026-12-08).
+ *
+ * Beside the positions because a phone that has never sent a position has no
+ * row among them, and that is the phone the office most needs a reason for.
+ * The same minute as the positions, for the same reason: it is the safety net
+ * under the socket's `technician:presence`.
+ */
+export const useTechnicianPhones = (enabled = true) =>
+  useQuery({
+    queryKey: keys.technicianPhones,
+    queryFn: ({ signal }) => api<TechnicianPhone[]>('/api/v1/admin/technician-phones', { signal }),
     refetchInterval: 60_000,
     enabled,
   });

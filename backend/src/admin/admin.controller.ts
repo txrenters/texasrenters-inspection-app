@@ -1289,6 +1289,22 @@ export class AdminController {
   }
 
   /**
+   * Every technician's phone: whether the app is open, when it last was, and
+   * what the phone says about recording (2026-12-08).
+   *
+   * Beside the positions rather than in them, because a phone that has never
+   * sent a position has no row there -- and that phone is the one the office
+   * most needs a reason for. The same key as the positions: when a named
+   * person's app was open is a fact of the same kind as where they were.
+   */
+  @Get('technician-phones')
+  @ApiTags(CONSOLE_MAP_TAG)
+  @RequirePermissions('technicians:locate')
+  technicianPhones(@Req() request: AuthenticatedRequest) {
+    return this.locations.phones(request.user);
+  }
+
+  /**
    * The organization's recent notifications, the same for every account.
    *
    * The same permission the realtime room is joined on, so the list cannot

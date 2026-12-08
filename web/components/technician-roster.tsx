@@ -5,10 +5,11 @@ import type {
   JobberOnlyStop,
   TechnicianAssignments,
   TechnicianDayTimeline,
+  TechnicianPhone,
   TechnicianPosition,
   TechnicianRoute,
 } from '@texasrenters/shared';
-import { isFinishedStatus, isLocationPaused } from '@texasrenters/shared';
+import { isFinishedStatus, isLocationPaused, presenceOfTechnician } from '@texasrenters/shared';
 import { CheckIcon, LocateFixedIcon, MapPinIcon, PlusIcon } from 'lucide-react';
 
 import { SECTION_LABEL } from '@/components/panel';
@@ -18,6 +19,7 @@ import { Button } from '@/components/ui/button';
 import { INSPECTION_TYPE_CHILDREN } from '@/lib/admin-navigation';
 import { businessTimeOfDay } from '@/lib/clock';
 import { formatDistance, formatDuration, formatRelative, humanize } from '@/lib/format';
+import { phoneLine } from '@/lib/tracking-status';
 import { cn } from '@/lib/utils';
 import {
   arrivalTime,
@@ -71,6 +73,35 @@ export interface RosterEntry {
    */
   jobberOnly?: JobberOnlyStop[];
   position: TechnicianPosition | null;
+  /**
+   * Their phone, with or without a position (2026-12-08): whether the app is
+   * open, when it last was, and what it says about recording. Undefined until
+   * the phones have loaded, and for somebody the server lists no phone for.
+   */
+  phone?: TechnicianPhone | null;
+}
+
+/** Whether they are out there now, by their position or by their app being open. */
+export const rosterPresence = (entry: Pick<RosterEntry, 'position' | 'phone'>, now = Date.now()) =>
+  presenceOfTechnician(entry.position, entry.phone, now);
+
+/**
+ * The line under a name: where they were last heard from, and why not since.
+ *
+ * Unchanged for anybody reporting. For somebody who is not, it says what their
+ * phone last said -- see `phoneLine` -- before the age of the position, which
+ * on its own ("4 days ago") never said whether to worry.
+ */
+export function rosterLine(entry: Pick<RosterEntry, 'position' | 'phone'>, now = Date.now()): string {
+  const { position } = entry;
+  if (position && isLocationPaused(position, now))
+    return `App open · location paused since ${
+      businessTimeOfDay(position.recordedAt) ?? formatRelative(position.recordedAt)
+    }`;
+  const phone = rosterPresence(entry, now) === 'ONLINE' && position ? null : phoneLine(entry.phone, now);
+  if (!position) return phone ?? 'No position reported';
+  const heard = formatRelative(position.recordedAt);
+  return phone ? `${phone} · position ${heard}` : heard;
 }
 
 /**
@@ -106,6 +137,7 @@ const dayCount = (entry: RosterEntry) => entry.stops.length + (entry.jobberOnly?
 export function buildRoster(
   positions: readonly TechnicianPosition[],
   assignments: readonly TechnicianAssignments[],
+  phones: readonly TechnicianPhone[] = [],
 ): RosterEntry[] {
   const entries = new Map<string, RosterEntry>();
 
@@ -128,6 +160,13 @@ export function buildRoster(
         stops: [],
         position,
       });
+  }
+
+  // Each person's phone, onto the row they already have. A phone never adds a
+  // row: who is on the page is decided by work and by positions, as before.
+  for (const phone of phones) {
+    const existing = entries.get(phone.technicianId);
+    if (existing) existing.phone = phone;
   }
 
   // Working people first, then by name. Somebody with stops is the reason this
@@ -207,9 +246,16 @@ function JobberOnlyList({
   );
 }
 
-function Dot({ position }: { position: TechnicianPosition | null }) {
-  // Open in the app counts as live, whatever the location is doing.
-  if (position?.app?.connected)
+function Dot({
+  position,
+  phone,
+}: {
+  position: TechnicianPosition | null;
+  phone?: TechnicianPhone | null;
+}) {
+  // Open in the app counts as live, whatever the location is doing -- and
+  // whether or not the phone has ever given one.
+  if (position?.app?.connected || phone?.app.connected)
     return <span aria-hidden="true" className="bg-map-technician block size-2.5 shrink-0 rounded-full" />;
 
   if (!position)
@@ -388,6 +434,7 @@ export function TechnicianRoster({
         // The day as the inspections recorded it, preferred wherever it exists.
         const actual = selected ? actualVisits(entry.stops) : new Map<string, never>();
         const actualTotals = actualDayTotals(actual);
+        const line = rosterLine(entry);
         return (
           <li key={entry.technicianId}>
             <button
@@ -403,7 +450,7 @@ export function TechnicianRoster({
               onClick={() => onSelect(selected ? null : entry.technicianId)}
               type="button"
             >
-              <Dot position={entry.position} />
+              <Dot phone={entry.phone} position={entry.position} />
               <span className="min-w-0 flex-1">
                 <span className="flex min-w-0 items-center gap-1.5">
                   <span className="truncate text-sm font-medium">{entry.displayName}</span>
@@ -416,7 +463,7 @@ export function TechnicianRoster({
                     />
                   ) : null}
                 </span>
-                <span className="text-muted-foreground block truncate text-xs">
+                <span className="text-muted-foreground block truncate text-xs" title={line}>
                   {/* Where they are, when the trail puts them at one of the
                       day's properties -- the question somebody opening this
                       row is usually asking. */}
@@ -424,14 +471,9 @@ export function TechnicianRoster({
                     <span className="text-foreground">At {here.stop.propertyName} · </span>
                   ) : null}
                   {/* Said when the app is open but the location has stopped, so
-                      nobody takes the pin for where they are now. */}
-                  {entry.position && isLocationPaused(entry.position)
-                    ? `App open · location paused since ${
-                        businessTimeOfDay(entry.position.recordedAt) ?? formatRelative(entry.position.recordedAt)
-                      }`
-                    : entry.position
-                      ? formatRelative(entry.position.recordedAt)
-                      : 'No position reported'}
+                      nobody takes the pin for where they are now -- and, for
+                      somebody not reporting, what their phone last said. */}
+                  {line}
                 </span>
               </span>
               <span className="text-muted-foreground shrink-0 text-xs tabular-nums">
