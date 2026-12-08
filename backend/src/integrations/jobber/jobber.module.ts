@@ -33,6 +33,7 @@ import { JobberMappingService } from './jobber.mapping.service';
 import { JobberOAuthService } from './jobber.oauth.service';
 import { JobberService } from './jobber.service';
 import { JobberTokenService } from './jobber.tokens.service';
+import { JobberTaskService } from './jobber-task.service';
 import { ScheduleItemService } from './schedule-item.service';
 import { ScheduleJobberJobService } from './schedule-jobber-job.service';
 import { ScheduleJobberRequestService } from './schedule-jobber-request.service';
@@ -59,6 +60,8 @@ import { ScheduleJobberRequestService } from './schedule-jobber-request.service'
     JobberVisitDetailsService,
     JobberVisitChangeService,
     ScheduleItemService,
+    // Jobber's own tasks on the Schedule (2026-12-08): read by the sync, shown by the day.
+    JobberTaskService,
     ScheduleJobberJobService,
     ScheduleJobberRequestService,
     JobberSyncWorker,

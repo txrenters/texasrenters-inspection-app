@@ -74,6 +74,43 @@ export const jobberVisitsPageSchema = z.object({
   }),
 });
 
+/**
+ * A task on Jobber's calendar, as `TASKS_QUERY` asks for it (2026-12-08). Not a
+ * visit: it has no job, and nothing is made from it here.
+ */
+export const jobberTaskSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().nullish(),
+  instructions: z.string().nullish(),
+  // Null for a task with no day: not stored, and not on the Schedule.
+  startAt: z.string().datetime({ offset: true }).nullish(),
+  endAt: z.string().datetime({ offset: true }).nullish(),
+  allDay: z.boolean().nullish(),
+  isComplete: z.boolean().nullish(),
+  client: z.object({ id: z.string(), name: z.string().nullish() }).nullish(),
+  assignedUsers: z
+    .object({
+      nodes: z.array(
+        z.object({
+          id: z.string(),
+          email: z.object({ raw: z.string().nullish() }).nullish(),
+          name: z.object({ full: z.string().nullish() }).nullish(),
+        }),
+      ),
+    })
+    .nullish(),
+  property: z.object({ id: z.string(), address: address.nullish() }).nullish(),
+});
+
+export const jobberTasksPageSchema = z.object({
+  tasks: z.object({
+    nodes: z.array(jobberTaskSchema),
+    pageInfo: z.object({ hasNextPage: z.boolean(), endCursor: z.string().nullish() }),
+  }),
+});
+
+export type JobberTaskPayload = z.infer<typeof jobberTaskSchema>;
+
 export type JobberVisit = z.infer<typeof jobberVisitSchema>;
 export type JobberVisitsPage = z.infer<typeof jobberVisitsPageSchema>;
 

@@ -106,6 +106,64 @@ export const visitsQuery = (detailsField: string | null = VISIT_DETAILS_FIELD) =
   }
 `;
 
+/**
+ * The tasks on Jobber's calendar in a date window (2026-12-08): "Key
+ * information", "Get Materials". Not visits, so `visits` above never returns
+ * them. Read by the scheduled sync, once a run, after the visits.
+ *
+ * `Task`'s fields are as the live schema printed them on 2026-11-25. Priced as
+ * `first` x the fields asked for, like every connection here, so only what the
+ * Schedule's popup shows is selected.
+ */
+export const TASKS_QUERY = `
+  query ScheduleTasks($first: Int!, $after: String, $startAfter: ISO8601DateTime, $startBefore: ISO8601DateTime) {
+    tasks(
+      first: $first
+      after: $after
+      filter: { startAt: { after: $startAfter, before: $startBefore } }
+    ) {
+      nodes {
+        id
+        title
+        instructions
+        startAt
+        endAt
+        allDay
+        isComplete
+        client {
+          id
+          name
+        }
+        assignedUsers(first: 5) {
+          nodes {
+            id
+            email {
+              raw
+            }
+            name {
+              full
+            }
+          }
+        }
+        property {
+          id
+          address {
+            street1
+            street2
+            city
+            province
+            postalCode
+          }
+        }
+      }
+      pageInfo {
+        hasNextPage
+        endCursor
+      }
+    }
+  }
+`;
+
 export const ACCOUNT_QUERY = 'query GetAccount { account { id name } }';
 
 /**

@@ -67,6 +67,16 @@ export interface ScheduleDayItem {
   buildingId?: string | null;
   /** Made while the office was testing: here only until go-live, then left behind. */
   mode: 'test' | 'live';
+  /**
+   * Jobber's own task, as the sync last read it (2026-12-08): "Key
+   * information". Shown and never changed here -- it cannot be ticked or
+   * deleted from this app. Absent for one made in this app.
+   */
+  source?: 'jobber';
+  /** Who Jobber has on it, by name, a technician here or not. Only with `source`. */
+  jobberTeam?: string[];
+  /** The client Jobber has it under. Only with `source`. */
+  client?: string | null;
 }
 
 /** Somebody a task can be given to. */

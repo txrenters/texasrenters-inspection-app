@@ -18,6 +18,7 @@ import { jobberWorkByTechnician, type JobberWorkByTechnician } from './jobber-ma
 import { layChanges, pendingOf, type StoredVisitChange } from './jobber-visit-change';
 import { JobberVisitChangeService } from './jobber-visit-change.service';
 import { getJobberConfig } from './jobber.config';
+import { JobberTaskService } from './jobber-task.service';
 import { jobberVisitSchema } from './jobber.schemas';
 import { ScheduleItemService } from './schedule-item.service';
 
@@ -32,6 +33,7 @@ export class JobberDayService {
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(JobberVisitChangeService) private readonly visitChanges: JobberVisitChangeService,
     @Inject(ScheduleItemService) private readonly scheduleItems: ScheduleItemService,
+    @Inject(JobberTaskService) private readonly jobberTasks: JobberTaskService,
   ) {}
 
   async day(organizationId: string, query?: string): Promise<JobberDayComparison> {
@@ -146,11 +148,17 @@ export class JobberDayService {
 
     // The tasks and events the office made on the Schedule for the day
     // (2026-12-01): the app's own, read beside the visits. Empty while off.
-    const items = await this.scheduleItems.forDay(
-      organizationId,
-      date,
-      new Map([...people.values()].map((person) => [person.id, person.displayName])),
-    );
+    // And Jobber's own tasks of the day (2026-12-08: "Key information"), from
+    // what the sync stored: shown whatever the switch is at, and never changed here.
+    const [made, jobberTasks] = await Promise.all([
+      this.scheduleItems.forDay(
+        organizationId,
+        date,
+        new Map([...people.values()].map((person) => [person.id, person.displayName])),
+      ),
+      this.jobberTasks.forDay(organizationId, { start, end }, [...people.values()]),
+    ]);
+    const items = [...jobberTasks, ...made];
 
     const comparison = compareJobberDay({
       date,

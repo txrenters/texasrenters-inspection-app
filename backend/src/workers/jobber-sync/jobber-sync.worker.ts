@@ -40,6 +40,7 @@ import {
   VISIT_DETAILS_FIELD,
   VISITS_BY_IDS_QUERY,
 } from '../../integrations/jobber/jobber.queries';
+import { JobberTaskService } from '../../integrations/jobber/jobber-task.service';
 import { workOrderVisit, type WorkOrderVisit } from '../../integrations/jobber/jobber-work-order-visit';
 import { jobberVisitsPageSchema, type JobberVisit } from '../../integrations/jobber/jobber.schemas';
 import {
@@ -283,6 +284,7 @@ export class JobberSyncWorker {
     // spec proves the running app hands both over.
     @Optional() @Inject(TechnicianEventsGateway) private readonly technicianEvents?: TechnicianEventsGateway,
     @Optional() @Inject(CacheInvalidationService) private readonly cacheInvalidation?: CacheInvalidationService,
+    @Optional() @Inject(JobberTaskService) private readonly tasks?: JobberTaskService,
   ) {}
 
   /**
@@ -434,6 +436,26 @@ export class JobberSyncWorker {
             reason: error instanceof Error ? error.message : String(error),
           }),
         );
+
+      // Jobber's tasks of the same window (2026-12-08: "Key information"), for
+      // the Schedule: one more query a run, a page of 50. Only for the rolling
+      // window -- a backfill of visits says nothing about tasks. Nor does it
+      // fail the run: the visits are done and recorded, and a query Jobber
+      // refuses is not sent again (`JobberTaskService.refused`).
+      if (!over && this.tasks)
+        await this.tasks
+          .sync(organizationId, window, correlationId)
+          .then((tasks) => {
+            if (tasks && (tasks.written || tasks.removed || tasks.truncated))
+              this.logger.log({ event: 'jobber_tasks_synced', correlationId, ...tasks });
+          })
+          .catch((error) =>
+            this.logger.warn({
+              event: 'jobber_task_sync_failed',
+              correlationId,
+              reason: error instanceof Error ? error.message : String(error),
+            }),
+          );
 
       await this.prisma.jobberConnection.update({
         where: { organizationId },

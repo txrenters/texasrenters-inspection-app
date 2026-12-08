@@ -30,7 +30,7 @@ function service({ visits = [] as unknown[], inspections = [] as unknown[] } = {
     changes: jest.fn().mockResolvedValue([]),
     people: jest.fn().mockResolvedValue([]),
   };
-  const days = new JobberDayService(prisma as never, visitChanges as never, {} as never);
+  const days = new JobberDayService(prisma as never, visitChanges as never, {} as never, {} as never);
   return { days, prisma };
 }
 

@@ -486,7 +486,11 @@ describe("the Day view's read of a work order that follows a visit", () => {
       people: jest.fn().mockResolvedValue([]),
     };
     const scheduleItems = { forDay: jest.fn().mockResolvedValue([]) };
-    return { days: new JobberDayService(prisma as never, visitChanges as never, scheduleItems as never), prisma };
+    const jobberTasks = { forDay: jest.fn().mockResolvedValue([]) };
+    return {
+      days: new JobberDayService(prisma as never, visitChanges as never, scheduleItems as never, jobberTasks as never),
+      prisma,
+    };
   }
 
   it('draws the work order and its visit as one card, from what the sync stored', async () => {

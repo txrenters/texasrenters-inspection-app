@@ -477,6 +477,7 @@ model Organization {
   jobberMirrorCursors  JobberMirrorCursor[]
   jobberVisitChanges   JobberVisitChange[]
   jobberMismatchChecks JobberMismatchCheck[]
+  jobberTasks          JobberTask[]
   scheduleItems        ScheduleItem[]
   scheduleJobberJobs   ScheduleJobberJob[]
   scheduleJobberRequests ScheduleJobberRequest[]
@@ -3329,6 +3330,27 @@ model ScheduleItem {
 
   @@unique([organizationId, requestKey])
   @@index([organizationId, mode, day])
+}
+
+/// A task on Jobber's calendar, as the sync last read it (2026-12-08): "Key
+/// information", "Get Materials". Not a visit and not an inspection. Jobber's
+/// copy only: the app never writes one, and a task Jobber no longer has in the
+/// sync's window is deleted here. Its instructions can hold key and lockbox
+/// codes, so it is read only by the office's Schedule.
+model JobberTask {
+  id             String       @id @default(uuid()) @db.Uuid
+  organizationId String       @db.Uuid
+  jobberTaskId   String
+  /// When Jobber has it. A task with no day is not stored.
+  startAt        DateTime
+  /// The task as Jobber sent it.
+  payload        Json
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, jobberTaskId])
+  @@index([organizationId, startAt])
 }
 
 /// The daily check that work here and in Jobber agree (2026-12-04): one row a

@@ -33,11 +33,17 @@ export function durationWords(minutes: number): string {
  * A task's or an event's popup on the calendar (2026-12-01), in the shape of a
  * visit's: what it is, Completed for a task, its details, who, when, Delete.
  * It is the app's own, so there is nothing of Jobber's to open from it.
+ *
+ * One of Jobber's own tasks (2026-12-08, "Key information") is shown in the
+ * same popup and changed nowhere here: no tick, no Delete, and so no request
+ * from it at all. Its client and everyone Jobber has on it are as Jobber says.
  */
 export function ScheduleItemPopup({ item, onClose }: { item: ScheduleDayItem; onClose: () => void }) {
   const action = useScheduleItemAction();
   const [confirm, setConfirm] = useState(false);
   const task = item.kind === 'TASK';
+  const jobber = item.source === 'jobber';
+  const team = jobber ? (item.jobberTeam ?? []).map((name) => ({ key: name, name })) : item.team.map((member) => ({ key: member.technicianId, name: member.name }));
   return (
     <div className="text-sm">
       <div className="flex items-center justify-end px-3 pt-2">
@@ -48,9 +54,11 @@ export function ScheduleItemPopup({ item, onClose }: { item: ScheduleDayItem; on
       <div className="space-y-3 px-4 pb-3">
         <div>
           <p className="text-heading leading-snug font-semibold">{item.title}</p>
-          <p className="text-muted-foreground text-xs">{task ? 'Task' : 'Event'}</p>
+          <p className="text-muted-foreground text-xs">{jobber ? 'Task in Jobber' : task ? 'Task' : 'Event'}</p>
         </div>
-        {task ? (
+        {jobber ? (
+          <p>{item.completed ? 'Completed in Jobber' : 'Not completed in Jobber'}</p>
+        ) : task ? (
           <label className="flex w-fit cursor-pointer items-center gap-2">
             <Checkbox
               checked={item.completed}
@@ -68,7 +76,8 @@ export function ScheduleItemPopup({ item, onClose }: { item: ScheduleDayItem; on
         ) : null}
         {item.details ? (
           <section>
-            <h3 className="font-semibold">{task ? 'Instructions' : 'Details'}</h3>
+            <h3 className="font-semibold">{task && !jobber ? 'Instructions' : 'Details'}</h3>
+            {jobber && item.client ? <p className="mt-0.5 font-medium">{item.client}</p> : null}
             <p className="text-muted-foreground mt-0.5 max-h-40 overflow-y-auto whitespace-pre-line">{item.details}</p>
           </section>
         ) : null}
@@ -76,9 +85,9 @@ export function ScheduleItemPopup({ item, onClose }: { item: ScheduleDayItem; on
           <section>
             <h3 className="font-semibold">Team</h3>
             <div className="mt-1 flex flex-wrap gap-1.5">
-              {item.team.length ? (
-                item.team.map((member) => (
-                  <span className="bg-muted flex min-w-0 items-center gap-1.5 rounded-full py-0.5 pr-2 pl-0.5" key={member.technicianId}>
+              {team.length ? (
+                team.map((member) => (
+                  <span className="bg-muted flex min-w-0 items-center gap-1.5 rounded-full py-0.5 pr-2 pl-0.5" key={member.key}>
                     <PersonDisc name={member.name} />
                     <span className="truncate">{member.name}</span>
                   </span>
@@ -93,7 +102,7 @@ export function ScheduleItemPopup({ item, onClose }: { item: ScheduleDayItem; on
           <h3 className="font-semibold">Start</h3>
           <p className="mt-0.5">{formatScheduledDate(item.date)}</p>
           <p>
-            {businessTimeOfDay(item.startAt) ?? 'Anytime'} · {durationWords(item.durationMinutes)}
+            {jobber && !item.startAt ? 'Anytime' : `${businessTimeOfDay(item.startAt) ?? 'Anytime'} · ${durationWords(item.durationMinutes)}`}
           </p>
         </section>
       </div>
@@ -107,11 +116,17 @@ export function ScheduleItemPopup({ item, onClose }: { item: ScheduleDayItem; on
           {action.error instanceof Error ? action.error.message : 'It could not be changed.'}
         </p>
       ) : null}
-      <div className="flex justify-end px-3 pb-3">
-        <Button disabled={action.isPending} onClick={() => setConfirm(true)} size="sm" variant="outline">
-          Delete
-        </Button>
-      </div>
+      {jobber ? (
+        <p className="bg-muted mx-3 mb-3 rounded-md px-3 py-2 text-xs" role="note">
+          From Jobber. To change it, change it in Jobber.
+        </p>
+      ) : (
+        <div className="flex justify-end px-3 pb-3">
+          <Button disabled={action.isPending} onClick={() => setConfirm(true)} size="sm" variant="outline">
+            Delete
+          </Button>
+        </div>
+      )}
       <AlertDialog onOpenChange={setConfirm} open={confirm}>
         <AlertDialogContent>
           <AlertDialogHeader>

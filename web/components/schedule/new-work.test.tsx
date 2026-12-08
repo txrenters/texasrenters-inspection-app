@@ -1026,6 +1026,51 @@ describe('a task’s popup', () => {
     expect(screen.getByText('Event')).toBeTruthy();
     expect(screen.queryByRole('checkbox', { name: 'Completed' })).toBeNull();
   });
+
+  // Jobber's own task (2026-12-08: "can we also get the key information?"). Invented addresses and codes.
+  const jobberTask = (over: Partial<ScheduleDayItem> = {}) =>
+    item({
+      id: 'jobber-task:task-keys',
+      title: 'Key information',
+      details: '1 Example St (Key #2) 2 Sample Ave (Key #1 and LB Code: 0000)',
+      durationMinutes: 1440,
+      team: [{ technicianId: BEN, name: 'Ben Sample' }],
+      address: '100 Example Fwy, Ste 1, Houston, Texas 77000',
+      mode: 'live',
+      source: 'jobber',
+      jobberTeam: ['Ben Sample', 'Sam Outside'],
+      client: 'EXAMPLE OFFICE',
+      ...over,
+    });
+
+  it("shows one of Jobber's tasks as Jobber has it: its client, its details, everyone on it, and where", () => {
+    mountPopup(jobberTask());
+    expect(screen.getByText('Key information')).toBeTruthy();
+    expect(screen.getByText('Task in Jobber')).toBeTruthy();
+    expect(screen.getByText('EXAMPLE OFFICE')).toBeTruthy();
+    expect(screen.getByText('1 Example St (Key #2) 2 Sample Ave (Key #1 and LB Code: 0000)')).toBeTruthy();
+    expect(screen.getByText('Ben Sample')).toBeTruthy();
+    // Somebody Jobber has on it who is not a technician here is still named.
+    expect(screen.getByText('Sam Outside')).toBeTruthy();
+    expect(screen.getByText('100 Example Fwy, Ste 1, Houston, Texas 77000')).toBeTruthy();
+    expect(screen.getByText('Anytime')).toBeTruthy();
+    expect(screen.getByText('Not completed in Jobber')).toBeTruthy();
+  });
+
+  it("cannot tick or delete one of Jobber's tasks, and sends nothing", () => {
+    mountPopup(jobberTask({ completed: true }));
+    expect(screen.getByText('Completed in Jobber')).toBeTruthy();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+    expect(screen.getByRole('note').textContent).toContain('change it in Jobber');
+    expect(calls.made).toEqual([]);
+  });
+
+  it("puts one of Jobber's tasks in the column of the technician it is for", () => {
+    const rows = calendarRows(day([jobberTask()]));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ key: 'item:jobber-task:task-keys', technicianIds: [BEN], property: 'Key information' });
+  });
 });
 
 describe("a work order's job, named as the office names one in Jobber", () => {

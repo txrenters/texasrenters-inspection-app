@@ -10,6 +10,7 @@ import { ChecklistPrefillService } from '../src/technician/checklist-prefill.ser
 import { MediaProcessingService } from '../src/technician/media-processing.service';
 import { RecordingSummaryService } from '../src/technician/recording-summary.service';
 import { CacheInvalidationService } from '../src/cache/cache-invalidation.service';
+import { JobberTaskService } from '../src/integrations/jobber/jobber-task.service';
 import { CacheModule } from '../src/cache/cache.module';
 import { RedisCacheConnection } from '../src/cache/redis-cache.connection';
 import { PrismaService } from '../src/common/prisma.service';
@@ -126,10 +127,13 @@ describe('the Jobber module', () => {
     const worker = moduleRef.get(JobberSyncWorker) as unknown as {
       technicianEvents?: unknown;
       cacheInvalidation?: unknown;
+      tasks?: unknown;
     };
 
     expect(worker.technicianEvents).toBeInstanceOf(TechnicianEventsGateway);
     expect(worker.cacheInvalidation).toBeInstanceOf(CacheInvalidationService);
+    // Without it the sync runs as before and Jobber's tasks are never read (2026-12-08).
+    expect(worker.tasks).toBeInstanceOf(JobberTaskService);
   });
 });
 
