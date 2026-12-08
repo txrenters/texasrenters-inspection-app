@@ -13,10 +13,10 @@ import type { RenderOptions } from './render-report-pdf';
  */
 const PHOTO_WIDTH = 640;
 /**
- * Caps the work one comparison can do. Two inspections' photographs, so more
- * than an inspection report's 60. Taken in the order the PDF prints them -- each
- * room's first few, then the rest -- so the cap thins the pages at the end,
- * never a room's own.
+ * Caps the work one comparison can do. Taken in the order the PDF prints them
+ * -- each room's first few, then the rest -- so the cap thins the pages at the
+ * end, never a room's own, and the PDF says how many it left for the online
+ * report.
  */
 const MAX_EMBEDDED_PHOTOS = 180;
 const PHOTO_CONCURRENCY = 6;
