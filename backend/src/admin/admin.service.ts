@@ -82,6 +82,7 @@ import { answerByMove, withdrawRescheduleRequests } from '../common/reschedule-r
 import { TBP_TITLE_MARKER } from '../planning/tbp-plan.service';
 import { isAllowedPhotoWidth, resizeImage } from '../common/image-resizing';
 import { inspectedAreaWhere } from '../common/inspected-areas';
+import { finishedNotDoneInJobber } from '../work-orders/work-order-finished';
 import { jobberScheduleOf } from '../work-orders/work-order-jobber-schedule';
 import { workOrderStanding } from '../work-orders/work-order-standing';
 import { workOrderView } from '../work-orders/work-order-view';
@@ -1669,7 +1670,13 @@ export class AdminService {
 
   async inspections(user: AuthenticatedUser, query: InspectionListQueryDto) {
     const quarterAsked = quarterFilter(query.quarter);
+    // The Work orders list's "Finished, not done in Jobber" (2026-12-08): the
+    // work orders the maintenance app has as finished whose Jobber job nobody
+    // completed. One query of this app's own tables, only when it is asked for.
+    const finishedIds =
+      query.finishedNotInJobber === 'true' ? await finishedNotDoneInJobber(this.prisma, user.organizationId) : null;
     const assignmentFilters: Prisma.InspectionWhereInput[] = [
+      ...(finishedIds ? [{ id: { in: finishedIds } }] : []),
       ...(query.technicianId
         ? [{ assignments: { some: { technicianId: query.technicianId, isCurrent: true } } }]
         : []),

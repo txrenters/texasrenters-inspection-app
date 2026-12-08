@@ -155,6 +155,66 @@ describe('what the page asks for', () => {
   });
 });
 
+// The office, 2026-12-08, with three work orders the maintenance app had as completed and Jobber as unscheduled.
+describe('the work orders finished in maintenance and not done in Jobber', () => {
+  it('is not asked for until its button is pressed, and the button turns it on from page one', () => {
+    mount({ page: 4 });
+
+    expect(asked().finishedNotInJobber).toBeUndefined();
+    const button = screen.getByRole('button', { name: 'Finished, not done in Jobber' });
+    expect(button.getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(button);
+    expect(url.set).toHaveBeenLastCalledWith({ open: '1', page: 1 });
+  });
+
+  it('asks the server for only those while it is on, says so over the list, and turns off again', () => {
+    mount({ open: '1' }, [
+      row({
+        workOrderNumber: 44901,
+        workOrder: { approved: true, estimate: 120, emergency: false, serviceStatus: 'COMPLETED - VERIFIED - WAITING ON BILL', finished: true },
+        jobberSchedule: { scheduled: false, date: null, startAt: null, team: [], completed: false },
+      }),
+    ]);
+
+    expect(asked().finishedNotInJobber).toBe(true);
+    expect(asked().source).toBe('WORK_ORDER');
+    expect(screen.getByText('COMPLETED - VERIFIED - WAITING ON BILL')).toBeInTheDocument();
+    const button = screen.getByRole('button', { name: 'Finished, not done in Jobber' });
+    expect(button.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(button);
+    expect(url.set).toHaveBeenLastCalledWith({ open: '', page: 1 });
+  });
+
+  it('says there are none, rather than that no work order has arrived', () => {
+    mount({ open: '1' }, []);
+
+    expect(screen.getByText('Nothing finished is still open in Jobber')).toBeInTheDocument();
+    expect(screen.queryByText('No work orders yet')).toBeNull();
+  });
+
+  it('exports only those, and names the filter on the PDF', async () => {
+    exporter.fetchWorkOrdersForExport.mockResolvedValue([row()]);
+    mount({ open: '1' });
+
+    openMenu('Export');
+    fireEvent.click(await screen.findByRole('menuitem', { name: /PDF/ }));
+
+    await waitFor(() => expect(exporter.downloadWorkOrdersPdf).toHaveBeenCalled());
+    expect(exporter.fetchWorkOrdersForExport).toHaveBeenCalledWith({ search: '', finishedNotInJobber: true });
+    expect(exporter.downloadWorkOrdersPdf.mock.calls.at(-1)![1].filters).toEqual(['Finished, not done in Jobber']);
+  });
+
+  it("says in Maintenance status where the maintenance app has each, in its own words", () => {
+    mount({}, [
+      row({ id: 'wo-a', workOrderNumber: 44901, workOrder: { approved: true, estimate: null, emergency: false, serviceStatus: 'Assigned - Waiting on Scheduling', finished: false } }),
+      row({ id: 'wo-b', workOrderNumber: 44902, workOrder: { approved: true, estimate: null, emergency: false } }),
+    ]);
+
+    expect(screen.getByRole('columnheader', { name: 'Maintenance status' })).toBeInTheDocument();
+    expect(screen.getByText('Assigned - Waiting on Scheduling')).toBeInTheDocument();
+  });
+});
+
 describe('each row', () => {
   it('says the work order, the property, the kind of visit, the technician and the day', () => {
     mount();

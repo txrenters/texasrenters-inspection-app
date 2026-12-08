@@ -160,6 +160,11 @@ export class InspectionListQueryDto extends PaginationDto {
   @IsOptional() @IsDateString() scheduledTo?: string;
   @IsOptional() @IsIn(['true', 'false']) unassignedOnly?: string;
   /**
+   * Only the work orders the maintenance app has as finished whose Jobber job
+   * nobody completed (2026-12-08), for the Work orders list.
+   */
+  @IsOptional() @IsIn(['true', 'false']) finishedNotInJobber?: string;
+  /**
    * Only the benefit-package visits.
    *
    * A visit of this programme either came from a quarter's plan or was booked

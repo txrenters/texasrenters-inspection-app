@@ -1,0 +1,57 @@
+import { finishedNotDoneInJobber, isFinishedServiceStatus } from '../src/work-orders/work-order-finished';
+import { workOrderStanding } from '../src/work-orders/work-order-standing';
+
+/**
+ * Work orders the maintenance app has as finished whose Jobber job nobody
+ * completed (the office, 2026-12-08: "some user do not update the status in
+ * jobber, thats why there is some data inconsistency in work order").
+ */
+
+const ORG = '10000000-0000-4000-8000-000000000001';
+
+describe('whether the maintenance app has a work order as finished', () => {
+  it('reads the statuses the office named as finished', () => {
+    expect(isFinishedServiceStatus('COMPLETED - VERIFIED - WAITING ON BILL')).toBe(true);
+    expect(isFinishedServiceStatus('SERVICE COMPLETED - CALL TENANT FOR FOLLOWUP')).toBe(true);
+    expect(isFinishedServiceStatus('  Completed')).toBe(true);
+  });
+
+  it('does not read one still in hand as finished, nor one that only mentions the word', () => {
+    expect(isFinishedServiceStatus('Assigned - Waiting on Scheduling')).toBe(false);
+    expect(isFinishedServiceStatus('Scheduled - not completed yet')).toBe(false);
+    expect(isFinishedServiceStatus('')).toBe(false);
+    expect(isFinishedServiceStatus(null)).toBe(false);
+  });
+
+  it("carries the maintenance app's words on the work order, and whether they mean finished", () => {
+    expect(workOrderStanding({ work_order: { service_status: ' COMPLETED - VERIFIED - WAITING ON BILL ' } })).toMatchObject({
+      serviceStatus: 'COMPLETED - VERIFIED - WAITING ON BILL',
+      finished: true,
+    });
+    expect(workOrderStanding({ work_order: { service_status: 'Assigned - Waiting on Scheduling' } })).toMatchObject({
+      serviceStatus: 'Assigned - Waiting on Scheduling',
+      finished: false,
+    });
+    // A completed date finishes it whatever the status says.
+    expect(workOrderStanding({ work_order: { service_status: null, completed_date: '2026-12-01T00:00:00+00:00' } })).toMatchObject({
+      serviceStatus: null,
+      finished: true,
+    });
+    expect(workOrderStanding(null)).toMatchObject({ serviceStatus: null, finished: false });
+  });
+});
+
+describe('the list of them', () => {
+  it("is one read of this app's own tables, kept to the organization", async () => {
+    const prisma = { $queryRaw: jest.fn().mockResolvedValue([{ id: 'wo-1' }, { id: 'wo-2' }]) };
+
+    await expect(finishedNotDoneInJobber(prisma as never, ORG)).resolves.toEqual(['wo-1', 'wo-2']);
+
+    expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+    const sql = prisma.$queryRaw.mock.calls[0][0] as { sql: string; values: unknown[] };
+    expect(sql.values).toContain(ORG);
+    expect(sql.sql).toContain('"WorkOrderImport"');
+    expect(sql.sql).toContain('"JobberVisitImport"');
+    expect(sql.sql).toContain(`i."source" = 'WORK_ORDER'`);
+  });
+});
