@@ -9,4 +9,6 @@ export const sessionStorage = {
   removeItem: async (key: string) => {
     values.delete(key);
   },
+  /** Whether a write would be taken right now. See `session-storage.native`: only an iPhone's keychain ever refuses. */
+  takesWrites: async () => true,
 };

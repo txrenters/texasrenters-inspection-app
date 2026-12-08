@@ -319,8 +319,22 @@ describe('mobile session', () => {
    * ended every session on the account, and the technician unlocked their phone
    * to the sign-in screen. The office's error log held 11,838 refused keychain
    * reads from one iPhone between 2026-09-14 and 2026-10-01.
+   *
+   * The session is kept where a locked iPhone can reach it now (2026-12-09),
+   * and an iPhone off screen renews once its keychain has taken a test write:
+   * see `session-behind-the-lock.test.ts`. These are the phone where it has
+   * not -- restarted and never unlocked, or refusing for a reason of its own --
+   * which must go on behaving exactly as every iPhone did before.
    */
-  describe('behind the lock screen', () => {
+  describe('behind the lock screen, where the keychain will not take a write', () => {
+    let refusing: jest.SpyInstance;
+    beforeEach(() => {
+      refusing = jest.spyOn(sessionStorage, 'takesWrites').mockResolvedValue(false);
+    });
+    afterEach(() => {
+      refusing.mockRestore();
+    });
+
     const soon = (seconds: number) => token({ sub: 'auth-user', exp: inSeconds(seconds) });
     const refreshTokensSent = () =>
       fetchMock.mock.calls

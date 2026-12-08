@@ -75,8 +75,8 @@ export async function reportTracking(outcome: ShiftOutcome | null, now = Date.no
       '/api/v1/technician/location-status',
       { method: 'PUT', body: JSON.stringify(status) },
       // The two-minute check also fires with the app in the background on an
-      // iPhone, where a renewal could not be saved.
-      { renewSession: maySessionRenewNow() },
+      // iPhone, where a renewal may be one the keychain will not save.
+      { renewSession: await maySessionRenewNow() },
     );
     lastReport = { key, at: now };
   } catch {

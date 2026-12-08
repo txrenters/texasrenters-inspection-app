@@ -9,8 +9,8 @@
  */
 const mockRequestJson = jest.fn();
 const mockGetSession = jest.fn();
-const mockPlatform = { OS: 'android' };
-const mockAppState = { currentState: 'background' };
+/** Whether the session says a renewal could be saved right now. */
+const mockMaySave = jest.fn();
 
 jest.mock('../src/repositories/api/repositories', () => ({
   requestJson: (...args: unknown[]) => mockRequestJson(...args),
@@ -18,20 +18,7 @@ jest.mock('../src/repositories/api/repositories', () => ({
 
 jest.mock('../src/auth/session', () => ({
   getSession: (...args: unknown[]) => mockGetSession(...args),
-}));
-
-// Getters: the factory runs at import, before these objects are initialised.
-jest.mock('react-native', () => ({
-  Platform: {
-    get OS() {
-      return mockPlatform.OS;
-    },
-  },
-  AppState: {
-    get currentState() {
-      return mockAppState.currentState;
-    },
-  },
+  sessionMaySaveNow: () => mockMaySave(),
 }));
 
 /* eslint-disable import/first */
@@ -79,8 +66,7 @@ beforeEach(async () => {
   jest.clearAllMocks();
   resetLocationSender();
   await writeLocationQueue([]);
-  mockPlatform.OS = 'android';
-  mockAppState.currentState = 'background';
+  mockMaySave.mockResolvedValue(true);
   mockGetSession.mockResolvedValue(session);
   mockRequestJson.mockResolvedValue({ accepted: 1, rejected: 0 });
 });
@@ -196,13 +182,16 @@ describe('sending as each fix is recorded', () => {
 /**
  * Renewing rotates the refresh token, and offering the retired one again ends
  * every session on the account. A renewal that cannot be saved is a sign-out
- * waiting to happen -- and an iPhone's keychain cannot be written while the
- * phone is locked, which is exactly when the location task now sends.
+ * waiting to happen.
+ *
+ * Whether one can be saved is the session's to say, and no longer decided here
+ * by "is this an iPhone off screen" (2026-12-09): that rule stopped every
+ * iPhone sending an hour after the app left the screen. What the session
+ * answers, and when, is pinned down in `session-behind-the-lock.test.ts`.
  */
 describe('the session, from a pocket', () => {
-  it('is not renewed on an iPhone that is not on screen', async () => {
-    mockPlatform.OS = 'ios';
-    mockAppState.currentState = 'background';
+  it('is not renewed where the renewal could not be saved', async () => {
+    mockMaySave.mockResolvedValue(false);
     await appendLocationFixes([fix('a')]);
 
     await drainLocationQueue();
@@ -215,22 +204,26 @@ describe('the session, from a pocket', () => {
     );
   });
 
-  it('may be renewed on an iPhone with the app open', async () => {
-    mockPlatform.OS = 'ios';
-    mockAppState.currentState = 'active';
+  it('is renewed where it could, and the request is told the same', async () => {
+    mockMaySave.mockResolvedValue(true);
     await appendLocationFixes([fix('a')]);
 
     await drainLocationQueue();
 
     expect(mockGetSession).toHaveBeenCalledWith({ renew: true });
+    expect(mockRequestJson).toHaveBeenCalledWith(
+      '/api/v1/technician/locations',
+      expect.any(Object),
+      { renewSession: true },
+    );
   });
 
-  it('may be renewed on Android, whose keystore works while locked', async () => {
-    await appendLocationFixes([fix('a')]);
+  it('asks once for each send, not once for each fix', async () => {
+    await appendLocationFixes([fix('a', 40), fix('b', 30), fix('c', 20)]);
 
     await drainLocationQueue();
 
-    expect(mockGetSession).toHaveBeenCalledWith({ renew: true });
+    expect(mockMaySave).toHaveBeenCalledTimes(1);
   });
 
   it('leaves the fixes for the app when there is no usable session, without backing them off', async () => {

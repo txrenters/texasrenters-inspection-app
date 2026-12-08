@@ -1,7 +1,6 @@
 import { normaliseMotion } from '@texasrenters/shared';
-import { AppState, Platform } from 'react-native';
 
-import { getSession } from '../auth/session';
+import { getSession, sessionMaySaveNow } from '../auth/session';
 import { requestJson } from '../repositories/api/repositories';
 import { deferFixes, fixesToSend, unsendableFixes } from './location-queue';
 import { readLocationQueue, removeLocationFixes, updateLocationQueue } from './location-storage';
@@ -106,18 +105,22 @@ export function resetLocationSender() {
  * every session on the account. So a renewal whose new token cannot be saved
  * signs the technician out at the next attempt.
  *
- * That is an iPhone in a pocket. The session lives in the keychain, which iOS
- * locks shortly after the screen, and sends now happen while the phone is
- * locked. An app is only ever `active` on an unlocked phone, so that is when
- * iOS may renew. Android's keystore stays usable while the screen is locked, so
- * it always may.
+ * That was every iPhone in a pocket: the session lived where a locked phone
+ * could not reach it, so a send from there never renewed, and an hour after
+ * the app left the screen the fixes stopped arriving until it came back
+ * (production, 2026-11-24 to 2026-12-04: a third to a half of a busy day's
+ * positions reached the office 1.5 to 2 hours late).
+ *
+ * It is the session's own answer now (`sessionMaySaveNow`): yes on Android and
+ * with the app on screen, and off screen on an iPhone only once the keychain
+ * has just taken a test write.
  *
  * A send that may not renew uses the token while it is still good and, when it
  * is not, leaves the fixes queued for the app to send -- and renew -- the next
- * time it is on screen, which is what happened to every fix before this.
+ * time it is on screen.
  */
-export function maySessionRenewNow() {
-  return Platform.OS !== 'ios' || AppState.currentState === 'active';
+export function maySessionRenewNow(): Promise<boolean> {
+  return sessionMaySaveNow();
 }
 
 async function sendNextBatch(): Promise<DrainResult> {
@@ -136,7 +139,7 @@ async function sendNextBatch(): Promise<DrainResult> {
   // Asked before the request rather than left to fail inside it. No usable
   // session is not a failed send: backing these fixes off would hold them
   // behind a retry delay even after the app opens and could send them at once.
-  const renewSession = maySessionRenewNow();
+  const renewSession = await maySessionRenewNow();
   const session = await getSession({ renew: renewSession }).catch(() => null);
   if (!session) return { sent: 0, remaining: queue.length - doomed.length };
 

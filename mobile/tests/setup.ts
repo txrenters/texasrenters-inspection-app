@@ -6,12 +6,12 @@ jest.mock('expo-constants', () => ({
   default: { expoConfig: { hostUri: '192.168.1.24:8082' } },
 }));
 
-const mockSecureValues = new Map<string, string>();
-jest.mock('expo-secure-store', () => ({
-  getItemAsync: jest.fn(async (key: string) => mockSecureValues.get(key) ?? null),
-  setItemAsync: jest.fn(async (key: string, value: string) => mockSecureValues.set(key, value)),
-  deleteItemAsync: jest.fn(async (key: string) => mockSecureValues.delete(key)),
-}));
+// A keychain with a lock, rather than a map: see `fake-keychain`. Unlocked at
+// the start of every test, so one that locks it cannot leave it so for the next.
+jest.mock('expo-secure-store', () => jest.requireActual('./fake-keychain').fakeSecureStore);
+beforeEach(() => {
+  jest.requireActual('./fake-keychain').keychain.unlock();
+});
 
 const mockSQLiteValues = new Map<string, string>();
 const mockSQLiteStorage = {
@@ -39,3 +39,4 @@ jest.mock('expo-sqlite/kv-store', () => ({
 jest.mock('expo/fetch', () => ({
   fetch: (...args: Parameters<typeof fetch>) => globalThis.fetch(...args),
 }));
+

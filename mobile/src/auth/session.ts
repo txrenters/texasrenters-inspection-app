@@ -66,17 +66,28 @@ export class SessionUnavailableError extends Error {
  * ending every session on the account. So a renewal whose new token cannot be
  * saved signs the technician out at the next attempt.
  *
- * That is an iPhone in a pocket. The session lives in the keychain, which iOS
- * locks shortly after the screen, and the app keeps running behind the lock
- * screen for the location task -- with the upload queue, the error reporter and
- * every poll running alongside it. The office's error log held 11,838 refused
- * keychain reads from one iPhone between 2026-09-14 and 2026-10-01, nearly all
- * with the phone locked. An app is only ever `active` on an unlocked phone, so
- * that is when iOS may renew. Android's keystore stays usable while the screen
- * is locked, so it always may.
+ * That was an iPhone in a pocket. The session lived in the keychain's default
+ * class, which iOS locks shortly after the screen, and the app keeps running
+ * behind the lock screen for the location task -- with the upload queue, the
+ * error reporter and every poll running alongside it. The office's error log
+ * held 11,838 refused keychain reads from one iPhone between 2026-09-14 and
+ * 2026-10-01, nearly all with the phone locked. So an iPhone renewed only with
+ * the app on screen, which is the one place a phone is certainly unlocked.
+ *
+ * And so its positions stopped reaching the office an hour after the app left
+ * the screen, when the token it left with ran out (production, 2026-11-24 to
+ * 2026-12-04: a third to a half of a busy day's positions arrived 1.5 to 2
+ * hours late). The session is now kept where a locked iPhone can reach it --
+ * see `session-storage.native` -- so an iPhone off screen may renew too.
+ *
+ * On the keychain's own word, though, not on that reasoning: off screen, a
+ * test write is made first, and if the keychain refuses it this answers "no",
+ * exactly as it did before. On screen it is not asked, and nor is Android,
+ * whose keystore has always stayed usable behind the lock screen.
  */
-export function sessionMaySaveNow() {
-  return Platform.OS !== 'ios' || AppState.currentState === 'active';
+export async function sessionMaySaveNow(): Promise<boolean> {
+  if (Platform.OS !== 'ios' || AppState.currentState === 'active') return true;
+  return sessionStorage.takesWrites().catch(() => false);
 }
 
 function decodeBase64Url(value: string) {
@@ -182,7 +193,7 @@ async function adopt(session: MobileSession | null) {
 }
 
 async function saveUnsaved() {
-  if (!unsaved || !sessionMaySaveNow()) return;
+  if (!unsaved || !(await sessionMaySaveNow())) return;
   const pending = unsaved;
   try {
     await save(pending.session);
@@ -249,15 +260,31 @@ export async function getSession({ renew = true }: { renew?: boolean } = {}): Pr
   const current = await load();
   if (!current) return null;
   if (!isExpired(current)) return current;
-  if (renew && sessionMaySaveNow()) {
-    inFlightRefresh ??= refresh(current.refreshToken).finally(() => {
-      inFlightRefresh = null;
-    });
-    return inFlightRefresh;
-  }
+  if (renew && (await sessionMaySaveNow())) return renewNow(current);
   if (!isExpired(current, UNRENEWED_MARGIN_SECONDS)) return current;
   if (!renew) return null;
   throw new SessionUnavailableError();
+}
+
+/**
+ * Start a renewal, or join the one under way.
+ *
+ * Nothing in here is awaited, and that is the point of it. Asking whether a
+ * renewal could be saved takes a moment on a locked iPhone, and a renewal
+ * another caller began can finish in that moment. So the token offered is the
+ * one held *now*, read in the same breath as the renewal is started -- not the
+ * one the caller saw before it asked, which by then may be the one the server
+ * has just retired, and offering that is a replay.
+ */
+function renewNow(seen: MobileSession): Promise<MobileSession | null> {
+  if (inFlightRefresh) return inFlightRefresh;
+  const held = cached === undefined ? seen : cached;
+  if (!held) return Promise.resolve(null);
+  if (held !== seen && !isExpired(held)) return Promise.resolve(held);
+  inFlightRefresh = refresh(held.refreshToken).finally(() => {
+    inFlightRefresh = null;
+  });
+  return inFlightRefresh;
 }
 
 /**
@@ -275,30 +302,31 @@ export async function signedInUserId(): Promise<string | null> {
  * Renew early, while the app is on screen, once the token is past most of its
  * life.
  *
- * For an iPhone in a pocket. The location task sends from the background, where
- * iOS keeps the keychain locked, so it may not renew (see `getSession`) and it
- * stops sending the moment the token expires. Tokens were renewed only a
- * minute before expiry, so a technician could leave a property with minutes of
- * token left and the drive went unsent. Renewing here once the token is past
- * `RENEW_AHEAD_SHARE` of its life means leaving the app always leaves more than
- * half of a token's life to send with -- over half an hour at the default.
+ * For an iPhone in a pocket whose keychain will not take a renewal. The
+ * location task sends from the background, and where it may not renew (see
+ * `sessionMaySaveNow`) it stops sending the moment the token expires. Tokens
+ * were renewed only a minute before expiry, so a technician could leave a
+ * property with minutes of token left and the drive went unsent. Renewing here
+ * once the token is past `RENEW_AHEAD_SHARE` of its life means leaving the app
+ * always leaves more than half of a token's life to send with -- over half an
+ * hour at the default.
+ *
+ * An iPhone may now renew from a pocket as well, so this is the second line
+ * rather than the only one: it is what is left on a phone where that fails.
  *
  * Only call this with the app on screen: the renewed token has to be saved.
  */
 const RENEW_AHEAD_SHARE = 0.4;
 
 export async function renewSessionAhead(): Promise<void> {
-  if (!sessionMaySaveNow()) return;
+  if (!(await sessionMaySaveNow())) return;
   const current = await load();
   if (!current?.issuedAt) return;
   const lifetime = current.expiresAt - current.issuedAt;
   const used = Math.floor(Date.now() / 1000) - current.issuedAt;
   if (lifetime <= 0 || used < lifetime * RENEW_AHEAD_SHARE) return;
 
-  inFlightRefresh ??= refresh(current.refreshToken).finally(() => {
-    inFlightRefresh = null;
-  });
-  await inFlightRefresh;
+  await renewNow(current);
 }
 
 async function refresh(refreshToken: string): Promise<MobileSession | null> {
