@@ -1,5 +1,5 @@
 import { buildReportView } from '@texasrenters/shared';
-import type { PublicInspectionReport } from '@texasrenters/shared';
+import type { PublicInspectionReport, PublicReportPhoto } from '@texasrenters/shared';
 
 import { inspectionFileLabel, reportPdfFileName } from './file-name';
 import { ReportDocument } from './report-document';
@@ -10,8 +10,17 @@ import type { ReportImages } from './report-document';
  * expensive re-encode happens once per photo rather than once per download.
  */
 const PHOTO_WIDTH = 1000;
-/** Caps the work one report can do regardless of how many photos it carries. */
-const MAX_EMBEDDED_PHOTOS = 60;
+/**
+ * The most photographs one PDF embeds: a ceiling on the work a single download
+ * can ask of this server, set well above what a report carries. A 22-area
+ * move-in printed 248 on its shared link (2026-11-19).
+ *
+ * It was 60, taken from the front of a list that runs room by room. A 13-room
+ * move-in with 122 photographs printed its first five rooms and most of a
+ * sixth, then both bathrooms, the gameroom, the hallway, the garage and the
+ * yards with none -- and nothing on the PDF said so (the office, 2026-12-09).
+ */
+export const MAX_EMBEDDED_PHOTOS = 400;
 const PHOTO_CONCURRENCY = 6;
 
 export interface RenderOptions {
@@ -21,16 +30,46 @@ export interface RenderOptions {
 }
 
 /**
+ * The photographs a PDF embeds: every one, up to the ceiling.
+ *
+ * Past it the rooms take turns, a photograph each, so the ceiling thins every
+ * room alike and never leaves the last ones bare. Each room keeps its first --
+ * its overviews -- and the report's order is kept.
+ */
+export function photosToEmbed(
+  photos: PublicReportPhoto[],
+  limit = MAX_EMBEDDED_PHOTOS,
+): PublicReportPhoto[] {
+  if (photos.length <= limit) return photos;
+  const rooms = new Map<string, PublicReportPhoto[]>();
+  for (const photo of photos) {
+    const list = rooms.get(photo.roomId);
+    if (list) list.push(photo);
+    else rooms.set(photo.roomId, [photo]);
+  }
+  const longest = Math.max(...[...rooms.values()].map((list) => list.length));
+  const kept = new Set<PublicReportPhoto>();
+  for (let turn = 0; turn < longest && kept.size < limit; turn += 1)
+    for (const list of rooms.values()) {
+      const photo = list[turn];
+      if (photo && kept.size < limit) kept.add(photo);
+    }
+  return photos.filter((photo) => kept.has(photo));
+}
+
+/**
  * Fetches the report's photos as data URIs. A photo that cannot be retrieved is
  * omitted rather than failing the download — a report missing one image is far
- * more useful to a homeowner than no report at all.
+ * more useful to a homeowner than no report at all. The document says how many
+ * it could not print.
  */
 async function loadImages(
   report: PublicInspectionReport,
   options: RenderOptions,
 ): Promise<ReportImages> {
   const images: ReportImages = new Map();
-  const queue = (report.photos ?? []).slice(0, MAX_EMBEDDED_PHOTOS);
+  // A copy: the workers below empty it.
+  const queue = [...photosToEmbed(report.photos ?? [])];
   if (!queue.length) return images;
   const origin = options.apiOrigin.replace(/\/$/, '');
 

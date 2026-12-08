@@ -9,7 +9,7 @@
  */
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { renderReportPdf, reportFileName } from './render-report-pdf';
+import { MAX_EMBEDDED_PHOTOS, photosToEmbed, renderReportPdf, reportFileName } from './render-report-pdf';
 import { REPORT_TYPE, buildReportView } from '@texasrenters/shared';
 import type { PublicInspectionReport } from '@texasrenters/shared';
 
@@ -523,6 +523,117 @@ describe('a long report', () => {
       expect(text).toContain(`Page ${index + 1} of ${pages.length}`);
     });
   }, 120_000);
+});
+
+/**
+ * The move-in the office sent back on 2026-12-09: thirteen walked rooms and the
+ * photographs each had, 122 in all, in the order a report lists them -- room by
+ * room.
+ */
+const MOVE_IN_ROOMS: Array<[string, number]> = [
+  ['Entrance', 9],
+  ['Living room', 9],
+  ['Kitchen', 12],
+  ['Bedroom 1', 11],
+  ['Bedroom 2', 11],
+  ['Bedroom 3', 9],
+  ['Bathroom', 10],
+  ['Bathroom 1', 12],
+  ['Gameroom', 6],
+  ['Hallway', 6],
+  ['Garage', 8],
+  ['Outside Area 1', 11],
+  ['Outside Area 2', 8],
+];
+
+/** Each photograph's caption names its room and its place there: `R7P3`. */
+function moveInOfManyPhotographs(): PublicInspectionReport {
+  return {
+    ...REPORT,
+    inspection: { ...REPORT.inspection, type: 'MOVE_IN', templateLabel: 'Entry Inspection' },
+    rooms: MOVE_IN_ROOMS.map(([name], room) => ({
+      ...REPORT.rooms[0]!,
+      id: `area-${room}`,
+      name,
+      floorName: null,
+    })),
+    findings: [],
+    photos: MOVE_IN_ROOMS.flatMap(([, count], room) =>
+      Array.from({ length: count }, (_, shot) => ({
+        ...REPORT.photos[0]!,
+        id: `photo-${room}-${shot}`,
+        roomId: `area-${room}`,
+        label: `R${room + 1}P${shot + 1}`,
+        contentPath: `/api/v1/reports/tok/photos/photo-${room}-${shot}`,
+      })),
+    ),
+  };
+}
+
+describe('the photographs of a report with many', () => {
+  // The office, 2026-12-09: "walay mga pictures ang bathrooms ug ubang areas sa
+  // PDF report". The PDF embedded the first 60 photographs of a list that runs
+  // room by room: five rooms and most of a sixth, and nothing for the other
+  // seven. The online report showed all 122.
+  it('prints every room’s, the last rooms’ as well as the first', async () => {
+    const fetchMock = mockPhotoFetch();
+    const report = moveInOfManyPhotographs();
+
+    const pdf = await renderReportPdf(report, { apiOrigin: 'http://x' });
+
+    const text = (await pageTexts(pdf)).flat();
+    expect(report.photos.map((photo) => photo.label!).filter((caption) => !text.includes(caption))).toEqual([]);
+    expect(text.join(' ')).not.toContain('on the online report');
+    const asked = fetchMock.mock.calls.filter(([input]) => String(input).includes('/api/v1/reports/'));
+    expect(asked).toHaveLength(122);
+  }, 120_000);
+
+  it('says how many are on the online report when it could not print them all', async () => {
+    mockPhotoFetch(() => new Response('nope', { status: 404 }));
+
+    const pdf = await renderReportPdf(REPORT, { apiOrigin: 'http://x' });
+
+    const text = (await pageTexts(pdf)).flat().join(' ').replace(/\s+/g, ' ');
+    expect(text).toContain('1 more photograph is on the online report.');
+  }, 60_000);
+
+  describe('past the most one PDF embeds', () => {
+    const photos = moveInOfManyPhotographs().photos;
+    const perRoom = (kept: typeof photos, rooms: number) =>
+      Array.from({ length: rooms }, (_, room) => kept.filter((photo) => photo.roomId === `area-${room}`).length);
+
+    it('is not reached by the largest report sent so far, 248 photographs', () => {
+      expect(MAX_EMBEDDED_PHOTOS).toBeGreaterThan(248);
+      expect(photosToEmbed(photos)).toBe(photos);
+    });
+
+    it('thins every room alike, and leaves none of them bare', () => {
+      const kept = photosToEmbed(photos, 60);
+
+      // Sixty over thirteen rooms: four each, and a fifth for the first eight.
+      expect(perRoom(kept, 13)).toEqual([5, 5, 5, 5, 5, 5, 5, 5, 4, 4, 4, 4, 4]);
+      // In the report's order, each room keeping its first.
+      expect(kept).toEqual(photos.filter((photo) => kept.includes(photo)));
+      expect(kept.filter((photo) => photo.roomId === 'area-12').map((photo) => photo.label)).toEqual([
+        'R13P1',
+        'R13P2',
+        'R13P3',
+        'R13P4',
+      ]);
+    });
+
+    it('gives a small room all of its own before the bigger rooms share the rest', () => {
+      const three = [2, 10, 10].flatMap((count, room) =>
+        Array.from({ length: count }, (_, shot) => ({
+          ...REPORT.photos[0]!,
+          id: `photo-${room}-${shot}`,
+          roomId: `area-${room}`,
+        })),
+      );
+
+      expect(perRoom(photosToEmbed(three, 12), 3)).toEqual([2, 5, 5]);
+    });
+  });
 });
 
 /**

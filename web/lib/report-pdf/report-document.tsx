@@ -577,6 +577,14 @@ export function ReportDocument({ view, images }: { view: ReportView; images: Rep
   const address = [view.title, view.subtitle].filter(Boolean).join(' · ');
   const roomsWithEvidence = view.rooms.filter((room) => room.hasEvidence);
   const quietRooms = view.rooms.filter((room) => !room.hasEvidence);
+  // Photographs the report carries and this PDF does not print: past the
+  // ceiling, or not fetched. Said under the heading, as the comparison's PDF
+  // says it -- a room with none of its photographs otherwise reads as a room
+  // nobody photographed (the office, 2026-12-09).
+  const photosMissing = view.rooms.reduce(
+    (total, room) => total + room.photos.filter((photo) => !images.has(photo.id)).length,
+    0,
+  );
 
   return (
     <Document
@@ -625,6 +633,11 @@ export function ReportDocument({ view, images }: { view: ReportView; images: Rep
         <Text style={styles.sectionTitle}>Room by room</Text>
         <Text style={styles.sectionHint}>
           The condition table, photographs and walkthrough recording for each area of the property.
+          {photosMissing === 1
+            ? ' 1 more photograph is on the online report.'
+            : photosMissing
+              ? ` ${photosMissing} more photographs are on the online report.`
+              : ''}
         </Text>
         {roomsWithEvidence.map((room, index) => (
           <Fragment key={room.id}>
