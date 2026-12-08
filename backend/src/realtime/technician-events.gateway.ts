@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { Inject, Injectable, Optional } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import type { BeforeApplicationShutdown } from '@nestjs/common';
 import { WebSocketGateway, WebSocketServer } from '@nestjs/websockets';
 import type { OnGatewayConnection, OnGatewayDisconnect } from '@nestjs/websockets';
 import {
@@ -11,6 +12,7 @@ import type { Server, Socket } from 'socket.io';
 
 import { authenticateApplicationUser, type AuthenticatedUser } from '../common/auth';
 import { PrismaService } from '../common/prisma.service';
+import { withTenant } from '../database/tenant-context';
 import { PresenceService } from './presence.service';
 import { MobilePushService } from './mobile-push.service';
 
@@ -110,10 +112,25 @@ export interface AreaAddedEvent {
 
 type TechnicianSocket = Socket & { data: { user?: AuthenticatedUser } };
 
+/**
+ * How long a stopping API waits for the last-seen times it writes on its way
+ * out. A release stops the container with a ten-second grace, and a database
+ * that is away must not use it up.
+ */
+const SHUTDOWN_WRITE_BUDGET_MS = 3_000;
+
 @Injectable()
 @WebSocketGateway({ namespace: '/technician-events', transports: ['websocket'] })
-export class TechnicianEventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
+export class TechnicianEventsGateway
+  implements OnGatewayConnection, OnGatewayDisconnect, BeforeApplicationShutdown
+{
   @WebSocketServer() private server?: Server;
+  private readonly logger = new Logger(TechnicianEventsGateway.name);
+  /**
+   * The technicians whose app holds a connection now, each with their
+   * organization: who to write a last-seen time for when the API is stopped.
+   */
+  private readonly openApps = new Map<string, string>();
 
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
@@ -169,7 +186,11 @@ export class TechnicianEventsGateway implements OnGatewayConnection, OnGatewayDi
       // unauthenticated socket is not a person, and a person is present whether
       // or not they qualified for a room.
       const arrived = this.presence.connected(user.id);
-      if (arrived && isTechnician) this.publishPresence(user, true);
+      if (arrived && isTechnician) {
+        this.publishPresence(user, true);
+        this.openApps.set(user.id, user.organizationId);
+        void this.keepAppSeen(user.organizationId, user.id);
+      }
       if (isTechnician) await client.join(this.technicianRoom(user.id));
       if (watchesOrganization) await client.join(this.organizationRoom(user.organizationId));
       if (watchesLocations) await client.join(this.locationRoom(user.organizationId));
@@ -193,7 +214,71 @@ export class TechnicianEventsGateway implements OnGatewayConnection, OnGatewayDi
     const user = client.data.user;
     if (!user) return;
     const left = this.presence.disconnected(user.id);
-    if (left && user.roles.includes(UserRole.INSPECTION_TECHNICIAN)) this.publishPresence(user, false);
+    if (left && user.roles.includes(UserRole.INSPECTION_TECHNICIAN)) {
+      this.publishPresence(user, false);
+      this.openApps.delete(user.id);
+      void this.keepAppSeen(user.organizationId, user.id);
+    }
+  }
+
+  /**
+   * Keeps when a technician's app last opened or closed its connection, in
+   * that technician's one `TechnicianPhoneStatus` row (2026-12-09).
+   *
+   * "App last open 9:47 AM" on the map came from `PresenceService` alone, which
+   * is memory: the next release turned it into "No position reported" for a
+   * phone that had connected and not yet sent a status report. Whether somebody
+   * is connected is still only ever true of now, and is still not stored. When
+   * they last were is a fact about the past.
+   *
+   * Two writes an app session, the first socket opening and the last one
+   * closing; none for a second socket, and none for a console. Under the
+   * technician's own organization: a socket carries no tenant, and the table's
+   * policy refuses a write without one.
+   *
+   * Not waited for by the socket and never thrown: a phone has nothing to do
+   * about a row that could not be written, and its next connection writes it
+   * again.
+   */
+  private async keepAppSeen(organizationId: string, technicianId: string, at: Date = new Date()) {
+    try {
+      await withTenant(organizationId, () =>
+        this.prisma.technicianPhoneStatus.upsert({
+          where: { organizationId_technicianId: { organizationId, technicianId } },
+          create: { organizationId, technicianId, appSeenAt: at },
+          update: { appSeenAt: at },
+        }),
+      );
+    } catch (error) {
+      this.logger.warn({
+        event: 'app_seen_not_kept',
+        technicianId,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  /**
+   * The API is stopping: everybody still connected was last seen now.
+   *
+   * A release closes every socket, and the writes their disconnects start are
+   * not waited for by a process on its way out. This one is: Nest awaits it
+   * before it closes the connections. Without it a phone that was connected
+   * for an hour and does not come back after the release would read as last
+   * open when it connected, an hour early.
+   */
+  async beforeApplicationShutdown() {
+    const open = [...this.openApps];
+    if (!open.length) return;
+    const at = new Date();
+    let budget: NodeJS.Timeout | undefined;
+    await Promise.race([
+      Promise.all(open.map(([technicianId, organizationId]) => this.keepAppSeen(organizationId, technicianId, at))),
+      new Promise<void>((resolve) => {
+        budget = setTimeout(resolve, SHUTDOWN_WRITE_BUDGET_MS);
+      }),
+    ]);
+    clearTimeout(budget);
   }
 
   /**

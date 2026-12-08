@@ -26,6 +26,13 @@ export interface Presence {
  * disconnects everyone, so losing the registry with the process is correct
  * rather than a limitation.
  *
+ * One fact about it is kept since 2026-12-09, and not here: the gateway writes
+ * *when* a technician's app last opened or closed its connection into that
+ * technician's `TechnicianPhoneStatus` row. That is a time in the past, not a
+ * claim that anybody is connected, and it was the part a restart should not
+ * have lost: the map's "App last open 9:47 AM" turned into "No position
+ * reported" at the next release.
+ *
  * The one real limitation: this knows about *this* instance. The deployment
  * runs a single backend container, so that is complete today — but a second
  * replica would each see only its own sockets, and presence would have to move
