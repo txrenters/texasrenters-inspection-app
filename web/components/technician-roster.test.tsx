@@ -5,7 +5,7 @@ import type {
   TechnicianDayTimeline,
   TechnicianRoute,
 } from '@texasrenters/shared';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -556,7 +556,9 @@ describe('a technician working with a stalled location', () => {
 
     render(<TechnicianRoster entries={[working]} onSelect={() => {}} selectedId={null} />);
 
-    expect(screen.getByText(/App open · location paused since 11:02 AM/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Ernie Saavedra/ })).toHaveTextContent(
+      'App open · location paused since 11:02 AM',
+    );
   });
 });
 
@@ -792,8 +794,9 @@ describe('a technician whose phone gives no position', () => {
 
     render(<TechnicianRoster entries={roster} onSelect={() => {}} selectedId={null} />);
 
-    expect(screen.getByText('App open · the phone does not allow location')).toBeInTheDocument();
-    expect(screen.queryByText('No position reported')).not.toBeInTheDocument();
+    const row = screen.getByRole('button', { name: new RegExp(assignment.displayName) });
+    expect(row).toHaveTextContent('App open · the phone does not allow location');
+    expect(row).not.toHaveTextContent(/no position reported/i);
   });
 
   it('says when the app was last open, before how old the position is', () => {
@@ -939,5 +942,123 @@ describe('a technician whose app nobody has seen open', () => {
     expect(lineOf([phone({})])).toBe('No position reported');
     // And for an account that has signed in somewhere with no phone session to date it by.
     expect(lineOf([phone({ lastUsedAt: null, everSignedIn: true })])).toBe('No position reported');
+  });
+});
+
+/**
+ * The office's map, 2026-12-08, three in the afternoon in Texas: "Phone last
+ * seen Fri 5:0…", "Phone last seen 9:25 A…", "Phone last seen Nov 30…". The
+ * line was right and cut: it had the 145 px left beside "3/9 done" in a 280 px
+ * column, and needed 255 to 458. What it was cut at is the time it is there to
+ * give.
+ *
+ * Whether it fits is the browser's to say, and was measured there. What is
+ * held here is what makes it fit: the line is not cut, it can break after a
+ * dot, and the count no longer stands beside it.
+ */
+describe('a row narrower than its line', () => {
+  // Tuesday 2026-12-08, noon in Texas.
+  const now = Date.parse('2026-12-08T18:00:00.000Z');
+  beforeEach(() => {
+    vi.useFakeTimers({ now, toFake: ['Date'] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  type Phone = NonNullable<Parameters<typeof buildRoster>[2]>[number];
+  const assignment = { technicianId: 'tech-1', displayName: 'Amy Example', stops: [STOP, SECOND_STOP] };
+  const lastSeenFriday: Phone = {
+    technicianId: 'tech-1',
+    displayName: 'Amy Example',
+    app: { connected: false, lastSeenAt: null, lastUsedAt: '2026-12-04T23:03:00.000Z', everSignedIn: true },
+    tracking: null,
+  };
+  const fridays = {
+    technicianId: 'tech-1',
+    latitude: 29.9,
+    longitude: -95.5,
+    recordedAt: '2026-12-04T23:04:00.000Z',
+    app: { connected: false, lastSeenAt: null },
+  } as RosterEntry['position'];
+  const roster = () => buildRoster([fridays] as never, [assignment], [lastSeenFriday]);
+  const show = () => {
+    const entries = roster();
+    const line = rosterLine(entries[0]!, now);
+    render(<TechnicianRoster entries={entries} onSelect={() => {}} selectedId={null} />);
+    return { line, shown: screen.getByTitle(line), row: screen.getByRole('button', { name: /Amy Example/ }) };
+  };
+
+  it('prints the whole line, the time and what follows it', () => {
+    const { line, shown, row } = show();
+
+    expect(line).toMatch(/^Phone last seen Fri 5:03 PM · position \d+ days ago$/);
+    expect(shown).toHaveTextContent(line);
+    expect(row).toHaveTextContent(line);
+    // Cut to one line is what hid it: three dots where the time was.
+    expect(shown.className).not.toMatch(/truncate|line-clamp|overflow-hidden|whitespace-nowrap/);
+  });
+
+  it('breaks after a dot: each part is one box, and the dot stays with the part before it', () => {
+    const { line, shown } = show();
+    const [first, second] = line.split(' · ');
+
+    const boxes = [...shown.children];
+    expect(boxes.map((box) => box.textContent)).toEqual([`${first}\u00a0·`, second]);
+    for (const box of boxes) expect(box.className).toMatch(/\binline-block\b/);
+    // Between the boxes, an ordinary space: where the line may break.
+    expect(shown.textContent).toBe(`${first}\u00a0· ${second}`);
+  });
+
+  it('gives a line of one part as it is, with no dot', () => {
+    const entries = buildRoster(
+      [],
+      [assignment],
+      [{ ...lastSeenFriday, app: { connected: false, lastSeenAt: null, lastUsedAt: null, everSignedIn: false } }],
+    );
+
+    render(<TechnicianRoster entries={entries} onSelect={() => {}} selectedId={null} />);
+
+    const shown = screen.getByTitle('Never signed in to the app');
+    expect(shown.textContent).toBe('Never signed in to the app');
+    expect(shown.children).toHaveLength(1);
+  });
+
+  it('puts the count beside the name, so the line under it has the row to itself', () => {
+    const { shown } = show();
+
+    const count = screen.getByText('2 stops');
+    const nameLine = screen.getByText('Amy Example').parentElement!;
+    expect(nameLine).toContainElement(count);
+    expect(shown).not.toContainElement(count);
+    // Under the name, not beside it: the two are one after the other in the same column.
+    expect(nameLine.nextElementSibling).toBe(shown);
+    expect(within(shown).queryByText('Amy Example')).not.toBeInTheDocument();
+  });
+
+  it('breaks after the property too, for somebody the trail puts at one', () => {
+    render(
+      <TechnicianRoster
+        entries={roster()}
+        onSelect={() => {}}
+        selectedId="tech-1"
+        timeline={timelineOf(
+          projection({
+            current: {
+              placeId: 'building-2',
+              inspectionIds: ['inspection-2'],
+              arrivedAt: '2026-12-08T17:38:00.000Z',
+              onSiteSeconds: 600,
+              remainingSeconds: 1800,
+            },
+          }),
+        )}
+      />,
+    );
+
+    const at = screen.getByText(/^At 10276 Sample Green Ct/);
+    expect(at.textContent).toBe('At 10276 Sample Green Ct\u00a0·');
+    expect(at.className).toMatch(/\binline-block\b/);
+    expect(at.parentElement).toHaveTextContent(/^At 10276 Sample Green Ct · Phone last seen Fri 5:03 PM · position/);
   });
 });

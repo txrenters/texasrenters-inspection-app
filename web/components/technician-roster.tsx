@@ -11,6 +11,7 @@ import type {
 } from '@texasrenters/shared';
 import { isFinishedStatus, isLocationPaused, presenceOfTechnician } from '@texasrenters/shared';
 import { CheckIcon, LocateFixedIcon, MapPinIcon, PlusIcon } from 'lucide-react';
+import { Fragment } from 'react';
 
 import { SECTION_LABEL } from '@/components/panel';
 import { RemoveStopButton } from '@/components/remove-stop-button';
@@ -287,6 +288,30 @@ function Dot({
   );
 }
 
+/**
+ * The line under a name, printed whole.
+ *
+ * It was one line cut to what fitted beside the count, and beside "3/9 done"
+ * that was 145 px of a 280 px column: "Phone last seen Fri 5:03 PM · position
+ * 4 days ago" read "Phone last seen Fri 5:0…" on production (2026-12-08), the
+ * time it exists to give cut off and the rest only in a tooltip.
+ *
+ * So it wraps, and each part between the dots is its own box: the line breaks
+ * after a dot, not in the middle of a time. A part longer than the row breaks
+ * at its own spaces, as any sentence would. The dot stays with the part before
+ * it, so no line starts with one.
+ */
+function LineParts({ line }: { line: string }) {
+  const parts = line.split(' · ');
+  return parts.map((part, index) => (
+    // The parts of one line, in the order it gives them: nothing reorders.
+    <Fragment key={`${index}:${part}`}>
+      {index ? ' ' : null}
+      <span className="inline-block">{index < parts.length - 1 ? `${part}\u00a0·` : part}</span>
+    </Fragment>
+  ));
+}
+
 /** "Alex" from "Alex Example": how the office says it, and short enough for a button. */
 const firstName = (displayName: string) => displayName.trim().split(/\s+/)[0] || displayName;
 
@@ -452,7 +477,7 @@ export function TechnicianRoster({
               // The accent marks the open row (console-development); a grey
               // fill read the same as the hover.
               className={cn(
-                'hover:bg-muted/60 focus-visible:ring-ring flex w-full items-center gap-3 px-4 py-3 text-left outline-none focus-visible:ring-2',
+                'hover:bg-muted/60 focus-visible:ring-ring flex w-full items-start gap-3 px-4 py-3 text-left outline-none focus-visible:ring-2',
                 selected && 'bg-highlight/10 hover:bg-highlight/10',
               )}
               // Clicking the selected row clears it, so the way out is the same
@@ -460,7 +485,11 @@ export function TechnicianRoster({
               onClick={() => onSelect(selected ? null : entry.technicianId)}
               type="button"
             >
-              <Dot phone={entry.phone} position={entry.position} />
+              {/* As tall as the name's line: the dot stays beside the name
+                  however many lines the row takes under it. */}
+              <span className="flex h-5 shrink-0 items-center">
+                <Dot phone={entry.phone} position={entry.position} />
+              </span>
               <span className="min-w-0 flex-1">
                 <span className="flex min-w-0 items-center gap-1.5">
                   <span className="truncate text-sm font-medium">{entry.displayName}</span>
@@ -472,26 +501,34 @@ export function TechnicianRoster({
                       title="Their colour on the map"
                     />
                   ) : null}
+                  {/* The count shares the name's line, not the whole row's
+                      height: beside both lines it took a third of the width
+                      the line under the name needs (see `LineParts`). */}
+                  <span className="text-muted-foreground ml-auto shrink-0 pl-1.5 text-xs tabular-nums">
+                    {total === 0
+                      ? '—'
+                      : finishedCount
+                        ? `${finishedCount}/${total} done`
+                        : `${total} ${total === 1 ? 'stop' : 'stops'}`}
+                  </span>
                 </span>
-                <span className="text-muted-foreground block truncate text-xs" title={line}>
+                <span className="text-muted-foreground block text-xs" title={line}>
                   {/* Where they are, when the trail puts them at one of the
                       day's properties -- the question somebody opening this
                       row is usually asking. */}
                   {here ? (
-                    <span className="text-foreground">At {here.stop.propertyName} · </span>
+                    <>
+                      <span className="text-foreground inline-block">
+                        At {here.stop.propertyName}
+                        {'\u00a0·'}
+                      </span>{' '}
+                    </>
                   ) : null}
                   {/* Said when the app is open but the location has stopped, so
                       nobody takes the pin for where they are now -- and, for
                       somebody not reporting, what their phone last said. */}
-                  {line}
+                  <LineParts line={line} />
                 </span>
-              </span>
-              <span className="text-muted-foreground shrink-0 text-xs tabular-nums">
-                {total === 0
-                  ? '—'
-                  : finishedCount
-                    ? `${finishedCount}/${total} done`
-                    : `${total} ${total === 1 ? 'stop' : 'stops'}`}
               </span>
             </button>
 
