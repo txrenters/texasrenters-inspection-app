@@ -2,7 +2,7 @@ import { useIsFocused } from '@react-navigation/native';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect } from 'react';
 import { Alert } from 'react-native';
-import type { ReportableVisitService, VisitServicesReport } from '@texasrenters/shared';
+import type { ReportableVisitService, TechnicianTask, TechnicianTasks, VisitServicesReport } from '@texasrenters/shared';
 
 import type {
   DemoRole,
@@ -32,6 +32,7 @@ import type {
   AddAreaInput,
   FindingKind,
   InspectionListFilters,
+  TaskPhotoToSend,
   UpdateAreaInput,
 } from '../repositories/contracts';
 // Safe where the store was not: this pulls in only `auth/session` and
@@ -142,6 +143,13 @@ export const queryKeys = {
   truckCountRefusals: ['truckCountLocal', 'refusals'] as const,
   myTrucks: ['myTrucks'] as const,
   myTruckLocal: ['myTruckLocal'] as const,
+  /** The Schedule's tasks, a Texas day at a time. Rooted so a change to one task refreshes every day's list. */
+  tasksRoot: ['tasks'] as const,
+  tasks: (day: string) => ['tasks', day] as const,
+  /** Its own root: `['tasks']` is not a prefix of it, so a list refresh does not ask for every open task again. */
+  task: (taskId: string) => ['task', taskId] as const,
+  /** A Start this phone holds for the task and the server has not had. */
+  taskHeldStart: (taskId: string) => ['taskHeldStart', taskId] as const,
 };
 
 export function useDemoUsers() {
@@ -1295,6 +1303,91 @@ export function useJobStockActions(inspectionId: string) {
     dismiss: useMutation({
       mutationFn: (clientRequestId: string) => repositories.stock.dismissRefusal(clientRequestId),
       onSettled: () => void readLocal(),
+    }),
+  };
+}
+
+/**
+ * The Schedule's tasks for one Texas day (2026-12-08): what the office made on
+ * the Schedule for this technician, beside the day's jobs.
+ *
+ * One read of this app's own API when the day is shown, and the same
+ * minute-level safety net the job lists have while the app is on screen -- a
+ * task the office adds at ten is on the phone by a minute past, with nobody
+ * pulling to refresh. Nothing here reaches Jobber or a billed provider.
+ */
+export function useTechnicianTasks(day: string, { enabled = true }: { enabled?: boolean } = {}) {
+  return useQuery({
+    queryKey: queryKeys.tasks(day),
+    queryFn: () => repositories.tasks.forDay(day),
+    enabled: enabled && Boolean(day),
+    refetchInterval: assignmentRefreshInterval,
+    refetchIntervalInBackground: false,
+  });
+}
+
+/** One task. What the day's list already holds is shown while it is asked for, so the screen opens at once. */
+export function useTechnicianTask(taskId: string) {
+  const client = useQueryClient();
+  return useQuery({
+    queryKey: queryKeys.task(taskId),
+    queryFn: () => repositories.tasks.one(taskId),
+    enabled: Boolean(taskId),
+    placeholderData: () => {
+      for (const [, list] of client.getQueriesData<TechnicianTasks>({ queryKey: queryKeys.tasksRoot })) {
+        const found = list?.tasks.find((task) => task.id === taskId);
+        if (found) return found;
+      }
+      return undefined;
+    },
+  });
+}
+
+/** The Start this phone holds for a task and the server has not had. Read from the phone's own storage, so always asked afresh. */
+export function useTaskHeldStart(taskId: string) {
+  return useQuery({
+    queryKey: queryKeys.taskHeldStart(taskId),
+    queryFn: () => repositories.tasks.heldStart(taskId),
+    enabled: Boolean(taskId),
+    staleTime: 0,
+    gcTime: 0,
+  });
+}
+
+export function useTaskActions(taskId: string) {
+  const client = useQueryClient();
+  /** The server's answer is the task as it now is: shown at once, and the day's lists are read again. */
+  const took = (task: TechnicianTask | null) => {
+    if (!task) return;
+    client.setQueryData(queryKeys.task(taskId), task);
+    void client.invalidateQueries({ queryKey: queryKeys.tasksRoot });
+  };
+  const readHeld = () => client.invalidateQueries({ queryKey: queryKeys.taskHeldStart(taskId) });
+  return {
+    /**
+     * Kept on the phone before it is sent. With no signal it throws
+     * `ApiConnectionError`, which the screen treats as kept: the phone's own
+     * copy is read again either way, and the clock runs from it.
+     */
+    start: useMutation({
+      mutationFn: (at: string) => repositories.tasks.start(taskId, at),
+      onSuccess: took,
+      onSettled: () => void readHeld(),
+    }),
+    sendHeld: useMutation({
+      mutationFn: () => repositories.tasks.sendHeldStart(taskId),
+      onSuccess: took,
+      onSettled: () => void readHeld(),
+    }),
+    addPhoto: useMutation({
+      mutationFn: (photo: TaskPhotoToSend) => repositories.tasks.addPhoto(taskId, photo),
+      onSuccess: took,
+      onSettled: () => void readHeld(),
+    }),
+    complete: useMutation({
+      mutationFn: (at: string) => repositories.tasks.complete(taskId, at),
+      onSuccess: took,
+      onSettled: () => void readHeld(),
     }),
   };
 }

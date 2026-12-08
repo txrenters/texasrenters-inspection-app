@@ -11,6 +11,8 @@ import { RealtimeModule } from '../realtime/realtime.module';
 import { RoutingModule } from '../routing/routing.module';
 import { TimeTrackingModule } from '../time-tracking/time-tracking.module';
 import { InspectionMediaStorageService } from './inspection-media-storage.service';
+import { TechnicianTasksController } from './technician-tasks.controller';
+import { TechnicianTasksService } from './technician-tasks.service';
 import { ChecklistPrefillService } from './checklist-prefill.service';
 import { RecordingSummaryService } from './recording-summary.service';
 import { MediaProcessingService } from './media-processing.service';
@@ -35,9 +37,11 @@ import { TrackingStatusStore } from './tracking-status.store';
   // TimeTracking so a submitted job's hours are read from the trail without
   // anybody asking. It imports only the database, so there is no cycle.
   imports: [RealtimeModule, RoutingModule, TimeTrackingModule],
-  controllers: [TechnicianController, TechnicianStockController, TechnicianCountsController],
+  controllers: [TechnicianController, TechnicianStockController, TechnicianCountsController, TechnicianTasksController],
   providers: [
     TechnicianService,
+    // The Schedule's tasks on the phone of whoever they are for (2026-12-08).
+    TechnicianTasksService,
     TechnicianLocationService,
     TrackingStatusStore,
     TechnicianHomeService,

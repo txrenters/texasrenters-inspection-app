@@ -66,6 +66,8 @@ export default function AppLayout() {
         <Stack.Screen name="job-inspection/[id]" />
         <Stack.Screen name="job-stock/[id]" />
         <Stack.Screen name="truck-count/[id]" />
+        {/* A task from the Schedule (2026-12-08): a photo of the work, and its time when the office asked for it. */}
+        <Stack.Screen name="tasks/[id]" />
         {/* The truck on the phone, round 2 (2026-11-24): what is on it, and asking the office for more. */}
         <Stack.Screen name="my-truck" />
         <Stack.Screen name="truck-ask/[placeId]" />

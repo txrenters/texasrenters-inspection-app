@@ -480,6 +480,7 @@ model Organization {
   jobberMismatchChecks JobberMismatchCheck[]
   jobberTasks          JobberTask[]
   scheduleItems        ScheduleItem[]
+  scheduleItemPhotos   ScheduleItemPhoto[]
   scheduleJobberJobs   ScheduleJobberJob[]
   scheduleJobberRequests ScheduleJobberRequest[]
   jobberOutboundTasks  JobberOutboundTask[]
@@ -3347,6 +3348,17 @@ model ScheduleItem {
   /// where after the property is renamed or gone.
   address         String?
   completedAt     DateTime?
+  /// A task cannot be completed without a photograph (2026-12-08): every task
+  /// made since. False for the ones made before, which stay as they were.
+  photoRequired   Boolean               @default(false)
+  /// The office asked for the task's time: whoever it is for starts it on
+  /// their phone, and its clock runs to `completedAt`, as a job's does.
+  trackTime       Boolean               @default(false)
+  /// When it was started on a phone. Only with `trackTime`.
+  startedAt       DateTime?
+  startedById     String?               @db.Uuid
+  /// Who completed it: a technician on their phone, or the office's tick.
+  completedById   String?               @db.Uuid
   /// One press of Save makes one item: a retry returns the one it made.
   requestKey      String
   createdById     String?               @db.Uuid
@@ -3354,9 +3366,31 @@ model ScheduleItem {
   updatedAt       DateTime              @updatedAt
   organization    Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   building        PropertywareBuilding? @relation(fields: [propertywareBuildingId], references: [id], onDelete: SetNull)
+  photos          ScheduleItemPhoto[]
 
   @@unique([organizationId, requestKey])
   @@index([organizationId, mode, day])
+}
+
+/// A photograph of a task's work, taken on the phone of somebody it is for
+/// (2026-12-08). The bytes are in the inspection media's private storage under
+/// `storageKey`; this row is what says they exist and whose they are.
+model ScheduleItemPhoto {
+  id             String       @id @default(uuid()) @db.Uuid
+  organizationId String       @db.Uuid
+  scheduleItemId String       @db.Uuid
+  storageKey     String       @unique
+  mimeType       String
+  sizeBytes      Int
+  /// The phone's own key for the photograph: a retried upload returns the one kept.
+  idempotencyKey String
+  takenById      String?      @db.Uuid
+  createdAt      DateTime     @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  item           ScheduleItem @relation(fields: [scheduleItemId], references: [id], onDelete: Cascade)
+
+  @@unique([scheduleItemId, idempotencyKey])
+  @@index([organizationId, scheduleItemId])
 }
 
 /// A task on Jobber's calendar, as the sync last read it (2026-12-08): "Key

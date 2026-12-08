@@ -75,6 +75,7 @@ function setup({ existing = null as Record<string, unknown> | null, rows = [] as
       ]),
     },
     auditLog: { create: jest.fn().mockResolvedValue({}) },
+    scheduleItemPhoto: { findFirst: jest.fn().mockResolvedValue(null) },
     propertywareBuilding: {
       findFirst: jest.fn().mockResolvedValue({
         id: BUILDING,
@@ -91,9 +92,11 @@ function setup({ existing = null as Record<string, unknown> | null, rows = [] as
     jobberVisitChange: { upsert: jest.fn() },
   };
   prisma.$transaction = jest.fn(async (fn: (tx: unknown) => unknown) => fn(prisma));
-  const service = new ScheduleItemService(prisma as never);
+  // Where a task's photographs are kept (2026-12-08).
+  const storage = { delete: jest.fn().mockResolvedValue(undefined), get: jest.fn().mockResolvedValue(Buffer.from('a photograph')) };
+  const service = new ScheduleItemService(prisma as never, storage as never);
   const audits = () => prisma.auditLog.create.mock.calls.map((call: any[]) => call[0].data);
-  return { prisma, service, audits };
+  return { prisma, service, audits, storage };
 }
 
 const task = (over: Record<string, unknown> = {}) => ({
@@ -279,7 +282,9 @@ describe('ticking and deleting', () => {
     const stranger = user(OTHER_ORG);
     await expect(service.complete(stranger, ITEM, { completed: true })).rejects.toMatchObject({ code: 'SCHEDULE_ITEM_NOT_FOUND' });
     await expect(service.remove(stranger, ITEM)).rejects.toMatchObject({ code: 'SCHEDULE_ITEM_NOT_FOUND' });
-    expect(prisma.scheduleItem.updateMany.mock.calls[0][0].where.organizationId).toBe(OTHER_ORG);
+    // Looked for in the stranger's own organization, found in none, and nothing is written.
+    expect(prisma.scheduleItem.findFirst.mock.calls[0][0].where.organizationId).toBe(OTHER_ORG);
+    expect(prisma.scheduleItem.updateMany).not.toHaveBeenCalled();
     expect(prisma.scheduleItem.deleteMany).not.toHaveBeenCalled();
     expect(prisma.auditLog.create).not.toHaveBeenCalled();
   });
@@ -309,9 +314,148 @@ describe("a day's tasks and events", () => {
         address: null,
         buildingId: null,
         mode: 'live',
+        // Made before 2026-12-08: no photograph asked of it, and no clock.
+        photoRequired: false,
+        trackTime: false,
+        startedAt: null,
+        completedAt: null,
+        photos: [],
       },
     ]);
     // Everyone on it was already named: nobody else is looked up.
     expect(prisma.userProfile.findMany).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * The office, 2026-12-08: "it requires a photo evidence on this task too, add
+ * an option to track time too, just a checkbox".
+ */
+describe('a task since it needs a photograph, and can have its time tracked', () => {
+  beforeEach(() => edits('live'));
+
+  const PHOTO = '70000000-0000-4000-8000-000000000001';
+  const held = (photos: number, over: Record<string, unknown> = {}) =>
+    stored({ mode: 'LIVE', photoRequired: true, _count: { photos }, ...over });
+
+  it('asks a photograph of every task it makes, and of no event', async () => {
+    const { service, prisma, audits } = setup();
+    await service.create(user(), task());
+    await service.create(user(), task({ kind: 'EVENT', technicianIds: [], requestKey: '40000000-0000-4000-8000-000000000002' }));
+    expect(prisma.scheduleItem.create.mock.calls[0][0].data).toMatchObject({ kind: 'TASK', photoRequired: true, trackTime: false });
+    expect(prisma.scheduleItem.create.mock.calls[1][0].data).toMatchObject({ kind: 'EVENT', photoRequired: false, trackTime: false });
+    expect(audits()[0].metadata).toMatchObject({ photoRequired: true, trackTime: false });
+  });
+
+  it('tracks a task\'s time when the box is ticked, and refuses the box on an event', async () => {
+    const { service, prisma } = setup();
+    const made = await service.create(user(), task({ trackTime: true }));
+    expect(prisma.scheduleItem.create.mock.calls[0][0].data).toMatchObject({ trackTime: true });
+    expect(made).toMatchObject({ trackTime: true, photoRequired: true, startedAt: null, photos: [] });
+
+    await expect(
+      service.create(user(), task({ kind: 'EVENT', technicianIds: [], trackTime: true })),
+    ).rejects.toMatchObject({ code: 'SCHEDULE_ITEM_INVALID' });
+    expect(prisma.scheduleItem.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses the office\'s own tick while there is no photograph, and writes nothing', async () => {
+    const { service, prisma } = setup({ existing: held(0) });
+    await expect(service.complete(user(), ITEM, { completed: true })).rejects.toMatchObject({
+      status: 409,
+      code: 'SCHEDULE_ITEM_PHOTO_NEEDED',
+    });
+    expect(prisma.scheduleItem.updateMany).not.toHaveBeenCalled();
+    expect(prisma.auditLog.create).not.toHaveBeenCalled();
+  });
+
+  it('takes the tick once there is one, and says who ticked it', async () => {
+    const { service, prisma, audits } = setup({ existing: held(1) });
+    await expect(service.complete(user(), ITEM, { completed: true })).resolves.toEqual({ completed: true });
+    expect(prisma.scheduleItem.updateMany.mock.calls[0][0].data).toEqual({ completedAt: expect.any(Date), completedById: user().id });
+    expect(audits()[0]).toMatchObject({ action: 'SCHEDULE_ITEM_COMPLETED', actorUserId: user().id });
+  });
+
+  it('still ticks a task made before the rule, which has no photograph to show', async () => {
+    const { service, prisma } = setup({ existing: held(0, { photoRequired: false }) });
+    await expect(service.complete(user(), ITEM, { completed: true })).resolves.toEqual({ completed: true });
+    expect(prisma.scheduleItem.updateMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the time a technician completed it at when the office ticks it again', async () => {
+    const { service, prisma } = setup({ existing: held(1, { completedAt: new Date('2026-12-08T15:40:00.000Z') }) });
+    await expect(service.complete(user(), ITEM, { completed: true })).resolves.toEqual({ completed: true });
+    expect(prisma.scheduleItem.updateMany).not.toHaveBeenCalled();
+    expect(prisma.auditLog.create).not.toHaveBeenCalled();
+  });
+
+  it('opens a completed task again, photograph or none, and clears who completed it', async () => {
+    const { service, prisma, audits } = setup({ existing: held(0, { completedAt: new Date('2026-12-08T15:40:00.000Z') }) });
+    await expect(service.complete(user(), ITEM, { completed: false })).resolves.toEqual({ completed: false });
+    expect(prisma.scheduleItem.updateMany.mock.calls[0][0].data).toEqual({ completedAt: null, completedById: null });
+    expect(audits()[0].action).toBe('SCHEDULE_ITEM_REOPENED');
+  });
+
+  it('takes a deleted task\'s stored photographs away with it, after the delete has held', async () => {
+    const { service, prisma, storage, audits } = setup({
+      existing: stored({ mode: 'LIVE', photos: [{ storageKey: 'org/schedule-tasks/a.jpg' }, { storageKey: 'org/schedule-tasks/b.jpg' }] }),
+    });
+    await service.remove(user(), ITEM);
+    expect(prisma.scheduleItem.deleteMany).toHaveBeenCalledTimes(1);
+    expect(storage.delete.mock.calls.map((call: any[]) => call[0])).toEqual(['org/schedule-tasks/a.jpg', 'org/schedule-tasks/b.jpg']);
+    expect(audits()[0].metadata).toMatchObject({ photos: 2 });
+  });
+
+  it('leaves the stored photographs alone when the delete did not happen', async () => {
+    const { service, prisma, storage } = setup({ existing: stored({ mode: 'LIVE', photos: [{ storageKey: 'org/schedule-tasks/a.jpg' }] }) });
+    prisma.scheduleItem.deleteMany.mockRejectedValue(new Error('database is away'));
+    await expect(service.remove(user(), ITEM)).rejects.toThrow('database is away');
+    expect(storage.delete).not.toHaveBeenCalled();
+  });
+
+  it('shows a day\'s task with its photographs, who took each, and its clock', async () => {
+    const { service, prisma } = setup({
+      rows: [
+        stored({
+          mode: 'LIVE',
+          photoRequired: true,
+          trackTime: true,
+          startedAt: new Date('2026-12-08T15:02:00.000Z'),
+          completedAt: new Date('2026-12-08T15:40:00.000Z'),
+          photos: [{ id: PHOTO, createdAt: new Date('2026-12-08T15:39:00.000Z'), takenById: BEN }],
+        }),
+      ],
+    });
+    prisma.userProfile.findMany.mockResolvedValue([{ id: BEN, displayName: 'Ben Sample' }]);
+    const [item] = await service.forDay(ORG, '2026-12-01', new Map([[ADA, 'Ada Example']]));
+    expect(prisma.scheduleItem.findMany.mock.calls[0][0].include).toEqual({
+      photos: { select: { id: true, createdAt: true, takenById: true }, orderBy: { createdAt: 'asc' } },
+    });
+    expect(item).toMatchObject({
+      completed: true,
+      photoRequired: true,
+      trackTime: true,
+      startedAt: '2026-12-08T15:02:00.000Z',
+      completedAt: '2026-12-08T15:40:00.000Z',
+      photos: [{ id: PHOTO, takenAt: '2026-12-08T15:39:00.000Z', takenBy: 'Ben Sample' }],
+    });
+    // Whoever photographed it is named though they are not on the task: looked up in this organization only.
+    expect(prisma.userProfile.findMany.mock.calls[0][0].where).toEqual({ id: { in: [BEN] }, memberships: { some: { organizationId: ORG } } });
+  });
+
+  it('opens a photograph only of a task of this organization in this mode', async () => {
+    const { service, prisma, storage } = setup();
+    await expect(service.photoContent(user(), ITEM, PHOTO)).rejects.toMatchObject({ status: 404, code: 'SCHEDULE_ITEM_PHOTO_NOT_FOUND' });
+    expect(prisma.scheduleItemPhoto.findFirst.mock.calls[0][0].where).toEqual({
+      id: PHOTO,
+      scheduleItemId: ITEM,
+      organizationId: ORG,
+      item: { organizationId: ORG, mode: 'LIVE' },
+    });
+    expect(storage.get).not.toHaveBeenCalled();
+
+    prisma.scheduleItemPhoto.findFirst.mockResolvedValue({ id: PHOTO, storageKey: 'org/schedule-tasks/a.jpg', mimeType: 'image/jpeg' });
+    await expect(service.photoContent(user(), ITEM, PHOTO)).resolves.toMatchObject({ mimeType: 'image/jpeg' });
+    expect(storage.get).toHaveBeenCalledWith('org/schedule-tasks/a.jpg');
   });
 });

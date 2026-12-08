@@ -14,7 +14,9 @@ import { PendingWorkOrderProvider } from '@/lib/pending-work-order';
 import { ITEM_TYPE, calendarRows, dayColumns, statusGroup, typeKeyOf } from '@/lib/schedule-calendar';
 
 import { NewWorkGround } from './new-work-popover';
-import { ScheduleItemPopup, durationWords } from './schedule-item-popup';
+import { forgetPhotos } from '@/components/area-evidence/photo-cache';
+
+import { ScheduleItemPopup, durationWords, trackedTimeWords } from './schedule-item-popup';
 
 /**
  * A click on a person's empty ground on the Day view (2026-12-01): Jobber's
@@ -47,6 +49,11 @@ const server = vi.hoisted(() => ({
 
 vi.mock('@/lib/api', async (original) => ({
   ...(await original<Record<string, unknown>>()),
+  // One of a task's photographs, read from this app's own storage.
+  apiBlob: async (path: string) => {
+    calls.made.push({ path, method: 'GET', body: undefined });
+    return new Blob(['a photograph']);
+  },
   api: async (path: string, init: { method?: string; body?: string } = {}) => {
     const method = init.method ?? 'GET';
     calls.made.push({ path, method, body: init.body ? JSON.parse(init.body) : undefined });
@@ -94,6 +101,10 @@ vi.mock('@/lib/api', async (original) => ({
 const writes = () => calls.made.filter((call) => call.method !== 'GET');
 const newJob = vi.fn();
 
+// jsdom has neither, and a task's photograph is shown from an object URL.
+URL.createObjectURL = vi.fn(() => 'blob:task-photo');
+URL.revokeObjectURL = vi.fn();
+
 /** The work order the Schedule is holding for "Create job", if any, and its letting go. */
 const holding = { order: null as unknown, clear: vi.fn() };
 
@@ -130,6 +141,7 @@ const openOn = async (tab: 'Job' | 'Request' | 'Task' | 'Event') => {
 
 beforeEach(() => {
   calls.made = [];
+  forgetPhotos();
   server.refuse = null;
   holding.order = null;
   holding.clear.mockReset();
@@ -850,6 +862,36 @@ describe('a task', () => {
     expect(writes()[0]!.body.propertywareBuildingId).toBeNull();
   });
 
+  /** The office, 2026-12-08: "add an option to track time too on this task, just a checkbox". */
+  it('tracks no time until Track time is ticked, and says a photo is needed before it is completed', async () => {
+    mountGround('test');
+    const window_ = await openOn('Task');
+    expect(within(window_).getByRole('checkbox', { name: 'Track time' }).getAttribute('aria-checked')).toBe('false');
+    const proof = within(window_).getByTestId('task-proof').textContent;
+    expect(proof).toContain('It needs a photo');
+    expect(proof).not.toContain('its time runs');
+    fireEvent.change(within(window_).getByRole('textbox', { name: 'Title' }), { target: { value: 'Call the vendor' } });
+    fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0]!.body.trackTime).toBe(false);
+  });
+
+  it('sends Track time once it is ticked, says how the time is kept, and can be unticked again', async () => {
+    mountGround('test');
+    const window_ = await openOn('Task');
+    const track = () => within(window_).getByRole('checkbox', { name: 'Track time' });
+    fireEvent.change(within(window_).getByRole('textbox', { name: 'Title' }), { target: { value: 'Clear the gutters' } });
+    fireEvent.click(track());
+    expect(track().getAttribute('aria-checked')).toBe('true');
+    expect(within(window_).getByTestId('task-proof').textContent).toContain('its time runs until it is completed');
+    fireEvent.click(track());
+    expect(track().getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(track());
+    fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0]!.body).toMatchObject({ kind: 'TASK', title: 'Clear the gutters', trackTime: true });
+  });
+
   it('takes a time, a length and more people', async () => {
     mountGround('test');
     const window_ = await openOn('Task');
@@ -896,6 +938,17 @@ describe('an event', () => {
     mountGround('test');
     const window_ = await openOn('Event');
     expect(within(window_).queryByRole('combobox', { name: 'Address' })).toBeNull();
+  });
+
+  it('has no Track time and asks for no photo: nobody does an event', async () => {
+    mountGround('test');
+    const window_ = await openOn('Event');
+    expect(within(window_).queryByRole('checkbox', { name: 'Track time' })).toBeNull();
+    expect(within(window_).queryByTestId('task-proof')).toBeNull();
+    fireEvent.change(within(window_).getByRole('textbox', { name: 'Title' }), { target: { value: 'Team meeting' } });
+    fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0]!.body.trackTime).toBe(false);
   });
 
   it('has no Assign: it is for everyone', async () => {
@@ -1025,6 +1078,107 @@ describe('a task’s popup', () => {
     mountPopup(item({ kind: 'EVENT', team: [] }));
     expect(screen.getByText('Event')).toBeTruthy();
     expect(screen.queryByRole('checkbox', { name: 'Completed' })).toBeNull();
+    // Nor photographs, nor a clock: nobody does an event.
+    expect(screen.queryByText('Photos')).toBeNull();
+    expect(screen.queryByText('Time')).toBeNull();
+  });
+
+  // A photograph before Completed, and the task's time (the office, 2026-12-08). Invented names and times.
+  const PHOTO = { id: '70000000-0000-4000-8000-000000000001', takenAt: '2026-12-01T15:40:00.000Z', takenBy: 'Ben Sample' };
+
+  it('cannot be ticked done until it has a photo, says why, and sends nothing', () => {
+    mountPopup(item({ photoRequired: true, photos: [] }));
+    const tick = screen.getByRole('checkbox', { name: 'Completed' });
+    expect(tick.hasAttribute('disabled')).toBe(true);
+    expect(screen.getByTestId('needs-photo').textContent).toContain('It needs a photo first');
+    expect(screen.getByText('None yet.')).toBeTruthy();
+    fireEvent.click(tick);
+    expect(calls.made).toEqual([]);
+  });
+
+  it('shows its photographs, each read once from this app, and can then be ticked done', async () => {
+    mountPopup(item({ photoRequired: true, photos: [PHOTO] }));
+    const photo = await screen.findByRole('img', { name: 'Photo 1, by Ben Sample, 9:40 AM' });
+    expect(photo.getAttribute('src')).toBe('blob:task-photo');
+    expect(calls.made).toEqual([{ path: `${JOBBER}/day/items/${item().id}/photos/${PHOTO.id}/content`, method: 'GET', body: undefined }]);
+    expect(screen.queryByTestId('needs-photo')).toBeNull();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Completed' }));
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0]).toMatchObject({ path: `${JOBBER}/day/items/${item().id}/complete`, body: { completed: true } });
+  });
+
+  it('says so when a photograph cannot be shown, and whose it was when they have left', async () => {
+    const original = URL.createObjectURL;
+    URL.createObjectURL = vi.fn(() => {
+      throw new Error('no room');
+    });
+    try {
+      mountPopup(item({ photoRequired: true, photos: [{ ...PHOTO, takenBy: null, takenAt: '2026-12-02T15:40:00.000Z' }] }));
+      // Taken the day after the one the task is on: the day is said. Nobody is named.
+      const tile = await screen.findByRole('img', { name: /^Photo 1, .*9:40 AM: it could not be shown$/ });
+      expect(tile.getAttribute('aria-label')).not.toContain('by ');
+      expect(tile.textContent).toBe('Unavailable');
+    } finally {
+      URL.createObjectURL = original;
+    }
+  });
+
+  it('can be unticked once it is completed, whatever photographs it has', async () => {
+    mountPopup(item({ photoRequired: true, photos: [], completed: true }));
+    const tick = screen.getByRole('checkbox', { name: 'Completed' });
+    expect(tick.hasAttribute('disabled')).toBe(false);
+    fireEvent.click(tick);
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0]!.body).toEqual({ completed: false });
+  });
+
+  it('shows its time only when the office asked for it to be tracked', () => {
+    mountPopup(
+      item({
+        trackTime: true,
+        startedAt: '2026-12-01T15:14:00.000Z',
+        completedAt: '2026-12-01T16:02:00.000Z',
+        completed: true,
+        photoRequired: true,
+        photos: [PHOTO],
+      }),
+    );
+    expect(screen.getByText('Time')).toBeTruthy();
+    expect(screen.getByText('9:14 AM to 10:02 AM · 48 min')).toBeTruthy();
+  });
+
+  it('has no Time for a task whose time is not tracked', () => {
+    mountPopup(item({ photoRequired: true, photos: [] }));
+    expect(screen.queryByText('Time')).toBeNull();
+    expect(screen.getByText('Photos')).toBeTruthy();
+  });
+
+  it('shows neither photographs nor a clock for one of Jobber’s tasks: they are not kept here', () => {
+    mountPopup(jobberTask({ photoRequired: true, trackTime: true, photos: [PHOTO] }));
+    expect(screen.queryByText('Photos')).toBeNull();
+    expect(screen.queryByText('Time')).toBeNull();
+    expect(calls.made).toEqual([]);
+  });
+
+  it('words the clock as it stands, and makes up no length', () => {
+    const at = { date: '2026-12-01', startedAt: null, completedAt: null, completed: false };
+    const started = '2026-12-01T15:14:00.000Z';
+    expect(trackedTimeWords(at)).toBe('Not started');
+    expect(trackedTimeWords({ ...at, startedAt: started })).toBe('Started 9:14 AM');
+    expect(trackedTimeWords({ ...at, startedAt: started, completedAt: '2026-12-01T16:26:00.000Z', completed: true })).toBe(
+      '9:14 AM to 10:26 AM · 1 hr 12 min',
+    );
+    expect(trackedTimeWords({ ...at, startedAt: started, completedAt: '2026-12-01T15:14:20.000Z', completed: true })).toBe(
+      '9:14 AM to 9:14 AM · under a minute',
+    );
+    // The office ticked it and nobody had started it.
+    expect(trackedTimeWords({ ...at, completedAt: '2026-12-01T16:02:00.000Z', completed: true })).toContain('no time was kept');
+    // Unticked again: its start is kept, and it is running.
+    expect(trackedTimeWords({ ...at, startedAt: started, completedAt: null })).toBe('Started 9:14 AM');
+    // Started the day after the one it is on: the day is said.
+    const late = trackedTimeWords({ ...at, startedAt: '2026-12-02T15:14:00.000Z' });
+    expect(late).toMatch(/^Started .+, 9:14 AM$/);
+    expect(late).toContain('2');
   });
 
   // Jobber's own task (2026-12-08: "can we also get the key information?"). Invented addresses and codes.

@@ -13,6 +13,10 @@ import { api } from './api';
 
 const JOBBER = '/api/v1/admin/integrations/jobber';
 
+/** Where one of a task's photographs is read from: this app's own storage, through the API. */
+export const scheduleItemPhotoPath = (itemId: string, photoId: string) =>
+  `${JOBBER}/day/items/${encodeURIComponent(itemId)}/photos/${encodeURIComponent(photoId)}/content`;
+
 /** Who a task can be given to. Read when the list first opens, and kept. */
 export const useScheduleAssignees = (enabled: boolean) =>
   useQuery({

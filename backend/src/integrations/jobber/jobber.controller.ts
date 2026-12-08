@@ -13,6 +13,7 @@ import {
   Put,
   Query,
   Req,
+  StreamableFile,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiExcludeEndpoint, ApiTags } from '@nestjs/swagger';
@@ -295,6 +296,19 @@ export class JobberIntegrationController {
   @RequirePermissions('inspections:manage')
   deleteScheduleItem(@Req() request: AuthenticatedRequest, @Param('id', ParseUUIDPipe) id: string) {
     return this.scheduleItems.remove(request.user, id);
+  }
+
+  /** A photograph of a task's work, taken on the phone of whoever it is for (2026-12-08). */
+  @Get('day/items/:id/photos/:photoId/content')
+  @Header('Cache-Control', 'private, no-store')
+  @RequirePermissions('inspections:read')
+  async scheduleItemPhoto(
+    @Req() request: AuthenticatedRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('photoId', ParseUUIDPipe) photoId: string,
+  ) {
+    const file = await this.scheduleItems.photoContent(request.user, id, photoId);
+    return new StreamableFile(file.bytes, { type: file.mimeType, disposition: `inline; filename="${file.fileName}"` });
   }
 
   /*
