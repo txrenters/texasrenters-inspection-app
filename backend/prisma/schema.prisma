@@ -2772,11 +2772,18 @@ model TechnicianPhoneStatus {
   technicianId   String @db.Uuid
 
   /// `TechnicianTrackingStatus` (shared contracts), as the phone sent it.
-  status Json
+  /// Absent for a phone whose app has connected and never reported.
+  status Json?
 
   /// When the API received it. An open app repeats its report every few
   /// minutes, so this is also when the app was last open, to within those.
-  reportedAt DateTime
+  /// Present exactly when `status` is.
+  reportedAt DateTime?
+
+  /// When this technician's app last opened or closed its live connection
+  /// (2026-12-09). Whether it is connected now is never stored; when it last
+  /// was is what a restart of the API must not lose.
+  appSeenAt DateTime?
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   technician   UserProfile  @relation("TechnicianPhoneStatus", fields: [technicianId], references: [id], onDelete: Cascade)

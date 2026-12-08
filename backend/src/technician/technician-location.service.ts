@@ -95,7 +95,7 @@ export class TechnicianLocationService {
    * their one row each.
    */
   async phones(user: AuthenticatedUser): Promise<TechnicianPhone[]> {
-    const kept = await this.keptPhoneStatuses(user.organizationId);
+    const kept = await this.keptPhones(user.organizationId);
     const people = await this.prisma.userProfile.findMany({
       where: {
         isActive: true,
@@ -104,21 +104,25 @@ export class TechnicianLocationService {
         // administrator who walks an inspection is on the map that day too.
         OR: [
           { memberships: { some: { organizationId: user.organizationId, role: UserRole.INSPECTION_TECHNICIAN } } },
-          ...(kept.size ? [{ id: { in: [...kept.keys()] } }] : []),
+          ...(kept.statuses.size ? [{ id: { in: [...kept.statuses.keys()] } }] : []),
         ],
       },
       select: { id: true, displayName: true },
       orderBy: { displayName: 'asc' },
     });
     return people.map((person) => {
-      const tracking = this.trackingFor(person.id, kept);
+      const tracking = this.trackingFor(person.id, kept.statuses);
       const live = this.presence?.presenceFor(person.id);
       return {
         technicianId: person.id,
         displayName: person.displayName,
         app: {
           connected: live?.isOnline ?? false,
-          lastSeenAt: latestOf(live?.lastSeenAt ?? null, tracking?.reportedAt ?? null),
+          // Whichever is latest: the connection this process has seen, the
+          // phone's last report, and the connection time kept in its row,
+          // which is the only one of the three a restart leaves for a phone
+          // that connected and never reported.
+          lastSeenAt: latestOf(live?.lastSeenAt, tracking?.reportedAt, kept.seen.get(person.id)),
         },
         tracking,
       };
@@ -137,32 +141,36 @@ export class TechnicianLocationService {
   }
 
   /**
-   * Each phone's kept report, by technician. Empty when the read fails: the
+   * Each phone's kept row, by technician: its last report, and when its app
+   * last held a connection. One read for both. Empty when the read fails: the
    * map then says what it said before there was a row, rather than nothing.
    */
-  private async keptPhoneStatuses(organizationId: string): Promise<Map<string, ReportedTrackingStatus>> {
+  private async keptPhones(organizationId: string): Promise<KeptPhones> {
     try {
       const rows = await this.prisma.technicianPhoneStatus.findMany({
         where: { organizationId },
-        select: { technicianId: true, status: true, reportedAt: true },
+        select: { technicianId: true, status: true, reportedAt: true, appSeenAt: true },
       });
-      const kept = new Map<string, ReportedTrackingStatus>();
+      const statuses = new Map<string, ReportedTrackingStatus>();
+      const seen = new Map<string, string>();
       for (const row of rows) {
-        // Written by this service from a validated report; anything else in the column is not one.
+        if (row.appSeenAt) seen.set(row.technicianId, row.appSeenAt.toISOString());
+        // A row made by a connection alone holds no report. One that does was
+        // written by this service from a validated report; anything else in the column is not one.
         const status = row.status as unknown as Partial<TechnicianTrackingStatus> | null;
-        if (!status || typeof status !== 'object' || typeof status.recording !== 'string') continue;
-        kept.set(row.technicianId, {
+        if (!row.reportedAt || !status || typeof status !== 'object' || typeof status.recording !== 'string') continue;
+        statuses.set(row.technicianId, {
           ...(status as TechnicianTrackingStatus),
           reportedAt: row.reportedAt.toISOString(),
         });
       }
-      return kept;
+      return { statuses, seen };
     } catch (error) {
       this.logger.warn({
         event: 'phone_statuses_not_read',
         message: error instanceof Error ? error.message : String(error),
       });
-      return new Map();
+      return { statuses: new Map(), seen: new Map() };
     }
   }
 
@@ -308,7 +316,7 @@ export class TechnicianLocationService {
     if (!newest.length) return [];
     // What each phone last said, kept across restarts: without it a position
     // came back with no word about its phone until that phone reported again.
-    const kept = await this.keptPhoneStatuses(user.organizationId);
+    const kept = await this.keptPhones(user.organizationId);
 
     const rows = await this.prisma.technicianLocationPing.findMany({
       where: {
@@ -381,7 +389,7 @@ export class TechnicianLocationService {
     // location from reading as offline.
     return [...newestPerTechnician.values()].map((row) => {
       const presence = this.presence?.presenceFor(row.technicianId);
-      const tracking = this.trackingFor(row.technicianId, kept);
+      const tracking = this.trackingFor(row.technicianId, kept.statuses);
       return {
         ...row,
         latitude: row.latitude.toNumber(),
@@ -390,7 +398,7 @@ export class TechnicianLocationService {
         app: presence
           ? {
               connected: presence.isOnline,
-              lastSeenAt: latestOf(presence.lastSeenAt, tracking?.reportedAt ?? null),
+              lastSeenAt: latestOf(presence.lastSeenAt, tracking?.reportedAt, kept.seen.get(row.technicianId)),
             }
           : null,
         tracking,
@@ -399,8 +407,20 @@ export class TechnicianLocationService {
   }
 }
 
-/** The later of two times, or whichever there is. */
-function latestOf(left: string | null, right: string | null): string | null {
-  if (!left || !right) return left ?? right;
-  return Date.parse(right) > Date.parse(left) ? right : left;
+/** What the one row a technician holds, read once for everybody in the organization. */
+interface KeptPhones {
+  /** Each phone's last report, with when the API received it. */
+  statuses: Map<string, ReportedTrackingStatus>;
+  /** When each technician's app last opened or closed its live connection. */
+  seen: Map<string, string>;
+}
+
+/** The latest of the times there are, or null when there is none. */
+function latestOf(...times: (string | null | undefined)[]): string | null {
+  let latest: string | null = null;
+  for (const time of times) {
+    if (!time) continue;
+    if (!latest || Date.parse(time) > Date.parse(latest)) latest = time;
+  }
+  return latest;
 }

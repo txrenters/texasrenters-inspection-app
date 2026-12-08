@@ -42,8 +42,11 @@ const report = (over: Record<string, unknown> = {}) => ({
 interface KeptRow {
   organizationId: string;
   technicianId: string;
-  status: Record<string, unknown>;
-  reportedAt: Date;
+  /** Absent in a row made by a connection alone (2026-12-09). */
+  status?: Record<string, unknown>;
+  reportedAt?: Date;
+  /** When the technician's app last opened or closed its connection. */
+  appSeenAt?: Date;
 }
 
 /** The API as it runs: a table that outlives it, and memory that does not. */
@@ -97,7 +100,7 @@ describe('a phone’s report, kept', () => {
     const [kept] = [...rows.values()];
     expect(kept).toMatchObject({ organizationId, technicianId: amy.id });
     expect(kept!.status).toMatchObject({ recording: 'OFF', stoppedBecause: 'FOREGROUND_DENIED' });
-    expect(kept!.reportedAt.toISOString()).toBe(reportedAt);
+    expect(kept!.reportedAt!.toISOString()).toBe(reportedAt);
     // The time is the row's own column, not a second copy inside the report.
     expect(kept!.status).not.toHaveProperty('reportedAt');
   });
@@ -168,6 +171,94 @@ describe('every technician’s phone', () => {
     expect(phones.find((phone) => phone.technicianId === amy.id)).toMatchObject({
       app: { connected: false, lastSeenAt: reportedAt },
       tracking: { recording: 'OFF', reportedAt },
+    });
+  });
+
+  it('says when the app last held a connection, for a phone that has never reported', async () => {
+    const { prisma, rows } = database();
+    rows.set(`${organizationId}/${amy.id}`, {
+      organizationId,
+      technicianId: amy.id,
+      appSeenAt: new Date('2026-12-08T15:47:55.000Z'),
+    });
+    const { service } = start(prisma);
+
+    const phones = await service.phones(office);
+
+    expect(phones.find((phone) => phone.technicianId === amy.id)).toEqual({
+      technicianId: amy.id,
+      displayName: 'Amy Example',
+      app: { connected: false, lastSeenAt: '2026-12-08T15:47:55.000Z' },
+      // A connection is not a report: nothing is said about how the phone records.
+      tracking: null,
+    });
+  });
+
+  it('says the later of the phone’s report and its connection, whichever that is', async () => {
+    const { prisma, rows } = database();
+    const { service } = start(prisma);
+    const row = (reportedAt: string, appSeenAt: string) =>
+      rows.set(`${organizationId}/${amy.id}`, {
+        organizationId,
+        technicianId: amy.id,
+        status: report(),
+        reportedAt: new Date(reportedAt),
+        appSeenAt: new Date(appSeenAt),
+      });
+
+    // Reported at 9:40, closed the app at 9:47.
+    row('2026-12-08T15:40:00.000Z', '2026-12-08T15:47:55.000Z');
+    expect((await service.phones(office))[0]!.app.lastSeenAt).toBe('2026-12-08T15:47:55.000Z');
+
+    // Connected at 9:30 and still reporting at 9:44.
+    row('2026-12-08T15:44:00.000Z', '2026-12-08T15:30:00.000Z');
+    const [phone] = await service.phones(office);
+    expect(phone!.app.lastSeenAt).toBe('2026-12-08T15:44:00.000Z');
+    expect(phone!.tracking).toMatchObject({ recording: 'OFF', reportedAt: '2026-12-08T15:44:00.000Z' });
+  });
+
+  it('says the connection this process has seen when that is the latest', async () => {
+    const { prisma, rows } = database();
+    rows.set(`${organizationId}/${amy.id}`, {
+      organizationId,
+      technicianId: amy.id,
+      appSeenAt: new Date('2026-12-04T23:04:00.000Z'),
+    });
+    const { service, presence } = start(prisma);
+    presence.connected(amy.id);
+
+    const [phone] = await service.phones(office);
+
+    expect(phone!.app.connected).toBe(true);
+    expect(phone!.app.lastSeenAt).toBe(presence.presenceFor(amy.id).lastSeenAt);
+  });
+
+  it('does not take a connection alone for a phone that has reported', async () => {
+    const { prisma, rows } = database();
+    rows.set(`${organizationId}/${amy.id}`, {
+      organizationId,
+      technicianId: amy.id,
+      appSeenAt: new Date('2026-12-08T15:47:55.000Z'),
+    });
+    const { service } = start(prisma);
+
+    await service.phones(office);
+
+    // Only a report puts somebody who is not a technician by role on the list.
+    const where = prisma.userProfile.findMany.mock.calls[0]![0].where;
+    expect(where.OR).toEqual([{ memberships: { some: { organizationId, role: 'INSPECTION_TECHNICIAN' } } }]);
+  });
+
+  it('reads both from the one row, in one read', async () => {
+    const { prisma } = database();
+    const { service } = start(prisma);
+
+    await service.phones(office);
+
+    expect(prisma.technicianPhoneStatus.findMany).toHaveBeenCalledTimes(1);
+    expect(prisma.technicianPhoneStatus.findMany).toHaveBeenCalledWith({
+      where: { organizationId },
+      select: { technicianId: true, status: true, reportedAt: true, appSeenAt: true },
     });
   });
 
@@ -264,5 +355,37 @@ describe('a position after a restart', () => {
 
     expect(position!.tracking).toMatchObject({ recording: 'BACKGROUND', reportedAt });
     expect(position!.app).toEqual({ connected: false, lastSeenAt: reportedAt });
+  });
+
+  it('says when its app last held a connection, when that is later than its report', async () => {
+    const { prisma, rows } = database();
+    rows.set(`${organizationId}/${amy.id}`, {
+      organizationId,
+      technicianId: amy.id,
+      appSeenAt: new Date('2026-12-08T15:47:55.000Z'),
+    });
+    prisma.technicianLocationPing.groupBy.mockResolvedValue([
+      { technicianId: amy.id, _max: { recordedAt: new Date('2026-12-08T14:00:00.000Z') } },
+    ]);
+    prisma.technicianLocationPing.findMany.mockResolvedValue([
+      {
+        id: 'ping-1',
+        technicianId: amy.id,
+        latitude: { toNumber: () => 29.7 },
+        longitude: { toNumber: () => -95.4 },
+        accuracyMeters: 6,
+        batteryPercent: null,
+        headingDegrees: null,
+        speedMetersPerSecond: null,
+        recordedAt: new Date('2026-12-08T14:00:00.000Z'),
+        technician: { id: amy.id, displayName: 'Amy Example' },
+      },
+    ]);
+
+    const { service } = start(prisma);
+    const [position] = await service.latestPositions(office);
+
+    expect(position!.app).toEqual({ connected: false, lastSeenAt: '2026-12-08T15:47:55.000Z' });
+    expect(position!.tracking).toBeNull();
   });
 });
