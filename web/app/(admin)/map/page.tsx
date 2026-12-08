@@ -45,6 +45,7 @@ import {
   usePropertyLocations,
   useRefreshMapDay,
   useTechnicianLocations,
+  useTechnicianPhones,
   useTechnicianRoute,
   useTechnicianRoutes,
   useTechnicianTimeline,
@@ -55,6 +56,7 @@ import { PropertyList } from '@/components/property-list';
 import {
   buildRoster,
   isOnTheDay,
+  rosterPresence,
   TechnicianRoster,
   type RosterEntry,
 } from '@/components/technician-roster';
@@ -62,7 +64,13 @@ import { TechnicianDaySummary } from '@/components/technician-day-summary';
 import { DatePicker } from '@/components/ui/date-picker';
 import { businessToday } from '@/lib/clock';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { presenceOf, type AssignedStop, type TechnicianPresence } from '@texasrenters/shared';
+import {
+  isWithinOfficeHours,
+  OFFICE_HOURS_TEXT,
+  presenceOf,
+  type AssignedStop,
+  type TechnicianPresence,
+} from '@texasrenters/shared';
 
 /**
  * `ssr: false` is not optional, and stayed so when the map moved to Google.
@@ -226,6 +234,9 @@ export default function TechnicianMapPage() {
   const permissions = usePermissions();
   const canView = permissions.has('technicians:locate');
   const positions = useTechnicianLocations(canView);
+  // Each technician's phone, for the people whose phone has sent no position:
+  // their app being open, and why it gives none (2026-12-08).
+  const phones = useTechnicianPhones(canView);
 
   // Properties are a separate grant, and someone may hold one without the
   // other. Asked for only when it is held, so the console never fires a request
@@ -401,8 +412,8 @@ export default function TechnicianMapPage() {
   const [presence, setPresence] = useState<TechnicianPresence | 'ALL'>('ALL');
 
   const roster = useMemo(
-    () => buildRoster(positions.data ?? [], assignments.data ?? []),
-    [positions.data, assignments.data],
+    () => buildRoster(positions.data ?? [], assignments.data ?? [], phones.data ?? []),
+    [positions.data, assignments.data, phones.data],
   );
 
   /**
@@ -422,15 +433,35 @@ export default function TechnicianMapPage() {
   const presenceCounts = useMemo(() => {
     const now = Date.now();
     let online = 0;
-    for (const entry of dayRoster) if (presenceOf(entry.position, now) === 'ONLINE') online += 1;
+    for (const entry of dayRoster) if (rosterPresence(entry, now) === 'ONLINE') online += 1;
     return { all: dayRoster.length, online, offline: dayRoster.length - online };
   }, [dayRoster]);
+
+  /**
+   * Nobody with work today has the app open, in hours when a phone would be
+   * sharing (2026-12-08).
+   *
+   * Said out loud because "Offline 5" read as five faults. On Monday
+   * 2026-12-07 every visit was a work order done in Jobber; nobody opened
+   * this app, so no phone started sharing, and the map had no way to say that
+   * this is what a quiet day looks like. Only for today, and only once the
+   * phones have loaded: a past day's roster says nothing about who is out now.
+   */
+  const nobodyHasTheAppOpen = useMemo(
+    () =>
+      phones.data !== undefined &&
+      date === today &&
+      presenceCounts.all > 0 &&
+      presenceCounts.online === 0 &&
+      isWithinOfficeHours(Date.now()),
+    [date, phones.data, presenceCounts, today],
+  );
 
   const visibleRoster = useMemo(
     () =>
       presence === 'ALL'
         ? dayRoster
-        : dayRoster.filter((entry) => presenceOf(entry.position) === presence),
+        : dayRoster.filter((entry) => rosterPresence(entry) === presence),
     [dayRoster, presence],
   );
 
@@ -673,6 +704,17 @@ export default function TechnicianMapPage() {
                   ]}
                   value={presence}
                 />
+                {nobodyHasTheAppOpen ? (
+                  <p
+                    className="border-l-warning text-muted-foreground mt-2 border-l-2 py-0.5 pl-2 text-xs"
+                    role="status"
+                  >
+                    <span className="text-foreground font-medium">Nobody has the app open.</span>{' '}
+                    A phone shares its location only after its technician opens the inspection app
+                    in office hours ({OFFICE_HOURS_TEXT}). Work done only in Jobber does not put
+                    them on this map.
+                  </p>
+                ) : null}
               </div>
               <Tabs className="flex min-h-0 flex-1 flex-col" defaultValue="technicians">
                 <TabsList className="m-2 grid shrink-0 grid-cols-2">

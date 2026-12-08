@@ -8,7 +8,14 @@ import type {
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { isOnTheDay, TechnicianRoster, type RosterEntry } from './technician-roster';
+import {
+  buildRoster,
+  isOnTheDay,
+  rosterLine,
+  rosterPresence,
+  TechnicianRoster,
+  type RosterEntry,
+} from './technician-roster';
 
 /**
  * What the panel is allowed to claim.
@@ -720,5 +727,107 @@ describe("what Jobber has on the technician's day besides their stops", () => {
   it('keeps somebody with Jobber work alone on the day', () => {
     expect(isOnTheDay({ ...entries([])[0]!, jobberOnly: [TURNOVER] })).toBe(true);
     expect(isOnTheDay(entries([])[0]!)).toBe(false);
+  });
+});
+
+/**
+ * Somebody whose phone has sent no position, or none lately (2026-12-08).
+ *
+ * Whether an app was open reached the map only on a technician's last
+ * position. A phone that had never sent one -- a location permission refused
+ * on its first day -- left its technician "Offline, no position reported"
+ * through every inspection they walked.
+ */
+describe('a technician whose phone gives no position', () => {
+  // Tuesday 2026-12-08, 9:30 AM in Texas.
+  const now = Date.parse('2026-12-08T15:30:00.000Z');
+  beforeEach(() => {
+    vi.useFakeTimers({ now, toFake: ['Date'] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const assignment = { technicianId: 'tech-1', displayName: 'Amy Example', stops: [STOP] };
+  const refusing = {
+    technicianId: 'tech-1',
+    displayName: 'Amy Example',
+    app: { connected: true, lastSeenAt: '2026-12-08T15:29:00.000Z' },
+    tracking: {
+      recording: 'OFF',
+      stoppedBecause: 'FOREGROUND_DENIED',
+      foregroundPermission: 'DENIED',
+      backgroundPermission: 'DENIED',
+      servicesEnabled: true,
+      platform: 'ios',
+      appVersion: '1.4.1',
+      updateId: null,
+      appState: 'active',
+      lastFixAt: null,
+      queuedFixes: 0,
+      reportedAt: '2026-12-08T15:29:00.000Z',
+    },
+  } as const;
+
+  it('gets their phone on the row they already have, and a phone alone adds no row', () => {
+    const roster = buildRoster([], [assignment], [
+      refusing,
+      { ...refusing, technicianId: 'tech-idle', displayName: 'Nobody Booked' },
+    ]);
+
+    expect(roster).toHaveLength(1);
+    expect(roster[0]?.phone).toBe(refusing);
+  });
+
+  it('is online with the app open, though there is no position', () => {
+    const [entry] = buildRoster([], [assignment], [refusing]);
+
+    expect(rosterPresence(entry!, now)).toBe('ONLINE');
+    // And offline as before when the phones say nothing about them.
+    expect(rosterPresence(buildRoster([], [assignment])[0]!, now)).toBe('OFFLINE');
+  });
+
+  it('says the app is open and that the phone does not allow location', () => {
+    const roster = buildRoster([], [assignment], [refusing]);
+
+    render(<TechnicianRoster entries={roster} onSelect={() => {}} selectedId={null} />);
+
+    expect(screen.getByText('App open · the phone does not allow location')).toBeInTheDocument();
+    expect(screen.queryByText('No position reported')).not.toBeInTheDocument();
+  });
+
+  it('says when the app was last open, before how old the position is', () => {
+    const closed = { ...refusing, app: { connected: false, lastSeenAt: '2026-12-04T23:04:00.000Z' }, tracking: null };
+    const position = {
+      technicianId: 'tech-1',
+      latitude: 29.9,
+      longitude: -95.5,
+      recordedAt: '2026-12-04T23:04:00.000Z',
+      app: { connected: false, lastSeenAt: null },
+    } as RosterEntry['position'];
+    const [entry] = buildRoster([position!], [assignment], [closed]);
+
+    expect(rosterLine(entry!, now)).toMatch(/^App last open Fri 5:04 PM · position /);
+  });
+
+  it('leaves the row of somebody reporting as it was', () => {
+    const position = {
+      technicianId: 'tech-1',
+      latitude: 29.9,
+      longitude: -95.5,
+      recordedAt: '2026-12-08T15:29:30.000Z',
+      app: { connected: true, lastSeenAt: '2026-12-08T15:29:30.000Z' },
+    } as RosterEntry['position'];
+    const healthy = { ...refusing, tracking: { ...refusing.tracking, recording: 'BACKGROUND', stoppedBecause: null } };
+    const [entry] = buildRoster([position!], [assignment], [healthy as never]);
+
+    expect(rosterLine(entry!, now)).not.toMatch(/App/);
+  });
+
+  it('still says "No position reported" for a phone that has never said anything', () => {
+    const silent = { ...refusing, app: { connected: false, lastSeenAt: null }, tracking: null };
+
+    expect(rosterLine(buildRoster([], [assignment], [silent])[0]!, now)).toBe('No position reported');
+    expect(rosterLine(buildRoster([], [assignment])[0]!, now)).toBe('No position reported');
   });
 });
