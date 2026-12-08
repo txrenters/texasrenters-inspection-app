@@ -2,7 +2,9 @@ import { requestJson } from '../src/repositories/api/repositories';
 import { ApiConnectionError, SessionExpiredError } from '../src/storage/offline-record-cache';
 
 /**
- * A request made from a locked iPhone, once its token has run out.
+ * A request made from a locked iPhone, once its token has run out, on a phone
+ * whose keychain will not take a renewal -- every iPhone until 2026-12-09, and
+ * since then one restarted and not yet unlocked.
  *
  * The session cannot be renewed there (`sessionMaySaveNow`), and it is not gone
  * either. Reported as "not reached" -- nothing left the phone -- so a read

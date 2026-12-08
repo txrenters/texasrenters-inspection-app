@@ -35,7 +35,9 @@ jest.mock('../src/location/shift-tracking', () => ({
 }));
 
 jest.mock('../src/location/location-sender', () => ({
-  maySessionRenewNow: () => mockPlatform.OS !== 'ios' || mockAppState.currentState === 'active',
+  // A promise, as the real one answers: off screen it asks the keychain first.
+  maySessionRenewNow: async () =>
+    mockPlatform.OS !== 'ios' || mockAppState.currentState === 'active',
 }));
 
 // Getters: the factory runs at import, before these objects are initialised.
