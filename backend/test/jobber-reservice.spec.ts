@@ -75,7 +75,7 @@ function sync({
       visit: JobberVisit,
       done: { id: string; scheduledAt: Date },
       result: JobberSyncResult,
-    ) => Promise<void>;
+    ) => Promise<string | null>;
   };
   worker.applyAssignment = jest.fn().mockResolvedValue(undefined);
   const outcome = result();
@@ -132,10 +132,10 @@ describe('a done visit given a later day in Jobber', () => {
     });
   });
 
-  it("gives the reservice Jobber's technician", async () => {
+  it("gives the reservice Jobber's technician, and says which job it booked", async () => {
     const { run, worker, outcome } = sync();
 
-    await run();
+    await expect(run()).resolves.toBe('reservice-1');
 
     expect(worker.applyAssignment).toHaveBeenCalledWith('org-1', MOVED_TO_DEC_3, 'reservice-1', outcome);
     expect(outcome.imported).toBe(1);
@@ -195,7 +195,7 @@ describe('a done visit whose new day is not taken for a reservice', () => {
   it('books nothing for the same day or an earlier one', async () => {
     const { run, prisma } = sync();
 
-    await run(MOVED_TO_DEC_3, DEC_3);
+    await expect(run(MOVED_TO_DEC_3, DEC_3)).resolves.toBeNull();
 
     expect(prisma.$transaction).not.toHaveBeenCalled();
     expect(prisma.jobberVisitImport.updateMany.mock.calls[0]![0].data).toMatchObject({
