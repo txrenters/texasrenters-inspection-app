@@ -459,6 +459,7 @@ model Organization {
   inspections          Inspection[]
   auditLogs            AuditLog[]
   technicianLocations  TechnicianLocationPing[]
+  technicianPhones     TechnicianPhoneStatus[]
   aiSettings           OrganizationAiSettings?
   aiProviders          AiProviderConfiguration[]
   aiUsageEvents        AiUsageEvent[]
@@ -722,6 +723,7 @@ model UserProfile {
   reviews              FindingReview[]
   pushDevices          MobilePushDevice[]
   locationPings        TechnicianLocationPing[] @relation("TechnicianLocation")
+  phoneStatuses        TechnicianPhoneStatus[]  @relation("TechnicianPhoneStatus")
   reportShares         InspectionReportShare[]
   createdAreas         PropertyArea[]           @relation("AreaCreatedBy")
   markerUpdatedAreas   PropertyArea[]           @relation("AreaMarkerUpdatedBy")
@@ -2755,6 +2757,31 @@ model TechnicianLocationPing {
   @@index([technicianId, recordedAt])
   /// Everyone's latest position, for the map.
   @@index([organizationId, recordedAt])
+}
+
+/// What a technician's phone last said about how it records location
+/// (2026-12-08). One row a technician, replaced by each report: not a history.
+///
+/// The API holds the same thing in memory, and seven releases in one day
+/// (2026-12-07) left the map with nothing to say about anybody's phone. It is
+/// also the only record of when an app was last open: on a day of work orders
+/// done in Jobber nobody opened it, no position came, and the map said
+/// "Offline" for five people with no reason.
+model TechnicianPhoneStatus {
+  organizationId String @db.Uuid
+  technicianId   String @db.Uuid
+
+  /// `TechnicianTrackingStatus` (shared contracts), as the phone sent it.
+  status Json
+
+  /// When the API received it. An open app repeats its report every few
+  /// minutes, so this is also when the app was last open, to within those.
+  reportedAt DateTime
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  technician   UserProfile  @relation("TechnicianPhoneStatus", fields: [technicianId], references: [id], onDelete: Cascade)
+
+  @@id([organizationId, technicianId])
 }
 
 /// Whether a client's keys address production or a sandbox. Carried in the key

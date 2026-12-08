@@ -57,6 +57,11 @@ function build() {
       ]),
       findMany: jest.fn().mockResolvedValue([row(moses.id), row('kevin')]),
     },
+    // The one row a phone's report is kept in (2026-12-08); see technician-phones.spec.ts.
+    technicianPhoneStatus: {
+      upsert: jest.fn().mockResolvedValue({}),
+      findMany: jest.fn().mockResolvedValue([]),
+    },
   };
   const service = new TechnicianLocationService(prisma as never, undefined, undefined, store);
   return { service, store };

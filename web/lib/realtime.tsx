@@ -2,7 +2,9 @@
 
 import {
   applyPresenceEvent,
+  applyPresenceToPhones,
   mergeLatestPosition,
+  type TechnicianPhone,
   type TechnicianPosition,
   type TechnicianPresenceEvent,
 } from '@texasrenters/shared';
@@ -118,6 +120,7 @@ export function AdminRealtimeProvider({ children }: { children: React.ReactNode 
     socket.on('technician:ready', () => {
       attempts = 0;
       void queryClient.invalidateQueries({ queryKey: keys.technicianLocations });
+      void queryClient.invalidateQueries({ queryKey: keys.technicianPhones });
       void api<OrganizationNotification[]>('/api/v1/admin/notifications')
         .then((stored) => mergeRef.current?.(stored))
         // An account that may not read inspections has no list to load; the
@@ -174,6 +177,11 @@ export function AdminRealtimeProvider({ children }: { children: React.ReactNode 
     socket.on('technician:presence', (event: TechnicianPresenceEvent) => {
       queryClient.setQueryData<TechnicianPosition[]>(keys.technicianLocations, (current) =>
         current ? applyPresenceEvent(current, event) : current,
+      );
+      // And into the phones, which is where somebody with no position at all
+      // is: their app opening used to change nothing on any console.
+      queryClient.setQueryData<TechnicianPhone[]>(keys.technicianPhones, (current) =>
+        current ? applyPresenceToPhones(current, event) : current,
       );
     });
 

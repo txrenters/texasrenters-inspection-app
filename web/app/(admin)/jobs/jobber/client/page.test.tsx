@@ -16,6 +16,8 @@ const server = vi.hoisted(() => ({
   calls: [] as Array<{ path: string; method: string }>,
   client: null as unknown,
   refuse: null as string | null,
+  /** One visit as Jobber has it, for the Visit details window. Invented. */
+  details: null as unknown,
 }));
 vi.mock('next/navigation', () => ({ useSearchParams: () => ({ get: (key: string) => (key === 'id' ? state.id : null) }) }));
 vi.mock('@/lib/api', async (original) => ({
@@ -23,6 +25,7 @@ vi.mock('@/lib/api', async (original) => ({
   api: async (path: string, init: { method?: string } = {}) => {
     server.calls.push({ path, method: init.method ?? 'GET' });
     if (server.refuse) throw new Error(server.refuse);
+    if (path.endsWith('/details')) return server.details;
     return server.client;
   },
 }));
@@ -84,6 +87,25 @@ beforeEach(() => {
   server.calls = [];
   server.client = client();
   server.refuse = null;
+  server.details = {
+    jobberVisitId: 'v-1',
+    title: '12 Sample St - Zone 2 - Move in inspection',
+    completed: false,
+    startAt: null,
+    date: '2026-12-04',
+    addressLines: ['12 Sample St', 'Testville, Texas 00000'],
+    instructions: 'Indicate in the notes which services were completed',
+    job: { id: 'job/2==', number: '20992', title: 'Zone 2 - Move in inspection', url: 'https://secure.getjobber.com/work_orders/2' },
+    team: ['Ada Lane'],
+    client: { name: '12 Sample St', phones: ['(555) 010-0000'], emails: [], url: null },
+    notes: [],
+    notesTotal: 0,
+    noteFiles: [],
+    noteFilesTotal: 0,
+    checklistsToDo: 1,
+    lineItems: [{ name: 'Example Labor', description: null, quantity: 1, totalPrice: null }],
+    readAt: '2026-12-04T18:00:00.000Z',
+  };
 });
 
 describe("one Jobber client's page", () => {
@@ -149,6 +171,42 @@ describe("one Jobber client's page", () => {
     const notes = screen.getByRole('list', { name: 'Notes' });
     expect(within(notes).getByText('Ben Sample')).toBeTruthy();
     expect(within(notes).getByRole('img', { name: 'drive.jpg' }).closest('a')!.getAttribute('href')).toBe('https://files.example.test/drive.jpg');
+  });
+
+  it("opens Jobber's Visit details window from a row of the schedule, with one read of that visit, and changes nothing", async () => {
+    mount();
+    await screen.findByRole('heading', { name: '12 Sample St' });
+    // Opening the page read the client and no visit.
+    expect(server.calls).toHaveLength(1);
+
+    fireEvent.click(screen.getByText('Indicate in the notes').closest('tr')!);
+    const window = await screen.findByRole('dialog', { name: 'Visit details' });
+    expect(await within(window).findByText('Indicate in the notes which services were completed')).toBeTruthy();
+    expect(within(window).getByText('12 Sample St - Zone 2 - Move in inspection', { selector: 'p.text-heading' })).toBeTruthy();
+    expect(within(window).getByText('Testville, Texas 00000')).toBeTruthy();
+    expect(within(window).getByText('Ada Lane')).toBeTruthy();
+    expect(within(window).getByText('Example Labor')).toBeTruthy();
+    for (const tab of ['Info', 'Client', /Notes/, /Checklists/]) expect(within(window).getByRole('tab', { name: tab })).toBeTruthy();
+
+    expect(server.calls.slice(1)).toEqual([{ path: `${JOBBER}/day/visits/v-1/details`, method: 'GET' }]);
+    // Read-only on this page: Mark Complete says where to do it, and sends nothing.
+    fireEvent.click(within(window).getByRole('button', { name: 'Mark Complete' }));
+    expect(within(window).getByRole('status').textContent).toContain('Do it in Jobber for now');
+    expect(server.calls.every((call) => call.method === 'GET')).toBe(true);
+    expect(server.calls).toHaveLength(2);
+  });
+
+  it("opens a visit from the keyboard by its title, and a row's own links do not open the window", async () => {
+    mount();
+    await screen.findByRole('heading', { name: '12 Sample St' });
+    fireEvent.click(screen.getAllByRole('link').find((link) => link.getAttribute('href') === '/schedule?view=day&date=2026-12-04')!);
+    fireEvent.click(within(screen.getByText('Indicate in the notes').closest('tr')!).getByRole('link', { name: 'Job #20992' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(server.calls).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Check for tenants' }));
+    expect(await screen.findByRole('dialog', { name: 'Visit details' })).toBeTruthy();
+    expect(server.calls[1]).toEqual({ path: `${JOBBER}/day/visits/v-2/details`, method: 'GET' });
   });
 
   it('says what is not here, in words, for a client with nothing yet', async () => {

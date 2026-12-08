@@ -120,6 +120,33 @@ describe('the console realtime connection', () => {
     });
   });
 
+  it("shows the app opening for somebody whose phone has never sent a position", () => {
+    // The positions hold nobody for them, so the event used to change nothing
+    // on any console (2026-12-08).
+    const queryClient = mount();
+    queryClient.setQueryData<TechnicianPosition[]>(keys.technicianLocations, [moses]);
+    queryClient.setQueryData(keys.technicianPhones, [
+      { technicianId: 'tech-amy', displayName: 'Amy', app: { connected: false, lastSeenAt: null }, tracking: null },
+      { technicianId: 'tech-moses', displayName: 'Moses', app: { connected: false, lastSeenAt: null }, tracking: null },
+    ]);
+
+    fire('technician:presence', {
+      technicianId: 'tech-amy',
+      connected: true,
+      lastSeenAt: '2026-12-08T15:00:00.000Z',
+    });
+
+    expect(queryClient.getQueryData(keys.technicianPhones)).toEqual([
+      {
+        technicianId: 'tech-amy',
+        displayName: 'Amy',
+        app: { connected: true, lastSeenAt: '2026-12-08T15:00:00.000Z' },
+        tracking: null,
+      },
+      { technicianId: 'tech-moses', displayName: 'Moses', app: { connected: false, lastSeenAt: null }, tracking: null },
+    ]);
+  });
+
   it("catches up on connecting: the map refetches and the organization's notifications load", async () => {
     mocks.api.mockResolvedValue([submitted]);
     const queryClient = mount();
@@ -128,6 +155,7 @@ describe('the console realtime connection', () => {
     fire('technician:ready', { connectedAt: '2026-09-15T15:01:00.000Z' });
 
     expect(invalidate).toHaveBeenCalledWith({ queryKey: keys.technicianLocations });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: keys.technicianPhones });
     expect(mocks.api).toHaveBeenCalledWith('/api/v1/admin/notifications');
     await waitFor(() => expect(mocks.merge).toHaveBeenCalledWith([submitted]));
     // Loaded, not announced: history is not news.

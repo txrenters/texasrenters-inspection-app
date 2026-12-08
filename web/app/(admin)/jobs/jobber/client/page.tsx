@@ -1,6 +1,12 @@
 'use client';
 
-import { JOBBER_JOB_STANDING_LABEL, type JobberClientDetails, type JobberClientWork } from '@texasrenters/shared';
+import {
+  JOBBER_JOB_STANDING_LABEL,
+  type JobberClientDetails,
+  type JobberClientVisit,
+  type JobberClientWork,
+  type JobberDayRow,
+} from '@texasrenters/shared';
 import { ExternalLinkIcon, MapPinIcon } from 'lucide-react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
@@ -9,6 +15,7 @@ import { Suspense, useState, type ReactNode } from 'react';
 import { BillingInvoices } from '@/components/jobs/jobber-billing';
 import { JobberNotes } from '@/components/jobs/jobber-notes';
 import { PageHeader } from '@/components/page-header';
+import { VisitDetailsDialog } from '@/components/schedule/jobber-visit-popup';
 import { ErrorState, PageSkeleton } from '@/components/states';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -31,6 +38,13 @@ import { cn } from '@/lib/utils';
  * client; the properties, work, schedule and billing are this app's own
  * copies, so they hold what the sync and the invoice copy hold -- the page
  * says so, and points to Jobber for the rest.
+ *
+ * A row of the Client schedule opens Jobber's Visit details window, the same
+ * one a card on the Schedule opens (the office, 2026-12-08, with Jobber's
+ * beside it: "we should add a modal when clicked to each card"). That is one
+ * read of that visit from Jobber a click, kept five minutes here and capped a
+ * day by the server; opening the page reads none. Read-only on this page:
+ * Mark Complete and Edit are the Schedule's.
  */
 export default function JobberClientPage() {
   return (
@@ -55,6 +69,13 @@ const WORK_LABEL: Record<(typeof WORK_KINDS)[number], string> = { ALL: 'All', JO
 function ClientView({ client }: { client: JobberClientDetails }) {
   const today = businessToday();
   const [kind, setKind] = useState<(typeof WORK_KINDS)[number]>('ALL');
+  // The visit whose details window is open. Kept while it closes, so the window does not empty as it fades.
+  const [shown, setShown] = useState<JobberClientVisit | null>(null);
+  const [open, setOpen] = useState(false);
+  const show = (visit: JobberClientVisit) => {
+    setShown(visit);
+    setOpen(true);
+  };
   const inJobber = (words: string) =>
     client.url ? (
       <a className="text-primary font-medium underline underline-offset-2" href={client.url} rel="noreferrer" target="_blank">
@@ -247,10 +268,19 @@ function ClientView({ client }: { client: JobberClientDetails }) {
                     </TableHeader>
                     <TableBody>
                       {client.visits.map((visit) => (
-                        <TableRow className={cn(visit.completed && 'bg-muted/40')} key={visit.jobberVisitId}>
+                        // The whole row opens the visit, as Jobber's does; its own links still go where they say.
+                        <TableRow
+                          className={cn('hover:bg-accent/50 cursor-pointer', visit.completed && 'bg-muted/40')}
+                          key={visit.jobberVisitId}
+                          onClick={() => show(visit)}
+                        >
                           <TableCell className="whitespace-nowrap">
                             {visit.date ? (
-                              <Link className="text-primary font-medium underline-offset-2 hover:underline" href={`/schedule?view=day&date=${visit.date}`}>
+                              <Link
+                                className="text-primary font-medium underline-offset-2 hover:underline"
+                                href={`/schedule?view=day&date=${visit.date}`}
+                                onClick={(event) => event.stopPropagation()}
+                              >
                                 {formatDay(visit.date, 'long')}
                               </Link>
                             ) : (
@@ -264,13 +294,28 @@ function ClientView({ client }: { client: JobberClientDetails }) {
                               {visit.jobberJobId && visit.jobNumber ? (
                                 <>
                                   Visit for{' '}
-                                  <Link className="text-primary underline-offset-2 hover:underline" href={jobberJobHref(visit.jobberJobId)}>
+                                  <Link
+                                    className="text-primary underline-offset-2 hover:underline"
+                                    href={jobberJobHref(visit.jobberJobId)}
+                                    onClick={(event) => event.stopPropagation()}
+                                  >
                                     Job #{visit.jobNumber}
                                   </Link>
                                   {' - '}
                                 </>
                               ) : null}
-                              {visit.title ?? 'Visit'}
+                              {/* What the keyboard opens the visit with: a row is not something to tab to. */}
+                              <button
+                                aria-haspopup="dialog"
+                                className="focus-visible:ring-ring/50 rounded text-left outline-none hover:underline focus-visible:ring-[3px]"
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  show(visit);
+                                }}
+                                type="button"
+                              >
+                                {visit.title ?? 'Visit'}
+                              </button>
                             </p>
                             {visit.instructions ? <p className="text-muted-foreground truncate">{visit.instructions}</p> : null}
                           </TableCell>
@@ -319,8 +364,48 @@ function ClientView({ client }: { client: JobberClientDetails }) {
           </p>
         </aside>
       </div>
+      {shown ? (
+        <VisitDetailsDialog
+          date={shown.date ?? today}
+          jobberVisitId={shown.jobberVisitId}
+          onOpenChange={setOpen}
+          open={open}
+          row={rowOf(shown)}
+        />
+      ) : null}
     </div>
   );
+}
+
+/**
+ * A visit of the Client schedule as the Visit details window takes one: what
+ * this page already holds of it, shown until Jobber's own copy is read.
+ */
+function rowOf(visit: JobberClientVisit): JobberDayRow {
+  return {
+    key: `jobber:${visit.jobberVisitId}`,
+    inspectionId: null,
+    jobberVisitId: visit.jobberVisitId,
+    property: visit.title ?? 'Visit',
+    inspectionType: null,
+    status: null,
+    technicianId: null,
+    here: null,
+    jobber: {
+      startAt: visit.startAt,
+      technician: visit.team.join(', ') || null,
+      title: visit.title,
+      completed: visit.completed,
+      details: visit.instructions,
+      jobNumber: visit.jobNumber,
+      jobId: visit.jobberJobId,
+    },
+    state: 'MATCHES',
+    differences: [],
+    waitingToSend: false,
+    importNote: null,
+    jobberWork: true,
+  };
 }
 
 /** A job opens its page here; a quote and a request have none yet, and are named only. */

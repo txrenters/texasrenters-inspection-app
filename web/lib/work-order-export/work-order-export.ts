@@ -21,13 +21,19 @@ import { downloadListPdf, exportFileName, fetchEveryPage, type ListPdfColumn, ty
 /** The filters the page is showing, as the list endpoint takes them. */
 export interface WorkOrderExportQuery {
   search?: string;
+  /** Only those finished in the maintenance app whose Jobber job nobody completed (2026-12-08). */
+  finishedNotInJobber?: boolean;
 }
 
 export const WORK_ORDERS_TITLE = 'Work orders';
 
 /** Every handed-over work order the search matches, newest first as the list is. */
 export const fetchWorkOrdersForExport = (query: WorkOrderExportQuery, signal?: AbortSignal) =>
-  fetchEveryPage<AdminInspection>('/api/v1/admin/inspections', { search: query.search || undefined, source: 'WORK_ORDER' }, signal);
+  fetchEveryPage<AdminInspection>(
+    '/api/v1/admin/inspections',
+    { search: query.search || undefined, source: 'WORK_ORDER', finishedNotInJobber: query.finishedNotInJobber || undefined },
+    signal,
+  );
 
 /** `Work orders 2026-12-03.csv`, the day in Texas. */
 export const workOrderExportFileName = (extension: 'csv' | 'pdf', now = new Date()) => exportFileName(WORK_ORDERS_TITLE, extension, now);

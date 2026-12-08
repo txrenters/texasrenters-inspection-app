@@ -1,0 +1,67 @@
+import { Prisma } from '@prisma/client';
+
+import type { PrismaService } from '../common/prisma.service';
+
+/**
+ * Work orders the maintenance app has as finished whose Jobber job nobody has
+ * completed (the office, 2026-12-08, with three of them: "work orders that is
+ * finish to maintenance db but stay unscheduled in jobber ... some user do not
+ * update the status in jobber").
+ *
+ * **Finished in maintenance**: the last hand-off's `service_status` starts
+ * with "Completed" or "Service completed" ("COMPLETED - VERIFIED - WAITING ON
+ * BILL", "SERVICE COMPLETED - CALL TENANT FOR FOLLOWUP"), or it carries a
+ * `completed_date`. The maintenance app sends a work order again whenever it
+ * changes, so the last hand-off is its status now.
+ *
+ * **Not done in Jobber**: no visit the sync stored for its Jobber job is
+ * completed -- the job is unscheduled, or scheduled and still open -- or it has
+ * no Jobber job at all.
+ *
+ * Reads this app's own tables. Nothing asks Jobber or the maintenance app.
+ */
+
+/** `service_status` values that mean the work is finished, as a Postgres regex (case-insensitive). */
+export const FINISHED_SERVICE_STATUS = '^\\s*(service\\s+)?completed';
+
+/** The same rule in JavaScript, for one status already in hand. */
+export const isFinishedServiceStatus = (status: string | null | undefined) =>
+  typeof status === 'string' && new RegExp(FINISHED_SERVICE_STATUS, 'i').test(status);
+
+/** Enough for years of them; a list this long is itself the finding. */
+const MOST = 5000;
+
+export async function finishedNotDoneInJobber(
+  prisma: Pick<PrismaService, '$queryRaw'>,
+  organizationId: string,
+): Promise<string[]> {
+  const rows = await prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+    SELECT i."id"
+      FROM "Inspection" i
+      JOIN LATERAL (
+        SELECT w."payload"
+          FROM "WorkOrderImport" w
+         WHERE w."organizationId" = i."organizationId"
+           AND w."inspectionId" = i."id"
+           AND w."status" = 'PROCESSED'
+         ORDER BY w."lastReceivedAt" DESC
+         LIMIT 1
+      ) h ON TRUE
+     WHERE i."organizationId" = ${organizationId}::uuid
+       AND i."source" = 'WORK_ORDER'
+       AND (
+         (h."payload"->'work_order'->>'service_status') ~* ${FINISHED_SERVICE_STATUS}
+         OR NULLIF(h."payload"->'work_order'->>'completed_date', '') IS NOT NULL
+       )
+       AND NOT EXISTS (
+         SELECT 1
+           FROM "JobberVisitImport" v
+          WHERE v."organizationId" = i."organizationId"
+            AND v."jobberJobId" = i."jobberJobId"
+            AND NULLIF(v."payload"->>'completedAt', '') IS NOT NULL
+       )
+     ORDER BY i."scheduledAt" DESC
+     LIMIT ${MOST}
+  `);
+  return rows.map((row) => row.id);
+}

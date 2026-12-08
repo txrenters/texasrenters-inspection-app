@@ -253,6 +253,45 @@ const sameInstant = (a: Date | null, b: Date | null) =>
 export const dayOf = (iso: string) => new Date(`${businessDate(new Date(iso))}T00:00:00.000Z`);
 
 /**
+ * Whether a visit Jobber has closed is a second walk of one done here.
+ *
+ * The office walks a visit again by reopening it in Jobber and moving it to a
+ * later day. While it stands open there the sync books its reservice
+ * (`bookReservice`); this is the same visit when the technician has already
+ * closed it in Jobber, so no pass ever saw it open.
+ *
+ * Every part is needed, because a visit Jobber has closed is nearly always the
+ * one walk this app already holds:
+ * - done here, and not under way: a walk still being recorded is one walk;
+ * - Jobber's day is later than the day it has here;
+ * - it was finished here before that day began. A visit Jobber moved that was
+ *   then walked here, on the new day, is finished on that day: one walk, whose
+ *   day here never followed, and booking another would count it twice;
+ * - Jobber closed it on that day or after. A done visit whose date somebody
+ *   corrected in Jobber was closed before the day it now stands on.
+ */
+export function walkedAgainInJobber(
+  visit: Pick<JobberVisit, 'startAt' | 'completedAt'>,
+  inspection: {
+    status: InspectionStatus;
+    scheduledAt: Date;
+    submittedAt: Date | null;
+    completedAt: Date | null;
+  },
+): boolean {
+  if (!visit.startAt || !visit.completedAt) return false;
+  if (!isDoneInspectionStatus(inspection.status)) return false;
+  const finishedHere = inspection.submittedAt ?? inspection.completedAt;
+  if (!finishedHere) return false;
+  const jobberDay = dayOf(visit.startAt).getTime();
+  return (
+    jobberDay > inspection.scheduledAt.getTime() &&
+    dayOf(finishedHere.toISOString()).getTime() < jobberDay &&
+    dayOf(visit.completedAt).getTime() >= jobberDay
+  );
+}
+
+/**
  * Jobber saying the details field does not exist, rather than any other error.
  *
  * Matched on the field name as well as the phrasing so an unrelated validation
@@ -1392,6 +1431,9 @@ export class JobberSyncWorker {
         jobberJobNumber: true,
         // A move-in or move-out Jobber closes with nothing from the app is flagged (`completeFromJobber`).
         inspectionType: true,
+        // When it was finished here, to tell a second walk from the first (`walkedAgainInJobber`).
+        submittedAt: true,
+        completedAt: true,
       },
     });
     if (!inspection) {
@@ -1442,6 +1484,33 @@ export class JobberSyncWorker {
      * completion for a change of plan.
      */
     if (visit.completedAt || visit.visitStatus === 'COMPLETED') {
+      /**
+       * Walked again and closed in Jobber before any pass saw it open.
+       *
+       * A reservice was booked only while its visit stood open on the later
+       * day. The office reopened #21098 (done here Nov 25), the technician
+       * walked it again on Dec 3 and closed it in Jobber, and nothing here ever
+       * said so: the console kept one visit, on Nov 25, and the office's own
+       * record of Dec 3 had no row to stand on ("the info in Jobber did not
+       * reflect", 2026-12-08). It is booked the same way, on Jobber's day with
+       * Jobber's technician, and closed at once as Jobber closed it.
+       */
+      if (walkedAgainInJobber(visit, inspection)) {
+        const reserviceId = await this.bookReservice(organizationId, visit, inspection, result);
+        if (reserviceId)
+          await this.completeFromJobber(
+            organizationId,
+            visit,
+            {
+              id: reserviceId,
+              status: InspectionStatus.SCHEDULED,
+              startedAt: null,
+              inspectionType: inspection.inspectionType,
+            },
+            result,
+          );
+        return;
+      }
       await this.completeFromJobber(organizationId, visit, inspection, result);
       return;
     }
@@ -1609,7 +1678,7 @@ export class JobberSyncWorker {
     visit: JobberVisit,
     done: { id: string; scheduledAt: Date },
     result: JobberSyncResult,
-  ) {
+  ): Promise<string | null> {
     const day = dayOf(visit.startAt!);
     const window = visitWindow(visit);
     const notBooked = async (failureMessage: string, failureCode = 'JOBBER_RESERVICE_NOT_BOOKED') => {
@@ -1618,6 +1687,7 @@ export class JobberSyncWorker {
         data: { failureCode, failureMessage },
       });
       result.skipped += 1;
+      return null;
     };
 
     if (day.getTime() <= done.scheduledAt.getTime())
@@ -1743,15 +1813,16 @@ export class JobberSyncWorker {
       });
       if (!reserviceId) {
         result.skipped += 1;
-        return;
+        return null;
       }
       result.imported += 1;
       await this.applyAssignment(organizationId, visit, reserviceId, result);
+      return reserviceId;
     } catch (error) {
       // Refused by a booking rule -- most often the same job already booked by
       // hand on that day. Nothing moved: the visit stays with the done one.
       if (!(error instanceof ApplicationError)) throw error;
-      await notBooked(
+      return notBooked(
         `Jobber gave this done visit a new day, ${day.toISOString().slice(0, 10)}, and its reservice could not be booked here: ${error.message}`,
       );
     }

@@ -1,5 +1,13 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
-import { normaliseMotion, rejectLocationFix, usableLocationFixes } from '@texasrenters/shared';
+import { UserRole } from '@prisma/client';
+import {
+  normaliseMotion,
+  rejectLocationFix,
+  usableLocationFixes,
+  type ReportedTrackingStatus,
+  type TechnicianPhone,
+  type TechnicianTrackingStatus,
+} from '@texasrenters/shared';
 
 import type { AuthenticatedUser } from '../common/auth';
 import { PrismaService } from '../common/prisma.service';
@@ -32,9 +40,17 @@ export class TechnicianLocationService {
     private readonly tracking?: TrackingStatusStore,
   ) {}
 
-  /** Keeps what the phone said about how it is recording. See the store. */
-  recordTrackingStatus(user: AuthenticatedUser, status: TechnicianLocationStatusDto) {
-    const reported = this.tracking?.record(user.id, {
+  /**
+   * Keeps what the phone said about how it is recording: in memory for the
+   * positions pushed to the map, and in its one row for after a restart.
+   *
+   * The row is written at most as often as a phone reports -- when recording
+   * starts, when the app comes forward, and every few minutes while it is
+   * open. A write that fails is logged and not thrown: the phone has nothing
+   * to do about it, and its next report replaces the row anyway.
+   */
+  async recordTrackingStatus(user: AuthenticatedUser, status: TechnicianLocationStatusDto) {
+    const said: TechnicianTrackingStatus = {
       recording: status.recording,
       stoppedBecause: status.stoppedBecause ?? null,
       foregroundPermission: status.foregroundPermission,
@@ -46,8 +62,108 @@ export class TechnicianLocationService {
       appState: status.appState ?? null,
       lastFixAt: status.lastFixAt ?? null,
       queuedFixes: status.queuedFixes,
+    };
+    const reportedAt = this.tracking?.record(user.id, said).reportedAt ?? new Date().toISOString();
+    try {
+      const kept = { status: { ...said }, reportedAt: new Date(reportedAt) };
+      await this.prisma.technicianPhoneStatus.upsert({
+        where: {
+          organizationId_technicianId: { organizationId: user.organizationId, technicianId: user.id },
+        },
+        create: { organizationId: user.organizationId, technicianId: user.id, ...kept },
+        update: kept,
+      });
+    } catch (error) {
+      this.logger.warn({
+        event: 'phone_status_not_kept',
+        technicianId: user.id,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+    return { reportedAt };
+  }
+
+  /**
+   * Every technician's phone, whether or not it has ever sent a position.
+   *
+   * The map's reason for an empty row. `latestPositions` returns only people
+   * who have a position, so whether the app is open and what the phone says
+   * about recording reached the console for them alone; somebody whose phone
+   * never gave a location was "Offline" with the app open in their hand.
+   *
+   * Two small reads and no provider call: the organization's technicians and
+   * their one row each.
+   */
+  async phones(user: AuthenticatedUser): Promise<TechnicianPhone[]> {
+    const kept = await this.keptPhoneStatuses(user.organizationId);
+    const people = await this.prisma.userProfile.findMany({
+      where: {
+        isActive: true,
+        memberships: { some: { organizationId: user.organizationId } },
+        // Anybody whose phone has reported counts, whatever their role: an
+        // administrator who walks an inspection is on the map that day too.
+        OR: [
+          { memberships: { some: { organizationId: user.organizationId, role: UserRole.INSPECTION_TECHNICIAN } } },
+          ...(kept.size ? [{ id: { in: [...kept.keys()] } }] : []),
+        ],
+      },
+      select: { id: true, displayName: true },
+      orderBy: { displayName: 'asc' },
     });
-    return { reportedAt: reported?.reportedAt ?? new Date().toISOString() };
+    return people.map((person) => {
+      const tracking = this.trackingFor(person.id, kept);
+      const live = this.presence?.presenceFor(person.id);
+      return {
+        technicianId: person.id,
+        displayName: person.displayName,
+        app: {
+          connected: live?.isOnline ?? false,
+          lastSeenAt: latestOf(live?.lastSeenAt ?? null, tracking?.reportedAt ?? null),
+        },
+        tracking,
+      };
+    });
+  }
+
+  /** The newer of what the phone said since the API started and what its row holds. */
+  private trackingFor(
+    technicianId: string,
+    kept: ReadonlyMap<string, ReportedTrackingStatus>,
+  ): ReportedTrackingStatus | null {
+    const now = this.tracking?.get(technicianId) ?? null;
+    const before = kept.get(technicianId) ?? null;
+    if (!now || !before) return now ?? before;
+    return Date.parse(before.reportedAt) > Date.parse(now.reportedAt) ? before : now;
+  }
+
+  /**
+   * Each phone's kept report, by technician. Empty when the read fails: the
+   * map then says what it said before there was a row, rather than nothing.
+   */
+  private async keptPhoneStatuses(organizationId: string): Promise<Map<string, ReportedTrackingStatus>> {
+    try {
+      const rows = await this.prisma.technicianPhoneStatus.findMany({
+        where: { organizationId },
+        select: { technicianId: true, status: true, reportedAt: true },
+      });
+      const kept = new Map<string, ReportedTrackingStatus>();
+      for (const row of rows) {
+        // Written by this service from a validated report; anything else in the column is not one.
+        const status = row.status as unknown as Partial<TechnicianTrackingStatus> | null;
+        if (!status || typeof status !== 'object' || typeof status.recording !== 'string') continue;
+        kept.set(row.technicianId, {
+          ...(status as TechnicianTrackingStatus),
+          reportedAt: row.reportedAt.toISOString(),
+        });
+      }
+      return kept;
+    } catch (error) {
+      this.logger.warn({
+        event: 'phone_statuses_not_read',
+        message: error instanceof Error ? error.message : String(error),
+      });
+      return new Map();
+    }
   }
 
   /**
@@ -190,6 +306,9 @@ export class TechnicianLocationService {
       _max: { recordedAt: true },
     });
     if (!newest.length) return [];
+    // What each phone last said, kept across restarts: without it a position
+    // came back with no word about its phone until that phone reported again.
+    const kept = await this.keptPhoneStatuses(user.organizationId);
 
     const rows = await this.prisma.technicianLocationPing.findMany({
       where: {
@@ -262,14 +381,26 @@ export class TechnicianLocationService {
     // location from reading as offline.
     return [...newestPerTechnician.values()].map((row) => {
       const presence = this.presence?.presenceFor(row.technicianId);
+      const tracking = this.trackingFor(row.technicianId, kept);
       return {
         ...row,
         latitude: row.latitude.toNumber(),
         longitude: row.longitude.toNumber(),
         recordedAt: row.recordedAt.toISOString(),
-        app: presence ? { connected: presence.isOnline, lastSeenAt: presence.lastSeenAt } : null,
-        tracking: this.tracking?.get(row.technicianId) ?? null,
+        app: presence
+          ? {
+              connected: presence.isOnline,
+              lastSeenAt: latestOf(presence.lastSeenAt, tracking?.reportedAt ?? null),
+            }
+          : null,
+        tracking,
       };
     });
   }
+}
+
+/** The later of two times, or whichever there is. */
+function latestOf(left: string | null, right: string | null): string | null {
+  if (!left || !right) return left ?? right;
+  return Date.parse(right) > Date.parse(left) ? right : left;
 }

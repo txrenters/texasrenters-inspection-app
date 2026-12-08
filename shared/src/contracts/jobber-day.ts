@@ -133,6 +133,15 @@ export interface JobberDayWorkOrder {
   estimate: number | null;
   /** The maintenance app marked it an emergency: its card and its row are drawn red (the office, 2026-12-01). */
   emergency: boolean;
+  /**
+   * Where the maintenance app has the work, in its own words (2026-12-08):
+   * "Assigned - Waiting on Scheduling", "COMPLETED - VERIFIED - WAITING ON
+   * BILL". Null when the hand-off names none; absent on a copy read before it
+   * was carried.
+   */
+  serviceStatus?: string | null;
+  /** The maintenance app has the work as finished: that status says completed, or it has a completed date. */
+  finished?: boolean;
 }
 
 /** A row's job: its number, its title, and every kind of work in it, the lead first. */

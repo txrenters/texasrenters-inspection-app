@@ -3,7 +3,11 @@ import { InspectionType } from '@prisma/client';
 import type { PrismaService } from '../src/common/prisma.service';
 import type { JobberVisit } from '../src/integrations/jobber/jobber.schemas';
 import { QuarterPlannerService, routingSettings } from '../src/planning/quarter-planner.service';
-import { JobberSyncWorker, type JobberSyncResult } from '../src/workers/jobber-sync/jobber-sync.worker';
+import {
+  JobberSyncWorker,
+  walkedAgainInJobber,
+  type JobberSyncResult,
+} from '../src/workers/jobber-sync/jobber-sync.worker';
 import { rescheduleRequestDelegate } from './support/reschedule-request-mock';
 
 /**
@@ -269,6 +273,133 @@ describe('a visit the office moved in Jobber', () => {
     expect(prisma.jobberVisitImport.updateMany.mock.calls[0]![0].data).toMatchObject({
       failureCode: 'JOBBER_RESCHEDULE_NEEDS_REVIEW',
     });
+  });
+});
+
+/**
+ * Walked again and closed in Jobber before any pass saw the visit open.
+ *
+ * The office reopened a visit done here on the 5th and put it on the 9th; the
+ * technician walked it again that day and closed it in Jobber. A reservice was
+ * booked only while the visit stood open, so this one left nothing here: one
+ * visit, on the 5th (reported by the office 2026-12-08, "the info in Jobber did
+ * not reflect").
+ */
+describe('a done visit walked again and already closed in Jobber', () => {
+  /** On the 9th, closed there at 12:50 p.m. Texas time that day. */
+  const CLOSED_ON_OCT_9 = {
+    ...MOVED_TO_OCT_9,
+    completedAt: '2026-10-09T17:50:00Z',
+    visitStatus: 'COMPLETED',
+  } as unknown as JobberVisit;
+  /** Done here on the 5th. */
+  const doneOnOct5 = {
+    status: 'COMPLETED',
+    inspectionType: InspectionType.OCCUPIED,
+    submittedAt: null,
+    completedAt: new Date('2026-10-05T19:00:00Z'),
+  };
+
+  it("books its reservice on Jobber's day and closes it as Jobber closed it", async () => {
+    const { run, inspection, worker } = sync({ inspection: doneOnOct5 });
+    worker.bookReservice.mockResolvedValue('reservice-1');
+
+    await run(CLOSED_ON_OCT_9);
+
+    expect(worker.bookReservice).toHaveBeenCalledWith(
+      'org-1',
+      CLOSED_ON_OCT_9,
+      expect.objectContaining({ id: 'inspection-1', scheduledAt: OCT_5 }),
+      expect.anything(),
+    );
+    // The reservice is the one closed: new, nothing started, of the same kind.
+    expect(worker.completeFromJobber).toHaveBeenCalledTimes(1);
+    expect(worker.completeFromJobber).toHaveBeenCalledWith(
+      'org-1',
+      CLOSED_ON_OCT_9,
+      { id: 'reservice-1', status: 'SCHEDULED', startedAt: null, inspectionType: InspectionType.OCCUPIED },
+      expect.anything(),
+    );
+    // The first walk keeps its day.
+    expect(inspection.scheduledAt).toEqual(OCT_5);
+  });
+
+  it('closes nothing when the reservice could not be booked', async () => {
+    const { run, worker } = sync({ inspection: doneOnOct5 });
+    worker.bookReservice.mockResolvedValue(null);
+
+    await run(CLOSED_ON_OCT_9);
+
+    expect(worker.bookReservice).toHaveBeenCalledTimes(1);
+    expect(worker.completeFromJobber).not.toHaveBeenCalled();
+  });
+
+  it('books nothing for the one walk Jobber closed on its own day', async () => {
+    const { run, worker } = sync({ inspection: doneOnOct5 });
+
+    await run({ ...CLOSED_ON_OCT_9, startAt: '2026-10-05T05:00:00Z', completedAt: '2026-10-05T19:00:05Z' } as never);
+
+    expect(worker.bookReservice).not.toHaveBeenCalled();
+    expect(worker.completeFromJobber).toHaveBeenCalledWith(
+      'org-1',
+      expect.anything(),
+      expect.objectContaining({ id: 'inspection-1' }),
+      expect.anything(),
+    );
+  });
+
+  it('books nothing for a visit Jobber moved that was then walked here, on the new day', async () => {
+    // Its day here never followed Jobber's, but it was walked once, on the 9th.
+    const { run, worker } = sync({
+      inspection: {
+        ...doneOnOct5,
+        status: 'TECHNICIAN_SUBMITTED',
+        submittedAt: new Date('2026-10-09T17:49:30Z'),
+        completedAt: new Date('2026-10-09T17:49:30Z'),
+      },
+    });
+
+    await run(CLOSED_ON_OCT_9);
+
+    expect(worker.bookReservice).not.toHaveBeenCalled();
+  });
+
+  it('books nothing for a done visit whose date was corrected in Jobber', async () => {
+    // Closed in Jobber on the 5th, and only then given the 9th.
+    const { run, worker } = sync({ inspection: doneOnOct5 });
+
+    await run({ ...CLOSED_ON_OCT_9, completedAt: '2026-10-05T19:00:05Z' } as never);
+
+    expect(worker.bookReservice).not.toHaveBeenCalled();
+  });
+
+  it.each(['SCHEDULED', 'IN_PROGRESS', 'FOLLOW_UP_REQUIRED', 'CANCELLED'])(
+    'books nothing for a %s visit: Jobber closing it is not a second walk',
+    async (status) => {
+      const { run, worker } = sync({ inspection: { ...doneOnOct5, status } });
+
+      await run(CLOSED_ON_OCT_9);
+
+      expect(worker.bookReservice).not.toHaveBeenCalled();
+    },
+  );
+
+  it('reads an evening close as the Texas day it happened on', () => {
+    // 7:30 p.m. on the 8th in Texas is already the 9th in UTC: closed the day before the visit's day.
+    const visit = { startAt: '2026-10-09T05:00:00Z', completedAt: '2026-10-09T00:30:00Z' };
+    const done = { status: 'COMPLETED' as never, scheduledAt: OCT_5, submittedAt: null, completedAt: new Date('2026-10-05T19:00:00Z') };
+
+    expect(walkedAgainInJobber(visit, done)).toBe(false);
+    expect(walkedAgainInJobber({ ...visit, completedAt: '2026-10-09T13:00:00Z' }, done)).toBe(true);
+  });
+
+  it('needs to know when Jobber closed it and when it was finished here', () => {
+    const visit = { startAt: '2026-10-09T05:00:00Z', completedAt: '2026-10-09T17:50:00Z' };
+    const done = { status: 'COMPLETED' as never, scheduledAt: OCT_5, submittedAt: null, completedAt: new Date('2026-10-05T19:00:00Z') };
+
+    expect(walkedAgainInJobber({ ...visit, completedAt: null }, done)).toBe(false);
+    expect(walkedAgainInJobber({ ...visit, startAt: null }, done)).toBe(false);
+    expect(walkedAgainInJobber(visit, { ...done, completedAt: null })).toBe(false);
   });
 });
 

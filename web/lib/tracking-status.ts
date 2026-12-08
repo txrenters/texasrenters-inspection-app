@@ -1,4 +1,10 @@
-import { OFFICE_HOURS_TEXT, type ReportedTrackingStatus } from '@texasrenters/shared';
+import {
+  OFFICE_HOURS_TEXT,
+  type ReportedTrackingStatus,
+  type TechnicianPhone,
+} from '@texasrenters/shared';
+
+import { BUSINESS_TIME_ZONE, businessTimeOfDay, businessToday } from './clock';
 
 /**
  * What the office should know about how a technician's phone is recording.
@@ -90,4 +96,77 @@ export function trackingSummary(tracking: ReportedTrackingStatus | null | undefi
   ]
     .filter(Boolean)
     .join(' · ');
+}
+
+/**
+ * Why the phone gives no position, in the few words a row has room for.
+ *
+ * Null when it is recording, and when it stopped by the office's own rule --
+ * that one is said differently, because it is nothing to fix.
+ */
+function rowReason(tracking: ReportedTrackingStatus | null | undefined): string | null {
+  if (!tracking) return null;
+  if (tracking.recording === 'OFF') {
+    switch (tracking.stoppedBecause) {
+      case 'PAUSED':
+        return 'location sharing is paused in the app';
+      case 'FOREGROUND_DENIED':
+        return 'the phone does not allow location';
+      case 'UNAVAILABLE':
+        return 'location is turned off on the phone';
+      case 'UNSUPPORTED':
+        return 'this app version cannot record location';
+      case 'OFF_HOURS':
+        return null;
+      default:
+        return 'the phone is not recording location';
+    }
+  }
+  if (tracking.servicesEnabled === false) return 'location is turned off on the phone';
+  if (tracking.foregroundPermission === 'DENIED') return 'the phone does not allow location';
+  return null;
+}
+
+const DAY_MS = 24 * 60 * 60_000;
+
+/** "9:14 AM" today, "Fri 5:04 PM" this week, "Nov 30" before that -- Texas's clock and calendar. */
+function whenLastOpen(seenAt: string, now: number): string {
+  const at = new Date(seenAt);
+  const time = businessTimeOfDay(seenAt) ?? '';
+  if (businessToday(at) === businessToday(new Date(now))) return time;
+  if (now - at.getTime() < 6 * DAY_MS)
+    return `${at.toLocaleDateString('en-US', { weekday: 'short', timeZone: BUSINESS_TIME_ZONE })} ${time}`;
+  return at.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: BUSINESS_TIME_ZONE });
+}
+
+/**
+ * What a technician's phone has to say for a row that has no fresh position
+ * (2026-12-08).
+ *
+ * "Offline" and "No position reported" were the whole answer, and they were
+ * the same answer for four different things: the app open on a phone that
+ * will not give its location, the app closed since this morning, the app not
+ * opened since Friday, and a phone that has never said anything. The office
+ * opened the map on a Tuesday to five of them at once and could not tell a
+ * fault from a quiet day.
+ *
+ * Null when the phone has never reported -- there is nothing truer to say
+ * than what the row already says -- and while the phones are still loading.
+ */
+export function phoneLine(
+  phone: Pick<TechnicianPhone, 'app' | 'tracking'> | null | undefined,
+  now = Date.now(),
+): string | null {
+  if (!phone) return null;
+  const reason = rowReason(phone.tracking);
+  if (phone.app.connected) {
+    if (reason) return `App open · ${reason}`;
+    const offHours =
+      phone.tracking?.recording === 'OFF' && phone.tracking.stoppedBecause === 'OFF_HOURS';
+    return offHours ? 'App open · outside office hours' : 'App open · no position yet';
+  }
+  const seenAt = phone.app.lastSeenAt;
+  if (!seenAt || Number.isNaN(Date.parse(seenAt))) return null;
+  const lastOpen = `App last open ${whenLastOpen(seenAt, now)}`;
+  return reason ? `${lastOpen} · ${reason}` : lastOpen;
 }

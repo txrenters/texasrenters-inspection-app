@@ -1,5 +1,7 @@
 import type { JobberDayWorkOrder } from '@texasrenters/shared';
 
+import { isFinishedServiceStatus } from './work-order-finished';
+
 /** The maintenance app's rule for a work order it sent before anyone approved it (tx-maintenance #20). */
 export const SENT_UNAPPROVED = 'sent_unapproved';
 
@@ -17,17 +19,28 @@ export const SENT_UNAPPROVED = 'sent_unapproved';
  */
 export function workOrderStanding(payload: unknown): JobberDayWorkOrder {
   const handoff = payload as {
-    work_order?: { approved_date?: unknown; cost_estimate?: unknown; is_emergency?: unknown };
+    work_order?: {
+      approved_date?: unknown;
+      cost_estimate?: unknown;
+      is_emergency?: unknown;
+      service_status?: unknown;
+      completed_date?: unknown;
+    };
     approval?: { rule?: unknown } | null;
   } | null;
   const order = handoff?.work_order;
   const approvedOnRecord = typeof order?.approved_date === 'string' && order.approved_date.length > 0;
   const sentUnapproved = handoff?.approval?.rule === SENT_UNAPPROVED;
   const estimate = order?.cost_estimate;
+  const serviceStatus =
+    typeof order?.service_status === 'string' && order.service_status.trim() ? order.service_status.trim() : null;
   return {
     approved: approvedOnRecord || !sentUnapproved,
     estimate: typeof estimate === 'number' && Number.isFinite(estimate) ? estimate : null,
     // The maintenance app's own mark, and nothing else: nothing here decides what an emergency is.
     emergency: order?.is_emergency === true,
+    // The maintenance app's own words for where the work is, and whether they mean it is finished (2026-12-08).
+    serviceStatus,
+    finished: isFinishedServiceStatus(serviceStatus) || (typeof order?.completed_date === 'string' && order.completed_date.length > 0),
   };
 }

@@ -45,6 +45,8 @@ import {
 type WorkOrderRow = NonNullable<ReturnType<typeof useInspections>['data']>['items'][number];
 
 const PAGE_SIZE = 20;
+/** The filter's name, on its button, over the list and on the export. */
+const FINISHED_FILTER = 'Finished, not done in Jobber';
 
 const currentTechnician = (row: WorkOrderRow) =>
   (row.assignments ?? []).find((assignment) => assignment.isCurrent)?.technician?.displayName ?? null;
@@ -99,6 +101,18 @@ const columns: Array<Column<WorkOrderRow>> = [
             Approved{row.workOrder.estimate !== null ? ` · $${row.workOrder.estimate.toFixed(2)}` : ''}
           </span>
         )
+      ) : (
+        <span className="text-muted-foreground text-xs">{EMPTY}</span>
+      ),
+  },
+  {
+    // Where the maintenance app has the work, in its own words (2026-12-08), from the last hand-off.
+    key: 'maintenance',
+    header: 'Maintenance status',
+    hideBelow: 'md',
+    cell: (row) =>
+      row.workOrder?.serviceStatus ? (
+        <span className={row.workOrder.finished ? 'text-xs font-medium' : 'text-muted-foreground text-xs'}>{row.workOrder.serviceStatus}</span>
       ) : (
         <span className="text-muted-foreground text-xs">{EMPTY}</span>
       ),
@@ -187,7 +201,9 @@ function InJobber({ schedule }: { schedule: WorkOrderRow['jobberSchedule'] }) {
 }
 
 export default function WorkOrdersPage() {
-  const [state, setState] = useUrlState({ page: 1, q: '' });
+  // `open`: only the work orders finished in the maintenance app whose Jobber job nobody completed (2026-12-08).
+  const [state, setState] = useUrlState({ page: 1, q: '', open: '' });
+  const finishedOnly = state.open === '1';
   const [openId, setOpenId] = useState<string | null>(null);
   const debouncedSearch = useDebouncedValue(state.q);
   const isSearchPending = state.q.trim() !== debouncedSearch.trim();
@@ -198,6 +214,7 @@ export default function WorkOrdersPage() {
     search: debouncedSearch || undefined,
     // The hand-offs and nothing else; newest first is the list's own order.
     source: 'WORK_ORDER',
+    finishedNotInJobber: finishedOnly || undefined,
   });
   const rows = useMemo(() => inspections.data?.items ?? [], [inspections.data?.items]);
   const total = inspections.data?.total ?? 0;
@@ -212,11 +229,11 @@ export default function WorkOrdersPage() {
    * our own database, nothing billed — and made into the file in the browser.
    */
   const exportList = async (format: ExportFormat) => {
-    const rows = await fetchWorkOrdersForExport({ search: debouncedSearch });
+    const rows = await fetchWorkOrdersForExport({ search: debouncedSearch, finishedNotInJobber: finishedOnly || undefined });
     if (format === 'csv') return downloadWorkOrdersCsv(rows);
     await downloadWorkOrdersPdf(rows, {
       title: WORK_ORDERS_TITLE,
-      filters: searching ? [`Search: “${debouncedSearch.trim()}”`] : [],
+      filters: [...(searching ? [`Search: “${debouncedSearch.trim()}”`] : []), ...(finishedOnly ? [FINISHED_FILTER] : [])],
       printedAt: new Date(),
     });
   };
@@ -230,7 +247,7 @@ export default function WorkOrdersPage() {
       />
 
       <ListToolbar
-        heading="All work orders"
+        heading={finishedOnly ? FINISHED_FILTER : 'All work orders'}
         onSearch={(q) => setState({ q, page: 1 })}
         pending={isSearchPending}
         resultLabel={total === 1 ? '1 work order' : `${total} work orders`}
@@ -238,6 +255,16 @@ export default function WorkOrdersPage() {
         searchLabel="Search work orders"
         searchPlaceholder="Work order number or address"
       >
+        {/* The work orders somebody finished and nobody closed in Jobber (the office, 2026-12-08). One read of
+            this app's own list a press; nothing asks Jobber or the maintenance app. */}
+        <Button
+          aria-pressed={finishedOnly}
+          onClick={() => setState({ open: finishedOnly ? '' : '1', page: 1 })}
+          size="sm"
+          variant={finishedOnly ? 'default' : 'outline'}
+        >
+          {FINISHED_FILTER}
+        </Button>
         {/* At the row's end in the classic shell; in the Jobber-style one the
             search field already takes the right-hand side. */}
         <ExportMenu
@@ -252,7 +279,13 @@ export default function WorkOrdersPage() {
       ) : inspections.isError ? (
         <ErrorState error={inspections.error} retry={() => void inspections.refetch()} />
       ) : rows.length === 0 ? (
-        searching ? (
+        finishedOnly ? (
+          <EmptyState
+            description="Every work order the maintenance app has as finished is completed in Jobber too, as far as the last sync read."
+            icon={HammerIcon}
+            title="Nothing finished is still open in Jobber"
+          />
+        ) : searching ? (
           <EmptyState
             description="No handed-over work order has that number or address."
             icon={HammerIcon}

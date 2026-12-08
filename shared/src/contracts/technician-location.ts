@@ -314,6 +314,68 @@ export function presenceOf(
 }
 
 /**
+ * A technician's phone, whether or not it has ever sent a position
+ * (2026-12-08).
+ *
+ * Everything the map knew about a phone rode on that technician's last
+ * position: whether the app is open, and what the phone says about recording.
+ * So somebody whose phone never sent one -- a location permission refused on
+ * day one -- was "Offline, no position reported" with the app open in their
+ * hand, and the phone's own explanation was thrown away. On Monday 2026-12-07
+ * nobody opened the app at all, the day being work orders done in Jobber, and
+ * the map had nothing to say but "Offline" for five people.
+ *
+ * One of these for every technician, so the map can always say which it is.
+ */
+export interface TechnicianPhone {
+  technicianId: string;
+  displayName: string;
+  /**
+   * Whether the app is open now, by its live connection, and when it was last
+   * open. `lastSeenAt` is kept across a restart of the API, to within the few
+   * minutes between a phone's reports; null means it has not been open since
+   * that began to be kept.
+   */
+  app: { connected: boolean; lastSeenAt: string | null };
+  /** The phone's last report of how it records; null when it has never sent one. */
+  tracking: ReportedTrackingStatus | null;
+}
+
+/**
+ * Whether a technician is out there now, by their position or their phone.
+ *
+ * The app being open counts without a position, as it does with one: a phone
+ * that will not give its location is a thing to fix, and the person holding it
+ * is still at work.
+ */
+export function presenceOfTechnician(
+  position: Parameters<typeof presenceOf>[0],
+  phone: Pick<TechnicianPhone, 'app'> | null | undefined,
+  now = Date.now(),
+): TechnicianPresence {
+  if (phone?.app.connected) return 'ONLINE';
+  return presenceOf(position, now);
+}
+
+/** Fold a presence change into the phones a console holds. */
+export function applyPresenceToPhones(
+  phones: TechnicianPhone[],
+  event: TechnicianPresenceEvent,
+): TechnicianPhone[] {
+  let changed = false;
+  const next = phones.map((phone) => {
+    if (phone.technicianId !== event.technicianId) return phone;
+    changed = true;
+    return {
+      ...phone,
+      // A close with no time of its own keeps the last one known.
+      app: { connected: event.connected, lastSeenAt: event.lastSeenAt ?? phone.app.lastSeenAt },
+    };
+  });
+  return changed ? next : phones;
+}
+
+/**
  * A technician's app opened its first connection, or closed its last.
  *
  * Pushed to every console watching the organization's map. Without it each
