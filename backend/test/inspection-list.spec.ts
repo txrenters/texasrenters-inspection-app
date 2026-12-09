@@ -35,6 +35,7 @@ function listing() {
     propertywareTenant: { findMany: jest.fn().mockResolvedValue([]) },
     jobberPropertyLink: { findMany: jest.fn().mockResolvedValue([]) },
     jobberRecord: { findMany: jest.fn().mockResolvedValue([]) },
+    $queryRaw: jest.fn().mockResolvedValue([]),
   };
   const service = new AdminService(prisma as never, new PresenceService());
   const rows = async (query: Record<string, unknown>) =>
@@ -116,6 +117,30 @@ describe('unassigned', () => {
     );
     for (const finished of ['CANCELLED', 'COMPLETED', 'TECHNICIAN_SUBMITTED', 'REVIEW_REQUIRED'])
       expect(upcoming.status!.in).not.toContain(finished);
+  });
+
+  // The office, 2026-12-09: work order 44763 was "COMPLETED - VERIFIED - WAITING ON BILL" and still listed.
+  it('leaves out a work order that is already done, in the maintenance app or in Jobber', async () => {
+    const { list, prisma } = listing();
+    prisma.$queryRaw.mockResolvedValue([{ id: 'wo-done-1' }, { id: 'wo-done-2' }]);
+
+    const query = await list({ unassignedOnly: 'true' });
+
+    expect(query.where.AND).toContainEqual({ id: { notIn: ['wo-done-1', 'wo-done-2'] } });
+    // The count is the same query's, so the button's number leaves them out too.
+    expect(prisma.inspection.count.mock.calls.at(-1)![0].where).toEqual(query.where);
+    expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks which are done for no other list, and filters nothing when none are', async () => {
+    const { list, prisma } = listing();
+
+    const every = await list({});
+    expect(prisma.$queryRaw).not.toHaveBeenCalled();
+    expect(JSON.stringify(every.where)).not.toContain('notIn');
+
+    const unassigned = await list({ unassignedOnly: 'true' });
+    expect(JSON.stringify(unassigned.where)).not.toContain('notIn');
   });
 });
 

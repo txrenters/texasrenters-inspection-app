@@ -1,4 +1,4 @@
-import { finishedNotDoneInJobber, isFinishedServiceStatus } from '../src/work-orders/work-order-finished';
+import { finishedNotDoneInJobber, isFinishedServiceStatus, unassignedWorkOrdersAlreadyDone } from '../src/work-orders/work-order-finished';
 import { workOrderStanding } from '../src/work-orders/work-order-standing';
 
 /**
@@ -53,5 +53,31 @@ describe('the list of them', () => {
     expect(sql.sql).toContain('"WorkOrderImport"');
     expect(sql.sql).toContain('"JobberVisitImport"');
     expect(sql.sql).toContain(`i."source" = 'WORK_ORDER'`);
+  });
+});
+
+/**
+ * A work order already done is not waiting for a technician (the office,
+ * 2026-12-09, with work order 44763 -- "COMPLETED - VERIFIED - WAITING ON BILL"
+ * in the maintenance app and still under Unassigned: "if we can detect if the
+ * job is complete somehow do not show it there").
+ */
+describe('the unassigned work orders that are already done', () => {
+  it("is one read of this app's own tables: finished in the maintenance app, or completed in Jobber", async () => {
+    const prisma = { $queryRaw: jest.fn().mockResolvedValue([{ id: 'wo-1' }]) };
+
+    await expect(unassignedWorkOrdersAlreadyDone(prisma as never, ORG)).resolves.toEqual(['wo-1']);
+
+    expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+    const sql = prisma.$queryRaw.mock.calls[0][0] as { sql: string; values: unknown[] };
+    expect(sql.values).toContain(ORG);
+    expect(sql.sql).toContain(`i."source" = 'WORK_ORDER'`);
+    // Only the ones the Unassigned list would show: still to come, nobody on them.
+    expect(sql.sql).toContain('"InspectionAssignment"');
+    expect(sql.values).toContainEqual(expect.arrayContaining(['SCHEDULED']));
+    // Either way of knowing it is done.
+    expect(sql.sql).toContain(`'service_status'`);
+    expect(sql.sql).toContain(`'completed_date'`);
+    expect(sql.sql).toContain(`'completedAt'`);
   });
 });
