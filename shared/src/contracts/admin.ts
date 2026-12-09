@@ -1675,13 +1675,22 @@ export interface OutlookQuarter {
   /** The plan's first day and the quarter's last, `YYYY-MM-DD`. */
   startsOn: string;
   endsOn: string;
-  /** Every stop in the plan, excluded ones left out; the four below add up to it. */
+  /**
+   * What `total` counts. PROPERTIES: every property in the benefit package,
+   * read as the plan's Coverage tab reads it, one visit speaking for each --
+   * this quarter and the next. VISITS: the plan's stops, excluded ones left
+   * out -- a closed quarter, whose package was not today's.
+   */
+  counts: 'PROPERTIES' | 'VISITS';
+  /** The five below add up to it. */
   total: number;
   done: number;
   booked: number;
   planned: number;
   notScheduled: number;
-  /** Stops whose day is before today, done or not: where the plan says the quarter should be. */
+  /** Properties in the package with no visit this quarter: never planned, or taken out. Always 0 for VISITS. */
+  noVisit: number;
+  /** Visits whose day is before today, done or not: where the plan says the quarter should be. */
   dueByToday: number;
   /** Running totals by day, only the days a total moved: the plan's days, and the days work was done. */
   plan: OutlookRunningTotal[];

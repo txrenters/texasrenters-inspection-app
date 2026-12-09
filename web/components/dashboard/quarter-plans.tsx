@@ -43,7 +43,13 @@ function Tag({ children, live }: { children: string; live?: boolean }) {
   );
 }
 
-/** What a quarter's bar shows, in words: the same four numbers, none left to colour alone. */
+/** "409 properties" or "393 visits": what a quarter's total counts. */
+function totalWords(quarter: OutlookQuarter): string {
+  const [one, many] = quarter.counts === 'PROPERTIES' ? ['property', 'properties'] : ['visit', 'visits'];
+  return `${formatCount(quarter.total)} ${quarter.total === 1 ? one : many}`;
+}
+
+/** What a quarter's bar shows, in words: the same numbers, none left to colour alone. */
 function quarterWords(quarter: OutlookQuarter): string {
   if (quarter.phase === 'PAST') {
     const left = quarter.total - quarter.done;
@@ -54,6 +60,7 @@ function quarterWords(quarter: OutlookQuarter): string {
     quarter.booked ? `${formatCount(quarter.booked)} booked` : null,
     quarter.planned ? `${formatCount(quarter.planned)} planned, not booked` : null,
     quarter.notScheduled ? `${formatCount(quarter.notScheduled)} not scheduled` : null,
+    quarter.noVisit ? `${formatCount(quarter.noVisit)} with no ${quarter.label} visit` : null,
   ]
     .filter(Boolean)
     .join(' · ');
@@ -71,13 +78,13 @@ function QuarterRow({ quarter }: { quarter: OutlookQuarter }) {
           <span className="font-semibold">{percentDone(quarter)}%</span>
           <span className="text-muted-foreground text-xs">
             {' '}
-            · {formatCount(quarter.done)} of {formatCount(quarter.total)}
+            · {formatCount(quarter.done)} of {totalWords(quarter)}
           </span>
         </span>
       </div>
       <Meter
         className="my-2.5 h-2.5"
-        label={`${quarter.label}: ${quarterWords(quarter)}, of ${formatCount(quarter.total)}`}
+        label={`${quarter.label}: ${quarterWords(quarter)}, of ${totalWords(quarter)}`}
         parts={[
           { value: quarter.done, className: 'bg-plan-done' },
           { value: quarter.booked, className: 'bg-plan-booked' },
@@ -92,7 +99,10 @@ function QuarterRow({ quarter }: { quarter: OutlookQuarter }) {
 
 /**
  * Each quarter's benefit-package plan: how much is done, booked, planned and
- * not on any day, with this quarter's pace drawn against its plan.
+ * not on any day, with this quarter's pace drawn against its plan. This
+ * quarter and the next count every property in the package, as the plan's
+ * Coverage tab does (the office, 2026-12-10: "389 of 393" here, 389 of 409
+ * there); a closed quarter counts its plan's visits.
  */
 export function QuarterPlans({ outlook }: { outlook: AdminDashboardOutlook }) {
   const current = outlook.quarters.find((quarter) => quarter.phase === 'CURRENT');
@@ -104,7 +114,7 @@ export function QuarterPlans({ outlook }: { outlook: AdminDashboardOutlook }) {
             <LegendItem swatch="bg-plan-done">Done</LegendItem>
             <LegendItem swatch="bg-plan-booked">Booked</LegendItem>
             <LegendItem swatch="bg-plan-planned">Planned, not booked</LegendItem>
-            <LegendItem swatch="bg-muted">Not scheduled</LegendItem>
+            <LegendItem swatch="bg-muted">Not scheduled or no visit</LegendItem>
           </div>
           <Link className="inline-flex items-center gap-1 text-[13px] font-medium whitespace-nowrap hover:underline" href="/planning">
             Open planning

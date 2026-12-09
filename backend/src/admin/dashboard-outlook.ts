@@ -2,6 +2,8 @@ import {
   OUTLOOK_DAYS,
   OUTLOOK_VISIT_TYPES,
   type AdminDashboardOutlook,
+  type CoverageDetail,
+  type CoverageGroup,
   type OutlookDay,
   type OutlookQuarter,
   type OutlookRunningTotal,
@@ -89,6 +91,13 @@ export interface OutlookStopRow {
   } | null;
 }
 
+/** A property as its plan's Coverage tab places it: all the card needs of it. */
+export interface OutlookCoverageRow {
+  group: CoverageGroup;
+  detail: CoverageDetail;
+  visit: { scheduledOn: string | null; finishedOn: string | null } | null;
+}
+
 export interface OutlookPlanRow {
   id: string;
   quarterYear: number;
@@ -106,6 +115,11 @@ export interface OutlookInput {
   inProgressStatus: string;
   plans: OutlookPlanRow[];
   stops: OutlookStopRow[];
+  /**
+   * Each plan's properties as its Coverage tab reads them, by plan id: this
+   * quarter's and the next's. A plan not here is counted by its stops.
+   */
+  coverage: ReadonlyMap<string, readonly OutlookCoverageRow[]>;
   /** One entry per visit on the load days: who is on it, or null. */
   load: Array<{ technicianId: string; name: string } | null>;
   earliestUnassignedOn: string | null;
@@ -123,6 +137,85 @@ function runningTotals(days: string[]): OutlookRunningTotal[] {
     });
 }
 
+interface QuarterCounts {
+  done: number;
+  booked: number;
+  planned: number;
+  notScheduled: number;
+  noVisit: number;
+  dueByToday: number;
+  planDays: string[];
+  doneDays: string[];
+}
+
+const emptyCounts = (): QuarterCounts => ({
+  done: 0,
+  booked: 0,
+  planned: 0,
+  notScheduled: 0,
+  noVisit: 0,
+  dueByToday: 0,
+  planDays: [],
+  doneDays: [],
+});
+
+/** A day on the plan's line, and on its due-by-today count once it has gone. */
+function onTheLine(counts: QuarterCounts, day: string | null, today: string) {
+  if (!day) return;
+  counts.planDays.push(day);
+  if (day < today) counts.dueByToday += 1;
+}
+
+/** A closed quarter: every stop of its plan, excluded ones left out. */
+function countStops(stops: OutlookStopRow[], input: OutlookInput): QuarterCounts {
+  const counts = emptyCounts();
+  for (const stop of stops) {
+    if (stop.status === 'EXCLUDED') continue;
+    const visit = stop.inspection && stop.inspection.status !== 'CANCELLED' ? stop.inspection : null;
+    const day = visit ? isoDay(visit.scheduledAt) : stop.scheduledOn ? isoDay(stop.scheduledOn) : null;
+    if (visit && input.doneStatuses.includes(visit.status)) {
+      counts.done += 1;
+      // The day the technician sent it in, in Texas; a visit closed some other
+      // way has only its own day to go by.
+      const finished = visit.submittedAt ?? visit.completedAt;
+      counts.doneDays.push(finished ? businessDate(finished) : isoDay(visit.scheduledAt));
+    } else if (visit || (stop.status === 'PUBLISHED' && day)) counts.booked += 1;
+    else if (stop.status === 'PLANNED' && day) counts.planned += 1;
+    else {
+      counts.notScheduled += 1;
+      continue;
+    }
+    onTheLine(counts, day, input.today);
+  }
+  return counts;
+}
+
+/**
+ * This quarter and the next: every property in the package once, by the visit
+ * that speaks for it on the Coverage tab. A property done through a visit
+ * booked in Jobber is done, whatever its old stop still says, and one the plan
+ * never had is counted as having no visit instead of being left out.
+ */
+function countProperties(properties: readonly OutlookCoverageRow[], today: string): QuarterCounts {
+  const counts = emptyCounts();
+  for (const { group, detail, visit } of properties) {
+    const day = visit?.scheduledOn ?? null;
+    if (group === 'COMPLETED') {
+      counts.done += 1;
+      const finished = visit?.finishedOn ?? day;
+      if (finished) counts.doneDays.push(finished);
+    } else if (group === 'SCHEDULED') counts.booked += 1;
+    else if (group === 'NOT_SCHEDULED' && detail === 'NOT_SENT' && day) counts.planned += 1;
+    else {
+      if (group === 'NONE') counts.noVisit += 1;
+      else counts.notScheduled += 1;
+      continue;
+    }
+    onTheLine(counts, day, today);
+  }
+  return counts;
+}
+
 function quarterOutlook(
   plan: OutlookPlanRow,
   phase: OutlookQuarter['phase'],
@@ -130,30 +223,10 @@ function quarterOutlook(
   input: OutlookInput,
 ): OutlookQuarter {
   const quarter = { year: plan.quarterYear, quarter: plan.quarterNumber } as Quarter;
-  const result = { done: 0, booked: 0, planned: 0, notScheduled: 0, dueByToday: 0 };
-  const planDays: string[] = [];
-  const doneDays: string[] = [];
-  for (const stop of stops) {
-    if (stop.status === 'EXCLUDED') continue;
-    const visit = stop.inspection && stop.inspection.status !== 'CANCELLED' ? stop.inspection : null;
-    const day = visit ? isoDay(visit.scheduledAt) : stop.scheduledOn ? isoDay(stop.scheduledOn) : null;
-    if (visit && input.doneStatuses.includes(visit.status)) {
-      result.done += 1;
-      // The day the technician sent it in, in Texas; a visit closed some other
-      // way has only its own day to go by.
-      const finished = visit.submittedAt ?? visit.completedAt;
-      doneDays.push(finished ? businessDate(finished) : isoDay(visit.scheduledAt));
-    } else if (visit || (stop.status === 'PUBLISHED' && day)) result.booked += 1;
-    else if (stop.status === 'PLANNED' && day) result.planned += 1;
-    else {
-      result.notScheduled += 1;
-      continue;
-    }
-    if (day) {
-      planDays.push(day);
-      if (day < input.today) result.dueByToday += 1;
-    }
-  }
+  const properties = input.coverage.get(plan.id);
+  const { planDays, doneDays, ...counts } = properties
+    ? countProperties(properties, input.today)
+    : countStops(stops, input);
   return {
     planId: plan.id,
     label: quarterLabel(quarter),
@@ -161,8 +234,9 @@ function quarterOutlook(
     planStatus: plan.status as OutlookQuarter['planStatus'],
     startsOn: isoDay(plan.startsOn ?? plan.quarterStartsOn),
     endsOn: isoDay(new Date(quarterEnd(quarter).getTime() - MS_PER_DAY)),
-    total: result.done + result.booked + result.planned + result.notScheduled,
-    ...result,
+    counts: properties ? 'PROPERTIES' : 'VISITS',
+    total: counts.done + counts.booked + counts.planned + counts.notScheduled + counts.noVisit,
+    ...counts,
     plan: runningTotals(planDays),
     progress: runningTotals(doneDays),
   };
