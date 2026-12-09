@@ -1,4 +1,4 @@
-import { buildAddressIndex, buildLooseAddressIndex } from '../src/integrations/jobber/jobber.address';
+import { buildBuildingIndex } from '../src/integrations/jobber/jobber.address';
 import { JobberMappingService } from '../src/integrations/jobber/jobber.mapping.service';
 
 /**
@@ -13,8 +13,8 @@ const ORG = '30000000-0000-4000-8000-000000000001';
 const office = { id: 'user-1', organizationId: ORG } as never;
 
 describe('when the matcher links a Jobber property', () => {
-  const buildings = [{ id: 'building-1', addressLine1: '100 Example Way', postalCode: '77000' }];
-  const index = { strict: buildAddressIndex(buildings), loose: buildLooseAddressIndex(buildings) };
+  const buildings = [{ id: 'building-1', name: '100 Example Way', addressLine1: '100 Example Way', postalCode: '77000' }];
+  const index = buildBuildingIndex(buildings);
   const property = { jobberPropertyId: 'p-1', addressLine1: '100 Example Way', postalCode: '77000' };
 
   function database(existing: unknown = null) {
