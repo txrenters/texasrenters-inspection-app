@@ -80,6 +80,66 @@ export class TimeTrackingScheduler implements OnModuleInit, OnModuleDestroy {
    * promise it returns -- correct for a timer, which has nothing to await
    * with, but it means a caller that does want to wait has to have this.
    */
+  /**
+   * Days read before the drive and the silence were split (2026-12-10), read
+   * again a few at a time.
+   *
+   * Such a day still adds up -- the timesheet splits an old row by the silence
+   * it carries -- but it lists the drive and the silence as one row, with no
+   * distance, and the map reads it the new way. A row like that is a
+   * `GENERAL` one with no distance, which nothing writes any more. Each
+   * technician-day is tried once a process: one whose trail has been pruned
+   * cannot be read again, keeps what it has, and is not asked about every five
+   * minutes after.
+   */
+  private readonly readAgain = new Set<string>();
+  static readonly READ_AGAIN_PER_SWEEP = 12;
+
+  private async readAgainUnsplit(now: Date) {
+    // Never at the cost of the sweep's own work: today, and naming the stops.
+    try {
+      await this.readAgainUnsplitDays(now);
+    } catch (error) {
+      this.logger.warn({
+        event: 'time_tracking_read_again_failed',
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  private async readAgainUnsplitDays(now: Date) {
+    const since = new Date(now.getTime() - 31 * 24 * 60 * 60 * 1000);
+    const rows = await withSystemTenant(() =>
+      this.prisma.timeSegment.findMany({
+        where: {
+          source: 'AUTOMATIC',
+          adjustedAt: null,
+          category: 'GENERAL',
+          distanceMeters: null,
+          startedAt: { gte: since },
+        },
+        select: { organizationId: true, technicianId: true, startedAt: true },
+        orderBy: { startedAt: 'desc' },
+        take: 500,
+      }),
+    );
+    const days = new Map<string, { organizationId: string; technicianId: string; day: string }>();
+    for (const row of rows) {
+      const day = businessDate(row.startedAt);
+      const key = `${row.organizationId}:${row.technicianId}:${day}`;
+      if (!this.readAgain.has(key) && !days.has(key))
+        days.set(key, { organizationId: row.organizationId, technicianId: row.technicianId, day });
+    }
+    let read = 0;
+    for (const [key, { organizationId, technicianId, day }] of days) {
+      if (read >= TimeTrackingScheduler.READ_AGAIN_PER_SWEEP) break;
+      this.readAgain.add(key);
+      read += 1;
+      await withSystemTenant(() => this.time.recomputeDayAutomatically(organizationId, technicianId, day));
+    }
+    if (read) this.logger.log({ event: 'time_tracking_read_again_unsplit', days: read, waiting: days.size - read });
+  }
+
   async sweep(now: Date = new Date()) {
     if (this.running) return;
     this.running = true;
@@ -133,6 +193,7 @@ export class TimeTrackingScheduler implements OnModuleInit, OnModuleDestroy {
       // After the days are read, so a stop found in this sweep is named in it;
       // and when nobody is out too, because a month recalculated by hand
       // leaves its stops to be named. A handful at a time, and never throws.
+      await this.readAgainUnsplit(now);
       await this.stops.nameWaiting();
     } catch (error) {
       // Never throw out of a cron callback: an unhandled rejection takes the

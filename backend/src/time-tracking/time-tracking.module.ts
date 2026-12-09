@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 
 import { DatabaseModule } from '../database/database.module';
+import { JobberModule } from '../integrations/jobber/jobber.module';
 import { OpenStreetMapPlacesClient } from './openstreetmap-places.client';
 import { StopNamingService } from './stop-naming.service';
 import { TimeTrackingController } from './time-tracking.controller';
@@ -15,7 +16,8 @@ import { TimeTrackingService } from './time-tracking.service';
  * for invoicing, so it belongs to none of them.
  */
 @Module({
-  imports: [DatabaseModule],
+  // Jobber's stored visits, as places on a technician's day (2026-12-10).
+  imports: [DatabaseModule, JobberModule],
   controllers: [TimeTrackingController],
   providers: [TimeTrackingService, TimeTrackingScheduler, StopNamingService, OpenStreetMapPlacesClient],
   exports: [TimeTrackingService],

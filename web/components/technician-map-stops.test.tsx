@@ -114,6 +114,44 @@ describe('stops on the map', () => {
     expect(mine!.querySelector('rect')).toHaveAttribute('fill', '#0f766e');
   });
 
+  /** The canvas approved 2026-12-10: what kind of place, and how far from the last property. */
+  it('says what kind of place the picked technician’s stop was, and how far it was from the property before it', () => {
+    const reading = {
+      stretches: [
+        { kind: 'ONSITE' as const, placeId: 'b-1', startedAt: '2026-10-16T15:00:00.000Z', endedAt: '2026-10-16T15:30:00.000Z', seconds: 1_800, quietSeconds: 0, distanceMeters: null, stop: null },
+        { kind: 'DRIVING' as const, placeId: null, startedAt: '2026-10-16T15:30:00.000Z', endedAt: '2026-10-16T15:40:00.000Z', seconds: 600, quietSeconds: 0, distanceMeters: 2_400, stop: null },
+        {
+          kind: 'STOP' as const,
+          placeId: null,
+          startedAt: '2026-10-16T15:40:00.000Z',
+          endedAt: '2026-10-16T16:05:00.000Z',
+          seconds: 1_500,
+          quietSeconds: 0,
+          distanceMeters: null,
+          stop: { id: 'stop-1', latitude: 29.9, longitude: -95.5, kind: 'BUSINESS' as const, name: 'The Home Depot', address: null, category: 'shop=doityourself' },
+        },
+      ],
+      places: [{ id: 'b-1', name: '1 Sample St', latitude: 29.88, longitude: -95.5, inspectionIds: [], jobber: [] }],
+      firstFixAt: null,
+      lastFixAt: null,
+      totals: { onSiteSeconds: 1_800, drivingSeconds: 600, stopSeconds: 1_500, generalSeconds: 0, stops: 1 },
+    };
+    render(
+      <TrailStopsLayer
+        colors={COLORS}
+        reading={reading}
+        selectedTechnicianId="tech-1"
+        // Picked in the day's list: open without a click on the pin.
+        shownStop={{ id: 'stop-1', latitude: 29.9, longitude: -95.5, request: 1 }}
+        trails={[trail('tech-1', [stop()])]}
+      />,
+    );
+
+    const popup = screen.getByTestId('popup');
+    expect(popup).toHaveTextContent('Home improvement store');
+    expect(popup).toHaveTextContent('2.2 km from 1 Sample St');
+  });
+
   it('draws nothing for a trail from before stops were counted', () => {
     mount([{ technicianId: 'tech-1', segments: [], fixes: 0 }]);
 

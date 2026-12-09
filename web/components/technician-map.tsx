@@ -3,6 +3,7 @@
 import 'mapbox-gl/dist/mapbox-gl.css';
 
 import type {
+  DayReading,
   JobberOnlyStop,
   PropertyPosition,
   RemainderProjection,
@@ -23,12 +24,13 @@ import { featureCollection, lineFeature } from '@/components/map-geometry';
 import { MarkerLabel } from '@/components/map-portfolio';
 import { RecenterControl, TechnicianHud, type HudSubject } from '@/components/technician-hud';
 import { businessTimeOfDay } from '@/lib/clock';
+import { placesInOrder, stopOnTheDay, TRAIL_KIND_COLOR, trailByKind } from '@/lib/day-reading';
 import type { PropertyVisit } from '@/lib/day-visits';
 import { greatCirclePath, pathMidpoint } from '@/lib/great-circle';
 import { formatDistance, formatDuration, formatTime } from '@/lib/format';
 import type { MotionSample } from '@/lib/technician-motion';
 import { firstName, hasFreshPosition, type RowStatus } from '@/lib/technician-status';
-import { namedByOpenStreetMap, stopDetail, stopTitle } from '@/lib/timesheet-queries';
+import { namedByOpenStreetMap, stopDetail, stopKind, stopTitle } from '@/lib/timesheet-queries';
 import { useMotionTracks } from '@/lib/use-motion-tracks';
 import { AppPlacedPin, AwayStopPin, DonePin, OfficePin, PlanePin, StopPin } from '@/components/map-pins';
 
@@ -438,6 +440,7 @@ const TrailLayer = memo(function TrailLayer({
   colors,
   live,
   positions,
+  reading,
   selectedTechnicianId,
   trails,
 }: {
@@ -445,6 +448,12 @@ const TrailLayer = memo(function TrailLayer({
   /** The day shown is today, so the live position is part of it. */
   live: boolean;
   positions: readonly TechnicianPosition[];
+  /**
+   * The selected technician's day in the four kinds of time: their line is
+   * drawn in those colours rather than their own (the canvas the office
+   * approved on 2026-12-10).
+   */
+  reading?: DayReading | null;
   selectedTechnicianId: string | null;
   trails: readonly TechnicianTrail[];
 }) {
@@ -458,6 +467,18 @@ const TrailLayer = memo(function TrailLayer({
         const segments = live
           ? withLivePosition(trail.segments, here.get(trail.technicianId))
           : trail.segments;
+        const kinded = selected && reading ? trailByKind(segments, reading, live) : [];
+        if (kinded.length)
+          return kinded.flatMap((line) => [
+            lineFeature(line.points, { kind: 'casing', w: 8, o: 0.85, z: 1 }),
+            lineFeature(line.points, {
+              kind: line.kind === 'GENERAL' ? 'dotted' : line.kind === 'OUTSIDE' ? 'dashed' : 'line',
+              color: TRAIL_KIND_COLOR[line.kind],
+              w: line.kind === 'GENERAL' || line.kind === 'OUTSIDE' ? 4 : 5,
+              o: 0.95,
+              z: 2,
+            }),
+          ]);
         return segments
           .filter((segment) => segment.points.length > 1)
           .flatMap((segment) => [
@@ -477,7 +498,7 @@ const TrailLayer = memo(function TrailLayer({
           ]);
       }),
     );
-  }, [colors, live, positions, selectedTechnicianId, trails]);
+  }, [colors, live, positions, reading, selectedTechnicianId, trails]);
 
   return (
     <Source data={data} id="technician-trails" type="geojson">
@@ -500,9 +521,43 @@ const TrailLayer = memo(function TrailLayer({
         }}
         type="line"
       />
+      {/* A dash pattern cannot vary by feature, so each has its own layer:
+          dotted for a silent phone, dashed for before the first job. */}
+      <Layer
+        filter={['==', ['get', 'kind'], 'dotted']}
+        id="trail-dotted"
+        layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+        paint={{
+          'line-color': ['get', 'color'],
+          'line-width': ['get', 'w'],
+          'line-opacity': ['get', 'o'],
+          'line-dasharray': [0.1, 2],
+        }}
+        type="line"
+      />
+      <Layer
+        filter={['==', ['get', 'kind'], 'dashed']}
+        id="trail-dashed"
+        layout={{ 'line-join': 'round' }}
+        paint={{
+          'line-color': ['get', 'color'],
+          'line-width': ['get', 'w'],
+          'line-opacity': ['get', 'o'],
+          'line-dasharray': [2, 1.5],
+        }}
+        type="line"
+      />
     </Source>
   );
 });
+
+/** A stop to open on the map, from the day's list; `request` goes up each time it is picked. */
+export interface ShownStop {
+  id: string;
+  latitude: number;
+  longitude: number;
+  request: number;
+}
 
 /**
  * Where each technician stopped between properties that is not one -- the
@@ -513,22 +568,44 @@ const TrailLayer = memo(function TrailLayer({
  */
 export const TrailStopsLayer = memo(function TrailStopsLayer({
   colors,
+  reading = null,
   selectedTechnicianId,
+  shownStop = null,
   trails,
 }: {
   colors: ReadonlyMap<string, string>;
+  /** The selected technician's day: what kind of place each of their stops was, and how far from the last property. */
+  reading?: DayReading | null;
   selectedTechnicianId: string | null;
+  /** A stop picked in the day's list: its window opens, and the map goes to it. */
+  shownStop?: ShownStop | null;
   trails: readonly TechnicianTrail[];
 }) {
   const [openStop, setOpenStop] = useState<string | null>(null);
+  const { current: map } = useMap();
+  useEffect(() => {
+    if (!shownStop) return;
+    setOpenStop(shownStop.id);
+    map?.easeTo({
+      center: [shownStop.longitude, shownStop.latitude],
+      zoom: Math.max(map.getZoom(), 14),
+      duration: 600,
+    });
+    // On each request: the same stop picked twice goes back to it.
+  }, [shownStop?.request]);
   return (
     <>
       {trails.flatMap((trail) =>
         (trail.stops ?? []).map((stop) => {
           const receded = Boolean(selectedTechnicianId) && trail.technicianId !== selectedTechnicianId;
-          const place = stop.kind ? { kind: stop.kind, name: stop.name, address: stop.address } : null;
+          const onTheDay =
+            reading && trail.technicianId === selectedTechnicianId ? stopOnTheDay(reading, stop.id) : null;
+          const place = stop.kind
+            ? { kind: stop.kind, name: stop.name, address: stop.address, category: onTheDay?.stretch.stop?.category ?? null }
+            : null;
           const title = stopTitle({ place });
           const detail = stopDetail({ place });
+          const kindOfPlace = stopKind({ place });
           const when = `${formatTime(stop.startedAt)} – ${formatTime(stop.endedAt)}`;
           return (
             <Fragment key={stop.id}>
@@ -559,11 +636,16 @@ export const TrailStopsLayer = memo(function TrailStopsLayer({
                 >
                   <div className="text-popover-foreground grid gap-0.5 text-xs leading-relaxed">
                     <div className="text-sm font-medium">{title}</div>
+                    {kindOfPlace ? <div>{kindOfPlace}</div> : null}
                     {detail ? <div className="text-muted-foreground">{detail}</div> : null}
                     <div className="mt-1">
                       {when} · {formatDuration(stop.durationSeconds)}
                     </div>
-                    <div className="text-muted-foreground">Stop away from the properties</div>
+                    <div className="text-muted-foreground">
+                      {onTheDay?.from && onTheDay.meters !== null
+                        ? `${formatDistance(onTheDay.meters)} from ${onTheDay.from.name}`
+                        : 'Stop away from the properties'}
+                    </div>
                     {namedByOpenStreetMap({ place }) ? (
                       <div className="text-muted-foreground mt-1 text-[10px]">
                         Place name © OpenStreetMap contributors
@@ -738,7 +820,16 @@ export function TechnicianMap({
   followRequest = 0,
   onFocusTechnician,
   controls,
+  reading = null,
+  shownStop = null,
 }: {
+  /**
+   * The selected technician's day in the four kinds of time, by the
+   * timesheet's rule: their trail is drawn in those colours.
+   */
+  reading?: DayReading | null;
+  /** A stop picked in the panel's list, to open on the map. */
+  shownStop?: ShownStop | null;
   /** What each technician's phone is doing, as the page's rows say it, so each marker says the same. */
   statuses?: ReadonlyMap<string, RowStatus>;
   /** The page's clock, so the markers and their labels read the instant the rows do. */
@@ -925,6 +1016,10 @@ export function TechnicianMap({
   }, [selectedPropertyId]);
 
   const readerMovedTheMap = useCallback(() => setReaderMoved(true), []);
+  // A stop picked in the list: the camera goes there and stops following.
+  useEffect(() => {
+    if (shownStop) setReaderMoved(true);
+  }, [shownStop?.request]);
   const recenter = useCallback(() => {
     setReaderMoved(false);
     setRecenterRequest((count) => count + 1);
@@ -1010,7 +1105,7 @@ export function TechnicianMap({
   }, [isFollowing, onFollowingChange]);
 
   /** Whether the panel along the bottom is drawn: for anybody picked but an account nobody has signed in to. */
-  const hudShown = selected ? selected.status !== 'NEVER_SIGNED_IN' : Boolean(selectedPosition);
+  const hudShown = live && (selected ? selected.status !== 'NEVER_SIGNED_IN' : Boolean(selectedPosition));
 
   // Whether the selected person's real path is on the map, which retires the
   // routed guess at it -- see `RouteLayer`'s `drawDriven`.
@@ -1078,10 +1173,17 @@ export function TechnicianMap({
         colors={colors}
         live={live}
         positions={positions}
+        reading={reading}
         selectedTechnicianId={selectedTechnicianId}
         trails={trails}
       />
-      <TrailStopsLayer colors={colors} selectedTechnicianId={selectedTechnicianId} trails={trails} />
+      <TrailStopsLayer
+        colors={colors}
+        reading={reading}
+        selectedTechnicianId={selectedTechnicianId}
+        shownStop={shownStop}
+        trails={trails}
+      />
       <RouteLayer
         currentInspectionIds={currentInspectionIds}
         drawDriven={!selectedHasTrail}
@@ -1102,6 +1204,35 @@ export function TechnicianMap({
           </span>
         </Marker>
       ) : null}
+
+      {/* The day's properties in the order they were reached, each with its
+          time on site, under its disc (the canvas approved 2026-12-10):
+          "1 · <property> · 55 min". */}
+      {selectedTechnicianId && reading
+        ? placesInOrder(reading).map(({ place, order, onSiteSeconds }) => (
+            <Marker
+              anchor="top"
+              key={`reached-${place.id}`}
+              latitude={place.latitude}
+              longitude={place.longitude}
+              offset={[0, 14]}
+              style={{ zIndex: 445 }}
+            >
+              <span
+                className="bg-background/95 pointer-events-none flex max-w-56 items-center gap-1 rounded border px-1.5 py-0.5 text-[10.5px] leading-none font-medium whitespace-nowrap shadow-sm"
+                data-reached={order}
+              >
+                <span className="font-bold tabular-nums">{order}</span>
+                <span aria-hidden>·</span>
+                <span className="truncate">{place.name}</span>
+                <span aria-hidden>·</span>
+                <span className="tabular-nums" style={{ color: TRAIL_KIND_COLOR.ONSITE }}>
+                  {formatDuration(onSiteSeconds)}
+                </span>
+              </span>
+            </Marker>
+          ))
+        : null}
 
       {/* What Jobber has them on that no route line reaches: said on the map,
           so a highlighted disc off the line is not taken for a mistake. */}
@@ -1180,6 +1311,17 @@ export function TechnicianMap({
             subject={recenterSubject}
           />
         </div>
+        {/* A day that is over has no live arrow or speed: those are where
+            they are now, which belongs to today (2026-12-10). */}
+        {!live && selected ? (
+          <div
+            {...{ [MAP_OVERLAY_ATTRIBUTE]: '' }}
+            className="bg-background/95 pointer-events-auto max-w-full self-center rounded-md border px-3 py-2 text-xs shadow-sm"
+            role="note"
+          >
+            {firstName(selected.entry.displayName)}’s day is over: no live arrow or speed here.
+          </div>
+        ) : null}
         {hudShown && selectedTechnicianId ? (
           <div
             {...{ [MAP_OVERLAY_ATTRIBUTE]: '' }}

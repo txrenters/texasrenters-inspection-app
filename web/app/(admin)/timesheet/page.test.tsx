@@ -60,7 +60,8 @@ const SHEET = {
       technicianId: 'tech-1',
       technician: 'Moses Rodriguez',
       onsiteSeconds: 18_000,
-      generalSeconds: 7_200,
+      drivingSeconds: 7_200,
+      generalSeconds: 0,
       stopSeconds: 0,
       totalSeconds: 25_200,
       quietSeconds: 0,
@@ -86,7 +87,7 @@ const STOP = {
 /** The same day, as somebody who may see where a technician was reads it. */
 const WITH_STOPS = {
   ...SHEET,
-  totals: [{ ...SHEET.totals[0]!, stopSeconds: 1_800, generalSeconds: 5_400 }],
+  totals: [{ ...SHEET.totals[0]!, stopSeconds: 1_800, drivingSeconds: 5_400 }],
   stops: [STOP],
 };
 
@@ -181,15 +182,19 @@ describe('the hours', () => {
   });
 
   /**
-   * The office's words. The column used to be "Unaccounted for", and what it
-   * held was not time away from a property at all.
+   * The office, 2026-12-10: the drive and a silent phone apart. The column
+   * used to be "Unaccounted for", and then one figure for both.
    */
-  it('calls time away from a property general time, and nothing else', () => {
-    mount();
+  it('splits time away from a property into driving and general time', () => {
+    mount({ ...SHEET, totals: [{ ...SHEET.totals[0]!, drivingSeconds: 1_620, generalSeconds: 5_580 }] });
 
-    expect(within(table('Hours by technician')).getByText('General time')).toBeInTheDocument();
+    const hours = table('Hours by technician');
+    expect(within(hours).getByText('Driving')).toBeInTheDocument();
+    expect(within(hours).getByText('General time')).toBeInTheDocument();
+    const row = within(hours).getAllByRole('row')[1]!;
+    expect(row).toHaveTextContent('27m');
+    expect(row).toHaveTextContent('1h 33m');
     expect(screen.queryByText(/unaccounted/i)).not.toBeInTheDocument();
-    expect(screen.queryByText('Driving')).not.toBeInTheDocument();
   });
 
   it('says so plainly when nobody was at a property that day', () => {
@@ -535,6 +540,8 @@ describe('in the Jobber-style layout', () => {
     endedAt: '2026-10-06T15:40:00.000Z',
     durationSeconds: 2_400,
     quietSeconds: 0,
+    kind: 'DRIVING',
+    distanceMeters: 4_200,
     fromKey: VISIT.key,
     toKey: STOP.key,
   };
@@ -554,14 +561,48 @@ describe('in the Jobber-style layout', () => {
     );
   }
 
-  it('leads with the day’s on site, driving, stops and total', () => {
-    mountJobber();
+  it('leads with the day’s on site, driving, stops, general time and total', () => {
+    mountJobber({ ...DAY_IN_FULL, totals: [{ ...DAY_IN_FULL.totals[0]!, drivingSeconds: 3_600, generalSeconds: 1_800 }] });
 
     const glance = screen.getByRole('region', { name: 'The day at a glance' });
     expect(within(glance).getByText('On site').parentElement).toHaveTextContent('5h');
-    expect(within(glance).getByText('Driving').parentElement).toHaveTextContent('1h 30m');
+    expect(within(glance).getByText('Driving').parentElement).toHaveTextContent('1h');
     expect(within(glance).getByText('Stops').parentElement).toHaveTextContent('30m');
+    expect(within(glance).getByText('General time').parentElement).toHaveTextContent('30m');
     expect(within(glance).getByText('Total').parentElement).toHaveTextContent('7h');
+  });
+
+  /** Board 3 of the canvas the office approved on 2026-12-10. */
+  it('lists a silent phone between two places as general time, with how far apart it came back', () => {
+    const silence = {
+      ...TO_STORE,
+      key: 'seg-6',
+      kind: 'GENERAL',
+      quietSeconds: 2_400,
+      distanceMeters: 8_000,
+    };
+    mountJobber({ ...DAY_IN_FULL, drives: [silence] });
+
+    const line = within(screen.getByRole('table')).getAllByRole('row')[2]!;
+    expect(line).toHaveTextContent('General time');
+    expect(line).toHaveTextContent('Phone silent · back 8.0 km away');
+    expect(line).toHaveTextContent('From 1902 Mockup Dr to The Home Depot');
+  });
+
+  it('says what kind of time each line of the day is, and how far a drive went', () => {
+    mountJobber();
+
+    const lines = within(screen.getByRole('table')).getAllByRole('row').slice(1);
+    expect(lines.map((line) => (line as HTMLTableRowElement).cells[0]!.textContent)).toEqual(['On site', 'Driving', 'Stop']);
+    expect(lines[1]).toHaveTextContent('4.2 km');
+  });
+
+  it('names what Jobber had them at a property for when the app has no job there', () => {
+    const jobberOnly = { ...VISIT, jobs: [], jobber: [{ title: 'General Maintenance', jobNumber: '21257', completed: true }] };
+    mountJobber({ ...DAY_IN_FULL, visits: [jobberOnly] });
+
+    expect(screen.getByText(/General Maintenance #21257 \(Jobber\)/)).toBeInTheDocument();
+    expect(screen.queryByText('No visit booked')).not.toBeInTheDocument();
   });
 
   it('opens the day of a technician into each property, drive and stop, in order', () => {

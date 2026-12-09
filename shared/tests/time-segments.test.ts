@@ -104,9 +104,9 @@ describe('arriving and leaving', () => {
       [HOME],
     );
 
-    expect(shape(stretches)).toEqual(['ONSITE:home', 'GENERAL:-', 'ONSITE:home']);
+    expect(shape(stretches)).toEqual(['ONSITE:home', 'DRIVING:-', 'ONSITE:home']);
     expect(secondsIn(stretches, 'ONSITE')).toBe(630 + 600);
-    expect(secondsIn(stretches, 'GENERAL')).toBe(630);
+    expect(secondsIn(stretches, 'DRIVING')).toBe(630);
   });
 });
 
@@ -116,13 +116,13 @@ describe('the day between properties', () => {
    * drive from one property to the next belonged to neither, and a fortnight
    * of real work came to 36 hours on site and three minutes of anything else.
    */
-  it('counts the time between two properties as general time', () => {
+  it('counts the time between two properties as the drive', () => {
     const { stretches } = computeDayLedger(
       [...standing(0, 900, 5), ...driving(910, 600, 5, 4_003), ...standing(1_520, 900, 4_003)],
       [HOME, SECOND],
     );
 
-    expect(shape(stretches)).toEqual(['ONSITE:home', 'GENERAL:-', 'ONSITE:second']);
+    expect(shape(stretches)).toEqual(['ONSITE:home', 'DRIVING:-', 'ONSITE:second']);
   });
 
   it('leaves no hole between the first arrival and the last departure', () => {
@@ -133,7 +133,7 @@ describe('the day between properties', () => {
 
     for (const [index, stretch] of stretches.entries())
       if (index) expect(stretch.startedAt).toBe(stretches[index - 1]!.endedAt);
-    expect(secondsIn(stretches, 'ONSITE') + secondsIn(stretches, 'GENERAL')).toBe(
+    expect(secondsIn(stretches, 'ONSITE') + secondsIn(stretches, 'DRIVING')).toBe(
       (stretches[stretches.length - 1]!.endedAt - stretches[0]!.startedAt) / 1000,
     );
   });
@@ -173,6 +173,106 @@ describe('the day between properties', () => {
 });
 
 /**
+ * The drive and the silence apart (the office, 2026-12-10). They were one
+ * figure, and a day with four hours of a quiet phone read as five hours behind
+ * the wheel.
+ */
+describe('driving and general time', () => {
+  it('is general time where the phone was silent between two places, and the drive either side of it', () => {
+    const { stretches } = computeDayLedger(
+      [
+        ...standing(0, 900, 5),
+        ...driving(910, 300, 5, 1_500),
+        // Silent for twenty minutes, then found two kilometres on.
+        ...driving(2_410, 300, 3_500, 4_003),
+        ...standing(2_720, 900, 4_003),
+      ],
+      [HOME, SECOND],
+    );
+
+    expect(shape(stretches)).toEqual(['ONSITE:home', 'DRIVING:-', 'GENERAL:-', 'DRIVING:-', 'ONSITE:second']);
+    expect(stretches[2]).toMatchObject({
+      startedAt: START + 1_210 * 1000,
+      endedAt: START + 2_410 * 1000,
+      durationSeconds: 1_200,
+      quietSeconds: 1_200,
+    });
+    // In a straight line from the last position before the silence to the first after it.
+    expect(stretches[2]!.distanceMeters).toBeGreaterThan(1_990);
+    expect(stretches[2]!.distanceMeters).toBeLessThan(2_010);
+    // The drives carry no silence: positions were arriving the whole way.
+    expect(stretches[1]!.quietSeconds + stretches[3]!.quietSeconds).toBe(0);
+  });
+
+  it('measures a drive along its positions', () => {
+    const { stretches } = computeDayLedger(
+      [...standing(0, 900, 5), ...driving(910, 600, 5, 4_003), ...standing(1_520, 900, 4_003)],
+      [HOME, SECOND],
+    );
+
+    expect(stretches[1]!.category).toBe('DRIVING');
+    expect(stretches[1]!.distanceMeters).toBeGreaterThan(3_900);
+    expect(stretches[1]!.distanceMeters).toBeLessThan(4_050);
+    expect(stretches[0]!.distanceMeters).toBeUndefined();
+  });
+
+  /** A light, traffic, a gate: positions kept arriving, so it is still the drive. */
+  it('keeps a pause shorter than the silence limit in the drive', () => {
+    const { stretches } = computeDayLedger(
+      [
+        ...standing(0, 900, 5),
+        ...driving(910, 300, 5, 2_000),
+        ...driving(1_210 + SEGMENT_DEFAULTS.maxFixGapSeconds, 300, 2_050, 4_003),
+        ...standing(1_520 + SEGMENT_DEFAULTS.maxFixGapSeconds, 900, 4_003),
+      ],
+      [HOME, SECOND],
+    );
+
+    expect(shape(stretches)).toEqual(['ONSITE:home', 'DRIVING:-', 'ONSITE:second']);
+  });
+
+  it('gives the day the same general time the stretches used to carry as silence', () => {
+    const fixes = [
+      ...standing(0, 900, 5),
+      ...driving(910, 300, 5, 1_500),
+      ...driving(2_410, 300, 3_500, 4_003),
+      ...standing(2_720, 900, 4_003),
+    ];
+    const { stretches } = computeDayLedger(fixes, [HOME, SECOND]);
+    const between = stretches.filter((stretch) => stretch.category !== 'ONSITE');
+
+    expect(secondsIn(stretches, 'GENERAL')).toBe(between.reduce((sum, stretch) => sum + stretch.quietSeconds, 0));
+    for (const [index, stretch] of stretches.entries())
+      if (index) expect(stretch.startedAt).toBe(stretches[index - 1]!.endedAt);
+  });
+
+  it('cuts a drive round a decided hour by length, and a silence without its distance', () => {
+    const { stretches } = computeDayLedger(
+      [
+        ...standing(0, 900, 5),
+        ...driving(910, 300, 5, 1_500),
+        ...driving(2_410, 300, 3_500, 4_003),
+        ...standing(2_720, 900, 4_003),
+      ],
+      [HOME, SECOND],
+    );
+    const drive = stretches[1]!;
+    const silence = stretches[2]!;
+    const half = (stretch: LedgerStretch) => ({
+      startedAt: stretch.startedAt,
+      endedAt: stretch.startedAt + (stretch.endedAt - stretch.startedAt) / 2,
+    });
+
+    const [driveRest] = withoutIntervals([drive], [half(drive)]);
+    const [silenceRest] = withoutIntervals([silence], [half(silence)]);
+
+    expect(driveRest!.distanceMeters).toBe(Math.round(drive.distanceMeters! / 2));
+    expect(silenceRest!.distanceMeters).toBeUndefined();
+    expect(withoutIntervals([drive], [])[0]!.distanceMeters).toBe(drive.distanceMeters);
+  });
+});
+
+/**
  * Somewhere that is not a property (the office, 2026-10-17): the hardware
  * store, a supply run, lunch. Its own figure on the timesheet, so general time
  * is the drive and nothing else.
@@ -195,7 +295,7 @@ describe('a stop away from the properties', () => {
   it('is a stop of its own between two drives', () => {
     const { stretches } = computeDayLedger(toTheStoreAndOn(standing(1_220, 1_200, STORE)), [HOME, SECOND]);
 
-    expect(shape(stretches)).toEqual(['ONSITE:home', 'GENERAL:-', 'STOP:-', 'GENERAL:-', 'ONSITE:second']);
+    expect(shape(stretches)).toEqual(['ONSITE:home', 'DRIVING:-', 'STOP:-', 'DRIVING:-', 'ONSITE:second']);
     const stop = stretches[2]!;
     // Twenty minutes, give or take the last fix of the drive in and the first out.
     expect(stop.durationSeconds).toBeGreaterThanOrEqual(1_200);
@@ -210,7 +310,7 @@ describe('a stop away from the properties', () => {
 
     for (const [index, stretch] of stretches.entries())
       if (index) expect(stretch.startedAt).toBe(stretches[index - 1]!.endedAt);
-    expect(secondsIn(stretches, 'ONSITE') + secondsIn(stretches, 'STOP') + secondsIn(stretches, 'GENERAL')).toBe(
+    expect(secondsIn(stretches, 'ONSITE') + secondsIn(stretches, 'STOP') + secondsIn(stretches, 'DRIVING')).toBe(
       (stretches[stretches.length - 1]!.endedAt - stretches[0]!.startedAt) / 1000,
     );
   });
@@ -218,7 +318,7 @@ describe('a stop away from the properties', () => {
   it('is not a red light, or a queue at a junction', () => {
     const { stretches } = computeDayLedger(toTheStoreAndOn(standing(1_220, 120, STORE)), [HOME, SECOND]);
 
-    expect(shape(stretches)).toEqual(['ONSITE:home', 'GENERAL:-', 'ONSITE:second']);
+    expect(shape(stretches)).toEqual(['ONSITE:home', 'DRIVING:-', 'ONSITE:second']);
   });
 
   /** Waiting at the kerb outside the next house is the visit's surroundings. */
@@ -233,7 +333,7 @@ describe('a stop away from the properties', () => {
       [HOME, SECOND],
     );
 
-    expect(shape(stretches)).toEqual(['ONSITE:home', 'GENERAL:-', 'ONSITE:second']);
+    expect(shape(stretches)).toEqual(['ONSITE:home', 'DRIVING:-', 'ONSITE:second']);
   });
 
   /**
@@ -252,7 +352,7 @@ describe('a stop away from the properties', () => {
       [HOME, SECOND],
     );
 
-    expect(shape(stretches)).toEqual(['ONSITE:home', 'GENERAL:-', 'ONSITE:second']);
+    expect(shape(stretches)).toEqual(['ONSITE:home', 'DRIVING:-', 'GENERAL:-', 'DRIVING:-', 'ONSITE:second']);
   });
 
   /** Inside a steel building the phone rarely does better than fifty metres. */
@@ -369,7 +469,7 @@ describe('a phone that goes quiet', () => {
       [HOME, SECOND],
     );
 
-    expect(shape(stretches)).toEqual(['ONSITE:home', 'GENERAL:-', 'ONSITE:second']);
+    expect(shape(stretches)).toEqual(['ONSITE:home', 'DRIVING:-', 'ONSITE:second']);
     expect(stretches[0]!.endedAt).toBe(START + 3_000 * 1000);
     expect(stretches[1]!.quietSeconds).toBe(0);
   });

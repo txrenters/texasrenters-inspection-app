@@ -13,6 +13,7 @@ import { AccountProfileService } from './account-profile.service';
 import { AdminController } from './admin.controller';
 import { AdminService } from './admin.service';
 import { JobberModule } from '../integrations/jobber/jobber.module';
+import { TimeTrackingModule } from '../time-tracking/time-tracking.module';
 import { RoutingModule } from '../routing/routing.module';
 import { XeroModule } from '../integrations/xero/xero.module';
 import { PropertyGeocodeScheduler } from './property-geocode.scheduler';
@@ -118,7 +119,18 @@ import { TechnicianSkillsService } from './technician-skills.service';
   // this direction only — that module must never import this one, which is why
   // AreaChecklistAiService is provided there rather than imported from here.
   // XeroModule (2026-11-13): an invoice made here goes to its company's Xero at once, through the sender.
-  imports: [RealtimeModule, MailModule, AuthModule, MediaModule, TechnicianModule, RoutingModule, XeroModule, JobberModule],
+  imports: [
+    RealtimeModule,
+    MailModule,
+    AuthModule,
+    MediaModule,
+    TechnicianModule,
+    RoutingModule,
+    XeroModule,
+    JobberModule,
+    // The timesheet's reading of a day, for the map's day panel (2026-12-10).
+    TimeTrackingModule,
+  ],
   controllers: [
     AdminController,
     AccessController,

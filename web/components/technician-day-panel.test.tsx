@@ -76,6 +76,7 @@ const timelineOf = (
   projection: projectionValue,
   stops: [],
   untimedInspectionIds: [],
+  reading: null,
   ...over,
 });
 
@@ -885,5 +886,160 @@ describe('a technician on the road', () => {
   it('is not said of somebody standing at a stop, or of a day that is over', () => {
     day([STOP], { motion: null, route: PLANNED });
     expect(screen.queryByText('On the road now')).toBeNull();
+  });
+});
+
+/**
+ * The day in the four kinds of time, by the timesheet's own reading (the
+ * canvas the office approved on 2026-12-10).
+ */
+describe('the day in four kinds of time', () => {
+  // 8:00 AM in Texas on the day of NOW.
+  const T0 = Date.parse('2026-12-08T14:00:00.000Z');
+  const at = (minutes: number) => new Date(T0 + minutes * MINUTE).toISOString();
+  const piece = (
+    kind: 'ONSITE' | 'DRIVING' | 'STOP' | 'GENERAL',
+    from: number,
+    to: number,
+    over: Record<string, unknown> = {},
+  ) => ({
+    kind,
+    placeId: null,
+    startedAt: at(from),
+    endedAt: at(to),
+    seconds: (to - from) * 60,
+    quietSeconds: kind === 'GENERAL' ? (to - from) * 60 : 0,
+    distanceMeters: null,
+    stop: null,
+    ...over,
+  });
+  const STORE = {
+    id: 'seg-9',
+    latitude: 29.85,
+    longitude: -95.5,
+    kind: 'BUSINESS' as const,
+    name: 'A Hardware Store',
+    address: null,
+    category: 'shop=hardware',
+  };
+  const readingOf = (stretches: ReturnType<typeof piece>[]) => ({
+    stretches,
+    places: [
+      { id: 'building-1', name: STOP.propertyName, latitude: 29.8, longitude: -95.5, inspectionIds: [STOP.inspectionId], jobber: [] },
+      { id: 'building-2', name: SECOND_STOP.propertyName, latitude: 29.9, longitude: -95.5, inspectionIds: [SECOND_STOP.inspectionId], jobber: [] },
+    ],
+    firstFixAt: at(-31),
+    lastFixAt: stretches[stretches.length - 1]!.endedAt,
+    totals: {
+      onSiteSeconds: stretches.filter((each) => each.kind === 'ONSITE').reduce((sum, each) => sum + each.seconds, 0),
+      drivingSeconds: stretches.filter((each) => each.kind === 'DRIVING').reduce((sum, each) => sum + each.seconds, 0),
+      stopSeconds: stretches.filter((each) => each.kind === 'STOP').reduce((sum, each) => sum + each.seconds, 0),
+      generalSeconds: stretches.filter((each) => each.kind === 'GENERAL').reduce((sum, each) => sum + each.seconds, 0),
+      stops: stretches.filter((each) => each.kind === 'STOP').length,
+    },
+  });
+  const DAY = readingOf([
+    piece('ONSITE', 0, 33, { placeId: 'building-1' }),
+    piece('DRIVING', 33, 60, { distanceMeters: 11_000 }),
+    piece('STOP', 60, 88, { stop: STORE }),
+    piece('GENERAL', 88, 113, { distanceMeters: 300 }),
+    piece('ONSITE', 113, 150, { placeId: 'building-2' }),
+  ]);
+  const done = { ...STOP, status: 'COMPLETED', startedAt: at(1), submittedAt: at(3), finishedAt: at(74) };
+
+  it('gives the four figures, and says they add up to the day', () => {
+    day([done, SECOND_STOP], { timeline: timelineOf(projection(), { reading: DAY }) });
+
+    expect(screen.getByText('Stops · 1')).toBeInTheDocument();
+    expect(screen.getByText('General time')).toBeInTheDocument();
+    expect(
+      screen.getByText(/The four add up to the day: 1 h 10 \+ 27 min \+ 28 min \+ 25 min = 2 h 30\./),
+    ).toHaveTextContent('Set off 7:29 AM; the 31 min to the first job is not counted, as on the timesheet.');
+  });
+
+  it('lists the drive, the stop and the silence between two jobs, and opens the stop on the map', () => {
+    const onShowStop = vi.fn();
+    day([done, SECOND_STOP], { onShowStop, timeline: timelineOf(projection(), { reading: DAY }) });
+
+    expect(screen.getByText('Between jobs')).toBeInTheDocument();
+    expect(screen.getByText('Drove 27 min · 11 km')).toBeInTheDocument();
+    expect(screen.getByText(/^Stop 28 min/)).toBeInTheDocument();
+    expect(screen.getByText('Phone silent 25 min')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /A Hardware Store · 9:00 AM to 9:28 AM/ }));
+    expect(onShowStop).toHaveBeenCalledWith(expect.objectContaining({ kind: 'STOP', startedAt: at(60) }));
+  });
+
+  it('puts the app’s Start and Submit beside the positions, and says when a visit was handed in late', () => {
+    day([done, SECOND_STOP], { timeline: timelineOf(projection(), { reading: DAY }) });
+
+    expect(screen.getByText(/33 min on site/)).toHaveTextContent('the app says 2 min: Start 8:01 AM, Submit 8:03 AM');
+  });
+
+  it('says when a visit was handed in long after they left it', () => {
+    const late = { ...done, submittedAt: at(74) };
+    day([late, SECOND_STOP], { timeline: timelineOf(projection(), { reading: DAY }) });
+
+    expect(screen.getByText(/33 min on site/)).toHaveTextContent(
+      'the app: 8:01 AM to 9:14 AM · handed in at 9:14 AM, 41 min after leaving',
+    );
+  });
+
+  it('says where they are now, and how long they have been there today', () => {
+    const back = readingOf([
+      piece('ONSITE', 0, 33, { placeId: 'building-1' }),
+      piece('DRIVING', 33, 45),
+      piece('ONSITE', 45, 445, { placeId: 'building-1' }),
+    ]);
+    day([STOP], { status: 'LIVE_STILL', timeline: timelineOf(projection(), { reading: back }) });
+
+    expect(screen.getByText('HERE NOW')).toBeInTheDocument();
+    expect(screen.getByText('Away')).toBeInTheDocument();
+    expect(screen.getByText(/^Back at 8:45 AM · 6 h 42 so far, 7 h 15 there today/)).toBeInTheDocument();
+  });
+
+  it('on a day that is over, says so, and offers today rather than following them', () => {
+    const onOpenToday = vi.fn();
+    day([done, SECOND_STOP], {
+      dateLabel: 'Dec 1, 2026',
+      live: false,
+      onFocusTechnician: () => {},
+      onOpenToday,
+      timeline: timelineOf(projection(), { reading: DAY }),
+    });
+
+    expect(screen.getByText('Day over')).toBeInTheDocument();
+    expect(screen.getAllByText('Last at work 10:30 AM').length).toBeGreaterThan(0);
+    expect(screen.queryByRole('button', { name: /Follow on map/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /’s Dec 1, 2026$/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Open today' }));
+    expect(onOpenToday).toHaveBeenCalled();
+  });
+
+  it('offers a stop as the location of a visit marked done there with none on file', async () => {
+    const onLocateFromStop = vi.fn().mockResolvedValue(undefined);
+    const unplaced = {
+      ...SECOND_STOP,
+      inspectionId: 'inspection-3',
+      buildingId: 'building-3',
+      propertyName: '3 Fixture Rd',
+      status: 'COMPLETED',
+      finishedAt: at(86),
+    };
+    day([done, unplaced], {
+      onLocateFromStop,
+      timeline: timelineOf(projection(), {
+        reading: readingOf([
+          piece('ONSITE', 0, 33, { placeId: 'building-1' }),
+          piece('STOP', 60, 88, { stop: STORE }),
+          piece('DRIVING', 88, 100),
+        ]),
+        untimedInspectionIds: ['inspection-3'],
+      }),
+    });
+
+    expect(screen.getByText('Probably 3 Fixture Rd.')).toBeInTheDocument();
+    expect(screen.getByText(/no location on file, not timed · Done 9:26 AM/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Use this stop as 3 Fixture Rd’s location' }));
+    expect(onLocateFromStop).toHaveBeenCalledWith(expect.objectContaining({ inspectionId: 'inspection-3' }), 'seg-9');
   });
 });

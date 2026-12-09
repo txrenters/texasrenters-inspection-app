@@ -2273,6 +2273,24 @@ export function useAdminMutations() {
       },
     }),
 
+    /**
+     * Where a technician stood becomes a property's location (2026-12-10): a
+     * visit marked done at a stop, at a property with no location on file.
+     * The server reads the stop's own position and reads that day again.
+     */
+    locatePropertyFromStop: useMutation({
+      mutationFn: ({ propertyId, segmentId }: { propertyId: string; segmentId: string }) =>
+        api<{ located: true; technicianId: string; day: string }>(
+          `/api/v1/admin/properties/${propertyId}/location-from-stop`,
+          { method: 'POST', body: JSON.stringify({ segmentId }) },
+        ),
+      onSuccess: (result, variables) => {
+        void client.invalidateQueries({ queryKey: keys.property(variables.propertyId) });
+        void client.invalidateQueries({ queryKey: keys.propertyLocations });
+        void client.invalidateQueries({ queryKey: keys.technicianTimeline(result.technicianId, result.day) });
+      },
+    }),
+
     /** Back to the defaults, and back onto the geocoded pin. */
     clearPropertyGeofence: useMutation({
       mutationFn: ({ propertyId }: { propertyId: string }) =>

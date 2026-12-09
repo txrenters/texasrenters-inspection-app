@@ -37,6 +37,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { SegmentedControl } from '@/components/ui/segmented';
 import { Skeleton } from '@/components/ui/skeleton';
 import { usePermissions } from '@/lib/auth';
+import { TRAIL_KIND_COLOR } from '@/lib/day-reading';
 import { visitsByProperty } from '@/lib/day-visits';
 import { formatDay } from '@/lib/format';
 import {
@@ -55,7 +56,7 @@ import { technicianColors } from '@/lib/technician-colors';
 import { PropertyList } from '@/components/property-list';
 import { buildRoster, isOnTheDay, TechnicianRoster, type RosterEntry } from '@/components/technician-roster';
 import { TechnicianDayPanel } from '@/components/technician-day-panel';
-import type { PlacedByApp } from '@/components/technician-map';
+import type { PlacedByApp, ShownStop } from '@/components/technician-map';
 import { DatePicker } from '@/components/ui/date-picker';
 import { businessTimeOfDay, businessToday } from '@/lib/clock';
 import { motionOf, type Motion } from '@/lib/technician-motion';
@@ -76,6 +77,7 @@ import {
   isWithinOfficeHours,
   OFFICE_HOURS_TEXT,
   type AssignedStop,
+  type DayStretch,
   type TechnicianMapStatusGroup,
   type TechnicianPosition,
   type TechnicianRoute,
@@ -183,6 +185,26 @@ function LineSwatch({ dashed = false }: { dashed?: boolean }) {
         strokeDasharray={dashed ? '4 3' : undefined}
         strokeLinecap={dashed ? 'butt' : 'round'}
         strokeWidth={dashed ? 2 : 3}
+      />
+    </svg>
+  );
+}
+
+/**
+ * A piece of the selected technician's trail in the colour of its kind of time
+ * (2026-12-10): solid for on site, driving and a stop, dotted for a silent
+ * phone, dashed for before the first job. The colours are the map's own, the
+ * same in light and dark.
+ */
+function KindSwatch({ color, pattern = 'solid' }: { color: string; pattern?: 'solid' | 'dotted' | 'dashed' }) {
+  return (
+    <svg aria-hidden="true" height="8" viewBox="0 0 20 8" width="20">
+      <path
+        d="M2 4h16"
+        stroke={color}
+        strokeDasharray={pattern === 'dotted' ? '0.1 4' : pattern === 'dashed' ? '4 3' : undefined}
+        strokeLinecap={pattern === 'dashed' ? 'butt' : 'round'}
+        strokeWidth={3}
       />
     </svg>
   );
@@ -742,6 +764,7 @@ export default function TechnicianMapPage() {
    * map is a shortcut to them and not a second set of rules.
    */
   const canAssign = permissions.has('inspections:assign');
+  const canPlaceProperties = permissions.has('properties:manage');
   const canCreate = permissions.has('inspections:manage');
   const mutations = useAdminMutations();
   const refreshMapDay = useRefreshMapDay();
@@ -753,6 +776,33 @@ export default function TechnicianMapPage() {
   const dateLabel = formatDay(date);
   /** How a sentence names the day: the roster's empty line said "today" for any date. */
   const dayPhrase = date === today ? 'today' : `on ${dateLabel}`;
+
+  /** A stop picked in the day's list: its window opens on the map. */
+  const [shownStop, setShownStop] = useState<ShownStop | null>(null);
+  const showStop = useCallback((stretch: DayStretch) => {
+    const stop = stretch.stop;
+    if (!stop?.id) return;
+    setShownStop((current) => ({
+      id: stop.id!,
+      latitude: stop.latitude,
+      longitude: stop.longitude,
+      request: (current?.request ?? 0) + 1,
+    }));
+  }, []);
+
+  const { locatePropertyFromStop } = mutations;
+  const locateFromStop = useCallback(
+    async (stop: AssignedStop, segmentId: string) => {
+      if (!stop.buildingId) return;
+      try {
+        await locatePropertyFromStop.mutateAsync({ propertyId: stop.buildingId, segmentId });
+        toast.success(`${stop.propertyName} now has a location`);
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : 'The location was not saved.');
+      }
+    },
+    [locatePropertyFromStop],
+  );
 
   const removeStop = useCallback(
     async (stop: AssignedStop, technician: RosterEntry, reason: string) => {
@@ -848,7 +898,27 @@ export default function TechnicianMapPage() {
           },
         ]),
     { key: 'done', swatch: <DoneSwatch />, short: 'Submitted', full: 'Inspection submitted that day' },
-    { key: 'driven', swatch: <LineSwatch />, short: 'Driven', full: 'Where they drove, in their colour' },
+    // The picked technician's trail is drawn in the four kinds of time instead
+    // of their colour, and the legend says which is which.
+    ...(selectedId && timeline.data?.reading
+      ? [
+          { key: 'kind-onsite', swatch: <KindSwatch color={TRAIL_KIND_COLOR.ONSITE} />, short: 'On site', full: 'On site: inside the circle of one of the day’s properties' },
+          { key: 'kind-driving', swatch: <KindSwatch color={TRAIL_KIND_COLOR.DRIVING} />, short: 'Driving', full: 'Driving: moving between places, with positions arriving' },
+          { key: 'kind-stop', swatch: <KindSwatch color={TRAIL_KIND_COLOR.STOP} />, short: 'Stop', full: 'Stop: five minutes or more standing still somewhere that is not one of the day’s properties' },
+          {
+            key: 'kind-general',
+            swatch: <KindSwatch color={TRAIL_KIND_COLOR.GENERAL} pattern="dotted" />,
+            short: 'Phone silent',
+            full: 'General time: the phone sent nothing for over five minutes, drawn straight across',
+          },
+          {
+            key: 'kind-outside',
+            swatch: <KindSwatch color={TRAIL_KIND_COLOR.OUTSIDE} pattern="dashed" />,
+            short: 'Not counted',
+            full: 'Before the first job, and after the last on a day that is over: not in the hours, as on the timesheet',
+          },
+        ]
+      : [{ key: 'driven', swatch: <LineSwatch />, short: 'Driven', full: 'Where they drove, in their colour' }]),
     {
       key: 'ahead',
       swatch: <LineSwatch dashed />,
@@ -868,7 +938,7 @@ export default function TechnicianMapPage() {
             ? 'Where each technician is, while their app is open.'
             : live
               ? `${formatDay(date, 'long')} · ${businessTimeOfDay(new Date(now).toISOString())} in Texas · ${statusHeadline(counts)}`
-              : `${formatDay(date, 'long')} · ${counts.all} ${counts.all === 1 ? 'technician' : 'technicians'} had work that day. The pins show where each phone is now.`
+              : `${formatDay(date, 'long')} · ${counts.all} ${counts.all === 1 ? 'technician' : 'technicians'} had work that day. Where each phone is now is on today’s map.`
         }
         title="Technician map"
       />
@@ -930,8 +1000,11 @@ export default function TechnicianMapPage() {
                   onAddVisit={canAssign || canCreate ? setAddingFor : undefined}
                   onBack={() => selectTechnician(null)}
                   onFocusTechnician={focusTechnician}
+                  onLocateFromStop={canPlaceProperties ? locateFromStop : undefined}
+                  onOpenToday={live ? undefined : () => setDate(today)}
                   onRemoveStop={canAssign ? removeStop : undefined}
                   onSelectStop={selectStop}
+                  onShowStop={showStop}
                   route={route.data ?? null}
                   selectedStopBuildingId={selectedPropertyId}
                   status={pickedStatus}
@@ -1091,8 +1164,11 @@ export default function TechnicianMapPage() {
                 onFollowingChange={setFollowing}
                 onSelectTechnician={selectTechnician}
                 onlyHighlighted={onlyDay}
-                placedByApp={placedByApp}
-                positions={visiblePositions}
+                // Where they are now belongs to today, not to a day that is over.
+                placedByApp={live ? placedByApp : []}
+                positions={live ? visiblePositions : NO_POSITIONS}
+                reading={selectedId ? (timeline.data?.reading ?? null) : null}
+                shownStop={shownStop}
                 projection={selectedId ? (timeline.data?.projection ?? null) : null}
                 properties={properties.data ?? []}
                 route={selectedId ? (route.data ?? null) : null}

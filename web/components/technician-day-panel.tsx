@@ -2,6 +2,7 @@
 
 import type {
   AssignedStop,
+  DayStretch,
   JobberOnlyStop,
   TechnicianDayTimeline,
   TechnicianRoute,
@@ -21,12 +22,14 @@ import {
 
 import { SECTION_LABEL } from '@/components/panel';
 import { RemoveStopButton } from '@/components/remove-stop-button';
+import { DayReadingFigures, DayReadingList } from '@/components/technician-day-reading';
 import { STATUS_MAP } from '@/components/status-badge';
 import { StatusChip } from '@/components/technician-status-chip';
 import type { RosterEntry } from '@/components/technician-roster';
 import { Button } from '@/components/ui/button';
 import { INSPECTION_TYPE_CHILDREN } from '@/lib/admin-navigation';
 import { businessTimeOfDay } from '@/lib/clock';
+import { readDay } from '@/lib/day-reading';
 import { formatDistance, formatDuration, humanize, initials } from '@/lib/format';
 import {
   actualDayTotals,
@@ -163,6 +166,9 @@ export function TechnicianDayPanel({
   onFocusTechnician,
   onRemoveStop,
   onSelectStop,
+  onOpenToday,
+  onShowStop,
+  onLocateFromStop,
   route = null,
   selectedStopBuildingId = null,
   status,
@@ -185,6 +191,12 @@ export function TechnicianDayPanel({
   onFocusTechnician?: (technicianId: string) => void;
   onRemoveStop?: (stop: AssignedStop, technician: RosterEntry, reason: string) => Promise<void>;
   onSelectStop?: (buildingId: string | null) => void;
+  /** Back to today, from a day that is over: where they are now belongs to it. */
+  onOpenToday?: () => void;
+  /** A stop picked in the day's list, to open on the map. */
+  onShowStop?: (stretch: DayStretch) => void;
+  /** Make a stop a property's location. Absent for somebody who may not change a property. */
+  onLocateFromStop?: (stop: AssignedStop, segmentId: string) => Promise<void>;
   route?: TechnicianRoute | null;
   selectedStopBuildingId?: string | null;
   status: RowStatus;
@@ -228,6 +240,25 @@ export function TechnicianDayPanel({
         timeline.totals.shiftSeconds - timeline.totals.onSiteSeconds - timeline.totals.travellingSeconds,
       )
     : 0;
+
+  /**
+   * The day by the timesheet's rule (2026-12-10): the four kinds of time and
+   * the day in order. Null with no positions that day, when the panel reads
+   * the app's Start and Submit as it did before.
+   */
+  const reading = timeline?.reading?.stretches.length ? timeline.reading : null;
+  const items = reading ? readDay(reading, entry.stops) : [];
+  const lastItem = items[items.length - 1];
+  const hereByGps = Boolean(
+    reading &&
+      live &&
+      lastItem?.type === 'visit' &&
+      status !== 'LIVE_DRIVING' &&
+      now - Date.parse(lastItem.endedAt) < 15 * 60_000,
+  );
+  const shownPlaces = new Set(reading?.places.map((place) => place.id) ?? []);
+  const lastAtWork = reading ? reading.stretches[reading.stretches.length - 1]!.endedAt : null;
+  const underWay = here || [...actual.values()].some((visit) => visit.inProgress) ? 1 : 0;
 
   const finishAt = projection?.projectedFinishAt ?? null;
   const nothingLeft = total > 0 && done === total;
@@ -470,18 +501,48 @@ export function TechnicianDayPanel({
             </span>
             <div className="min-w-0 flex-1 space-y-1">
               <div className="text-base leading-tight font-semibold break-words">{entry.displayName}</div>
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                <StatusChip label={statusChip(status, entry.position, now)} status={status} />
-                {detail ? <span className="text-muted-foreground text-xs tabular-nums">{detail}</span> : null}
-              </div>
-              {phone ? <div className="text-muted-foreground text-xs leading-snug break-words">{phone}</div> : null}
+              {live ? (
+                <>
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <StatusChip label={statusChip(status, entry.position, now)} status={status} />
+                    {detail ? <span className="text-muted-foreground text-xs tabular-nums">{detail}</span> : null}
+                  </div>
+                  {phone ? <div className="text-muted-foreground text-xs leading-snug break-words">{phone}</div> : null}
+                </>
+              ) : (
+                // A day that is over: what their phone is doing now is today's.
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span className="bg-muted rounded-full border px-2 py-0.5 text-xs font-medium">Day over</span>
+                  {lastAtWork ? (
+                    <span className="text-muted-foreground text-xs tabular-nums">
+                      Last at work {businessTimeOfDay(lastAtWork)}
+                    </span>
+                  ) : null}
+                </div>
+              )}
             </div>
           </div>
 
           {/* Why there is no arrow, speed or heading, in the phone's own
               words and in full: the question the map was opened with on
               2026-12-08, and it was a tooltip. */}
-          {callOut ? (
+          {!live ? (
+            <p className="text-muted-foreground text-xs leading-relaxed">
+              Where {name} is now belongs to today, not to this day.
+              {onOpenToday ? (
+                <>
+                  {' '}
+                  <button
+                    className="text-foreground font-semibold underline-offset-2 hover:underline"
+                    onClick={onOpenToday}
+                    type="button"
+                  >
+                    Open today
+                  </button>
+                </>
+              ) : null}
+            </p>
+          ) : callOut ? (
             <div className="border-warning/50 bg-warning/10 rounded-md border px-3 py-2.5" role="status">
               <p className="flex items-start gap-2 text-[13px] leading-snug font-semibold">
                 <TriangleAlertIcon aria-hidden className="text-warning mt-0.5 size-4 shrink-0" />
@@ -513,13 +574,13 @@ export function TechnicianDayPanel({
             <div className="grid grid-cols-2 gap-2">
               {onFocusTechnician ? (
                 <Button
-                  aria-pressed={followable ? following : undefined}
-                  disabled={!followable && total === 0}
+                  aria-pressed={live && followable ? following : undefined}
+                  disabled={!(live && followable) && total === 0 && !reading}
                   onClick={() => onFocusTechnician(entry.technicianId)}
                   type="button"
                   variant={followable && following ? 'default' : 'outline'}
                 >
-                  {followable ? (
+                  {live && followable ? (
                     following ? (
                       <LocateFixedIcon aria-hidden />
                     ) : (
@@ -529,8 +590,15 @@ export function TechnicianDayPanel({
                     <RouteIcon aria-hidden />
                   )}
                   {/* An old position is not followed: the map frames the day
-                      instead of flying to where they were last week. */}
-                  {followable ? (following ? 'Following on map' : 'Follow on map') : `Show ${name}’s day`}
+                      instead of flying to where they were last week. Nor is
+                      today's, on a day that is over. */}
+                  {!live
+                    ? `Show ${name}’s ${dateLabel}`
+                    : followable
+                      ? following
+                        ? 'Following on map'
+                        : 'Follow on map'
+                      : `Show ${name}’s day`}
                 </Button>
               ) : null}
               {onAddVisit ? (
@@ -544,6 +612,27 @@ export function TechnicianDayPanel({
         </div>
 
         <div className="space-y-2.5 border-b px-3 py-3">
+          {reading ? (
+            <>
+              <div className="flex items-baseline justify-between gap-2 text-xs">
+                <span className="font-medium tabular-nums">
+                  {total ? `${done} of ${total} done` : 'Nothing booked'}
+                  {live && underWay ? ` · ${underWay} under way` : ''}
+                </span>
+                <span className="text-muted-foreground tabular-nums">
+                  {live
+                    ? nothingLeft
+                      ? 'All done'
+                      : `Finish, est. ${finish}`
+                    : lastAtWork
+                      ? `Last at work ${businessTimeOfDay(lastAtWork)}`
+                      : null}
+                </span>
+              </div>
+              <DayReadingFigures live={live} reading={reading} />
+            </>
+          ) : (
+          <>
           <div className="grid grid-cols-4 gap-2">
             <Figure label="Done" value={total ? `${done} of ${total}` : '–'} />
             <Figure
@@ -574,6 +663,8 @@ export function TechnicianDayPanel({
             </div>
           ) : null}
 
+          </>
+          )}
           {live && !nothingLeft && afterHours(finishAt) ? (
             <p className="border-l-warning border-l-2 py-0.5 pl-2 text-xs leading-relaxed" role="status">
               <span className="font-medium">Finish is after office hours (6 PM):</span>{' '}
@@ -589,6 +680,8 @@ export function TechnicianDayPanel({
             </p>
           ) : null}
 
+          {reading ? null : (
+          <>
           {!measuredByGps && actualTotals ? (
             <p className="text-muted-foreground text-xs leading-relaxed">
               No GPS {live ? 'today' : 'that day'}, so driving is not measured. Between visits is the time from
@@ -606,6 +699,8 @@ export function TechnicianDayPanel({
               or a drive can explain.
             </p>
           ) : null}
+          </>
+          )}
           {timeline?.untimedInspectionIds.length ? (
             <p className="text-muted-foreground text-xs leading-relaxed">
               {timeline.untimedInspectionIds.length} stop
@@ -644,11 +739,31 @@ export function TechnicianDayPanel({
             <p className="text-muted-foreground py-1 text-xs">Nothing scheduled for this day.</p>
           ) : (
             <ol className="divide-border divide-y">
-              {finished.map(stopRow)}
-              {jobberDone.map(jobberRow)}
+              {reading ? (
+                <DayReadingList
+                  here={hereByGps}
+                  items={items}
+                  live={live}
+                  name={name}
+                  now={now}
+                  onLocateFromStop={onLocateFromStop}
+                  onSelectStop={onSelectStop}
+                  onShowStop={onShowStop}
+                  reading={reading}
+                  selectedStopBuildingId={selectedStopBuildingId}
+                  untimedInspectionIds={new Set(timeline?.untimedInspectionIds ?? [])}
+                />
+              ) : (
+                finished.map(stopRow)
+              )}
+              {/* Jobber's done visits the day could not place. */}
+              {(reading
+                ? jobberDone.filter((visit) => !(visit.buildingId && shownPlaces.has(visit.buildingId)))
+                : jobberDone
+              ).map(jobberRow)}
               {/* Between the day so far and the day ahead: where they are when
                   that is on the road rather than at one of the stops. */}
-              {live && status === 'LIVE_DRIVING' && !here ? (
+              {live && status === 'LIVE_DRIVING' && !here && !hereByGps ? (
                 <li className="flex gap-2.5 py-2">
                   <Marker kind="ROAD" />
                   <span className="min-w-0 flex-1">
@@ -663,7 +778,14 @@ export function TechnicianDayPanel({
                   </span>
                 </li>
               ) : null}
-              {ahead.map(stopRow)}
+              {/* Where they are now is already the last card. */}
+              {/* No drive to the property they are standing at: its visits are on that card. */}
+              {ahead
+                .filter(
+                  (listing) =>
+                    !(hereByGps && lastItem?.type === 'visit' && listing.stop.buildingId === lastItem.placeId),
+                )
+                .map(stopRow)}
               {jobberOpen.map(jobberRow)}
             </ol>
           )}
@@ -673,7 +795,11 @@ export function TechnicianDayPanel({
               {route?.originKind === 'STARTED_VISIT' && here
                 ? `The drive is measured from ${here.stop.propertyName}, where ${name} is, not from the office. `
                 : ''}
-              {actualTotals ? 'On site runs from Start to Submit in the app. ' : ''}
+              {reading
+                ? 'All four come from the phone’s positions, read the same way as the timesheet. '
+                : actualTotals
+                  ? 'On site runs from Start to Submit in the app. '
+                  : ''}
               {live && projection && projection.arrivals.length
                 ? projection.basis === 'MEASURED'
                   ? `Arrivals use ${perVisit} a visit, measured today. `

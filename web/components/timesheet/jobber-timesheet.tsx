@@ -1,13 +1,13 @@
 'use client';
 
-import { CarFrontIcon, ChevronRightIcon, HomeIcon, MapIcon, PencilIcon, StoreIcon } from 'lucide-react';
+import { MapIcon, PencilIcon, ChevronRightIcon } from 'lucide-react';
 import Link from 'next/link';
 import { Fragment, useState, type ReactNode } from 'react';
 
 import { PersonDisc } from '@/components/schedule/calendar-visit';
 import { Button } from '@/components/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { formatTime } from '@/lib/format';
+import { formatDistance, formatTime } from '@/lib/format';
 import {
   asHours,
   jobLabel,
@@ -38,6 +38,20 @@ import { cn } from '@/lib/utils';
 
 /** Below this a silence is not worth a mention. */
 const QUIET_WORTH_SAYING_SECONDS = 60;
+
+/**
+ * The four kinds of time, in the colours the map draws them in (2026-12-10):
+ * what each row of a day is, and the swatch beside its name.
+ */
+export const TIME_KINDS = {
+  onsite: { label: 'On site', swatch: 'bg-[#8acc33]' },
+  driving: { label: 'Driving', swatch: 'bg-[#3b8fe8]' },
+  stop: { label: 'Stop', swatch: 'bg-[#f59e0b]' },
+  general: {
+    label: 'General time',
+    swatch: 'bg-[repeating-linear-gradient(135deg,#7a8b91_0_3px,#4b5d64_3px_6px)]',
+  },
+} as const;
 
 export function JobberTimesheet({
   sheet,
@@ -71,8 +85,13 @@ export function JobberTimesheet({
       <section aria-label="The day at a glance" className="-mx-1 mb-6 overflow-x-auto px-1 pb-1">
         <div className="flex gap-3">
           <Figure caption="Inside a property’s circle" title="On site" value={asHours(sum((row) => row.onsiteSeconds))} />
-          <Figure caption="On the road between places" title="Driving" value={asHours(sum((row) => row.generalSeconds))} />
+          <Figure caption="Moving between places" title="Driving" value={asHours(sum((row) => row.drivingSeconds))} />
           <Figure caption="Stores, supply runs, lunch" title="Stops" value={asHours(sum((row) => row.stopSeconds))} />
+          <Figure
+            caption="Phone silent between two places"
+            title="General time"
+            value={asHours(sum((row) => row.generalSeconds))}
+          />
           <Figure caption="First arrival to last departure" title="Total" value={asHours(sum((row) => row.totalSeconds))} />
         </div>
       </section>
@@ -179,8 +198,9 @@ function TechnicianDay({
           <span className="text-heading min-w-0 flex-1 truncate font-semibold">{total.technician}</span>
           <span className="text-muted-foreground hidden gap-3 text-xs md:flex">
             <span>On site {asHours(total.onsiteSeconds)}</span>
-            <span>Driving {asHours(total.generalSeconds)}</span>
+            <span>Driving {asHours(total.drivingSeconds)}</span>
             <span>Stops {asHours(total.stopSeconds)}</span>
+            <span>General time {asHours(total.generalSeconds)}</span>
           </span>
           <span className="text-success font-semibold tabular-nums">{asHours(total.totalSeconds)}</span>
         </button>
@@ -191,20 +211,20 @@ function TechnicianDay({
             {/* Not sticky: a page of open days would stack their heads under the top bar. */}
             <TableHeader className="sr-only md:not-sr-only lg:static">
               <TableRow className="hover:bg-transparent">
+                <TableHead className="w-36 px-4" scope="col">
+                  What
+                </TableHead>
                 <TableHead className="px-4" scope="col">
-                  Title
-                </TableHead>
-                <TableHead className="hidden px-4 md:table-cell" scope="col">
-                  Details
+                  Where
                 </TableHead>
                 <TableHead className="hidden px-4 text-right md:table-cell" scope="col">
-                  Start time
+                  From
                 </TableHead>
                 <TableHead className="hidden px-4 text-right md:table-cell" scope="col">
-                  End time
+                  To
                 </TableHead>
                 <TableHead className="px-4 text-right" scope="col">
-                  Duration
+                  Time
                 </TableHead>
                 <TableHead scope="col">
                   <span className="sr-only">Actions</span>
@@ -225,11 +245,9 @@ function TechnicianDay({
           </Table>
           <div className="text-muted-foreground flex flex-wrap items-center gap-x-4 gap-y-1 border-t px-4 py-2.5 text-xs">
             <span>On site {asHours(total.onsiteSeconds)}</span>
-            <span>Driving {asHours(total.generalSeconds)}</span>
+            <span>Driving {asHours(total.drivingSeconds)}</span>
             <span>Stops {asHours(total.stopSeconds)}</span>
-            {total.quietSeconds >= QUIET_WORTH_SAYING_SECONDS ? (
-              <span>Phone quiet {asHours(total.quietSeconds)}, counted in the hours</span>
-            ) : null}
+            <span>General time {asHours(total.generalSeconds)}</span>
             {seesStops ? (
               <Link
                 className="text-foreground ml-auto inline-flex items-center gap-1 font-semibold underline-offset-2 hover:underline"
@@ -246,7 +264,10 @@ function TechnicianDay({
   );
 }
 
-/** One line of the day: a property, a drive, or a stop. */
+/**
+ * One line of the day, as board 3 of the approved canvas draws it
+ * (2026-12-10): what kind of time it was, where, from, to and how long.
+ */
 function EntryRow({
   entry,
   date,
@@ -258,17 +279,19 @@ function EntryRow({
   canChange: boolean;
   onCorrect: (visit: TimesheetVisit) => void;
 }) {
-  const quiet = entry.kind === 'visit' ? entry.visit.quietSeconds : entry.kind === 'stop' ? entry.stop.quietSeconds : entry.drive.quietSeconds;
   const details: string[] = [];
-  let title: ReactNode;
+  let what: keyof typeof TIME_KINDS;
+  let where: ReactNode;
   let action: ReactNode = null;
 
   if (entry.kind === 'visit') {
     const { visit } = entry;
-    title = (
-      <Titled icon={null} subtitle={visit.address ?? 'A property'}>
+    what = 'onsite';
+    where = (
+      <>
+        <span className="text-heading font-semibold">{visit.address ?? 'A property'}</span>
         <Jobs visit={visit} />
-      </Titled>
+      </>
     );
     if (visit.adjusted) details.push('Corrected');
     if (visit.addedByHand) details.push('Added by hand');
@@ -277,6 +300,9 @@ function EntryRow({
         `Stepped out ${visit.stays - 1} ${visit.stays === 2 ? 'time' : 'times'}` +
           (entry.steppedOutSeconds >= 60 ? ` (${asHours(entry.steppedOutSeconds)})` : ''),
       );
+    // A silent phone at the property stays on site, and says so.
+    if (visit.quietSeconds >= QUIET_WORTH_SAYING_SECONDS)
+      details.push(`Phone quiet ${asHours(visit.quietSeconds)}, counted`);
     if (canChange)
       action = (
         <Button
@@ -289,33 +315,31 @@ function EntryRow({
         </Button>
       );
   } else if (entry.kind === 'drive') {
-    title = (
-      <Titled
-        icon={<CarFrontIcon aria-hidden className="text-muted-foreground size-4" />}
-        subtitle={driveRoute(entry.from, entry.to)}
-      >
-        Drive
-      </Titled>
+    const { drive } = entry;
+    const silent = drive.kind === 'GENERAL';
+    what = silent ? 'general' : 'driving';
+    where = (
+      <span className="text-heading">
+        {silent ? silenceWords(drive.distanceMeters) : (driveRoute(entry.from, entry.to) ?? 'Between places')}
+      </span>
     );
+    if (silent) details.push(driveRoute(entry.from, entry.to) ?? '');
+    else {
+      if (drive.distanceMeters !== null && drive.distanceMeters >= 100) details.push(formatDistance(drive.distanceMeters));
+      // A row read before the drive and the silence were split carries both.
+      if (drive.quietSeconds >= QUIET_WORTH_SAYING_SECONDS)
+        details.push(`${asHours(drive.quietSeconds)} of it phone silent`);
+    }
   } else {
     const { stop } = entry;
-    const kind = stopKind(stop);
+    what = 'stop';
     const detail = stopDetail(stop);
-    title = (
-      <Titled
-        icon={
-          stop.place?.kind === 'HOME' ? (
-            <HomeIcon aria-hidden className="text-muted-foreground size-4" />
-          ) : (
-            <StoreIcon aria-hidden className="text-muted-foreground size-4" />
-          )
-        }
-        subtitle={kind ?? (stop.place?.kind === 'PROPERTY' ? null : 'Stop')}
-      >
-        <span className="font-semibold">{stopTitle(stop)}</span>
-      </Titled>
-    );
+    const kindOfPlace = stopKind(stop);
+    where = <span className="text-heading font-semibold">{stopTitle(stop)}</span>;
+    // "Home improvement store", then where it is.
+    if (kindOfPlace) details.push(kindOfPlace);
     if (detail) details.push(detail);
+    if (stop.quietSeconds >= QUIET_WORTH_SAYING_SECONDS) details.push(`Phone quiet ${asHours(stop.quietSeconds)}`);
     action = (
       <Button asChild size="icon-sm" variant="ghost">
         <Link
@@ -327,22 +351,30 @@ function EntryRow({
       </Button>
     );
   }
-  if (quiet >= QUIET_WORTH_SAYING_SECONDS) details.push(`Phone quiet ${asHours(quiet)}`);
+  const kind = TIME_KINDS[what];
+  const shownDetails = details.filter(Boolean);
 
   return (
     <TableRow className={cn('align-top', entry.kind === 'drive' && 'bg-muted/25')}>
       <TableCell className="px-4 align-top">
-        {title}
-        {/* On a phone the times and details fold under the title. */}
-        <div className="text-muted-foreground mt-1 text-xs md:hidden">
-          <span className="font-mono tabular-nums">
-            {formatTime(entry.startedAt)} – {formatTime(entry.endedAt)}
-          </span>
-          {details.length ? <Details items={details} /> : null}
-        </div>
+        <span className="flex items-center gap-2 whitespace-nowrap">
+          <span aria-hidden className={cn('size-2.5 shrink-0 rounded-[3px]', kind.swatch)} />
+          <span className="text-heading font-medium">{kind.label}</span>
+        </span>
       </TableCell>
-      <TableCell className="text-muted-foreground hidden px-4 align-top text-xs md:table-cell">
-        {details.length ? <Details items={details} /> : '—'}
+      <TableCell className="px-4 align-top">
+        <div className="flex min-w-0 flex-col gap-0.5">
+          {where}
+          {shownDetails.length ? (
+            <span className="text-muted-foreground text-xs">
+              <Details items={shownDetails} />
+            </span>
+          ) : null}
+        </div>
+        {/* On a phone the times fold under the place. */}
+        <div className="text-muted-foreground mt-1 font-mono text-xs tabular-nums md:hidden">
+          {formatTime(entry.startedAt)} – {formatTime(entry.endedAt)}
+        </div>
       </TableCell>
       <TableCell className="hidden px-4 text-right align-top font-mono whitespace-nowrap tabular-nums md:table-cell">
         {formatTime(entry.startedAt)}
@@ -358,24 +390,22 @@ function EntryRow({
   );
 }
 
+/**
+ * A silence between two places, in words: how far apart the phone was before
+ * and after it, which is what says whether they went anywhere.
+ */
+export function silenceWords(distanceMeters: number | null): string {
+  if (distanceMeters === null) return 'Phone silent';
+  if (distanceMeters < 200) return 'Phone silent · back in the same place';
+  return `Phone silent · back ${formatDistance(distanceMeters)} away`;
+}
+
 /** "From 1 Oak St to The Home Depot", with whatever of it the day knows. */
 export function driveRoute(from: string | null, to: string | null): string | null {
   if (from && to) return `From ${from} to ${to}`;
   if (to) return `To ${to}`;
   if (from) return `From ${from}`;
   return null;
-}
-
-function Titled({ icon, subtitle, children }: { icon: ReactNode; subtitle: string | null; children: ReactNode }) {
-  return (
-    <div className="flex min-w-0 items-start gap-2">
-      {icon ? <span className="mt-0.5 shrink-0">{icon}</span> : null}
-      <div className="min-w-0">
-        <div className="text-heading">{children}</div>
-        {subtitle ? <div className="text-muted-foreground mt-0.5 text-xs">{subtitle}</div> : null}
-      </div>
-    </div>
-  );
 }
 
 function Details({ items }: { items: string[] }) {
@@ -396,9 +426,11 @@ function Details({ items }: { items: string[] }) {
  * entry titles link to the job. The benefit package is said beside it.
  */
 function Jobs({ visit }: { visit: TimesheetVisit }) {
-  if (!visit.jobs.length) return <span className="font-semibold">No visit booked</span>;
+  const jobber = visit.jobber ?? [];
+  if (!visit.jobs.length && !jobber.length)
+    return <span className="text-muted-foreground text-xs">No visit booked</span>;
   return (
-    <span className="flex flex-wrap gap-x-1.5 font-semibold">
+    <span className="flex flex-wrap gap-x-1.5 text-xs">
       {visit.jobs.map((job, index) => (
         // With its place in the list: the key must hold even if a visit is
         // ever listed twice, rather than React dropping one of them.
@@ -416,6 +448,14 @@ function Jobs({ visit }: { visit: TimesheetVisit }) {
       {visit.jobs.some((job) => job.benefitPackage) ? (
         <span className="text-muted-foreground font-normal">· Benefit package</span>
       ) : null}
+      {/* What Jobber had them there for, when the app has no job there. */}
+      {jobber.map((job, index) => (
+        <span className="text-muted-foreground" key={`jobber:${index}`}>
+          {index || visit.jobs.length ? '· ' : ''}
+          {job.title ?? 'Jobber visit'}
+          {job.jobNumber ? ` #${job.jobNumber}` : ''} (Jobber)
+        </span>
+      ))}
     </span>
   );
 }

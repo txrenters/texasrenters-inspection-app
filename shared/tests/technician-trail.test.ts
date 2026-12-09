@@ -38,6 +38,13 @@ describe('trailSegments', () => {
     ]);
   });
 
+  /** The map colours each piece by what that minute was (2026-12-10). */
+  it('keeps when each point it draws was recorded', () => {
+    const segments = trailSegments([fix(0, 0), fix(1, 0.005), fix(2, 0.01), fix(3, 0.01, { longitude: START.longitude + 0.01 })]);
+    expect(segments[0]!.points).toHaveLength(3);
+    expect(segments[0]!.times).toEqual([T0, T0 + 2 * MINUTE, T0 + 3 * MINUTE]);
+  });
+
   it('orders fixes that arrived out of order', () => {
     const segments = trailSegments([fix(2, 0.01), fix(0, 0), fix(1, 0.005, { longitude: START.longitude + 0.003 })]);
     expect(segments[0]!.points[0]).toEqual([START.latitude, START.longitude]);

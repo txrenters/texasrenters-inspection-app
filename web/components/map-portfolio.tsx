@@ -860,6 +860,78 @@ export function PortfolioLayers({
  * The arrow while driving, the badge otherwise, the ring of claimed accuracy
  * when a fix is vague, and the same staleness line everywhere.
  */
+/** A name label's place on the screen, as `MarkerLabel` draws it: to the right of the marker, centred on it. */
+export interface LabelBox {
+  id: string;
+  x: number;
+  y: number;
+  text: string;
+}
+
+/** Roughly how wide `MarkerLabel` draws a line of text: 11 px type, its padding and border. */
+const labelWidth = (text: string) => 6.2 * text.length + 16;
+const LABEL_HEIGHT = 22;
+/** From the marker's centre to the label's left edge: half the badge. */
+const LABEL_OFFSET = 12;
+
+/**
+ * The labels that fit without covering one another (2026-12-09: one technician's "last
+ * seen" was drawn under another technician's name on the overview).
+ *
+ * In the order given, which is the order they matter in -- the picked
+ * technician, then whoever is live -- each label is kept unless it would
+ * overlap one already kept. A marker with no label still says who it is on
+ * hover, and a click picks it as before.
+ */
+export function labelsThatFit(boxes: readonly LabelBox[]): Set<string> {
+  const kept: { left: number; right: number; top: number; bottom: number }[] = [];
+  const fit = new Set<string>();
+  for (const box of boxes) {
+    const area = {
+      left: box.x + LABEL_OFFSET,
+      right: box.x + LABEL_OFFSET + labelWidth(box.text),
+      top: box.y - LABEL_HEIGHT / 2,
+      bottom: box.y + LABEL_HEIGHT / 2,
+    };
+    const clash = kept.some(
+      (other) =>
+        area.left < other.right && other.left < area.right && area.top < other.bottom && other.top < area.bottom,
+    );
+    if (clash) continue;
+    kept.push(area);
+    fit.add(box.id);
+  }
+  return fit;
+}
+
+/** Which of these labels fit on the screen as the map stands, read again whenever it stops moving. */
+function useLabelsThatFit(
+  wanted: readonly { id: string; latitude: number; longitude: number; text: string }[],
+): Set<string> | null {
+  const { current: map } = useMap();
+  const key = wanted.map((each) => `${each.id}:${each.text}:${each.latitude.toFixed(4)},${each.longitude.toFixed(4)}`).join('|');
+  const [fit, setFit] = useState<Set<string> | null>(null);
+  useEffect(() => {
+    if (!map) return;
+    const read = () =>
+      setFit(
+        labelsThatFit(
+          wanted.map((each) => {
+            const point = map.project([each.longitude, each.latitude]);
+            return { id: each.id, x: point.x, y: point.y, text: each.text };
+          }),
+        ),
+      );
+    read();
+    map.on('moveend', read);
+    return () => {
+      map.off('moveend', read);
+    };
+    // The key says when what is wanted has changed.
+  }, [map, key]);
+  return fit;
+}
+
 export function CrewLayers({
   positions,
   selectedTechnicianId = null,
@@ -876,15 +948,37 @@ export function CrewLayers({
   const motion = tracks ?? own;
   const now = given ?? Date.now();
 
+  const drawn = positions.map((position) => {
+    const moving = motionOf(motion.get(position.technicianId) ?? [], now);
+    // The page's word when it has one. Otherwise the position alone: a
+    // marker is about where they were and when.
+    const status = statuses?.get(position.technicianId) ?? rowStatus({ position }, moving, now);
+    const name = position.technician?.displayName;
+    const label =
+      labelled && name
+        ? [firstName(name), markerNote(status, position, moving, now)].filter(Boolean).join(' · ')
+        : null;
+    return { position, moving, status, label };
+  });
+  // The picked technician's name first, then whoever is live, then the rest.
+  const rank = (each: (typeof drawn)[number]) =>
+    each.position.technicianId === selectedTechnicianId ? 0 : hasFreshPosition(each.status) ? 1 : 2;
+  const fit = useLabelsThatFit(
+    drawn
+      .filter((each) => each.label)
+      .sort((left, right) => rank(left) - rank(right))
+      .map((each) => ({
+        id: each.position.technicianId,
+        latitude: each.position.latitude,
+        longitude: each.position.longitude,
+        text: each.label!,
+      })),
+  );
+
   return (
     <>
       <AccuracyLayer positions={positions} />
-      {positions.map((position) => {
-        const moving = motionOf(motion.get(position.technicianId) ?? [], now);
-        // The page's word when it has one. Otherwise the position alone: a
-        // marker is about where they were and when.
-        const status = statuses?.get(position.technicianId) ?? rowStatus({ position }, moving, now);
-        const name = position.technician?.displayName;
+      {drawn.map(({ position, moving, status, label }) => {
         return (
           // Keyed on the technician, not the fix. The fix's id is new on every
           // report, which remounted the marker each time -- so there was nothing
@@ -893,11 +987,8 @@ export function CrewLayers({
             color={colors?.get(position.technicianId) ?? null}
             dim={Boolean(selectedTechnicianId) && position.technicianId !== selectedTechnicianId}
             key={position.technicianId}
-            label={
-              labelled && name
-                ? [firstName(name), markerNote(status, position, moving, now)].filter(Boolean).join(' · ')
-                : null
-            }
+            // Until the map has said where things are on screen, every label.
+            label={label && (!fit || fit.has(position.technicianId)) ? label : null}
             motion={moving}
             onSelect={onSelect}
             position={position}

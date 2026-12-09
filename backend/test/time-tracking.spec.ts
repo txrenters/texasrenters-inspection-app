@@ -78,14 +78,8 @@ const row = (
   endedAt: instant(toSeconds),
   durationSeconds: toSeconds - fromSeconds,
   quietSeconds: 0,
+  distanceMeters: null as number | null,
 });
-
-/** What reading `TWO_PROPERTY_TRAIL` against `TWO_VISITS` writes. */
-const TWO_PROPERTY_ROWS = [
-  row('seg-1', 'ONSITE', 'b1', 'insp-1', 0, 930),
-  row('seg-2', 'GENERAL', null, null, 930, 1_560),
-  row('seg-3', 'ONSITE', 'b2', 'insp-2', 1_560, 2_460),
-];
 
 const harness = (
   given: {
@@ -146,10 +140,15 @@ describe('reading a day from the trail', () => {
 
     expect(created(tx).map((written) => [written.category, written.buildingId])).toEqual([
       ['ONSITE', 'b1'],
-      ['GENERAL', null],
+      ['DRIVING', null],
       ['ONSITE', 'b2'],
     ]);
-    expect(result).toMatchObject({ changed: true, onsiteSeconds: 930 + 900, generalSeconds: 630 });
+    expect(result).toMatchObject({ changed: true, onsiteSeconds: 930 + 900, drivingSeconds: 630, generalSeconds: 0 });
+    // How far the drive went, along its positions: from the first one outside
+    // the circle, two kilometres up the road, to the next property.
+    const drive = created(tx)[1] as unknown as { distanceMeters: number };
+    expect(drive.distanceMeters).toBeGreaterThan(1_950);
+    expect(drive.distanceMeters).toBeLessThan(2_050);
   });
 
   /** General time is between properties, so it is no visit's and no property's. */
@@ -233,7 +232,7 @@ describe('a stop away from the properties', () => {
     expect(stop).toMatchObject({ buildingId: null, inspectionId: null, startedAt: instant(930) });
     expect(stop.placeLatitude as number).toBeCloseTo(PROPERTY.latitude + 2_000 * METRE, 4);
     expect(stop.placeLongitude as number).toBeCloseTo(PROPERTY.longitude, 4);
-    expect(result).toMatchObject({ stopSeconds: 600, generalSeconds: 30 });
+    expect(result).toMatchObject({ stopSeconds: 600, drivingSeconds: 30, generalSeconds: 0 });
   });
 
   it('writes no position on anything but a stop', async () => {
@@ -260,7 +259,7 @@ describe('a stop away from the properties', () => {
 
     expect(tx.timeSegment.update).toHaveBeenCalledWith({
       where: { id: 'seg-2' },
-      data: { inspectionId: null, endedAt: instant(1_530), durationSeconds: 600, quietSeconds: 0 },
+      data: { inspectionId: null, endedAt: instant(1_530), durationSeconds: 600, quietSeconds: 0, distanceMeters: null },
     });
   });
 
@@ -316,11 +315,13 @@ describe('which visits are on the day', () => {
  */
 describe('reading a day that has been read before', () => {
   it('writes nothing, and audits nothing, when the day already says what the trail says', async () => {
-    const { service, transaction, audit } = harness({
-      visits: TWO_VISITS,
-      pings: TWO_PROPERTY_TRAIL,
-      stored: TWO_PROPERTY_ROWS,
-    });
+    // What the first reading wrote, stored as it was written.
+    const first = harness({ visits: TWO_VISITS, pings: TWO_PROPERTY_TRAIL });
+    await first.service.recomputeDay('org-1', 'tech-1', DAY, null);
+    const stored = created(first.tx).map((written, index) => ({ ...written, id: `seg-${index + 1}` }));
+    expect(stored.map((written) => written.category)).toEqual(['ONSITE', 'DRIVING', 'ONSITE']);
+
+    const { service, transaction, audit } = harness({ visits: TWO_VISITS, pings: TWO_PROPERTY_TRAIL, stored });
 
     const result = await service.recomputeDay('org-1', 'tech-1', DAY, null);
 
@@ -343,7 +344,7 @@ describe('reading a day that has been read before', () => {
 
     expect(tx.timeSegment.update).toHaveBeenCalledWith({
       where: { id: 'seg-1' },
-      data: { inspectionId: 'insp-1', endedAt: instant(900), durationSeconds: 900, quietSeconds: 0 },
+      data: { inspectionId: 'insp-1', endedAt: instant(900), durationSeconds: 900, quietSeconds: 0, distanceMeters: null },
     });
     expect(tx.timeSegment.createMany).not.toHaveBeenCalled();
     expect(tx.timeSegment.deleteMany).not.toHaveBeenCalled();
@@ -550,6 +551,7 @@ describe('the audit trail', () => {
     expect(audit.mock.calls[0]![0].data.metadata).toEqual({
       day: DAY,
       onsiteSeconds: 900,
+      drivingSeconds: 0,
       generalSeconds: 0,
       stopSeconds: 0,
       quietSeconds: 0,
@@ -592,6 +594,7 @@ describe('recalculating a range', () => {
           technicianId,
           changed: day === '2026-10-02',
           onsiteSeconds: 0,
+          drivingSeconds: 0,
           generalSeconds: 0,
           stopSeconds: 0,
           fixesRead: 0,
@@ -643,5 +646,137 @@ describe('recalculating a range', () => {
     await expect(service.recalculate(USER, { from: '2026-10-03', to: '2026-10-01' })).rejects.toThrow(
       /before the first/,
     );
+  });
+});
+
+/**
+ * Jobber's visits on the day count as places (the office, 2026-12-10): a work
+ * order, a sign, a filter or pest visit is never an inspection here, and the
+ * time spent at one was read as the drive.
+ */
+describe('Jobber visits on the day', () => {
+  const jobberPlace = (overrides: Record<string, unknown> = {}) => ({
+    jobberVisitId: 'jv-1',
+    inspectionId: null,
+    buildingId: 'b2',
+    title: 'General Maintenance',
+    jobNumber: '21257',
+    completed: true,
+    ...overrides,
+  });
+
+  const withJobber = (places: unknown[], given: Parameters<typeof harness>[0] = {}) => {
+    const built = harness(given);
+    const buildings = jest.fn().mockResolvedValue([{ ...building('b2', 4_000), name: 'Second Street' }]);
+    (built.prisma as unknown as Record<string, unknown>).propertywareBuilding = { findMany: buildings };
+    const jobberPlacesOn = jest.fn().mockResolvedValue(new Map([['tech-1', places]]));
+    const service = new TimeTrackingService(built.prisma, { jobberPlacesOn } as never);
+    return { ...built, service, buildings, jobberPlacesOn };
+  };
+
+  it('times the stay at a property Jobber had them at as on site', async () => {
+    const { service, tx, buildings } = withJobber([jobberPlace()], { pings: TWO_PROPERTY_TRAIL });
+
+    await service.recomputeDay('org-1', 'tech-1', DAY, null);
+
+    expect(created(tx).map((written) => [written.category, written.buildingId, written.inspectionId])).toEqual([
+      ['ONSITE', 'b1', 'insp-1'],
+      ['DRIVING', null, null],
+      ['ONSITE', 'b2', null],
+    ]);
+    expect(buildings.mock.calls[0]![0].where).toEqual({ organizationId: 'org-1', id: { in: ['b2'] } });
+  });
+
+  it('asks for the technician’s own Jobber visits, on the Texas day', async () => {
+    const { service, jobberPlacesOn } = withJobber([], { pings: TWO_PROPERTY_TRAIL });
+
+    await service.recomputeDay('org-1', 'tech-1', DAY, null);
+
+    expect(jobberPlacesOn).toHaveBeenCalledWith('org-1', expect.any(Date));
+  });
+
+  it('adds no second place for a Jobber visit that is one of the day’s inspections', async () => {
+    const { service, tx, buildings } = withJobber(
+      [jobberPlace({ buildingId: 'b1', inspectionId: 'insp-1' })],
+      { pings: TWO_PROPERTY_TRAIL },
+    );
+
+    await service.recomputeDay('org-1', 'tech-1', DAY, null);
+
+    expect(buildings).not.toHaveBeenCalled();
+    expect(created(tx).map((written) => written.category)).toEqual(['ONSITE']);
+  });
+
+  it('cannot place a Jobber visit whose property is not linked to one here', async () => {
+    const { service, buildings } = withJobber([jobberPlace({ buildingId: null })], { pings: TWO_PROPERTY_TRAIL });
+
+    await service.recomputeDay('org-1', 'tech-1', DAY, null);
+
+    expect(buildings).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * The map reads the day by the timesheet's rule (2026-12-10), so the two
+ * pages say the same thing about it.
+ */
+describe('the map’s reading of a day', () => {
+  it('reads the four kinds of time, in order, and writes nothing', async () => {
+    const { service, transaction, audit } = harness({ visits: TWO_VISITS, pings: STORE_TRAIL });
+
+    const reading = await service.readingFor('org-1', 'tech-1', DAY);
+
+    expect(reading!.stretches.map((stretch) => [stretch.kind, stretch.placeId])).toEqual([
+      ['ONSITE', 'b1'],
+      ['STOP', null],
+      ['DRIVING', null],
+      ['ONSITE', 'b2'],
+    ]);
+    expect(reading!.totals).toEqual({
+      onSiteSeconds: 930 + 900,
+      drivingSeconds: 30,
+      stopSeconds: 600,
+      generalSeconds: 0,
+      stops: 1,
+    });
+    expect(reading!.firstFixAt).toBe(instant(0).toISOString());
+    expect(transaction).not.toHaveBeenCalled();
+    expect(audit).not.toHaveBeenCalled();
+  });
+
+  it('names a stop by the timesheet’s row for it, found by when it began', async () => {
+    const stored = {
+      id: 'seg-9',
+      startedAt: instant(930),
+      placeKind: 'BUSINESS',
+      placeName: 'Corner Store',
+      placeAddress: '1 Main St',
+      placeCategory: 'shop=hardware',
+    };
+    const { service, segments } = harness({ visits: TWO_VISITS, pings: STORE_TRAIL, stored: [stored] });
+
+    const reading = await service.readingFor('org-1', 'tech-1', DAY);
+
+    expect(reading!.stretches[1]!.stop).toMatchObject({
+      id: 'seg-9',
+      name: 'Corner Store',
+      kind: 'BUSINESS',
+      category: 'shop=hardware',
+    });
+    expect(segments.mock.calls[0]![0].where).toMatchObject({ organizationId: 'org-1', technicianId: 'tech-1', category: 'STOP' });
+  });
+
+  it('leaves a stop unnamed until the sweep has written it', async () => {
+    const { service } = harness({ visits: TWO_VISITS, pings: STORE_TRAIL });
+
+    const reading = await service.readingFor('org-1', 'tech-1', DAY);
+
+    expect(reading!.stretches[1]!.stop).toMatchObject({ id: null, name: null });
+  });
+
+  it('has nothing to say for a day with no trail', async () => {
+    const { service } = harness({ visits: TWO_VISITS, pings: [] });
+
+    await expect(service.readingFor('org-1', 'tech-1', DAY)).resolves.toBeNull();
   });
 });

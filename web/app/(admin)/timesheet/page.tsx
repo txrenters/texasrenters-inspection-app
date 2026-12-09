@@ -239,7 +239,9 @@ export default function TimesheetPage() {
         <p>
           The clock runs while a technician is inside a property’s circle. Five minutes or more
           standing still somewhere that is not a property is a stop. The rest of the time between
-          properties is {jobber ? 'driving, with any step out of a property’s circle' : 'general time'}.
+          properties is driving while their positions keep arriving, and general time while the phone
+          sends nothing for more than five minutes, when nobody can say whether they drove or stood
+          still.
         </p>
       }
       infoLabel="How the hours are counted"
@@ -267,6 +269,7 @@ export default function TimesheetPage() {
   const data = sheet.data!;
   const onsiteTotal = data.totals.reduce((sum, row) => sum + row.onsiteSeconds, 0);
   const stopTotal = data.totals.reduce((sum, row) => sum + row.stopSeconds, 0);
+  const drivingTotal = data.totals.reduce((sum, row) => sum + row.drivingSeconds, 0);
   const generalTotal = data.totals.reduce((sum, row) => sum + row.generalSeconds, 0);
   // Absent for somebody who may not see where a technician was: the minutes
   // are in the totals, the places are not on the page.
@@ -291,6 +294,7 @@ export default function TimesheetPage() {
       ),
     },
     { key: 'onsite', header: 'On site', numeric: true, cell: (row) => asHours(row.onsiteSeconds) },
+    { key: 'driving', header: 'Driving', numeric: true, cell: (row) => asHours(row.drivingSeconds) },
     { key: 'stops', header: 'Stops', numeric: true, cell: (row) => asHours(row.stopSeconds) },
     { key: 'general', header: 'General time', numeric: true, cell: (row) => asHours(row.generalSeconds) },
     {
@@ -447,11 +451,12 @@ export default function TimesheetPage() {
       {header}
       {toolbar}
 
-      <StatGroup columns="grid-cols-2 sm:grid-cols-4">
+      <StatGroup columns="grid-cols-2 sm:grid-cols-5">
         <Stat label="On site" value={asHours(onsiteTotal)} />
+        <Stat label="Driving" value={asHours(drivingTotal)} />
         <Stat label="Stops" value={asHours(stopTotal)} />
         <Stat label="General time" value={asHours(generalTotal)} />
-        <Stat label="Total" value={asHours(onsiteTotal + stopTotal + generalTotal)} />
+        <Stat label="Total" value={asHours(onsiteTotal + drivingTotal + stopTotal + generalTotal)} />
       </StatGroup>
 
       {/* Panels with a quiet name, not h2 headings over floating tables

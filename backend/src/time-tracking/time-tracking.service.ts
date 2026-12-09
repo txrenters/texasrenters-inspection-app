@@ -1,10 +1,11 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { TimeSegmentSource } from '@prisma/client';
 import type { InspectionStatus, InspectionType, Prisma, TimeStopPlaceKind } from '@prisma/client';
 import {
   MAX_USEFUL_ACCURACY_M,
   SEGMENT_DEFAULTS,
   type DayFence,
+  type DayReading,
   type SegmentFix,
   computeDayLedger,
   withoutIntervals,
@@ -14,6 +15,8 @@ import { type AuthenticatedUser, auditActor } from '../common/auth';
 import { businessDate, businessDayBounds, businessDayFromQuery } from '../common/business-day';
 import { ApplicationError } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
+import { JobberDayService } from '../integrations/jobber/jobber-day.service';
+import type { JobberDayPlace } from '../integrations/jobber/jobber-map-work';
 
 /** One technician's row on a timesheet: the totals payroll reads. */
 export interface TimesheetTotal {
@@ -21,15 +24,21 @@ export interface TimesheetTotal {
   technician: string;
   /** Inside the circle of a property they had a visit at that day. */
   onsiteSeconds: number;
-  /** On the road between properties: the drive, and waits too short to be a stop. */
+  /** On the move between places, with positions arriving: the drive, and waits too short to be a stop. */
+  drivingSeconds: number;
+  /**
+   * The phone sent nothing for over five minutes between two places, so
+   * nobody can say whether they drove or stood still (the office, 2026-12-10).
+   * Until then it was in with the drive, and the page called both Driving.
+   */
   generalSeconds: number;
   /**
    * Standing still between properties somewhere that is not one -- the
    * hardware store, a supply run, lunch. Its own figure (the office,
-   * 2026-10-17), so general time is the drive.
+   * 2026-10-17).
    */
   stopSeconds: number;
-  /** The three together: the working day, with no hole in it. */
+  /** The four together: the working day, with no hole in it. */
   totalSeconds: number;
   /**
    * How much of the total the phone was silent for.
@@ -79,6 +88,12 @@ export interface TimesheetVisit {
    * both. Empty when no visit matches -- the page says so rather than guessing.
    */
   jobs: TimesheetJob[];
+  /**
+   * Jobber's visits for them there that day that are not among `jobs`: a work
+   * order, a sign, a filter or pest visit, which count as on site since
+   * 2026-12-10 and are never inspections here.
+   */
+  jobber: { title: string | null; jobNumber: string | null; completed: boolean }[];
 }
 
 /**
@@ -118,8 +133,8 @@ export interface TimesheetStop {
 /**
  * The time between two places on the day, in order: the drive from one
  * property or stop to the next (the office, 2026-11-04: "we should be able to
- * determine the drive time"). Read from the general-time stretches the day
- * already stores, so it costs no lookup of any kind.
+ * determine the drive time"), and the silences in it. Read from the stretches
+ * the day already stores, so it costs no lookup of any kind.
  *
  * It names its two ends by the keys of the rows they are -- a visit's key or a
  * stop's -- so somebody who may not see where a stop was is told only that
@@ -135,6 +150,13 @@ export interface TimesheetDrive {
   endedAt: string;
   durationSeconds: number;
   quietSeconds: number;
+  /**
+   * `DRIVING` on the move; `GENERAL` while the phone was silent. A row read
+   * before the two were split is `DRIVING` with its silence in `quietSeconds`.
+   */
+  kind: 'DRIVING' | 'GENERAL';
+  /** Along the drive, or straight across the silence. Null on a row read before 2026-12-10. */
+  distanceMeters: number | null;
   /** The row they left. Null only for a corrected day that starts on the road. */
   fromKey: string | null;
   /** The row they went to next. Null only for one that ends on the road. */
@@ -164,12 +186,35 @@ export interface DayRecompute {
   /** False when the day already said exactly this, and nothing was written. */
   changed: boolean;
   onsiteSeconds: number;
+  drivingSeconds: number;
+  /** The phone silent between two places. */
   generalSeconds: number;
   /** Standing still between properties somewhere that is not one. */
   stopSeconds: number;
   fixesRead: number;
   fixesDiscarded: number;
 }
+
+/** One property on a technician's day: its circle, and what they were there for. */
+interface DayPlace {
+  fence: DayFence;
+  name: string;
+  /** The day's visits here, the one its time is filed under first. */
+  inspectionIds: string[];
+  /** Jobber's visits here that are not one of those. */
+  jobber: JobberDayPlace[];
+}
+
+/** What a building has to say to be a place on the day. */
+const FENCE_BUILDING_SELECT = {
+  id: true,
+  name: true,
+  latitude: true,
+  longitude: true,
+  geofence: {
+    select: { latitude: true, longitude: true, enterRadiusMeters: true, exitRadiusMeters: true },
+  },
+} satisfies Prisma.PropertywareBuildingSelect;
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -211,7 +256,14 @@ const onDay = (start: Date, end: Date): Prisma.InspectionWhereInput[] => [
 export class TimeTrackingService {
   private readonly logger = new Logger(TimeTrackingService.name);
 
-  constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
+  constructor(
+    @Inject(PrismaService) private readonly prisma: PrismaService,
+    /**
+     * Jobber's visits on the day, as places (the office, 2026-12-10). Optional
+     * so a test can read a day of inspections alone.
+     */
+    @Optional() @Inject(JobberDayService) private readonly jobberDays?: JobberDayService,
+  ) {}
 
   /**
    * The most days one request may read again.
@@ -304,55 +356,10 @@ export class TimeTrackingService {
     day: string,
     actor: AuthenticatedUser | null,
   ): Promise<DayRecompute> {
-    const { start, end } = businessDayBounds(businessDayFromQuery(day));
-
-    /**
-     * The properties whose circles count today.
-     *
-     * Only the ones this technician has a visit at -- the office's decision.
-     * Any of 589 circles would start the clock for somebody waiting at a red
-     * light outside a house we happen to manage. A visit is "today's" when it
-     * is booked for today or was worked today: the second half is for the job
-     * done a day early or late, which is still where the technician was.
-     *
-     * `startedAt` and `submittedAt` are read here to find which day a visit
-     * fell on, and for nothing else. They are never the hours.
-     */
-    const visits = await this.prisma.inspection.findMany({
-      where: {
-        organizationId,
-        propertywareBuildingId: { not: null },
-        assignments: { some: { isCurrent: true, technicianId } },
-        OR: onDay(start, end),
-      },
-      select: {
-        id: true,
-        propertywareBuilding: {
-          select: {
-            id: true,
-            latitude: true,
-            longitude: true,
-            geofence: {
-              select: { latitude: true, longitude: true, enterRadiusMeters: true, exitRadiusMeters: true },
-            },
-          },
-        },
-      },
-      // The first visit at a building is the one its on-site time is filed
-      // under, so the order has to be the same on every reading.
-      orderBy: [{ scheduledAt: 'asc' }, { id: 'asc' }],
-    });
-
-    const fences = new Map<string, DayFence>();
-    const visitAt = new Map<string, string>();
-    for (const visit of visits) {
-      const fence = this.fenceFor(visit.propertywareBuilding);
-      if (!fence || fences.has(fence.id)) continue;
-      fences.set(fence.id, fence);
-      visitAt.set(fence.id, visit.id);
-    }
-
-    const fixes = await this.fixesIn(organizationId, technicianId, start, end);
+    const { start, end, places, fixes } = await this.dayInputs(organizationId, technicianId, day);
+    const visitAt = new Map(
+      [...places].flatMap(([id, place]) => (place.inspectionIds[0] ? [[id, place.inspectionIds[0]] as const] : [])),
+    );
 
     /**
      * No trail at all is not an answer, and nothing is written from it.
@@ -368,13 +375,14 @@ export class TimeTrackingService {
         technicianId,
         changed: false,
         onsiteSeconds: 0,
+        drivingSeconds: 0,
         generalSeconds: 0,
         stopSeconds: 0,
         fixesRead: 0,
         fixesDiscarded: 0,
       };
 
-    const ledger = computeDayLedger(fixes, [...fences.values()]);
+    const ledger = computeDayLedger(fixes, [...places.values()].map((place) => place.fence));
 
     const scope = { organizationId, technicianId };
     const [kept, stored] = await Promise.all([
@@ -416,6 +424,7 @@ export class TimeTrackingService {
           endedAt: true,
           durationSeconds: true,
           quietSeconds: true,
+          distanceMeters: true,
         },
       }),
     ]);
@@ -448,6 +457,7 @@ export class TimeTrackingService {
       endedAt: new Date(stretch.endedAt),
       durationSeconds: stretch.durationSeconds,
       quietSeconds: stretch.quietSeconds,
+      distanceMeters: stretch.distanceMeters ?? null,
       // Where a stop was, for naming it and drawing it on the map. Written once,
       // when the stop is first seen: what it is called is looked up from here.
       placeLatitude: stretch.position?.latitude ?? null,
@@ -489,6 +499,7 @@ export class TimeTrackingService {
         old!.endedAt.getTime() !== row.endedAt.getTime() ||
         old!.durationSeconds !== row.durationSeconds ||
         old!.quietSeconds !== row.quietSeconds ||
+        old!.distanceMeters !== row.distanceMeters ||
         old!.inspectionId !== row.inspectionId
       )
         updates.push({
@@ -498,6 +509,7 @@ export class TimeTrackingService {
             endedAt: row.endedAt,
             durationSeconds: row.durationSeconds,
             quietSeconds: row.quietSeconds,
+            distanceMeters: row.distanceMeters,
           },
         });
     }
@@ -513,20 +525,18 @@ export class TimeTrackingService {
     });
 
     const changed = Boolean(spare.length || updates.length || creates.length || openGaps);
-    const onsiteSeconds = wanted
-      .filter((row) => row.category === 'ONSITE')
-      .reduce((sum, row) => sum + row.durationSeconds, 0);
-    const generalSeconds = wanted
-      .filter((row) => row.category === 'GENERAL')
-      .reduce((sum, row) => sum + row.durationSeconds, 0);
-    const stopSeconds = wanted
-      .filter((row) => row.category === 'STOP')
-      .reduce((sum, row) => sum + row.durationSeconds, 0);
+    const secondsOf = (category: (typeof wanted)[number]['category']) =>
+      wanted.filter((row) => row.category === category).reduce((sum, row) => sum + row.durationSeconds, 0);
+    const onsiteSeconds = secondsOf('ONSITE');
+    const drivingSeconds = secondsOf('DRIVING');
+    const generalSeconds = secondsOf('GENERAL');
+    const stopSeconds = secondsOf('STOP');
     const result: DayRecompute = {
       day,
       technicianId,
       changed,
       onsiteSeconds,
+      drivingSeconds,
       generalSeconds,
       stopSeconds,
       fixesRead: fixes.length,
@@ -560,12 +570,13 @@ export class TimeTrackingService {
         metadata: {
           day,
           onsiteSeconds,
+          drivingSeconds,
           generalSeconds,
           stopSeconds,
           quietSeconds: wanted.reduce((sum, row) => sum + row.quietSeconds, 0),
           stretches: wanted.length,
           stops: wanted.filter((row) => row.category === 'STOP').length,
-          properties: fences.size,
+          properties: places.size,
           fixesRead: fixes.length,
           fixesDiscarded: ledger.discardedFixes,
         },
@@ -574,10 +585,155 @@ export class TimeTrackingService {
 
     this.logger.log(
       `Day ${day} read for technician ${technicianId}: ${Math.round(onsiteSeconds / 60)} min on site, ` +
-        `${Math.round(stopSeconds / 60)} min at stops, ${Math.round(generalSeconds / 60)} min general, from ${fixes.length} fixes at ${fences.size} properties.`,
+        `${Math.round(drivingSeconds / 60)} min driving, ${Math.round(stopSeconds / 60)} min at stops, ` +
+        `${Math.round(generalSeconds / 60)} min general, from ${fixes.length} fixes at ${places.size} properties.`,
     );
 
     return result;
+  }
+
+  /**
+   * What a day is read from: the properties whose circles count, and the
+   * technician's positions.
+   *
+   * The properties are the ones this technician has a visit at -- the
+   * office's decision. Any of 589 circles would start the clock for somebody
+   * waiting at a red light outside a house we happen to manage. A visit is
+   * "today's" when it is booked for today or was worked today: the second half
+   * is for the job done a day early or late, which is still where the
+   * technician was. `startedAt` and `submittedAt` are read here to find which
+   * day a visit fell on, and for nothing else. They are never the hours.
+   *
+   * And every visit Jobber has on their day with a property here (the office,
+   * 2026-12-10): a work order, a sign, a filter or pest visit is never an
+   * inspection, and the time spent at one was read as the drive. From what
+   * the sync stored; nothing here asks Jobber.
+   */
+  private async dayInputs(organizationId: string, technicianId: string, day: string) {
+    const instant = businessDayFromQuery(day);
+    const { start, end } = businessDayBounds(instant);
+    const [visits, jobber, fixes] = await Promise.all([
+      this.prisma.inspection.findMany({
+        where: {
+          organizationId,
+          propertywareBuildingId: { not: null },
+          assignments: { some: { isCurrent: true, technicianId } },
+          OR: onDay(start, end),
+        },
+        select: { id: true, propertywareBuilding: { select: FENCE_BUILDING_SELECT } },
+        // The first visit at a building is the one its on-site time is filed
+        // under, so the order has to be the same on every reading.
+        orderBy: [{ scheduledAt: 'asc' }, { id: 'asc' }],
+      }),
+      this.jobberDays
+        ? this.jobberDays.jobberPlacesOn(organizationId, instant).then((map) => map.get(technicianId) ?? [])
+        : Promise.resolve([] as JobberDayPlace[]),
+      this.fixesIn(organizationId, technicianId, start, end),
+    ]);
+
+    const places = new Map<string, DayPlace>();
+    const add = (building: Parameters<TimeTrackingService['fenceFor']>[0] & { name: string }) => {
+      const fence = this.fenceFor(building);
+      if (fence && !places.has(fence.id))
+        places.set(fence.id, { fence, name: building!.name, inspectionIds: [], jobber: [] });
+      return fence ? places.get(fence.id)! : null;
+    };
+    for (const visit of visits)
+      if (visit.propertywareBuilding) add(visit.propertywareBuilding)?.inspectionIds.push(visit.id);
+
+    const onlyJobber = [
+      ...new Set(jobber.flatMap((visit) => (visit.buildingId && !places.has(visit.buildingId) ? [visit.buildingId] : []))),
+    ];
+    if (onlyJobber.length)
+      for (const building of await this.prisma.propertywareBuilding.findMany({
+        where: { organizationId, id: { in: onlyJobber } },
+        select: FENCE_BUILDING_SELECT,
+        orderBy: { id: 'asc' },
+      }))
+        add(building);
+    for (const visit of jobber) {
+      const place = visit.buildingId ? places.get(visit.buildingId) : undefined;
+      if (place && !(visit.inspectionId && place.inspectionIds.includes(visit.inspectionId))) place.jobber.push(visit);
+    }
+
+    return { start, end, places, fixes };
+  }
+
+  /**
+   * One technician's day for the map, read by the same rule, from the same
+   * places and positions, as the timesheet (the office, 2026-12-10).
+   *
+   * Read now rather than from the stored rows, because the map is watched
+   * while the day happens and the sweep writes it every five minutes. Nothing
+   * is written: a person's correction belongs on the timesheet, and the map
+   * shows what the phone said. A stop's name is the timesheet's, looked up by
+   * the sweep and found here by when the stop began -- the same reading gives
+   * the same start. Costs no lookup of any kind.
+   */
+  async readingFor(organizationId: string, technicianId: string, day: string): Promise<DayReading | null> {
+    if (!DAY.test(day)) throw new ApplicationError(422, 'BAD_DATES', 'Give the day as YYYY-MM-DD.');
+    const { start, end, places, fixes } = await this.dayInputs(organizationId, technicianId, day);
+    if (!fixes.length) return null;
+    const ledger = computeDayLedger(fixes, [...places.values()].map((place) => place.fence));
+
+    const named = ledger.stretches.some((stretch) => stretch.category === 'STOP')
+      ? await this.prisma.timeSegment.findMany({
+          where: { organizationId, technicianId, category: 'STOP', startedAt: { gte: start, lt: end } },
+          select: { id: true, startedAt: true, placeKind: true, placeName: true, placeAddress: true, placeCategory: true },
+        })
+      : [];
+    const stopAt = new Map(named.map((row) => [row.startedAt.getTime(), row]));
+
+    const totals = { onSiteSeconds: 0, drivingSeconds: 0, stopSeconds: 0, generalSeconds: 0, stops: 0 };
+    const stretches = ledger.stretches.map((stretch) => {
+      if (stretch.category === 'ONSITE') totals.onSiteSeconds += stretch.durationSeconds;
+      else if (stretch.category === 'STOP') {
+        totals.stopSeconds += stretch.durationSeconds;
+        totals.stops += 1;
+      } else if (stretch.category === 'GENERAL') totals.generalSeconds += stretch.durationSeconds;
+      else totals.drivingSeconds += stretch.durationSeconds;
+      const row = stretch.category === 'STOP' ? stopAt.get(stretch.startedAt) : undefined;
+      return {
+        kind: stretch.category,
+        placeId: stretch.fenceId,
+        startedAt: new Date(stretch.startedAt).toISOString(),
+        endedAt: new Date(stretch.endedAt).toISOString(),
+        seconds: stretch.durationSeconds,
+        quietSeconds: stretch.quietSeconds,
+        distanceMeters: stretch.distanceMeters ?? null,
+        stop: stretch.position
+          ? {
+              id: row?.id ?? null,
+              latitude: stretch.position.latitude,
+              longitude: stretch.position.longitude,
+              kind: row?.placeKind ?? null,
+              name: row?.placeName ?? null,
+              address: row?.placeAddress ?? null,
+              category: row?.placeCategory ?? null,
+            }
+          : null,
+      };
+    });
+
+    return {
+      stretches,
+      places: [...places.values()].map((place) => ({
+        id: place.fence.id,
+        name: place.name,
+        latitude: place.fence.latitude,
+        longitude: place.fence.longitude,
+        inspectionIds: place.inspectionIds,
+        jobber: place.jobber.map(({ jobberVisitId, title, jobNumber, completed }) => ({
+          jobberVisitId,
+          title,
+          jobNumber,
+          completed,
+        })),
+      })),
+      firstFixAt: new Date(fixes[0]!.at).toISOString(),
+      lastFixAt: new Date(fixes[fixes.length - 1]!.at).toISOString(),
+      totals,
+    };
   }
 
   /**
@@ -683,6 +839,7 @@ export class TimeTrackingService {
         endedAt: true,
         durationSeconds: true,
         quietSeconds: true,
+        distanceMeters: true,
         source: true,
         adjustedAt: true,
         placeKind: true,
@@ -717,6 +874,7 @@ export class TimeTrackingService {
         technicianId: segment.technicianId,
         technician: segment.technician.displayName,
         onsiteSeconds: 0,
+        drivingSeconds: 0,
         generalSeconds: 0,
         stopSeconds: 0,
         totalSeconds: 0,
@@ -750,10 +908,20 @@ export class TimeTrackingService {
           });
         continue;
       }
-      // Everything else away from a property is the drive. `DRIVING` is only
-      // on rows from before the day was read whole, and it belongs in here.
+      /**
+       * Everything else away from a property: the drive, and the silences.
+       *
+       * A `GENERAL` row's silence is general time and the rest of it the
+       * drive. Since 2026-12-10 that is all of it -- a silence is a row of its
+       * own -- but a row read before then is the drive and its silences
+       * together, and a day older than the trail cannot be read again to split
+       * it. So it is split here, by the silence it carries, and the totals are
+       * right for every day on the page.
+       */
       if (segment.category !== 'ONSITE') {
-        total.generalSeconds += segment.durationSeconds;
+        const silent = segment.category === 'GENERAL' ? Math.min(segment.quietSeconds, segment.durationSeconds) : 0;
+        total.generalSeconds += silent;
+        total.drivingSeconds += segment.durationSeconds - silent;
         const drive: TimesheetDrive = {
           key: segment.id,
           technicianId: segment.technicianId,
@@ -762,6 +930,8 @@ export class TimeTrackingService {
           endedAt: segment.endedAt.toISOString(),
           durationSeconds: segment.durationSeconds,
           quietSeconds: segment.quietSeconds,
+          kind: segment.category === 'GENERAL' && silent >= segment.durationSeconds ? 'GENERAL' : 'DRIVING',
+          distanceMeters: segment.distanceMeters,
           fromKey: lastRow.get(segment.technicianId) ?? null,
           toKey: null,
         };
@@ -796,6 +966,7 @@ export class TimeTrackingService {
           adjusted: Boolean(segment.adjustedAt),
           addedByHand: segment.source === TimeSegmentSource.MANUAL,
           jobs: [],
+          jobber: [],
         });
         continue;
       }
@@ -812,6 +983,7 @@ export class TimeTrackingService {
     }
 
     await this.attachJobs(organizationId, [...visits.values()], query.date, start, end);
+    await this.attachJobber(organizationId, [...visits.values()], query.date);
 
     return {
       date: query.date,
@@ -910,6 +1082,27 @@ export class TimeTrackingService {
           benefitPackage: BENEFIT_PACKAGE_TITLE.test(inspection.jobberVisitTitle ?? ''),
           status: inspection.status,
         }));
+    }
+  }
+
+  /**
+   * Jobber's visits behind a row that are not an inspection here: what the
+   * technician was at a property for when the app has no job there (the
+   * office, 2026-12-10). Read once for the sheet, from what the sync stored.
+   */
+  private async attachJobber(organizationId: string, rows: TimesheetVisit[], date: string): Promise<void> {
+    if (!this.jobberDays || !rows.some((row) => row.buildingId)) return;
+    const byTechnician = await this.jobberDays.jobberPlacesOn(organizationId, businessDayFromQuery(date));
+    for (const row of rows) {
+      const known = new Set(row.jobs.map((job) => job.inspectionId));
+      row.jobber = (byTechnician.get(row.technicianId) ?? [])
+        .filter(
+          (visit) =>
+            visit.buildingId !== null &&
+            visit.buildingId === row.buildingId &&
+            !(visit.inspectionId && known.has(visit.inspectionId)),
+        )
+        .map(({ title, jobNumber, completed }) => ({ title, jobNumber, completed }));
     }
   }
 
@@ -1109,6 +1302,7 @@ export class TimeTrackingService {
   private fenceFor(
     building: {
       id: string;
+      name?: string;
       latitude: Prisma.Decimal | null;
       longitude: Prisma.Decimal | null;
       geofence: {

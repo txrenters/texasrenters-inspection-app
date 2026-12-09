@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { InspectionStatus } from '@prisma/client';
 import {
   dayTotals,
@@ -17,9 +17,10 @@ import {
 
 import { BUILDING_POSITION_SELECT, propertyPosition } from '../admin/property-position';
 import type { AuthenticatedUser } from '../common/auth';
-import { businessDayBounds } from '../common/business-day';
+import { businessDate, businessDayBounds } from '../common/business-day';
 import { PrismaService } from '../common/prisma.service';
 import { RouteService } from '../routing/route.service';
+import { TimeTrackingService } from '../time-tracking/time-tracking.service';
 
 /**
  * How a technician's day actually went, as opposed to how it was planned.
@@ -39,6 +40,8 @@ export class TechnicianTimelineService {
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(RouteService) private readonly routes: RouteService,
+    /** The timesheet's reading of the same day (2026-12-10). Optional so a test can leave it out. */
+    @Optional() @Inject(TimeTrackingService) private readonly time?: TimeTrackingService,
   ) {}
 
   /**
@@ -177,9 +180,10 @@ export class TechnicianTimelineService {
      * unavailable leaves the legs empty, and each stop falls back to the
      * per-visit figure, which the projection says it is doing.
      */
-    const route = await this.routes
-      .planDay(user.organizationId, technicianId, date)
-      .catch(() => null);
+    const [route, reading] = await Promise.all([
+      this.routes.planDay(user.organizationId, technicianId, date).catch(() => null),
+      this.time ? this.time.readingFor(user.organizationId, technicianId, businessDate(date)) : null,
+    ]);
 
     const toWork = (inspectionId: string): WorkStop => ({
       inspectionId,
@@ -230,6 +234,7 @@ export class TechnicianTimelineService {
       }),
       /** Assigned, but with no coordinate to time them against. */
       untimedInspectionIds: unplaceable,
+      reading,
     } satisfies TechnicianDayTimeline;
   }
 

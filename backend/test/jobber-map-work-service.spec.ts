@@ -104,3 +104,44 @@ describe("the technician map's read of Jobber's day", () => {
     expect(prisma.inspection.findMany).not.toHaveBeenCalled();
   });
 });
+
+/**
+ * The same stored visits as places a technician's hours are read against
+ * (2026-12-10). A day is read again weeks later, so a visit the last sync did
+ * not touch is still one of its places.
+ */
+describe("a technician's Jobber visits as places", () => {
+  it('lists each visit with its property here and its linked inspection', async () => {
+    const { days } = service({ visits: [stored('v-turnover', { inspectionId: 'insp-7' })] });
+
+    const places = await days.jobberPlacesOn('org-1', new Date('2026-12-03T18:00:00Z'));
+
+    expect(places.get('t-moses')).toEqual([
+      {
+        jobberVisitId: 'v-turnover',
+        inspectionId: 'insp-7',
+        buildingId: 'b-drum',
+        title: '300 Drum St - Zone 4 - Turnover - #44001',
+        jobNumber: null,
+        completed: false,
+      },
+    ]);
+  });
+
+  it('keeps a visit the last sync did not touch', async () => {
+    const { days } = service({ visits: [stored('v-old', { lastAttemptAt: new Date('2026-11-01T00:00:00Z') })] });
+
+    const places = await days.jobberPlacesOn('org-1', new Date('2026-12-03T18:00:00Z'));
+
+    expect(places.get('t-moses')!.map((place) => place.jobberVisitId)).toEqual(['v-old']);
+  });
+
+  it('reads nothing more for a day with no visits', async () => {
+    const { days, prisma } = service();
+
+    const places = await days.jobberPlacesOn('org-1', new Date('2026-12-03T18:00:00Z'));
+
+    expect(places.size).toBe(0);
+    expect(prisma.jobberVisitImport.findMany).not.toHaveBeenCalled();
+  });
+});

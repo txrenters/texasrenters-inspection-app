@@ -14,7 +14,12 @@ import { businessDate, businessDayBounds, businessDayFromQuery } from '../../com
 import { PrismaService } from '../../common/prisma.service';
 import { workOrderStanding } from '../../work-orders/work-order-standing';
 import { compareJobberDay, type StoredJobberVisit } from './jobber-day';
-import { jobberWorkByTechnician, type JobberWorkByTechnician } from './jobber-map-work';
+import {
+  jobberPlacesByTechnician,
+  jobberWorkByTechnician,
+  type JobberDayPlace,
+  type JobberWorkByTechnician,
+} from './jobber-map-work';
 import { layChanges, pendingOf, type StoredVisitChange } from './jobber-visit-change';
 import { JobberVisitChangeService } from './jobber-visit-change.service';
 import { getJobberConfig } from './jobber.config';
@@ -270,6 +275,24 @@ export class JobberDayService {
       ),
       lastCompletedSyncStartedAt: completed && started && completed >= started ? started : null,
     });
+  }
+
+  /**
+   * Every visit Jobber has on each technician's day, from what the sync
+   * stored, gone from Jobber since or not: the places their hours are read
+   * against (`jobberPlacesByTechnician`). Reads only; nothing here asks Jobber.
+   */
+  async jobberPlacesOn(organizationId: string, instant: Date): Promise<Map<string, JobberDayPlace[]>> {
+    const date = businessDate(instant);
+    const { start, end } = businessDayBounds(instant);
+    const [technicians, visitIds] = await Promise.all([
+      this.technicians(organizationId),
+      this.visitIdsOn(organizationId, date, start, end),
+    ]);
+    if (!visitIds.length) return new Map();
+    const visits = await this.storedVisits(organizationId, visitIds);
+    const buildingOfProperty = await this.buildingsOf(organizationId, visits);
+    return jobberPlacesByTechnician({ date, visits, technicians, buildingOfProperty });
   }
 
   /** The organization's active technicians. */

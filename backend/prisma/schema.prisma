@@ -5458,6 +5458,13 @@ model TimeSegment {
   /// When the stop was looked up, found or not, so it is asked about once.
   placeNamedAt   DateTime?
 
+  /// How far, in metres: along the positions for `DRIVING`, and in a straight
+  /// line across the silence for `GENERAL` ("silent 37 min and 6 km apart").
+  /// Null on site, at a stop, and on rows read before 2026-12-10, when the
+  /// drive and the silence were one `GENERAL` row -- which is also how the
+  /// sweep finds a day still to read again.
+  distanceMeters Int?
+
   computedAt DateTime @default(now())
   updatedAt  DateTime @updatedAt
 
@@ -5474,7 +5481,10 @@ model TimeSegment {
 
 enum TimeSegmentCategory {
   ONSITE
+  /// On the move between places, with positions arriving.
   DRIVING
+  /// The phone sent nothing for over five minutes between two places. Until
+  /// 2026-12-10 this was the drive and the silence together.
   GENERAL
   /// Standing still between properties somewhere that is not one: the
   /// hardware store, a supply run, lunch. Its own figure on the timesheet.

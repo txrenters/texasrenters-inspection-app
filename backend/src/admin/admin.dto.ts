@@ -899,6 +899,11 @@ export class SkillCatalogQueryDto {
  * and the phone reads the same rule. The decorators below only guarantee the
  * shape; the service asks shared whether the values make sense.
  */
+/** A stop on a technician's day, by the timesheet's own row: its position becomes the property's. */
+export class LocatePropertyFromStopDto {
+  @IsString() @MinLength(1) @MaxLength(64) segmentId!: string;
+}
+
 export class SetPropertyGeofenceDto {
   @IsInt() enterRadiusMeters!: number;
   @IsInt() exitRadiusMeters!: number;
