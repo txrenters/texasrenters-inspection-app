@@ -34,11 +34,13 @@ function quarter(over: Partial<OutlookQuarter> = {}): OutlookQuarter {
     planStatus: 'PUBLISHED',
     startsOn: '2026-10-01',
     endsOn: '2026-12-31',
+    counts: 'PROPERTIES',
     total: 600,
     done: 300,
     booked: 200,
     planned: 80,
     notScheduled: 20,
+    noVisit: 0,
     dueByToday: 280,
     plan: [],
     progress: [

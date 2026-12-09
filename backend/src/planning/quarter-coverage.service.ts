@@ -120,6 +120,13 @@ const isOpen = (candidate: Candidate) => candidate.rank === 2 || candidate.rank 
 
 const DETAIL_ORDER = new Map(COVERAGE_DETAILS.map(({ detail }, index) => [detail, index]));
 
+/** The Texas day a done visit was sent in, or closed some other way. */
+function finishedOn(inspection: { status: string; submittedAt: Date | null; completedAt: Date | null }) {
+  if (!isDoneInspectionStatus(inspection.status as InspectionStatus)) return null;
+  const at = inspection.submittedAt ?? inspection.completedAt;
+  return at ? businessDate(at) : null;
+}
+
 @Injectable()
 export class QuarterCoverageService {
   constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
@@ -153,6 +160,8 @@ export class QuarterCoverageService {
               id: true,
               status: true,
               scheduledAt: true,
+              submittedAt: true,
+              completedAt: true,
               jobberVisitId: true,
               assignments: { where: { isCurrent: true }, select: { technician: { select: { displayName: true } } }, take: 1 },
             },
@@ -177,6 +186,8 @@ export class QuarterCoverageService {
           propertywareBuildingId: true,
           status: true,
           scheduledAt: true,
+          submittedAt: true,
+          completedAt: true,
           inspectionType: true,
           jobberVisitId: true,
           jobberVisitTitle: true,
@@ -200,6 +211,7 @@ export class QuarterCoverageService {
         scheduledOn: dayOf(inspection?.scheduledAt ?? stop.scheduledOn),
         technician: inspection?.assignments[0]?.technician.displayName ?? stop.assignedTechnician?.displayName ?? null,
         inspectionStatus: inspection?.status ?? null,
+        finishedOn: inspection ? finishedOn(inspection) : null,
         stopStatus: stop.status,
         bookedInJobber: Boolean(inspection?.jobberVisitId ?? stop.jobberVisitId),
         fromJobber: false,
@@ -217,6 +229,7 @@ export class QuarterCoverageService {
         scheduledOn: dayOf(inspection.scheduledAt),
         technician: inspection.assignments[0]?.technician.displayName ?? null,
         inspectionStatus: inspection.status,
+        finishedOn: finishedOn(inspection),
         stopStatus: null,
         bookedInJobber: Boolean(inspection.jobberVisitId),
         fromJobber: true,
@@ -312,4 +325,13 @@ export class QuarterCoverageService {
       ),
     };
   }
+}
+
+/**
+ * The same reading for the dashboard's quarter card (the office, 2026-12-10:
+ * the card said 389 of 393 while this tab said 389 of 409), so the two never
+ * count differently. Nothing here is held between calls.
+ */
+export function readQuarterCoverage(prisma: PrismaService, organizationId: string, planId: string, now?: Date) {
+  return new QuarterCoverageService(prisma).coverage(organizationId, planId, now);
 }

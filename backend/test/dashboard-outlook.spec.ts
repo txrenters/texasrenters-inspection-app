@@ -4,6 +4,7 @@ import {
   outlookQuarters,
   outlookWindow,
   workingDaysFrom,
+  type OutlookCoverageRow,
   type OutlookInput,
   type OutlookStopRow,
 } from '../src/admin/dashboard-outlook';
@@ -27,6 +28,7 @@ function input(over: Partial<OutlookInput> = {}): OutlookInput {
     inProgressStatus: 'IN_PROGRESS',
     plans: [],
     stops: [],
+    coverage: new Map(),
     load: [],
     earliestUnassignedOn: null,
     ...over,
@@ -149,6 +151,8 @@ describe('a quarter plan', () => {
     expect(quarter).toMatchObject({
       label: 'Q4 2026',
       phase: 'CURRENT',
+      counts: 'VISITS',
+      noVisit: 0,
       startsOn: '2026-09-21',
       endsOn: '2026-12-31',
       done: 2,
@@ -174,6 +178,75 @@ describe('a quarter plan', () => {
 
   it('puts planned stops that are not booked on their day of the schedule', () => {
     expect(outlook.days.find((item) => item.date === '2026-12-01')!.planned).toBe(3); // another plan's too
+  });
+});
+
+describe('this quarter, counted as its Coverage tab counts it', () => {
+  const Q3 = { ...Q4, id: 'plan-q3', quarterNumber: 3, quarterStartsOn: day('2026-07-01'), startsOn: null };
+  const place = (
+    group: OutlookCoverageRow['group'],
+    detail: OutlookCoverageRow['detail'],
+    scheduledOn: string | null = null,
+    finishedOn: string | null = null,
+  ): OutlookCoverageRow => ({ group, detail, visit: { scheduledOn, finishedOn } });
+  const outlook = buildOutlook(
+    input({
+      plans: [Q3, Q4],
+      stops: [
+        // An ended lease's stop still on Jobber's Unscheduled list, and a stop
+        // whose property was done by a visit booked straight in Jobber: the
+        // two the card called "not scheduled" on 2026-12-10.
+        stop({ status: 'UNSCHEDULED' }),
+        stop({ status: 'UNSCHEDULED' }),
+        stop({ planId: 'plan-q3', status: 'PUBLISHED', inspection: booked('2026-08-04', 'COMPLETED') }),
+        stop({ planId: 'plan-q3', status: 'UNSCHEDULED' }),
+      ],
+      coverage: new Map([
+        [
+          'plan-q4',
+          [
+            place('COMPLETED', 'IN_REVIEW', '2026-11-10', '2026-11-10'),
+            // Sent in the day after its day: the work line has it then.
+            place('COMPLETED', 'FINISHED', '2026-11-12', '2026-11-13'),
+            place('SCHEDULED', 'PAST_DUE', '2026-11-13'),
+            place('SCHEDULED', 'UPCOMING', '2026-11-19'),
+            place('NOT_SCHEDULED', 'NOT_SENT', '2026-12-01'),
+            place('NOT_SCHEDULED', 'NO_DAY'),
+            place('NOT_SCHEDULED', 'NEEDS_PERSON'),
+            // Joined the package after the quarter was built, and one taken out.
+            { group: 'NONE', detail: 'NOT_PLANNED', visit: null },
+            place('NONE', 'EXCLUDED'),
+          ],
+        ],
+      ]),
+    }),
+  );
+  const q4 = outlook.quarters.find((quarter) => quarter.label === 'Q4 2026')!;
+  const q3 = outlook.quarters.find((quarter) => quarter.label === 'Q3 2026')!;
+
+  it('counts every property in the package once, by the visit that speaks for it, and none of the stops', () => {
+    expect(q4).toMatchObject({
+      counts: 'PROPERTIES',
+      done: 2,
+      booked: 2,
+      planned: 1,
+      notScheduled: 2,
+      noVisit: 2,
+      total: 9,
+    });
+  });
+
+  it('draws the plan and the work from the same properties', () => {
+    expect(q4.dueByToday).toBe(3); // the 10th, 12th and 13th
+    expect(q4.progress).toEqual([
+      { date: '2026-11-10', count: 1 },
+      { date: '2026-11-13', count: 2 },
+    ]);
+    expect(q4.plan.at(-1)).toEqual({ date: '2026-12-01', count: 5 });
+  });
+
+  it('keeps counting a closed quarter by its stops: today’s package is not the one it had', () => {
+    expect(q3).toMatchObject({ phase: 'PAST', counts: 'VISITS', done: 1, notScheduled: 1, noVisit: 0, total: 2 });
   });
 });
 

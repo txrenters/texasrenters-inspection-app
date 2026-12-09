@@ -22,6 +22,7 @@ const visit = (overrides: Partial<CoverageVisit> = {}): CoverageVisit => ({
   scheduledOn: '2026-10-06',
   technician: 'Sam Tech',
   inspectionStatus: 'REVIEW_REQUIRED',
+  finishedOn: '2026-10-06',
   stopStatus: 'PUBLISHED',
   bookedInJobber: true,
   fromJobber: false,

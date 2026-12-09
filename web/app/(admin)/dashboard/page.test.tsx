@@ -97,11 +97,13 @@ const outlook: AdminDashboardOutlook = {
       planStatus: 'PUBLISHED',
       startsOn: '2026-10-01',
       endsOn: '2026-12-31',
+      counts: 'PROPERTIES',
       total: 600,
       done: 300,
       booked: 200,
       planned: 80,
-      notScheduled: 20,
+      notScheduled: 2,
+      noVisit: 18,
       dueByToday: 280,
       plan: [{ date: '2026-12-18', count: 580 }],
       progress: [
@@ -116,11 +118,13 @@ const outlook: AdminDashboardOutlook = {
       planStatus: 'DRAFT',
       startsOn: '2027-01-01',
       endsOn: '2027-03-31',
+      counts: 'PROPERTIES',
       total: 610,
       done: 0,
       booked: 0,
       planned: 540,
       notScheduled: 70,
+      noVisit: 0,
       dueByToday: 0,
       plan: [],
       progress: [],
@@ -263,7 +267,11 @@ describe('the classic dashboard', () => {
   it('shows each quarter’s plan and this quarter’s pace', () => {
     mount('classic');
     const quarters = screen.getByRole('region', { name: 'TBP by quarter' });
-    expect(within(quarters).getByText('300 done · 200 booked · 80 planned, not booked · 20 not scheduled')).toBeTruthy();
+    expect(
+      within(quarters).getByText('300 done · 200 booked · 80 planned, not booked · 2 not scheduled · 18 with no Q4 2026 visit'),
+    ).toBeTruthy();
+    // Counted by property, as the plan's Coverage tab counts it.
+    expect(within(quarters).getByText(/300 of 600 properties/)).toBeTruthy();
     expect(within(quarters).getByText('Draft plan')).toBeTruthy();
     expect(within(quarters).getByText(/on course to finish Tuesday, December 22/)).toBeTruthy();
     expect(

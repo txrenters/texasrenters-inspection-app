@@ -46,6 +46,7 @@ import {
   visitZone,
   zoneNumberOf,
   type AdminDashboardOutlook,
+  type QuarterCoverageProperty,
   JOB_INSPECTION_LABEL,
   JOB_INSPECTION_TYPES,
   formatJobNumber,
@@ -79,6 +80,7 @@ import {
 import { ApplicationError } from '../common/errors';
 import { moveStopWithVisit } from '../planning/move-stop-with-visit';
 import { answerByMove, withdrawRescheduleRequests } from '../common/reschedule-requests';
+import { readQuarterCoverage } from '../planning/quarter-coverage.service';
 import { TBP_TITLE_MARKER } from '../planning/tbp-plan.service';
 import { isAllowedPhotoWidth, resizeImage } from '../common/image-resizing';
 import { inspectedAreaWhere } from '../common/inspected-areas';
@@ -713,6 +715,15 @@ export class AdminService {
           },
         })
       : [];
+    // This quarter and the next are counted as their plan's Coverage tab counts
+    // them, one plan at a time: the session pool is small. A closed quarter
+    // keeps counting its stops, since today's package is not the one it had.
+    const coverage = new Map<string, QuarterCoverageProperty[]>();
+    for (const { year, quarter, phase } of quarters) {
+      const plan = plans.find((candidate) => candidate.quarterYear === year && candidate.quarterNumber === quarter);
+      if (phase === 'PAST' || !plan) continue;
+      coverage.set(plan.id, (await readQuarterCoverage(this.prisma, organizationId, plan.id)).properties);
+    }
     return buildOutlook({
       today,
       inspections: counts.map((row) => ({
@@ -725,6 +736,7 @@ export class AdminService {
       inProgressStatus: InspectionStatus.IN_PROGRESS,
       plans,
       stops,
+      coverage,
       load: load.map(({ assignments: [assignment] }) =>
         assignment
           ? { technicianId: assignment.technicianId, name: assignment.technician.displayName }

@@ -59,6 +59,8 @@ export interface CoverageVisit {
   technician: string | null;
   /** The inspection's status; null when no inspection exists. */
   inspectionStatus: string | null;
+  /** The Texas day it was sent in, or closed some other way; null until it is done. */
+  finishedOn: string | null;
   /** The stop's status: PUBLISHED, UNSCHEDULED, EXCLUDED and so on; null for a Jobber-only visit. */
   stopStatus: string | null;
   /** Jobber has a visit for it. */

@@ -16,10 +16,12 @@ const NOW = new Date('2026-11-20T03:00:00Z');
 
 const day = (value: string) => new Date(`${value}T00:00:00.000Z`);
 
-const inspection = (id: string, status: string, scheduledOn: string, jobber = true) => ({
+const inspection = (id: string, status: string, scheduledOn: string, jobber = true, submittedAt: string | null = null) => ({
   id,
   status,
   scheduledAt: day(scheduledOn),
+  submittedAt: submittedAt ? new Date(submittedAt) : null,
+  completedAt: null,
   jobberVisitId: jobber ? `visit-${id}` : null,
   assignments: [{ technician: { displayName: 'Sam Tech' } }],
 });
@@ -52,7 +54,10 @@ const stop = (
 });
 
 const STOPS = [
-  stop('s-review', 'REVIEW', 'PUBLISHED', { inspection: inspection('i-review', 'REVIEW_REQUIRED', '2026-10-06') }),
+  // Sent in at 8:30 p.m. Texas on its day, which is the next day in UTC.
+  stop('s-review', 'REVIEW', 'PUBLISHED', {
+    inspection: inspection('i-review', 'REVIEW_REQUIRED', '2026-10-06', true, '2026-10-07T01:30:00Z'),
+  }),
   stop('s-done', 'DONE', 'PUBLISHED', { inspection: inspection('i-done', 'COMPLETED', '2026-09-22') }),
   stop('s-late', 'LATE', 'PUBLISHED', { inspection: inspection('i-late', 'SCHEDULED', '2026-11-16', false) }),
   // Its day is yesterday in UTC but today in Texas.
@@ -183,12 +188,20 @@ describe('a quarter’s coverage', () => {
   });
 
   it('puts a submitted visit under completed, waiting for review, and a finished one as finished', async () => {
-    expect(await placeOf('REVIEW')).toMatchObject({ group: 'COMPLETED', detail: 'IN_REVIEW' });
+    expect(await placeOf('REVIEW')).toMatchObject({
+      group: 'COMPLETED',
+      detail: 'IN_REVIEW',
+      visit: expect.objectContaining({ finishedOn: '2026-10-06' }),
+    });
     expect(await placeOf('DONE')).toMatchObject({
       group: 'COMPLETED',
       detail: 'FINISHED',
       visit: expect.objectContaining({ inspectionId: 'i-done', scheduledOn: '2026-09-22', technician: 'Sam Tech' }),
     });
+  });
+
+  it('gives a visit no finishing day until it is done', async () => {
+    expect((await placeOf('LATE'))?.visit?.finishedOn).toBeNull();
   });
 
   it('puts a booked visit under scheduled, and calls it past its day only once the Texas day has gone', async () => {
