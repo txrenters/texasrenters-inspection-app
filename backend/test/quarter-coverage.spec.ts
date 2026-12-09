@@ -1,5 +1,5 @@
 import type { PrismaService } from '../src/common/prisma.service';
-import { QuarterCoverageService } from '../src/planning/quarter-coverage.service';
+import { benefitPackageQuarter, QuarterCoverageService } from '../src/planning/quarter-coverage.service';
 
 /**
  * Where every property in the benefit package stands for a quarter (the office,
@@ -107,6 +107,27 @@ const JOBBER_VISITS = [
   },
 ];
 
+/** Visits Jobber completed under the programme's name that no inspection holds, as the sync kept them. */
+const doneInJobber = (buildingId: string, title: string, startAt: string, jobNumber = '21079') => ({
+  buildingId,
+  title,
+  startAt,
+  completedAt: startAt.replace(/T\d\d/, 'T23'),
+  jobNumber,
+  technician: 'Jo Field',
+});
+
+const DONE_IN_JOBBER = [
+  // The quarter's filter change and pest control, booked beside a move-in.
+  doneInJobber('JOBBERDONE', 'Somewhere - Zone 4 - Q4 TBP Filter Change + Pest Control', '2026-11-19T15:00:00Z'),
+  // No year, done a few days before the quarter began: the coming Q4.
+  doneInJobber('EARLYQ4', 'Zone 1 - Q4 TBP Filter Change + Pest Control', '2026-09-29T15:00:00Z', '20658'),
+  // Last quarter's, done late: not this quarter's.
+  doneInJobber('NODAY', 'Zone 2 - Q3 TBP Filter Change + Pest Control', '2026-10-02T15:00:00Z'),
+  // Done here already, with a report: the report speaks for it.
+  doneInJobber('DONE', 'Zone 2 - Q4 Tenant Benefit Package', '2026-11-30T15:00:00Z'),
+];
+
 const tenancy = (
   buildingId: string,
   options: { id?: string; enrolled?: string; active?: boolean; zone?: string; firstSyncedAt?: string } = {},
@@ -128,6 +149,9 @@ const TENANCIES = [
   tenancy('NEWLEASE', { firstSyncedAt: '2026-11-14T08:00:00Z' }),
   // Joined after the quarter was built: in no plan.
   tenancy('JOINER', { zone: 'Zone 3', firstSyncedAt: '2026-10-20T08:00:00Z' }),
+  // Joined after it too, and Jobber did their visits.
+  tenancy('JOBBERDONE', { firstSyncedAt: '2026-11-18T08:00:00Z' }),
+  tenancy('EARLYQ4', { firstSyncedAt: '2026-09-25T08:00:00Z' }),
   // Two enrolled units.
   tenancy('UNITS', { id: 't-UNITS-1' }),
   tenancy('UNITS', { id: 't-UNITS-2' }),
@@ -150,6 +174,7 @@ function build(options: { plan?: typeof Q4 | null } = {}) {
     },
     tbpQuarterPlanStop: { findMany: jest.fn().mockResolvedValue(STOPS) },
     inspection: { findMany: jest.fn().mockResolvedValue(JOBBER_VISITS) },
+    $queryRaw: jest.fn().mockResolvedValue(DONE_IN_JOBBER),
     propertywareTenant: {
       findMany: jest.fn(({ where }: { where: { isActive?: boolean; propertywareBuildingId: In } }) =>
         Promise.resolve(
@@ -282,6 +307,63 @@ describe('a quarter’s coverage', () => {
     );
   });
 
+  it('counts a visit Jobber completed under the programme’s name that never became an inspection', async () => {
+    expect(await placeOf('JOBBERDONE')).toMatchObject({
+      group: 'COMPLETED',
+      detail: 'FINISHED',
+      // Jobber did it: adding it to the plan would send somebody twice.
+      missingLeases: 1,
+      missingLeaseAction: null,
+      visit: {
+        stopId: null,
+        inspectionId: null,
+        inspectionType: null,
+        scheduledOn: '2026-11-19',
+        technician: 'Jo Field',
+        inspectionStatus: null,
+        finishedOn: '2026-11-19',
+        stopStatus: null,
+        bookedInJobber: true,
+        fromJobber: true,
+        previousLease: false,
+        note: null,
+        doneInJobber: { jobNumber: '21079' },
+      },
+    });
+    expect(await placeOf('EARLYQ4')).toMatchObject({
+      group: 'COMPLETED',
+      visit: expect.objectContaining({ scheduledOn: '2026-09-29', doneInJobber: { jobNumber: '20658' } }),
+    });
+  });
+
+  it('leaves a Jobber visit naming another quarter out, and a report on file over a visit done only in Jobber', async () => {
+    expect(await placeOf('NODAY')).toMatchObject({ group: 'NOT_SCHEDULED', visit: expect.objectContaining({ doneInJobber: null }) });
+    expect(await placeOf('DONE')).toMatchObject({
+      group: 'COMPLETED',
+      visit: expect.objectContaining({ inspectionId: 'i-done', doneInJobber: null }),
+    });
+  });
+
+  it('reads Jobber’s completed visits from what the sync kept, leaving any an inspection holds to it', async () => {
+    const { service, prisma } = build();
+    await service.coverage(ORG, Q4.id, NOW);
+
+    const [strings, ...values] = prisma.$queryRaw.mock.calls[0] as [TemplateStringsArray, ...unknown[]];
+    const sql = strings.join('?');
+    expect(values).toEqual([
+      ORG,
+      '(tenant benefit package|\\mtbp\\M)',
+      // A quarter either side, for a title that names no year.
+      '2026-07-01T00:00:00.000Z',
+      '2027-04-01T00:00:00.000Z',
+    ]);
+    expect(sql).toContain('FROM "JobberVisitImport" visit');
+    expect(sql).toContain('link.status = \'LINKED\'');
+    expect(sql).toContain('visit."inspectionId" IS NULL');
+    expect(sql).toContain("visit.payload->>'visitStatus' = 'COMPLETED'");
+    expect(sql).toContain('inspection."jobberVisitId" = visit."jobberVisitId"');
+  });
+
   it('counts the enrolled leases the plan has no stop for -- an excluded stop is one it has', async () => {
     const coverage = await build().service.coverage(ORG, Q4.id, NOW);
     const missing = Object.fromEntries(coverage.properties.map((property) => [property.buildingId, property.missingLeases]));
@@ -327,6 +409,8 @@ describe('a quarter’s coverage', () => {
       'NEWLEASE',
       'REBOOKED',
       'DONE',
+      'EARLYQ4',
+      'JOBBERDONE',
       'LATE',
       'TODAY',
       'BOOKEDOLD',
@@ -353,6 +437,21 @@ describe('a quarter’s coverage', () => {
         visit: expect.objectContaining({ inspectionId: 'i-gone', scheduledOn: '2026-11-25' }),
       },
     ]);
+  });
+
+  it('reads the quarter a benefit-package title names, with or without its year', () => {
+    expect(benefitPackageQuarter('Zone 1 - Q4 2026 Tenant Benefit Package', '2026-11-16')).toBe('Q4 2026');
+    expect(benefitPackageQuarter('Zone 2 - Q4 Tenant Benefit Package', '2026-11-30')).toBe('Q4 2026');
+    expect(benefitPackageQuarter('Zone 3 - Q4 TBP Pest Control + Filter Change', '2026-10-14')).toBe('Q4 2026');
+    // Booked early, in the last days of the year before.
+    expect(benefitPackageQuarter('Zone 1 - Q1 TBP Filter Change + Pest Control', '2026-12-28')).toBe('Q1 2027');
+    // The year written wins, even a mistyped one.
+    expect(benefitPackageQuarter('Zone 2 - Q1 2025 Tenant Benefit Package', '2026-01-28')).toBe('Q1 2025');
+    // Not the programme, or no quarter named.
+    expect(benefitPackageQuarter('Zone 1 - Q4 Filter Drop', '2026-11-16')).toBeNull();
+    expect(benefitPackageQuarter('Zone 1 - TBP Filter Change', '2026-11-16')).toBeNull();
+    expect(benefitPackageQuarter('Zone 1 - General Maintenance - #44705', '2026-11-16')).toBeNull();
+    expect(benefitPackageQuarter(null, '2026-11-16')).toBeNull();
   });
 
   it('refuses a plan of another organization', async () => {

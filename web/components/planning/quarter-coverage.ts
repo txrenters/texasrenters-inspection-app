@@ -85,6 +85,9 @@ export function nextStep(property: QuarterCoverageProperty): string {
     case 'IN_REVIEW':
       return visit?.previousLease ? 'Visited for the previous lease; waiting for the office’s review' : 'Waiting for the office’s review';
     case 'FINISHED':
+      // The filter change and pest control on their own, beside a move-in: Jobber's record is all there is.
+      if (visit?.doneInJobber)
+        return `Done in Jobber${visit.doneInJobber.jobNumber ? ` (job #${visit.doneInJobber.jobNumber})` : ''}, with no inspection here`;
       return visit?.previousLease ? 'Visited for the previous lease; report finished' : 'Report finished';
     case 'PAST_DUE':
       return visit?.bookedInJobber

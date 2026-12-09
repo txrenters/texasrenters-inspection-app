@@ -71,6 +71,12 @@ export interface CoverageVisit {
   previousLease: boolean;
   /** Why it was blocked or excluded, as the plan recorded it. */
   note: string | null;
+  /**
+   * A visit Jobber completed that is no inspection here: the filter change and
+   * pest control on their own, as the office books them beside a move-in, or one
+   * the import never reached. Null for every other visit.
+   */
+  doneInJobber: { jobNumber: string | null } | null;
 }
 
 export interface QuarterCoverageProperty {

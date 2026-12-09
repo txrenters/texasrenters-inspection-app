@@ -28,6 +28,7 @@ const visit = (overrides: Partial<CoverageVisit> = {}): CoverageVisit => ({
   fromJobber: false,
   previousLease: false,
   note: null,
+  doneInJobber: null,
   ...overrides,
 });
 
@@ -243,6 +244,17 @@ describe('the coverage words', () => {
   it('names when a property not in the plan joined', () => {
     expect(nextStep(COVERAGE.properties[5]!)).toBe('On the tenant report since Oct 20, 2026, after the quarter was built');
     expect(nextStep({ ...COVERAGE.properties[5]!, firstOnReport: null })).toBe('Not in this quarter’s plan');
+  });
+
+  it('says a visit done only in Jobber is done there, with its job', () => {
+    const done = (jobNumber: string | null) =>
+      property('9', {
+        detail: 'FINISHED',
+        visit: visit({ stopId: null, inspectionId: null, inspectionType: null, inspectionStatus: null, fromJobber: true, doneInJobber: { jobNumber } }),
+      });
+
+    expect(nextStep(done('21079'))).toBe('Done in Jobber (job #21079), with no inspection here');
+    expect(nextStep(done(null))).toBe('Done in Jobber, with no inspection here');
   });
 
   it('counts the days to the quarter’s end, and none after it', () => {
