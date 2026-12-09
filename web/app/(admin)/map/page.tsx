@@ -55,7 +55,7 @@ import { technicianColors } from '@/lib/technician-colors';
 import { PropertyList } from '@/components/property-list';
 import { buildRoster, isOnTheDay, TechnicianRoster, type RosterEntry } from '@/components/technician-roster';
 import { TechnicianDayPanel } from '@/components/technician-day-panel';
-import type { PlacedByApp } from '@/components/technician-map';
+import type { PlacedByApp, ShownStop } from '@/components/technician-map';
 import { DatePicker } from '@/components/ui/date-picker';
 import { businessTimeOfDay, businessToday } from '@/lib/clock';
 import { motionOf, type Motion } from '@/lib/technician-motion';
@@ -76,6 +76,7 @@ import {
   isWithinOfficeHours,
   OFFICE_HOURS_TEXT,
   type AssignedStop,
+  type DayStretch,
   type TechnicianMapStatusGroup,
   type TechnicianPosition,
   type TechnicianRoute,
@@ -742,6 +743,7 @@ export default function TechnicianMapPage() {
    * map is a shortcut to them and not a second set of rules.
    */
   const canAssign = permissions.has('inspections:assign');
+  const canPlaceProperties = permissions.has('properties:manage');
   const canCreate = permissions.has('inspections:manage');
   const mutations = useAdminMutations();
   const refreshMapDay = useRefreshMapDay();
@@ -753,6 +755,33 @@ export default function TechnicianMapPage() {
   const dateLabel = formatDay(date);
   /** How a sentence names the day: the roster's empty line said "today" for any date. */
   const dayPhrase = date === today ? 'today' : `on ${dateLabel}`;
+
+  /** A stop picked in the day's list: its window opens on the map. */
+  const [shownStop, setShownStop] = useState<ShownStop | null>(null);
+  const showStop = useCallback((stretch: DayStretch) => {
+    const stop = stretch.stop;
+    if (!stop?.id) return;
+    setShownStop((current) => ({
+      id: stop.id!,
+      latitude: stop.latitude,
+      longitude: stop.longitude,
+      request: (current?.request ?? 0) + 1,
+    }));
+  }, []);
+
+  const { locatePropertyFromStop } = mutations;
+  const locateFromStop = useCallback(
+    async (stop: AssignedStop, segmentId: string) => {
+      if (!stop.buildingId) return;
+      try {
+        await locatePropertyFromStop.mutateAsync({ propertyId: stop.buildingId, segmentId });
+        toast.success(`${stop.propertyName} now has a location`);
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : 'The location was not saved.');
+      }
+    },
+    [locatePropertyFromStop],
+  );
 
   const removeStop = useCallback(
     async (stop: AssignedStop, technician: RosterEntry, reason: string) => {
@@ -930,8 +959,11 @@ export default function TechnicianMapPage() {
                   onAddVisit={canAssign || canCreate ? setAddingFor : undefined}
                   onBack={() => selectTechnician(null)}
                   onFocusTechnician={focusTechnician}
+                  onLocateFromStop={canPlaceProperties ? locateFromStop : undefined}
+                  onOpenToday={live ? undefined : () => setDate(today)}
                   onRemoveStop={canAssign ? removeStop : undefined}
                   onSelectStop={selectStop}
+                  onShowStop={showStop}
                   route={route.data ?? null}
                   selectedStopBuildingId={selectedPropertyId}
                   status={pickedStatus}
@@ -1091,8 +1123,11 @@ export default function TechnicianMapPage() {
                 onFollowingChange={setFollowing}
                 onSelectTechnician={selectTechnician}
                 onlyHighlighted={onlyDay}
-                placedByApp={placedByApp}
-                positions={visiblePositions}
+                // Where they are now belongs to today, not to a day that is over.
+                placedByApp={live ? placedByApp : []}
+                positions={live ? visiblePositions : NO_POSITIONS}
+                reading={selectedId ? (timeline.data?.reading ?? null) : null}
+                shownStop={shownStop}
                 projection={selectedId ? (timeline.data?.projection ?? null) : null}
                 properties={properties.data ?? []}
                 route={selectedId ? (route.data ?? null) : null}

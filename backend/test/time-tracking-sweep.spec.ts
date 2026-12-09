@@ -41,14 +41,23 @@ const read = (changed = false) => ({ changed });
 
 const naming = () => ({ nameWaiting: jest.fn().mockResolvedValue({ named: 0, waiting: 0 }) });
 
-function build(rows: unknown[] = TRACKED, recompute: jest.Mock = jest.fn().mockResolvedValue(read())) {
+function build(
+  rows: unknown[] = TRACKED,
+  recompute: jest.Mock = jest.fn().mockResolvedValue(read()),
+  unsplit: unknown[] = [],
+) {
   const groupBy = jest.fn().mockResolvedValue(rows);
-  const prisma = { technicianLocationPing: { groupBy } } as unknown as PrismaService;
+  const findSegments = jest.fn().mockResolvedValue(unsplit);
+  const prisma = {
+    technicianLocationPing: { groupBy },
+    timeSegment: { findMany: findSegments },
+  } as unknown as PrismaService;
   const time = { recomputeDayAutomatically: recompute } as unknown as TimeTrackingService;
   const stops = naming();
   return {
     scheduler: new TimeTrackingScheduler(prisma, time, stops as unknown as StopNamingService),
     groupBy,
+    findSegments,
     recompute,
     stops,
   };
@@ -163,6 +172,55 @@ describe('sweeping', () => {
     await scheduler.sweep(AFTERNOON);
 
     expect(order).toEqual(['read', 'read', 'name']);
+  });
+
+  /**
+   * Days read before the drive and the silence were split (2026-12-10): a
+   * `GENERAL` row with no distance. Each read again once, a few a sweep.
+   */
+  it('reads again, once each, the days read before the drive and the silence were split', async () => {
+    const unsplit = [
+      { organizationId: 'org-1', technicianId: 'tech-1', startedAt: new Date('2026-10-03T15:00:00.000Z') },
+      { organizationId: 'org-1', technicianId: 'tech-1', startedAt: new Date('2026-10-03T19:00:00.000Z') },
+      { organizationId: 'org-1', technicianId: 'tech-1', startedAt: new Date('2026-10-02T15:00:00.000Z') },
+    ];
+    const { scheduler, recompute, findSegments } = build([], jest.fn().mockResolvedValue(read()), unsplit);
+
+    await scheduler.sweep(AFTERNOON);
+    await scheduler.sweep(AFTERNOON);
+
+    expect(recompute.mock.calls).toEqual([
+      ['org-1', 'tech-1', '2026-10-03'],
+      ['org-1', 'tech-1', '2026-10-02'],
+    ]);
+    expect(findSegments.mock.calls[0]![0].where).toMatchObject({
+      category: 'GENERAL',
+      distanceMeters: null,
+      source: 'AUTOMATIC',
+      adjustedAt: null,
+    });
+  });
+
+  it('reads no more than a few such days in one sweep', async () => {
+    const unsplit = Array.from({ length: 20 }, (_, index) => ({
+      organizationId: 'org-1',
+      technicianId: 'tech-1',
+      startedAt: new Date(Date.UTC(2026, 9, 5 - index, 15)),
+    }));
+    const { scheduler, recompute } = build([], jest.fn().mockResolvedValue(read()), unsplit);
+
+    await scheduler.sweep(AFTERNOON);
+
+    expect(recompute).toHaveBeenCalledTimes(TimeTrackingScheduler.READ_AGAIN_PER_SWEEP);
+  });
+
+  it('still names the stops when reading old days again fails', async () => {
+    const { scheduler, stops, findSegments } = build([]);
+    findSegments.mockRejectedValue(new Error('database unreachable'));
+
+    await scheduler.sweep(AFTERNOON);
+
+    expect(stops.nameWaiting).toHaveBeenCalledTimes(1);
   });
 
   /** A month recalculated by hand leaves stops to name, whoever is out today. */

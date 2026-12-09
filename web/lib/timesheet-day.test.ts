@@ -62,6 +62,8 @@ const drive = (key: string, from: number, to: number, fromKey: string | null, to
     endedAt: at(to),
     durationSeconds: (to - from) * 60,
     quietSeconds: 0,
+    kind: 'DRIVING',
+    distanceMeters: null,
     fromKey,
     toKey,
   }) satisfies TimesheetDrive;

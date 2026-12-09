@@ -24,14 +24,20 @@ export interface TimesheetTotal {
   technician: string;
   /** Inside the circle of a property they had a visit at. */
   onsiteSeconds: number;
-  /** On the road between properties: the drive. */
+  /** On the move between places, with positions arriving. */
+  drivingSeconds: number;
+  /**
+   * The phone silent for over five minutes between two places: nobody can say
+   * whether they drove or stood still (the office, 2026-12-10). It was in with
+   * the drive before, and the page called both Driving.
+   */
   generalSeconds: number;
   /**
    * Standing still between properties somewhere that is not one -- the
    * hardware store, a supply run, lunch. Its own figure (the office, 2026-10-17).
    */
   stopSeconds: number;
-  /** All three: the day from the first arrival to the last departure. */
+  /** All four: the day from the first arrival to the last departure. */
   totalSeconds: number;
   /**
    * How much of the total the phone was silent for.
@@ -70,6 +76,12 @@ export interface TimesheetVisit {
   addedByHand: boolean;
   /** Every visit the technician had there that day, the one the time is filed under first. */
   jobs: TimesheetJob[];
+  /**
+   * Jobber's visits there that day that are not among `jobs` -- a work order,
+   * a sign, a filter or pest visit, never an inspection here (2026-12-10).
+   * Absent from a server older than that.
+   */
+  jobber?: { title: string | null; jobNumber: string | null; completed: boolean }[];
 }
 
 /** One visit behind a row: what the technician was there to do. */
@@ -135,7 +147,7 @@ export interface TimesheetStop {
 }
 
 /**
- * The time between two places: a stretch of general time, with the rows it
+ * The time between two places: the drive, or a silence in it, with the rows it
  * ran between named by their keys -- a visit's or a stop's. Both ends the same
  * visit is a step out of the circle and back, not a drive.
  */
@@ -147,6 +159,13 @@ export interface TimesheetDrive {
   endedAt: string;
   durationSeconds: number;
   quietSeconds: number;
+  /**
+   * `DRIVING` on the move; `GENERAL` while the phone was silent. A row read
+   * before 2026-12-10 is `DRIVING` with its silence in `quietSeconds`.
+   */
+  kind: 'DRIVING' | 'GENERAL';
+  /** Along the drive, or straight across the silence. Null on an older row. */
+  distanceMeters: number | null;
   fromKey: string | null;
   toKey: string | null;
 }

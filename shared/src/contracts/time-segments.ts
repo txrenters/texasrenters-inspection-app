@@ -61,19 +61,28 @@ export interface SegmentFix {
 }
 
 /**
- * `DRIVING` is no longer written. Everything away from a property is general
- * time, and rows from before that are added into it wherever they are read --
- * except a stop: somewhere that is not a property, where the technician stood
- * still long enough to be doing something there (the office, 2026-10-17: a
- * supply run to the hardware store). A stop is its own figure on the
- * timesheet, so general time is the drive.
+ * The four kinds of time between the first arrival and the last departure
+ * (the office, 2026-12-10, approving the separated day):
+ *
+ * - `ONSITE`: inside the circle of a property on their day.
+ * - `STOP`: still for five minutes or more somewhere that is not one -- the
+ *   hardware store, a supply run, lunch (the office, 2026-10-17).
+ * - `DRIVING`: on the move between places, with positions arriving.
+ * - `GENERAL`: the phone sent nothing for longer than `maxFixGapSeconds`
+ *   between two places, so nobody can say whether they drove or stood still.
+ *   Shown, never guessed.
+ *
+ * Between 2026-10-17 and 2026-12-10 the drive and the silence were one figure,
+ * `GENERAL`, and the console called it Driving -- a day with four hours of a
+ * quiet phone read as five hours behind the wheel. A day read again is split;
+ * the sweep re-reads the days still kept (`TimeTrackingScheduler`).
  */
 export type TimeSegmentCategory = 'ONSITE' | 'DRIVING' | 'GENERAL' | 'STOP';
 
-/** A stretch of the day: at one property, at a stop, or on the road between. */
+/** A stretch of the day: at one property, at a stop, on the road, or not known. */
 export interface LedgerStretch {
-  category: 'ONSITE' | 'GENERAL' | 'STOP';
-  /** The property the technician was at. Null for general time and stops. */
+  category: TimeSegmentCategory;
+  /** The property the technician was at. Null for everything but on site. */
   fenceId: string | null;
   /** Where a stop was: the middle of the fixes that made it. Only on a stop. */
   position?: { latitude: number; longitude: number };
@@ -89,6 +98,13 @@ export interface LedgerStretch {
    * is, but it is not the same kind of answer.
    */
   quietSeconds: number;
+  /**
+   * How far: along the positions for a drive, and in a straight line from the
+   * last position before a silence to the first after it for general time --
+   * "silent 37 min and 6 km apart" is what says they went somewhere. Absent on
+   * site and at a stop.
+   */
+  distanceMeters?: number;
 }
 
 export interface DayLedger {
@@ -332,8 +348,8 @@ interface Run {
  * `fixes` must be in time order and belong to one technician; `fences` are the
  * properties they are due at that day. The answer runs from the first arrival
  * to the last departure and has no holes in it: each stretch is on site at one
- * property, a stop somewhere that is not one, or general time on the road
- * between them.
+ * property, a stop somewhere that is not one, a drive between them, or general
+ * time, when the phone was silent between two places.
  *
  * **The drive in and the drive home are not in it.** The day starts when the
  * technician first arrives at a property and ends when they leave the last
@@ -437,40 +453,101 @@ export function computeDayLedger(
   let lastOnsite = joined.length - 1;
   while (joined[lastOnsite]!.place === null) lastOnsite -= 1;
 
-  // Between properties, where the technician stood still somewhere is a stop
-  // and the rest is the drive. Only between: before the first arrival and
-  // after the last departure is not the day (the office, 2026-10-17).
+  // Between properties, where the technician stood still somewhere is a stop,
+  // and the rest is the drive and the silences in it. Only between: before the
+  // first arrival and after the last departure is not the day (the office,
+  // 2026-10-17).
   const stopFixes = fixes.filter(
     (fix) => fix.accuracyMeters === null || fix.accuracyMeters <= settings.stopMaxAccuracyMeters,
   );
   const stretches: LedgerStretch[] = [];
+  const between = (from: number, to: number) => betweenPlaces(usableFixes, from, to, settings);
   for (const run of joined.slice(firstOnsite, lastOnsite + 1)) {
     if (run.place !== null) {
       stretches.push(stretchOf(run, 'ONSITE'));
       continue;
     }
-    const stops = stopsBetween(stopFixes, run.from, run.to, fences, settings);
-    if (!stops.length) {
-      stretches.push(stretchOf(run, 'GENERAL'));
-      continue;
-    }
-    // The silences inside the drive, given to whichever piece they fell in.
-    const quiet = (from: number, to: number) => quietBetween(usableFixes, from, to, settings);
-    const drive = (start: number, end: number) =>
-      stretchOf({ place: null, from: start, to: end, quietSeconds: quiet(start, end) }, 'GENERAL');
     let from = run.from;
-    for (const stop of stops) {
-      if (stop.from > from) stretches.push(drive(from, stop.from));
+    for (const stop of stopsBetween(stopFixes, run.from, run.to, fences, settings)) {
+      if (stop.from > from) stretches.push(...between(from, stop.from));
+      const quietSeconds = quietBetween(usableFixes, stop.from, stop.to, settings);
       stretches.push({
-        ...stretchOf({ place: null, from: stop.from, to: stop.to, quietSeconds: quiet(stop.from, stop.to) }, 'STOP'),
+        ...stretchOf({ place: null, from: stop.from, to: stop.to, quietSeconds }, 'STOP'),
         position: stop.position,
       });
       from = stop.to;
     }
-    if (run.to > from) stretches.push(drive(from, run.to));
+    if (run.to > from) stretches.push(...between(from, run.to));
   }
 
   return { stretches, discardedFixes };
+}
+
+/**
+ * The time between two places, cut where the phone went silent.
+ *
+ * Every gap between usable fixes longer than `maxFixGapSeconds` is general
+ * time, from the last fix before it to the first after; the rest is the
+ * drive. A pause shorter than that -- a red light, a gate, a queue at a
+ * junction -- stays in the drive, because positions kept arriving through it.
+ * The same gaps `quietBetween` counts, so a day's general time is the silence
+ * its stretches already carried as `quietSeconds` before the two were split.
+ */
+function betweenPlaces(
+  fixes: readonly SegmentFix[],
+  from: number,
+  to: number,
+  settings: SegmentSettings,
+): LedgerStretch[] {
+  const pieces: LedgerStretch[] = [];
+  let cursor = from;
+  const drive = (start: number, end: number) => {
+    const durationSeconds = Math.round((end - start) / 1000);
+    if (durationSeconds <= 0) return;
+    pieces.push({
+      category: 'DRIVING',
+      fenceId: null,
+      startedAt: start,
+      endedAt: end,
+      durationSeconds,
+      quietSeconds: 0,
+      distanceMeters: Math.round(pathMeters(fixes, start, end)),
+    });
+  };
+  for (let index = 1; index < fixes.length; index += 1) {
+    const before = fixes[index - 1]!;
+    const after = fixes[index]!;
+    if (after.at <= from || before.at >= to || (after.at - before.at) / 1000 <= settings.maxFixGapSeconds) continue;
+    const silentFrom = Math.max(before.at, from);
+    const silentTo = Math.min(after.at, to);
+    drive(cursor, silentFrom);
+    const durationSeconds = Math.round((silentTo - silentFrom) / 1000);
+    if (durationSeconds > 0)
+      pieces.push({
+        category: 'GENERAL',
+        fenceId: null,
+        startedAt: silentFrom,
+        endedAt: silentTo,
+        durationSeconds,
+        quietSeconds: durationSeconds,
+        distanceMeters: Math.round(haversineMeters(before, after)),
+      });
+    cursor = Math.max(cursor, silentTo);
+  }
+  drive(cursor, to);
+  return pieces;
+}
+
+/** How far the positions between two moments went, fix to fix. */
+function pathMeters(fixes: readonly SegmentFix[], from: number, to: number): number {
+  let metres = 0;
+  for (let index = 1; index < fixes.length; index += 1) {
+    const before = fixes[index - 1]!;
+    const after = fixes[index]!;
+    if (before.at < from || after.at > to) continue;
+    metres += haversineMeters(before, after);
+  }
+  return metres;
 }
 
 function stretchOf(run: Run, category: LedgerStretch['category']): LedgerStretch {
@@ -603,8 +680,19 @@ export function withoutIntervals(
     const piece = (to: number) => {
       const durationSeconds = Math.round((to - from) / 1000);
       if (durationSeconds <= 0) return;
+      // A drive is cut by length; a silence's straight line belongs to the
+      // whole of it and means nothing for a piece.
+      const { distanceMeters, ...rest } = stretch;
+      const whole = durationSeconds === stretch.durationSeconds;
       pieces.push({
-        ...stretch,
+        ...rest,
+        ...(distanceMeters === undefined
+          ? {}
+          : whole
+            ? { distanceMeters }
+            : stretch.category === 'DRIVING' && stretch.durationSeconds
+              ? { distanceMeters: Math.round((distanceMeters * durationSeconds) / stretch.durationSeconds) }
+              : {}),
         startedAt: from,
         endedAt: to,
         durationSeconds,

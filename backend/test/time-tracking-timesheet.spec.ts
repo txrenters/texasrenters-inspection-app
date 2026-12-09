@@ -42,6 +42,7 @@ const segment = (
   endedAt: at(toMinutes),
   durationSeconds: (toMinutes - fromMinutes) * 60,
   quietSeconds: 0,
+  distanceMeters: null,
   source: 'AUTOMATIC',
   adjustedAt: null,
   technician: { displayName: technicianId === 'tech-1' ? 'Moses' : 'Kevin' },
@@ -84,7 +85,7 @@ const sheetHarness = (segments: unknown[], inspections: unknown[] = []) => {
 };
 
 describe('the timesheet', () => {
-  it('totals each technician: on site, general time, and the two together', async () => {
+  it('totals each technician: on site, the drive, and the whole day', async () => {
     const { service } = sheetHarness([
       segment('tech-1', 'ONSITE', 0, 60),
       segment('tech-1', 'GENERAL', 60, 75),
@@ -96,7 +97,8 @@ describe('the timesheet', () => {
 
     expect(sheet.totals.find((total) => total.technicianId === 'tech-1')).toMatchObject({
       onsiteSeconds: 5_400,
-      generalSeconds: 900,
+      drivingSeconds: 900,
+      generalSeconds: 0,
       totalSeconds: 6_300,
     });
     // Sorted by who worked longest, which is the order a payroll run reads in.
@@ -128,7 +130,7 @@ describe('the timesheet', () => {
       quietSeconds: 300,
       stays: 3,
     });
-    expect(sheet.totals[0]!.generalSeconds).toBe(4 * 60);
+    expect(sheet.totals[0]!.drivingSeconds).toBe(4 * 60);
   });
 
   it('keeps two properties, and two technicians at one property, apart', async () => {
@@ -183,17 +185,58 @@ describe('the timesheet', () => {
     expect(sheet.visits[0]!.leftAt).toBe(at(90).toISOString());
   });
 
-  /**
-   * The office reads everything away from a property as one figure. `DRIVING`
-   * is only on rows from before the day was read whole, and belongs in it.
-   */
-  it('counts driving from older rows as general time, and lists it as no visit', async () => {
+  /** The oldest rows, from before the day was read whole, were the drive. */
+  it('counts driving from older rows as the drive, and lists it as no visit', async () => {
     const { service } = sheetHarness([segment('tech-1', 'DRIVING', 0, 10), segment('tech-1', 'GENERAL', 10, 15)]);
 
     const sheet = await service.timesheet(USER, { date: DAY });
 
-    expect(sheet.totals[0]!.generalSeconds).toBe(900);
+    expect(sheet.totals[0]).toMatchObject({ drivingSeconds: 900, generalSeconds: 0 });
     expect(sheet.visits).toEqual([]);
+  });
+
+  /**
+   * The office, 2026-12-10: a day with four hours of silent phone read as five
+   * hours of driving. A silence is general time, and the drive is the rest.
+   */
+  it('counts a silence as general time, apart from the drive', async () => {
+    const { service } = sheetHarness([
+      segment('tech-1', 'ONSITE', 0, 15),
+      segment('tech-1', 'DRIVING', 15, 24, { distanceMeters: 6_000 }),
+      segment('tech-1', 'GENERAL', 24, 289, { quietSeconds: 265 * 60, distanceMeters: 8_000 }),
+      segment('tech-1', 'ONSITE', 289, 326, ELSEWHERE),
+    ]);
+
+    const sheet = await service.timesheet(USER, { date: DAY });
+
+    expect(sheet.totals[0]).toMatchObject({
+      onsiteSeconds: 52 * 60,
+      drivingSeconds: 9 * 60,
+      generalSeconds: 265 * 60,
+      totalSeconds: 326 * 60,
+    });
+    expect(sheet.drives.map((drive) => [drive.kind, drive.distanceMeters])).toEqual([
+      ['DRIVING', 6_000],
+      ['GENERAL', 8_000],
+    ]);
+  });
+
+  /**
+   * A row read before the drive and the silence were split carries both, and a
+   * day older than the trail cannot be read again to split it.
+   */
+  it('splits a row from before by the silence it carries', async () => {
+    const { service } = sheetHarness([
+      segment('tech-1', 'ONSITE', 0, 15),
+      segment('tech-1', 'GENERAL', 15, 325, { quietSeconds: 283 * 60 }),
+      segment('tech-1', 'ONSITE', 325, 362, ELSEWHERE),
+    ]);
+
+    const sheet = await service.timesheet(USER, { date: DAY });
+
+    expect(sheet.totals[0]).toMatchObject({ drivingSeconds: 27 * 60, generalSeconds: 283 * 60 });
+    // Listed as the drive it mostly was, with its silence beside it.
+    expect(sheet.drives[0]).toMatchObject({ kind: 'DRIVING', quietSeconds: 283 * 60, distanceMeters: null });
   });
 
   /** Rows written before a stretch had a property of its own. */
@@ -264,7 +307,8 @@ describe('stops away from the properties', () => {
 
     expect(sheet.totals[0]).toMatchObject({
       onsiteSeconds: 90 * 60,
-      generalSeconds: 20 * 60,
+      drivingSeconds: 20 * 60,
+      generalSeconds: 0,
       stopSeconds: 25 * 60,
       totalSeconds: 135 * 60,
     });
@@ -344,6 +388,8 @@ describe('the drive between places', () => {
         endedAt: at(72).toISOString(),
         durationSeconds: 12 * 60,
         quietSeconds: 120,
+        kind: 'DRIVING',
+        distanceMeters: null,
         fromKey: visitKey('b1'),
         toKey: stop.id,
       },
@@ -538,6 +584,7 @@ describe('correcting the time at a property', () => {
       technicianId: 'tech-1',
       changed: true,
       onsiteSeconds: 0,
+      drivingSeconds: 0,
       generalSeconds: 0,
       stopSeconds: 0,
       fixesRead: 0,
@@ -696,5 +743,69 @@ describe('correcting the time at a property', () => {
       actorUserId: 'admin-1',
       metadata: { beforeSeconds: 2_100, afterSeconds: 3_600, stretchesMerged: 2 },
     });
+  });
+});
+
+/**
+ * A Jobber visit counts as on site (2026-12-10), and a row whose property the
+ * app has no job at says what Jobber had them there for.
+ */
+describe('what a row was for, by Jobber', () => {
+  const jobberHarness = (segments: unknown[], places: unknown[], inspections: unknown[] = []) => {
+    const prisma = {
+      timeSegment: { findMany: jest.fn().mockResolvedValue(segments) },
+      inspection: { findMany: jest.fn().mockResolvedValue(inspections) },
+    } as unknown as PrismaService;
+    const jobberPlacesOn = jest.fn().mockResolvedValue(new Map([['tech-1', places]]));
+    return { service: new TimeTrackingService(prisma, { jobberPlacesOn } as never), jobberPlacesOn };
+  };
+  const place = (overrides: Record<string, unknown> = {}) => ({
+    jobberVisitId: 'jv-1',
+    inspectionId: null,
+    buildingId: 'b1',
+    title: 'General Maintenance',
+    jobNumber: '21257',
+    completed: true,
+    ...overrides,
+  });
+
+  it('names the Jobber visit behind a row with no job here', async () => {
+    const { service } = jobberHarness([segment('tech-1', 'ONSITE', 0, 55, { inspectionId: null })], [place()]);
+
+    const sheet = await service.timesheet(USER, { date: DAY });
+
+    expect(sheet.visits[0]!.jobber).toEqual([{ title: 'General Maintenance', jobNumber: '21257', completed: true }]);
+  });
+
+  it('does not name a Jobber visit twice when it is the row’s own job', async () => {
+    const { service } = jobberHarness(
+      [segment('tech-1', 'ONSITE', 0, 55)],
+      [place({ inspectionId: 'insp-1' })],
+      [
+        {
+          id: 'insp-1',
+          inspectionType: 'HVAC',
+          status: 'COMPLETED',
+          jobberVisitTitle: null,
+          propertywareBuildingId: 'b1',
+          scheduledAt: new Date(`${DAY}T00:00:00.000Z`),
+          startedAt: null,
+          submittedAt: null,
+          assignments: [{ technicianId: 'tech-1' }],
+        },
+      ],
+    );
+
+    const sheet = await service.timesheet(USER, { date: DAY });
+
+    expect(sheet.visits[0]!.jobber).toEqual([]);
+  });
+
+  it('leaves out a Jobber visit at another property', async () => {
+    const { service } = jobberHarness([segment('tech-1', 'ONSITE', 0, 55)], [place({ buildingId: 'b9' })]);
+
+    const sheet = await service.timesheet(USER, { date: DAY });
+
+    expect(sheet.visits[0]!.jobber).toEqual([]);
   });
 });

@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import {
   SEGMENT_DEFAULTS,
   type GeocodePrecision,
@@ -13,6 +13,7 @@ import {
 } from '@texasrenters/shared';
 
 import { type AuthenticatedUser, auditActor } from '../common/auth';
+import { businessDate } from '../common/business-day';
 import { ApplicationError } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
 import { withSystemTenant } from '../database/tenant-context';
@@ -21,6 +22,7 @@ import { mostCommon } from '../planning/group-template.service';
 import { GOOGLE_GEOCODE_SOURCE, GoogleGeocodingClient } from './google-geocoding.client';
 import { propertyPosition } from './property-position';
 import { leftBenefitPackage, SERVICE_SWITCHES_SELECT } from './property-service-status';
+import { TimeTrackingService } from '../time-tracking/time-tracking.service';
 
 /**
  * Turns property addresses into points on a map.
@@ -150,7 +152,11 @@ export class PropertyGeocodingService {
    */
   private readonly google = new GoogleGeocodingClient(process.env.GOOGLE_SERVER_API_KEY);
 
-  constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
+  constructor(
+    @Inject(PrismaService) private readonly prisma: PrismaService,
+    /** Reads the stop's day again once the property has a place; absent in unit tests. */
+    @Optional() @Inject(TimeTrackingService) private readonly time?: TimeTrackingService,
+  ) {}
 
   /**
    * One address, one lookup. Returns null when nothing can place it.
@@ -407,6 +413,62 @@ export class PropertyGeocodingService {
       exitRadiusMeters: saved.exitRadiusMeters,
       geofenceMoved: Boolean(saved.latitude && saved.longitude),
     };
+  }
+
+  /**
+   * Put a property where a technician stood (the canvas the office approved on
+   * 2026-12-10): a visit marked done while they stood still at a place the
+   * day could not name, at a property with no location on file to time it
+   * against.
+   *
+   * The stop's own coordinates, read here from the timesheet's row -- not
+   * sent by the page -- become the property's centre, keeping whatever circle
+   * it had. Under `properties:manage` and audited as such, with the stop it
+   * came from. The technician's day is read again at once so the map and the
+   * timesheet count it as on site; other days at the property are read again
+   * by the timesheet's Recalculate.
+   */
+  async locateFromStop(user: AuthenticatedUser, buildingId: string, segmentId: string) {
+    const stop = await this.prisma.timeSegment.findFirst({
+      where: { id: segmentId, organizationId: user.organizationId, category: 'STOP' },
+      select: { id: true, technicianId: true, startedAt: true, placeLatitude: true, placeLongitude: true },
+    });
+    if (!stop || stop.placeLatitude === null || stop.placeLongitude === null)
+      throw new ApplicationError(404, 'STOP_NOT_FOUND', 'That stop was not found, or has no position.');
+    const building = await this.prisma.propertywareBuilding.findFirst({
+      where: { id: buildingId, organizationId: user.organizationId },
+      select: { id: true, geofence: { select: { enterRadiusMeters: true, exitRadiusMeters: true } } },
+    });
+    if (!building) throw new ApplicationError(404, 'PROPERTY_NOT_FOUND', 'That property was not found.');
+
+    const data = {
+      enterRadiusMeters: building.geofence?.enterRadiusMeters ?? SEGMENT_DEFAULTS.enterRadiusMeters,
+      exitRadiusMeters: building.geofence?.exitRadiusMeters ?? SEGMENT_DEFAULTS.exitRadiusMeters,
+      latitude: stop.placeLatitude,
+      longitude: stop.placeLongitude,
+      updatedById: user.id,
+    };
+    await this.prisma.propertyGeofence.upsert({
+      where: { buildingId },
+      create: { organizationId: user.organizationId, buildingId, ...data },
+      update: data,
+      select: { buildingId: true },
+    });
+    await this.prisma.auditLog.create({
+      data: {
+        organizationId: user.organizationId,
+        ...auditActor(user),
+        action: 'PROPERTY_LOCATION_FROM_STOP',
+        entityType: 'PropertywareBuilding',
+        entityId: buildingId,
+        metadata: { segmentId: stop.id, technicianId: stop.technicianId },
+      },
+    });
+
+    const day = businessDate(stop.startedAt);
+    // Never undoes the location: the day is read again by the sweep anyway.
+    await this.time?.recomputeDayAutomatically(user.organizationId, stop.technicianId, day);
+    return { located: true as const, technicianId: stop.technicianId, day };
   }
 
   /**

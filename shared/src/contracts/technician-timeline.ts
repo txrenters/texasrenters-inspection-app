@@ -1,4 +1,6 @@
 import { haversineMeters } from './route-plan.js';
+import type { TimeSegmentCategory } from './time-segments.js';
+import type { TrailStop } from './technician-trail.js';
 
 /**
  * What a technician's day actually looked like, read off their location trail.
@@ -662,4 +664,72 @@ export interface TechnicianDayTimeline {
   }[];
   /** Assigned, but with no coordinate to time them against. */
   untimedInspectionIds: string[];
+  /**
+   * The day as the timesheet reads it (the office, 2026-12-10: "drive time
+   * should indicate drive time, general time should indicate general time").
+   * Null when there is no trail to read.
+   */
+  reading: DayReading | null;
+}
+
+/**
+ * One technician's day in the four kinds of time, read from their positions
+ * by the timesheet's own rule (`computeDayLedger`), so the map and the
+ * timesheet say the same thing about the same day.
+ *
+ * The map used to read the day its own way -- a 100 m circle, only the app's
+ * inspections as places, and two kinds of time -- so its "Driving" was every
+ * minute not at an inspection: the stops, the Jobber visits, a phone silent
+ * for hours, and the morning before the first job.
+ */
+export interface DayReading {
+  /** First arrival to last departure, in order, with no hole in it. */
+  stretches: DayStretch[];
+  /** The properties the day was read against: its inspections and Jobber's visits. */
+  places: DayReadingPlace[];
+  /** The day's first position: before the first arrival is not counted, and the panel says how long that was. */
+  firstFixAt: string | null;
+  /** The day's latest position. */
+  lastFixAt: string | null;
+  totals: {
+    onSiteSeconds: number;
+    drivingSeconds: number;
+    stopSeconds: number;
+    generalSeconds: number;
+    stops: number;
+  };
+}
+
+export interface DayStretch {
+  kind: TimeSegmentCategory;
+  /** The property, on site. */
+  placeId: string | null;
+  startedAt: string;
+  endedAt: string;
+  seconds: number;
+  /** How much of it the phone was silent for. All of it, for general time. */
+  quietSeconds: number;
+  /** Along the positions for a drive; straight across the silence for general time. */
+  distanceMeters: number | null;
+  /**
+   * A stop: where, and what it was once the timesheet's sweep has looked it
+   * up. `id` is the timesheet's own row, which the map pins, or null until the
+   * sweep has written it.
+   */
+  stop: (Pick<TrailStop, 'latitude' | 'longitude' | 'kind' | 'name' | 'address'> & {
+    id: string | null;
+    category: string | null;
+  }) | null;
+}
+
+export interface DayReadingPlace {
+  /** The property. */
+  id: string;
+  name: string;
+  latitude: number;
+  longitude: number;
+  /** The day's inspections there. */
+  inspectionIds: string[];
+  /** Jobber's visits there that are not one of those. */
+  jobber: { jobberVisitId: string; title: string | null; jobNumber: string | null; completed: boolean }[];
 }

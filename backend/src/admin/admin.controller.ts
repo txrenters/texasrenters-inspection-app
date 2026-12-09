@@ -113,6 +113,7 @@ import {
   UpdateAiProviderDto,
   UpdateAiRoutingDto,
   UpdateAiVisualReviewDto,
+  LocatePropertyFromStopDto,
   SetPropertyGeofenceDto,
   UpdateAreaChecklistItemDto,
   UpdateAreaMarkerDto,
@@ -1340,6 +1341,18 @@ export class AdminController {
     @Body() body: SetPropertyGeofenceDto,
   ) {
     return this.propertyGeocoding.setGeofence(request.user, propertyId, body);
+  }
+
+  /** Where a technician stood at a property with no location on file becomes its location. */
+  @Post('properties/:propertyId/location-from-stop')
+  @ApiTags(CONSOLE_MAP_TAG)
+  @RequirePermissions('properties:manage')
+  locatePropertyFromStop(
+    @Req() request: AuthenticatedRequest,
+    @Param('propertyId') propertyId: string,
+    @Body() body: LocatePropertyFromStopDto,
+  ) {
+    return this.propertyGeocoding.locateFromStop(request.user, propertyId, body.segmentId);
   }
 
   /** Back to the defaults, and back onto the geocoded pin. */

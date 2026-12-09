@@ -123,6 +123,62 @@ export function jobberWorkByTechnician(input: JobberMapWorkInput): JobberWorkByT
   return out;
 }
 
+/** A Jobber visit on somebody's day, as a place their time can be at. */
+export interface JobberDayPlace {
+  jobberVisitId: string;
+  /** The inspection here the visit is linked to, whichever day or person it is on. */
+  inspectionId: string | null;
+  /** The property here, or null when its Jobber property is not linked to one. */
+  buildingId: string | null;
+  title: string | null;
+  jobNumber: string | null;
+  completed: boolean;
+}
+
+/**
+ * Every visit Jobber has on the day, under each technician here it names, for
+ * reading their hours (the office, 2026-12-10: a Jobber visit with a property
+ * counts as on site).
+ *
+ * Unlike `jobberWorkByTechnician`, a visit the last sync did not touch is kept.
+ * A day is read again weeks later, when the sync no longer looks that far
+ * back, and the same day has to find the same places or the hours on it move;
+ * a visit since deleted in Jobber is still a house the trail went into.
+ */
+export function jobberPlacesByTechnician(input: {
+  date: string;
+  visits: readonly StoredJobberVisit[];
+  technicians: readonly MapTechnician[];
+  buildingOfProperty: ReadonlyMap<string, string>;
+}): Map<string, JobberDayPlace[]> {
+  const byEmail = new Map(
+    input.technicians
+      .filter((person) => person.email)
+      .map((person) => [person.email!.trim().toLowerCase(), person] as const),
+  );
+  const out = new Map<string, JobberDayPlace[]>();
+  for (const visit of input.visits) {
+    const payload = visit.payload;
+    if (!payload?.startAt || businessDate(new Date(payload.startAt)) !== input.date) continue;
+    const jobNumber = payload.job?.jobNumber;
+    const place: JobberDayPlace = {
+      jobberVisitId: visit.jobberVisitId,
+      inspectionId: visit.inspectionId ?? null,
+      buildingId: (payload.property?.id ? input.buildingOfProperty.get(payload.property.id) : undefined) ?? null,
+      title: payload.title?.trim() || null,
+      jobNumber: jobNumber === null || jobNumber === undefined || jobNumber === '' ? null : String(jobNumber),
+      completed: Boolean(payload.completedAt),
+    };
+    const people = new Set(
+      assignees(payload)
+        .map((entry) => (entry.email ? byEmail.get(entry.email) : undefined))
+        .filter((person): person is MapTechnician => Boolean(person)),
+    );
+    for (const person of people) out.set(person.id, [...(out.get(person.id) ?? []), place]);
+  }
+  return out;
+}
+
 /**
  * The map's roster with each person's Jobber-only visits beside their stops.
  *

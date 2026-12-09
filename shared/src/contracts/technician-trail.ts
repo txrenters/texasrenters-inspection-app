@@ -38,6 +38,13 @@ export interface TrailSegment {
   startedAt: string;
   endedAt: string;
   points: [number, number][];
+  /**
+   * When each point was recorded, epoch milliseconds, one for each of
+   * `points`: the map colours each piece of the line by what the timesheet
+   * says that minute was (2026-12-10). A stay's point carries its first fix.
+   * Absent from a server older than that.
+   */
+  times?: number[];
 }
 
 export interface TechnicianTrail {
@@ -133,16 +140,21 @@ export function trailSegments(fixes: readonly TrailFix[]): TrailSegment[] {
 
   return runs
     .filter((stretch) => stretch.length > 1)
-    .map((stretch) => ({
-      // The times are the stretch's own, whatever it collapses to: a stay at
-      // the end still ended when its last fix was taken.
-      startedAt: stretch[0]!.recordedAt,
-      endedAt: stretch[stretch.length - 1]!.recordedAt,
-      points: simplifyPath(
-        collapseStays(dropSpikes(stretch)).map((fix) => [fix.latitude, fix.longitude] as [number, number]),
+    .map((stretch) => {
+      const kept = collapseStays(dropSpikes(stretch));
+      const keep = simplifiedIndexes(
+        kept.map((fix) => [fix.latitude, fix.longitude] as [number, number]),
         TRAIL_SIMPLIFY_METERS,
-      ),
-    }))
+      );
+      return {
+        // The times are the stretch's own, whatever it collapses to: a stay at
+        // the end still ended when its last fix was taken.
+        startedAt: stretch[0]!.recordedAt,
+        endedAt: stretch[stretch.length - 1]!.recordedAt,
+        points: keep.map((index) => [kept[index]!.latitude, kept[index]!.longitude] as [number, number]),
+        times: keep.map((index) => Date.parse(kept[index]!.recordedAt)),
+      };
+    })
     // A stretch that was one long stay is one point, and a point is not a line.
     .filter((segment) => segment.points.length > 1);
 }
@@ -240,7 +252,12 @@ function stayPoint(cluster: readonly TrailFix[]): TrailFix {
  * two kept points is exact enough for a five-metre tolerance.
  */
 export function simplifyPath(path: readonly [number, number][], toleranceMeters: number): [number, number][] {
-  if (path.length <= 2) return [...path];
+  return simplifiedIndexes(path, toleranceMeters).map((index) => path[index]!);
+}
+
+/** The points `simplifyPath` keeps, by their place in `path`, so a time can travel with each. */
+function simplifiedIndexes(path: readonly [number, number][], toleranceMeters: number): number[] {
+  if (path.length <= 2) return path.map((_, index) => index);
   const keep = new Array<boolean>(path.length).fill(false);
   keep[0] = true;
   keep[path.length - 1] = true;
@@ -260,7 +277,7 @@ export function simplifyPath(path: readonly [number, number][], toleranceMeters:
     keep[farthest] = true;
     stack.push([first, farthest], [farthest, last]);
   }
-  return path.filter((_, index) => keep[index]);
+  return keep.flatMap((kept, index) => (kept ? [index] : []));
 }
 
 /** Metres from `point` to the segment `from`-`to`, on a flat projection around `from`. */
@@ -308,6 +325,7 @@ export function withLivePosition(
       ...last,
       endedAt: position.recordedAt,
       points: [...last.points, [position.latitude, position.longitude]],
+      ...(last.times ? { times: [...last.times, Date.parse(position.recordedAt)] } : {}),
     },
   ];
 }
