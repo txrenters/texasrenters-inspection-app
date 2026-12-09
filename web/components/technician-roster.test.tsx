@@ -213,6 +213,10 @@ describe('a row', () => {
       parts.map((part, index) => (index < parts.length - 1 ? `${part}\u00a0·` : part)),
     );
     for (const box of boxes) expect(box.className).toMatch(/\binline-block\b/);
+    // #747: the time is what the line is there to give, so nothing may cut it.
+    for (const element of [detail, detail.parentElement!, ...boxes]) {
+      expect(element.className).not.toMatch(/truncate|line-clamp|overflow-hidden|whitespace-nowrap|text-ellipsis/);
+    }
   });
 
   it('says an account nobody has signed in to has never signed in, and nothing about a position', () => {
