@@ -315,6 +315,22 @@ describe('whether the keychain would take a write right now', () => {
     expect(write).toHaveBeenCalledTimes(2);
   });
 
+  /**
+   * Main's CI, 2026-12-10: eight callers asking from a pocket each wrote the
+   * test item with their own millisecond, then read back another's, and one
+   * of them heard "no" -- a session that could have been renewed was refused.
+   */
+  it('is asked once for everything that asks at once, and each hears the same answer', async () => {
+    const write = SecureStore.setItemAsync as jest.Mock;
+    const at = Date.now();
+    keychain.lock();
+
+    const answers = await Promise.all(Array.from({ length: 8 }, (_, ms) => sessionStorage.takesWrites(at + ms)));
+
+    expect(answers).toEqual(Array(8).fill(true));
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
   it('stands for that minute as a no, too, and then is asked again', async () => {
     const at = Date.now();
     keychain.restart();
