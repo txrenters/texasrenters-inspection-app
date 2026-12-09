@@ -94,6 +94,7 @@ import type {
   JobberConnection,
   JobberDayComparison,
   JobberUnscheduled,
+  WorkOrderSuggestionAssigned,
   JobberVisitDetails,
   JobberAssignee,
   JobberMismatchCheck,
@@ -410,6 +411,28 @@ export function useCreateJob() {
         keys.assignmentsRoot,
         keys.dashboard,
         ['admin', 'jobber', 'day'],
+      ]);
+    },
+  });
+}
+/**
+ * Assign on a suggestion's card in the Schedule's Unscheduled panel
+ * (2026-12-10): the work order gets the technician and the day suggested, in
+ * this app only. The server reads who and which day; only the work order is
+ * named here. Every list the assignment shows in is read again.
+ */
+export function useAssignSuggestedWorkOrder() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (inspectionId: string) =>
+      api<WorkOrderSuggestionAssigned>(`/api/v1/admin/work-order-matching/suggestions/${inspectionId}/assign`, { method: 'POST' }),
+    onSuccess: () => {
+      void verifyAffectedQueries(client, [
+        keys.inspectionsRoot,
+        keys.assignmentsRoot,
+        keys.dashboard,
+        ['admin', 'jobber', 'day'],
+        ['admin', 'work-order-matching', 'suggestions'],
       ]);
     },
   });

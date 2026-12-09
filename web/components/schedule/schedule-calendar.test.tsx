@@ -52,6 +52,7 @@ vi.mock('@/lib/queries', () => ({
   }),
   useUnassignedCount: () => ({ data: 3 }),
   useJobberUnscheduled: () => ({ data: { visits: [], more: false, readAt: '' } }),
+  useAssignSuggestedWorkOrder: () => ({ mutate: () => {}, mutateAsync: async () => ({}), isPending: false, isError: false }),
   useInspections: (query: unknown) => {
     lists.calls.push(query);
     return {
@@ -79,6 +80,9 @@ vi.mock('@/components/jobs/new-job-context', () => ({ useNewJob: () => openNewJo
 // The card's own test covers what it lists; here only that picking one reaches the map.
 const suggestion = vi.hoisted(() => ({ picked: null as unknown }));
 vi.mock('./ai-suggestions-card', () => ({
+  // The Unscheduled panel reads them too (2026-12-10); none here.
+  useWorkOrderSuggestions: () => ({ data: { mode: 'suggest', items: [], more: false } }),
+  dayWords: () => '',
   AiSuggestionsButton: ({ onToggle }: { onToggle: () => void }) => (
     <button onClick={onToggle} type="button">
       AI suggestions

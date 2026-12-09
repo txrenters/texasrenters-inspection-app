@@ -58,6 +58,19 @@ export interface WorkOrderSuggestion {
   near: { buildingId: string; property: string; miles: number } | null;
 }
 
+/**
+ * What pressing Assign on a suggestion did (2026-12-10): the work order now
+ * has that technician on that day, in this app. `sentToJobber` is always
+ * false for now -- the office asked that the assignment not go to Jobber yet.
+ */
+export interface WorkOrderSuggestionAssigned {
+  inspectionId: string;
+  technician: { id: string; name: string };
+  /** The Texas day it was put on, `YYYY-MM-DD`. */
+  date: string;
+  sentToJobber: false;
+}
+
 export interface WorkOrderSuggestionList {
   /** Whether the matcher assigns by itself (`live`) or only suggests. */
   mode: 'suggest' | 'calendar' | 'assign';

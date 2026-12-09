@@ -4619,6 +4619,76 @@ export class AdminService {
     return true;
   }
 
+  /**
+   * A waiting work order given the technician and the day the matcher
+   * suggested, because somebody in the office pressed Assign on its card in
+   * the Schedule's Unscheduled panel (the office, 2026-12-10: "what if we put
+   * the automated assign technician here ... do it, but do not send the
+   * assigned to the jobber first").
+   *
+   * A person's decision, recorded as theirs: `assignedById` is whoever pressed
+   * it, and the audit row carries the suggestion acted on. The technician is
+   * told as for any assignment -- the event to their phone and the email.
+   *
+   * **Nothing is sent to Jobber.** No VISIT_ASSIGN is queued, whatever
+   * JOBBER_PUSH_EDITS is at: the Jobber job keeps its own schedule and team
+   * until the office says to send them.
+   *
+   * Only a work order still scheduled with nobody on it. Somebody put on it
+   * in the meantime keeps it, and the caller is told.
+   */
+  async assignSuggestedWorkOrder(
+    user: AuthenticatedUser,
+    inspectionId: string,
+    technicianId: string,
+    date: string,
+    metadata: Prisma.InputJsonObject,
+  ) {
+    const scheduledAt = new Date(`${date}T00:00:00.000Z`);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(scheduledAt.getTime()))
+      throw new ApplicationError(422, 'INVALID_SCHEDULED_DAY', 'The suggested day is not a day.');
+    const assignment = await this.prisma.$transaction(async (tx) => {
+      const inspection = await tx.inspection.findFirst({
+        where: { id: inspectionId, organizationId: user.organizationId },
+        select: { status: true, source: true, scheduledAt: true },
+      });
+      if (!inspection) throw new ApplicationError(404, 'INSPECTION_NOT_FOUND', 'That work order is not here.');
+      if (inspection.source !== InspectionSource.WORK_ORDER || inspection.status !== InspectionStatus.SCHEDULED)
+        throw new ApplicationError(409, 'WORK_ORDER_NOT_WAITING', 'This work order is no longer waiting to be scheduled.');
+      const current = await tx.inspectionAssignment.findFirst({
+        where: { inspectionId, isCurrent: true },
+        select: { id: true },
+      });
+      if (current)
+        throw new ApplicationError(409, 'INSPECTION_ALREADY_ASSIGNED', 'Somebody is already on this work order.');
+      const created = await this.createAssignment(
+        tx,
+        user,
+        inspectionId,
+        technicianId,
+        undefined,
+        'Assigned from the AI suggestion',
+      );
+      await tx.inspection.update({ where: { id: inspectionId }, data: { scheduledAt } });
+      await this.audit(tx, user, 'WORK_ORDER_SUGGESTION_ASSIGNED', inspectionId, {
+        assignmentId: created.id,
+        technicianId,
+        scheduledOn: date,
+        previousScheduledOn: inspection.scheduledAt.toISOString().slice(0, 10),
+        sentToJobber: false,
+        ...metadata,
+      });
+      return created;
+    }, ADMIN_TRANSACTION_OPTIONS);
+    this.technicianEvents?.publish(technicianId, inspectionId, 'ASSIGNED');
+    this.notifyAssignmentByEmail(user.organizationId, inspectionId, technicianId);
+    await this.cacheInvalidation?.publish({
+      type: 'inspection.changed',
+      organizationId: user.organizationId,
+    });
+    return assignment;
+  }
+
   async reassign(user: AuthenticatedUser, inspectionId: string, input: AssignmentDto) {
     const outcome = await this.prisma.$transaction(async (tx) => {
       const replay = await this.assignmentReplay(tx, user, inspectionId, input);
