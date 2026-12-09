@@ -162,6 +162,32 @@ export function geofenceRadiusProblem(enterRadiusMeters: number, exitRadiusMeter
   return null;
 }
 
+/**
+ * The circle before 30/40: 20 m in, 30 m out, from 2026-10-06.
+ *
+ * Days before the 30/40 circle began keep it (the office, 2026-12-10: "Only
+ * from the deploy"), so reading an old day again -- the sweep splitting it
+ * into driving and general time, or the office's Recalculate -- never moves
+ * hours that may already have been paid.
+ */
+export const NARROW_CIRCLE = { enterRadiusMeters: 20, exitRadiusMeters: 30 } as const;
+
+/**
+ * The circle a property with none of its own has on a day.
+ *
+ * `wideFrom` is the first day of the 30/40 circle for the organisation, as a
+ * Texas date (`YYYY-MM-DD`): the day the release that brought it was
+ * deployed. Null for an organisation that has only ever had 30/40.
+ */
+export function defaultCircleOn(
+  day: string,
+  wideFrom: string | null,
+): { enterRadiusMeters: number; exitRadiusMeters: number } {
+  return wideFrom && day < wideFrom
+    ? NARROW_CIRCLE
+    : { enterRadiusMeters: SEGMENT_DEFAULTS.enterRadiusMeters, exitRadiusMeters: SEGMENT_DEFAULTS.exitRadiusMeters };
+}
+
 export const SEGMENT_DEFAULTS = {
   /**
    * 30 m in, 40 m out (the office, 2026-12-10: "use 30/40 for the circle").

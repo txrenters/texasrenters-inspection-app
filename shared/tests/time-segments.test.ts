@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   SEGMENT_DEFAULTS,
+  defaultCircleOn,
   computeDayLedger,
   geofenceRadiusProblem,
   secondsIn,
@@ -548,6 +549,13 @@ describe('the settings', () => {
   it('arrives at 30 m and leaves at 40 m', () => {
     expect(SEGMENT_DEFAULTS.enterRadiusMeters).toBe(30);
     expect(SEGMENT_DEFAULTS.exitRadiusMeters).toBe(40);
+  });
+
+  /** The office, 2026-12-10: "Only from the deploy". */
+  it('keeps 20 m and 30 m for the days before the wider circle began', () => {
+    expect(defaultCircleOn('2026-12-10', '2026-12-11')).toEqual({ enterRadiusMeters: 20, exitRadiusMeters: 30 });
+    expect(defaultCircleOn('2026-12-11', '2026-12-11')).toEqual({ enterRadiusMeters: 30, exitRadiusMeters: 40 });
+    expect(defaultCircleOn('2026-12-01', null)).toEqual({ enterRadiusMeters: 30, exitRadiusMeters: 40 });
   });
 
   it('ignores fixes vaguer than 25 m, far tighter than the map allows', () => {
