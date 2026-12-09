@@ -82,7 +82,7 @@ import { answerByMove, withdrawRescheduleRequests } from '../common/reschedule-r
 import { TBP_TITLE_MARKER } from '../planning/tbp-plan.service';
 import { isAllowedPhotoWidth, resizeImage } from '../common/image-resizing';
 import { inspectedAreaWhere } from '../common/inspected-areas';
-import { finishedNotDoneInJobber } from '../work-orders/work-order-finished';
+import { finishedNotDoneInJobber, unassignedWorkOrdersAlreadyDone } from '../work-orders/work-order-finished';
 import { jobberScheduleOf } from '../work-orders/work-order-jobber-schedule';
 import { workOrderStanding } from '../work-orders/work-order-standing';
 import { workOrderView } from '../work-orders/work-order-view';
@@ -536,12 +536,15 @@ export class AdminService {
       this.prisma.propertywareUnit.count({ where: { organizationId, isActive: true } }),
       this.prisma.propertywareLease.count({ where: { organizationId, isActive: true } }),
     ]);
+    // A work order already done waits for nobody, as on the Unassigned list (2026-12-09).
+    const doneUnassignedIds = await unassignedWorkOrdersAlreadyDone(this.prisma, organizationId);
     const [unassigned, assigned, inProgress, completed] = await Promise.all([
       // Work still waiting for a technician: a submitted visit is done, and
       // needs nobody assigned to it (`DONE_INSPECTION_STATUSES`).
       this.prisma.inspection.count({
         where: {
           organizationId,
+          ...(doneUnassignedIds.length ? { id: { notIn: doneUnassignedIds } } : {}),
           status: {
             in: ACTIVE_INSPECTION_STATUSES.filter((status) => !DONE_INSPECTION_STATUSES.includes(status)),
           },
@@ -1675,6 +1678,12 @@ export class AdminService {
     // completed. One query of this app's own tables, only when it is asked for.
     const finishedIds =
       query.finishedNotInJobber === 'true' ? await finishedNotDoneInJobber(this.prisma, user.organizationId) : null;
+    // "Unassigned" is the work still waiting for somebody, and a work order
+    // already done -- finished in the maintenance app, or completed in Jobber --
+    // waits for nobody (2026-12-09, work order 44763). One query of this app's
+    // own tables, only for that list and its count.
+    const doneUnassignedIds =
+      query.unassignedOnly === 'true' ? await unassignedWorkOrdersAlreadyDone(this.prisma, user.organizationId) : [];
     const assignmentFilters: Prisma.InspectionWhereInput[] = [
       ...(finishedIds ? [{ id: { in: finishedIds } }] : []),
       ...(query.technicianId
@@ -1693,6 +1702,7 @@ export class AdminService {
        * "Unassigned only" used to show them too (2026-10-07).
        */
       ...(query.unassignedOnly === 'true' ? [{ status: { in: UPCOMING_INSPECTION_STATUSES } }] : []),
+      ...(doneUnassignedIds.length ? [{ id: { notIn: doneUnassignedIds } }] : []),
       // The quarter asked for, decided the same way `visitQuarter` decides the
       // tag on each row: by the plan first, then the programme title, and only
       // then by the day. A plan that starts fifteen days early puts its first
