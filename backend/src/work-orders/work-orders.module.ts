@@ -7,6 +7,7 @@ import { TechnicianScopeSheetService } from './technician-scope-sheet';
 import { WorkOrderCrewService } from './work-order-crew';
 import { WorkOrderIntakeService } from './work-order-intake.service';
 import { WorkOrderMatchingController } from './work-order-matching.controller';
+import { WorkOrderSuggestionAssignService } from './work-order-suggestion-assign.service';
 import { WorkOrderSuggestionsService } from './work-order-suggestions.service';
 import { WorkOrderTriageService } from './work-order-triage.service';
 
@@ -22,6 +23,7 @@ import { WorkOrderTriageService } from './work-order-triage.service';
     WorkOrderIntakeService,
     WorkOrderTriageService,
     WorkOrderSuggestionsService,
+    WorkOrderSuggestionAssignService,
     TechnicianScopeSheetService,
     WorkOrderCrewService,
     AiProviderSettingsService,

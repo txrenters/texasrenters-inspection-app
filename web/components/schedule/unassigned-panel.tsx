@@ -1,9 +1,10 @@
 'use client';
 
-import type { AdminInspection, JobberUnscheduledVisit } from '@texasrenters/shared';
-import { ClockIcon, EllipsisIcon, GripIcon, PlusIcon, UserRoundXIcon, XIcon } from 'lucide-react';
+import type { AdminInspection, JobberUnscheduledVisit, WorkOrderSuggestion } from '@texasrenters/shared';
+import { ClockIcon, EllipsisIcon, GripIcon, PlusIcon, SparklesIcon, UserRoundXIcon, XIcon } from 'lucide-react';
 import Link from 'next/link';
 import { useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { toast } from 'sonner';
 
 import { AssignmentDialog } from '@/components/assignment-dialog';
 import { InspectionEditDialog } from '@/components/inspection-actions-dialogs';
@@ -24,10 +25,18 @@ import { usePermissions } from '@/lib/auth';
 import { formatScheduledDate } from '@/lib/format';
 import { typeTitle, typeTone } from '@/lib/inspection-type-tone';
 import { jobberClientHref, jobberJobHref } from '@/lib/jobber-jobs';
-import { useInspection, useInspectionWorkOrder, useInspections, useJobberUnscheduled, useUnassignedCount } from '@/lib/queries';
+import {
+  useAssignSuggestedWorkOrder,
+  useInspection,
+  useInspectionWorkOrder,
+  useInspections,
+  useJobberUnscheduled,
+  useUnassignedCount,
+} from '@/lib/queries';
 import { NOBODY, technicianKey } from '@/lib/schedule-calendar';
 import { cn } from '@/lib/utils';
 
+import { dayWords, useWorkOrderSuggestions } from './ai-suggestions-card';
 import { NOT_HERE_YET, useDragged } from './jobber-visit-popup';
 import { useHeightToScreenBottom } from './panel-height';
 import { PersonDisc } from './person-disc';
@@ -67,6 +76,10 @@ export function UnassignedButton({ open, onToggle }: { open: boolean; onToggle: 
 
 const NO_ONE_HIDDEN: ReadonlySet<string> = new Set();
 const NO_VISITS: JobberUnscheduledVisit[] = [];
+const NO_SUGGESTIONS: WorkOrderSuggestion[] = [];
+
+/** A suggestion somebody can act on: a technician was picked, and the work order is approved. */
+const isReady = (item: WorkOrderSuggestion) => item.kind === 'SUGGESTED' && Boolean(item.technician) && item.approved;
 
 /** A card: a visit waiting here, with Jobber's unscheduled visit of its job when there is one. */
 interface PanelCard {
@@ -154,6 +167,13 @@ export function UnassignedPanel({
   const [order, setOrder] = useState<Order>('asc');
   const list = useInspections({ unassignedOnly: true, page: 1, pageSize: LISTED, scheduledOrder: order });
   const inJobber = useJobberUnscheduled().data?.visits ?? NO_VISITS;
+  // The matcher's stored suggestions, read with the panel (2026-12-10): who it would send, and on which day.
+  const suggested = useWorkOrderSuggestions(true).data?.items ?? NO_SUGGESTIONS;
+  const suggestionOf = new Map(suggested.filter(isReady).map((item) => [item.inspectionId, item] as const));
+  const canAssign = usePermissions().has('inspections:assign');
+  const assignSuggested = useAssignSuggestedWorkOrder();
+  // "Assign N suggested": asked about first, then one work order at a time.
+  const [bulk, setBulk] = useState<'idle' | 'asking' | 'running'>('idle');
   const panel = useHeightToScreenBottom<HTMLElement>();
   // One popup at a time, as Jobber's: opening another puts the first away.
   const [cardId, setCardId] = useState<string | null>(null);
@@ -170,6 +190,27 @@ export function UnassignedPanel({
   const from = (open: () => void) => () => {
     setCardId(null);
     open();
+  };
+  // The cards shown that have a suggestion somebody can act on.
+  const ready = cards.flatMap((card) => suggestionOf.get(card.inspection.id) ?? []);
+  const assignAll = async () => {
+    setBulk('running');
+    setCardId(null);
+    let done = 0;
+    let failed = 0;
+    // One at a time: each is its own decision on the server, and one refused does not stop the rest.
+    for (const item of ready) {
+      try {
+        await assignSuggested.mutateAsync(item.inspectionId);
+        done += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+    setBulk('idle');
+    const words = `${done} work ${done === 1 ? 'order' : 'orders'} assigned`;
+    if (failed) toast.error(`${words}, ${failed} not`, { description: 'Those are still listed. Nothing was sent to Jobber.' });
+    else toast.success(words, { description: 'In this app only. Nothing was sent to Jobber.' });
   };
 
   return (
@@ -208,6 +249,32 @@ export function UnassignedPanel({
             <SelectItem value="desc">Newest first</SelectItem>
           </SelectContent>
         </Select>
+        {canAssign && ready.length ? (
+          bulk === 'idle' ? (
+            <Button className="mt-2 h-8 w-full text-xs" onClick={() => setBulk('asking')} size="sm" variant="outline">
+              <SparklesIcon />
+              Assign {ready.length} suggested
+            </Button>
+          ) : (
+            <div className="bg-muted mt-2 rounded-md px-2 py-1.5 text-xs" role="group" aria-label="Assign the suggested">
+              <p>
+                {bulk === 'running'
+                  ? 'Assigning…'
+                  : `Put the suggested technician on ${ready.length === 1 ? 'this work order' : `these ${ready.length} work orders`}, on the day suggested? In this app only: nothing is sent to Jobber.`}
+              </p>
+              {bulk === 'asking' ? (
+                <div className="mt-1.5 flex gap-1.5">
+                  <Button className="h-7 px-2 text-xs" onClick={() => void assignAll()} size="sm">
+                    Assign all
+                  </Button>
+                  <Button className="h-7 px-2 text-xs" onClick={() => setBulk('idle')} size="sm" variant="outline">
+                    Cancel
+                  </Button>
+                </div>
+              ) : null}
+            </div>
+          )
+        ) : null}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-2">
         {list.isError ? (
@@ -235,6 +302,7 @@ export function UnassignedPanel({
               const inspection = entry.inspection;
               const team = entry.visit?.team ?? [];
               const tone = typeTone(inspection.inspectionType);
+              const suggestion = suggestionOf.get(inspection.id) ?? null;
               return (
                 <li key={inspection.id}>
                   <Popover onOpenChange={(next) => setCardId(next ? inspection.id : null)} open={cardId === inspection.id}>
@@ -252,7 +320,14 @@ export function UnassignedPanel({
                       >
                         {/* Whoever Jobber has on its unscheduled visit; nobody otherwise. */}
                         <PersonDisc className="size-4 text-[8px]" name={team[0] ?? null} />
-                        <span className="text-heading min-w-0 font-medium wrap-anywhere">{titleOf(inspection)}</span>
+                        <span className="min-w-0">
+                          <span className="text-heading block font-medium wrap-anywhere">{titleOf(inspection)}</span>
+                          {suggestion ? (
+                            <span className="text-muted-foreground mt-0.5 block text-[10.5px]">
+                              Suggested: {suggestion.technician!.name} · {formatScheduledDate(suggestion.suggestedDate)}
+                            </span>
+                          ) : null}
+                        </span>
                       </button>
                     </PopoverTrigger>
                     {cardId === inspection.id ? (
@@ -263,6 +338,7 @@ export function UnassignedPanel({
                         onComplete={from(() => setCompletingId(inspection.id))}
                         onEdit={from(() => setEditingId(inspection.id))}
                         onWorkOrder={from(() => setWorkOrderId(inspection.id))}
+                        suggestion={bulk === 'running' ? null : suggestion}
                         team={team}
                       />
                     ) : null}
@@ -292,6 +368,76 @@ export function UnassignedPanel({
       {workOrderId ? <WorkOrderDialog inspectionId={workOrderId} onClose={() => setWorkOrderId(null)} /> : null}
       {editingId ? <EditVisit inspectionId={editingId} onClose={() => setEditingId(null)} /> : null}
       {completingId ? <MarkCompleteDialog inspectionId={completingId} onClose={() => setCompletingId(null)} /> : null}
+    </section>
+  );
+}
+
+/**
+ * The matcher's suggestion in a work order's popup, and the button that acts
+ * on it (the office, 2026-12-10: "what if we put the automated assign
+ * technician here ... do it, but do not send the assigned to the jobber
+ * first"). Asked about before it is done, and it says what it does: the
+ * technician and the day, in this app, and nothing to Jobber.
+ */
+function SuggestedAssign({
+  suggestion,
+  canAssign,
+  onDone,
+}: {
+  suggestion: WorkOrderSuggestion;
+  canAssign: boolean;
+  onDone: () => void;
+}) {
+  const assign = useAssignSuggestedWorkOrder();
+  const [asking, setAsking] = useState(false);
+  const who = suggestion.technician!.name;
+  const day = formatScheduledDate(suggestion.suggestedDate);
+  return (
+    <section>
+      <h3 className="font-semibold">Suggested</h3>
+      <p className="mt-0.5">
+        {who} · {day}
+      </p>
+      <p className="text-muted-foreground mt-0.5 text-xs">{dayWords(suggestion)}</p>
+      {!canAssign ? null : asking ? (
+        <div className="bg-muted mt-1.5 rounded-md px-2 py-1.5 text-xs">
+          <p>
+            Put {who} on it for {day}? In this app only: nothing is sent to Jobber.
+          </p>
+          <div className="mt-1.5 flex gap-1.5">
+            <Button
+              className="h-7 px-2 text-xs"
+              disabled={assign.isPending}
+              onClick={() =>
+                assign.mutate(suggestion.inspectionId, {
+                  onSuccess: (done) => {
+                    toast.success(`${done.technician.name} is on it for ${formatScheduledDate(done.date)}`, {
+                      description: 'In this app only. Nothing was sent to Jobber.',
+                    });
+                    onDone();
+                  },
+                })
+              }
+              size="sm"
+            >
+              {assign.isPending ? 'Assigning…' : 'Assign'}
+            </Button>
+            <Button className="h-7 px-2 text-xs" disabled={assign.isPending} onClick={() => setAsking(false)} size="sm" variant="outline">
+              Cancel
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <Button className="mt-1.5 h-7 px-2 text-xs" onClick={() => setAsking(true)} size="sm" variant="outline">
+          <SparklesIcon />
+          Assign as suggested
+        </Button>
+      )}
+      {assign.isError ? (
+        <p className="text-destructive mt-1 text-xs" role="alert">
+          {assign.error instanceof Error ? assign.error.message : 'It could not be assigned.'}
+        </p>
+      ) : null}
     </section>
   );
 }
@@ -347,8 +493,11 @@ function UnassignedPopup({
   onEdit,
   onHandle,
   onWorkOrder,
+  suggestion = null,
   team = [],
 }: {
+  /** Who the matcher would send and on which day, when somebody can act on it; null otherwise. */
+  suggestion?: WorkOrderSuggestion | null;
   /** Who Jobber has on its unscheduled visit; empty when it has nobody, or no such visit. */
   team?: string[];
   inspection: AdminInspection;
@@ -467,6 +616,7 @@ function UnassignedPopup({
           </div>
           {team.length ? <p className="text-muted-foreground mt-1 text-xs">In Jobber. Nobody is on it in this app yet.</p> : null}
         </section>
+        {suggestion ? <SuggestedAssign canAssign={canAssign} onDone={onClose} suggestion={suggestion} /> : null}
         {location ? (
           <section>
             <h3 className="font-semibold">Location</h3>

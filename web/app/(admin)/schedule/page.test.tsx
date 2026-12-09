@@ -37,6 +37,7 @@ vi.mock('@/lib/queries', () => ({
   useJobberDayAction: () => ({ mutate: vi.fn(), isPending: false }),
   useUnassignedCount: () => ({ data: 0 }),
   useJobberUnscheduled: () => ({ data: { visits: [], more: false, readAt: '' } }),
+  useAssignSuggestedWorkOrder: () => ({ mutate: () => {}, mutateAsync: async () => ({}), isPending: false, isError: false }),
   useInspections: () => ({ isError: false, isLoading: false, data: { items: [] } }),
   useInspection: (id: string) => held.chosen(id),
 }));

@@ -1,5 +1,5 @@
 /* DTO classes and guards are runtime imports required by Nest metadata. */
-import { Body, Controller, Get, HttpCode, Inject, Post, Put, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Inject, Param, ParseUUIDPipe, Post, Put, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { ArrayMaxSize, IsArray, IsBoolean, IsOptional, IsUUID } from 'class-validator';
 
@@ -11,6 +11,7 @@ import {
 } from '../common/auth';
 import { TechnicianScopeSheetService } from './technician-scope-sheet';
 import { WorkOrderCrewService } from './work-order-crew';
+import { WorkOrderSuggestionAssignService } from './work-order-suggestion-assign.service';
 import { WorkOrderSuggestionsService } from './work-order-suggestions.service';
 import { autoAssignLive, autoAssignMode, WorkOrderTriageService } from './work-order-triage.service';
 
@@ -42,6 +43,7 @@ export class WorkOrderMatchingController {
     @Inject(WorkOrderTriageService) private readonly triage: WorkOrderTriageService,
     @Inject(WorkOrderCrewService) private readonly crew: WorkOrderCrewService,
     @Inject(WorkOrderSuggestionsService) private readonly suggested: WorkOrderSuggestionsService,
+    @Inject(WorkOrderSuggestionAssignService) private readonly suggestionAssign: WorkOrderSuggestionAssignService,
   ) {}
 
   @Get('crew')
@@ -66,6 +68,19 @@ export class WorkOrderMatchingController {
   @RequirePermissions('inspections:read')
   suggestions(@Req() request: AuthenticatedRequest) {
     return this.suggested.list(request.user.organizationId);
+  }
+
+  /**
+   * Assign on a suggestion's card in the Unscheduled panel (2026-12-10): the
+   * work order gets the technician and the day suggested, in this app only --
+   * nothing is sent to Jobber. `inspections:assign`, as assigning by hand is;
+   * who and which day are read here, never taken from the request.
+   */
+  @Post('suggestions/:inspectionId/assign')
+  @HttpCode(200)
+  @RequirePermissions('inspections:assign')
+  assignSuggested(@Req() request: AuthenticatedRequest, @Param('inspectionId', new ParseUUIDPipe()) inspectionId: string) {
+    return this.suggestionAssign.accept(request.user, inspectionId);
   }
 
   @Get()

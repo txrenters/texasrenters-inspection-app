@@ -1,5 +1,5 @@
-import type { AdminInspection, JobberUnscheduledVisit } from '@texasrenters/shared';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import type { AdminInspection, JobberUnscheduledVisit, WorkOrderSuggestion } from '@texasrenters/shared';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { UnassignedButton, UnassignedPanel } from './unassigned-panel';
@@ -20,6 +20,9 @@ const state = vi.hoisted(() => ({
   lists: [] as unknown[],
   total: 2,
   inJobber: [] as JobberUnscheduledVisit[],
+  suggestions: [] as WorkOrderSuggestion[],
+  assigned: [] as string[],
+  refuse: null as string | null,
 }));
 
 /** One of Jobber's visits with no day, as the server hands it. */
@@ -69,6 +72,20 @@ const occupied = visit({
 vi.mock('@/lib/auth', () => ({ usePermissions: () => ({ has: (name: string) => state.permissions.has(name) }) }));
 vi.mock('@/lib/queries', () => ({
   useUnassignedCount: () => ({ data: 2 }),
+  useAssignSuggestedWorkOrder: () => {
+    const run = async (id: string) => {
+      if (state.refuse === id) throw new Error('Somebody is already on this work order.');
+      state.assigned.push(id);
+      return { inspectionId: id, technician: { id: 'tech-a', name: 'Ada Lane' }, date: '2026-12-11', sentToJobber: false };
+    };
+    return {
+      isPending: false,
+      isError: false,
+      error: null,
+      mutateAsync: run,
+      mutate: (id: string, options?: { onSuccess?: (done: unknown) => void }) => void run(id).then((done) => options?.onSuccess?.(done)),
+    };
+  },
   useJobberUnscheduled: () => ({ data: { visits: state.inJobber, more: false, readAt: '2026-12-10T12:00:00Z' } }),
   useInspections: (query: unknown) => {
     state.lists.push(query);
@@ -85,6 +102,11 @@ vi.mock('@/lib/queries', () => ({
       : { isLoading: false, data: undefined };
   },
 }));
+vi.mock('./ai-suggestions-card', () => ({
+  useWorkOrderSuggestions: () => ({ data: { mode: 'suggest', items: state.suggestions, more: false } }),
+  dayWords: () => 'Ada Lane is 2 mi away that day',
+}));
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('@/components/work-order-dialog', () => ({
   isWorkOrderVisit: (row: { inspectionType?: string | null }) =>
     row.inspectionType === 'MAINTENANCE' || row.inspectionType === 'PEST_CONTROL',
@@ -111,6 +133,9 @@ beforeEach(() => {
   state.lists = [];
   state.total = 2;
   state.inJobber = [];
+  state.suggestions = [];
+  state.assigned = [];
+  state.refuse = null;
 });
 
 const mount = () => render(<UnassignedPanel onClose={() => {}} />);
@@ -230,6 +255,76 @@ describe('Jobber’s unscheduled visits in the panel', () => {
     state.inJobber = [unscheduled({}), ofTheRepair];
     render(<UnassignedButton onToggle={() => {}} open={false} />);
     expect(screen.getByRole('button', { name: /Unscheduled\s*2/ })).toBeInTheDocument();
+  });
+});
+
+/**
+ * The office, 2026-12-10: "what if we put the automated assign technician here
+ * ... do it, but do not send the assigned to the jobber first".
+ */
+describe('assigning from a suggestion', () => {
+  const suggestion = (over: Partial<WorkOrderSuggestion>): WorkOrderSuggestion =>
+    ({
+      inspectionId: 'repair-1',
+      kind: 'SUGGESTED',
+      technician: { id: 'tech-a', name: 'Ada Lane' },
+      approved: true,
+      suggestedDate: '2026-12-11',
+      ...over,
+    }) as WorkOrderSuggestion;
+
+  it('says on the card who would be sent and on which day', () => {
+    state.suggestions = [suggestion({})];
+    mount();
+    expect(card(/12 Sample St - Maintenance - #90001/)).toHaveTextContent(/Suggested: Ada Lane · Dec 11, 2026/);
+    expect(card(/34 Example Ave - Occupied/)).not.toHaveTextContent(/Suggested/);
+  });
+
+  it('asks before assigning, says nothing goes to Jobber, and names only the work order to the server', async () => {
+    state.suggestions = [suggestion({})];
+    const popup = openRepair();
+    expect(popup.getByRole('heading', { name: 'Suggested' })).toBeInTheDocument();
+    fireEvent.click(popup.getByRole('button', { name: 'Assign as suggested' }));
+    expect(state.assigned).toEqual([]);
+    expect(popup.getByText(/Put Ada Lane on it for Dec 11, 2026\? In this app only: nothing is sent to Jobber\./)).toBeInTheDocument();
+    fireEvent.click(popup.getByRole('button', { name: 'Assign' }));
+    await waitFor(() => expect(state.assigned).toEqual(['repair-1']));
+    // The popup is put away once it is done.
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('offers nothing for a suggestion nobody can act on: nobody picked, or not approved yet', () => {
+    state.suggestions = [suggestion({ approved: false })];
+    const popup = openRepair();
+    expect(popup.queryByRole('heading', { name: 'Suggested' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Assign \d+ suggested/ })).toBeNull();
+  });
+
+  it('shows the suggestion but no button to somebody who may not assign', () => {
+    state.permissions = new Set(['inspections:read']);
+    state.suggestions = [suggestion({})];
+    const popup = openRepair();
+    expect(popup.getByText('Ada Lane · Dec 11, 2026')).toBeInTheDocument();
+    expect(popup.queryByRole('button', { name: 'Assign as suggested' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Assign \d+ suggested/ })).toBeNull();
+  });
+
+  it('assigns every suggested one shown, after asking, and carries on past one that is refused', async () => {
+    state.suggestions = [suggestion({}), suggestion({ inspectionId: 'occupied-1' })];
+    state.refuse = 'repair-1';
+    mount();
+    fireEvent.click(screen.getByRole('button', { name: 'Assign 2 suggested' }));
+    expect(state.assigned).toEqual([]);
+    expect(screen.getByText(/these 2 work orders.*nothing is sent to Jobber/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Assign all' }));
+    await waitFor(() => expect(state.assigned).toEqual(['occupied-1']));
+  });
+
+  it('assigns only what the Team filter shows', () => {
+    state.suggestions = [suggestion({}), suggestion({ inspectionId: 'occupied-1' })];
+    state.inJobber = [unscheduled({ jobberVisitId: 'v-repair', jobId: 'job 1', inspectionId: 'repair-1', team: ['Ben Sample'], technicianIds: ['tech-b'] })];
+    render(<UnassignedPanel hiddenTechnicians={new Set(['nobody'])} onClose={() => {}} />);
+    expect(screen.getByRole('button', { name: 'Assign 1 suggested' })).toBeInTheDocument();
   });
 });
 
