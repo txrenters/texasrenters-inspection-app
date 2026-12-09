@@ -9,6 +9,8 @@ import { unscheduledVisits, type StoredVisitCopy } from './jobber-unscheduled';
 
 /** Most cards the panel is handed; a list longer than this is itself the finding, and says so. */
 export const UNSCHEDULED_MOST = 300;
+/** Most work orders still to come whose Jobber visits are looked for, the latest first. */
+const WORK_ORDERS_MOST = 1000;
 
 interface Loose {
   job?: { id?: string | null } | null;
@@ -16,22 +18,48 @@ interface Loose {
 }
 
 /**
- * Loads Jobber's Unscheduled list for `unscheduledVisits`. Seven reads of this
- * app's own tables an open of the panel, and again every two minutes while a
- * Schedule is open (its count). Nothing here asks Jobber or any billed
- * provider, and nothing is changed.
+ * Loads Jobber's unscheduled visits of the work orders still to come here, for
+ * `unscheduledVisits`. Seven reads of this app's own tables an open of the
+ * Unscheduled panel, and again every two minutes while it is open. Nothing
+ * here asks Jobber or any billed provider, and nothing is changed.
  */
 @Injectable()
 export class JobberUnscheduledService {
   constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
 
   async list(organizationId: string, now = new Date()): Promise<JobberUnscheduled> {
-    // Every visit either copy has with no start and not completed. The other copy may say otherwise, and is read next.
+    // The work orders still to come here, by their Jobber job: only their visits are read (2026-12-10). Every
+    // dateless visit Jobber has was read at first, and Jobber keeps those of work finished long ago.
+    const workOrders = await this.prisma.inspection.findMany({
+      where: {
+        organizationId,
+        source: InspectionSource.WORK_ORDER,
+        status: { in: UPCOMING_INSPECTION_STATUSES },
+        jobberJobId: { not: null },
+      },
+      orderBy: { scheduledAt: 'desc' },
+      take: WORK_ORDERS_MOST,
+      select: {
+        id: true,
+        jobberJobId: true,
+        workOrderImports: {
+          where: { status: WorkOrderImportStatus.PROCESSED },
+          orderBy: { lastReceivedAt: 'desc' },
+          take: 1,
+          select: { payload: true },
+        },
+      },
+    });
+    const ofWorkOrders = [...new Set(workOrders.map((row) => row.jobberJobId!))];
+    if (!ofWorkOrders.length) return { visits: [], more: false, readAt: now.toISOString() };
+
+    // Their visits either copy has with no start and not completed. The other copy may say otherwise, and is read next.
     const candidates = await this.prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
       SELECT visit."jobberVisitId" AS id
         FROM "JobberVisitImport" AS visit
        WHERE visit."organizationId" = ${organizationId}::uuid
          AND visit.payload IS NOT NULL
+         AND COALESCE(visit."jobberJobId", visit.payload->'job'->>'id') = ANY(${ofWorkOrders}::text[])
          AND NULLIF(visit.payload->>'startAt', '') IS NULL
          AND NULLIF(visit.payload->>'completedAt', '') IS NULL
          AND visit."status"::text <> 'IGNORED'
@@ -41,6 +69,7 @@ export class JobberUnscheduledService {
        WHERE record."organizationId" = ${organizationId}::uuid
          AND record."kind"::text = 'VISIT'
          AND record."deletedInJobberAt" IS NULL
+         AND record."jobJobberId" = ANY(${ofWorkOrders}::text[])
          AND NULLIF(record.payload->>'startAt', '') IS NULL
          AND NULLIF(record.payload->>'completedAt', '') IS NULL
        LIMIT ${UNSCHEDULED_MOST + 1}
@@ -86,7 +115,7 @@ export class JobberUnscheduledService {
     const jobIds = idsOf((payload) => payload.job?.id);
     const propertyIds = idsOf((payload) => payload.property?.id);
 
-    const [jobs, links, workOrders] = await Promise.all([
+    const [jobs, links] = await Promise.all([
       jobIds.length
         ? this.prisma.jobberRecord.findMany({
             where: { organizationId, kind: JobberRecordKind.JOB, jobberId: { in: jobIds } },
@@ -97,22 +126,6 @@ export class JobberUnscheduledService {
         ? this.prisma.jobberPropertyLink.findMany({
             where: { organizationId, jobberPropertyId: { in: propertyIds }, propertywareBuildingId: { not: null } },
             select: { jobberPropertyId: true, propertywareBuildingId: true },
-          })
-        : [],
-      jobIds.length
-        ? this.prisma.inspection.findMany({
-            where: { organizationId, source: InspectionSource.WORK_ORDER, jobberJobId: { in: jobIds } },
-            select: {
-              id: true,
-              status: true,
-              jobberJobId: true,
-              workOrderImports: {
-                where: { status: WorkOrderImportStatus.PROCESSED },
-                orderBy: { lastReceivedAt: 'desc' },
-                take: 1,
-                select: { payload: true },
-              },
-            },
           })
         : [],
     ]);
@@ -128,10 +141,8 @@ export class JobberUnscheduledService {
             row.jobberJobId!,
             {
               inspectionId: row.id,
-              // No longer to come here -- done or cancelled -- or finished in the maintenance app.
-              done:
-                !UPCOMING_INSPECTION_STATUSES.includes(row.status) ||
-                Boolean(workOrderStanding(row.workOrderImports[0]?.payload).finished),
+              // Still to come here, and finished in the maintenance app all the same.
+              done: Boolean(workOrderStanding(row.workOrderImports[0]?.payload).finished),
             },
           ]),
         ),
