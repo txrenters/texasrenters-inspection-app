@@ -28,8 +28,9 @@ import { TBP_TITLE_MARKER } from './tbp-plan.service';
  *
  * Counted by property, not by lease, and from every visit the quarter has at
  * the property: the plan's stops, a stop made for a lease that has ended since
- * (its new tenant moved in after it), and a visit booked straight in Jobber
- * under the programme's name. Matching by lease filed a property visited for
+ * (its new tenant moved in after it), a visit booked straight in Jobber under
+ * the programme's name, and one Jobber completed under it that never became an
+ * inspection (`doneInJobberVisits`). Matching by lease filed a property visited for
  * its old tenant under "none", and one re-booked in Jobber after its stop was
  * taken out of the plan likewise -- measured on production that day.
  *
@@ -60,7 +61,8 @@ const CARRIABLE_STOP_STATUSES = new Set<string>([
 
 /** What adding the property would do, as `TbpPlanService.addToQuarter` decides it. */
 function missingLeaseAction(missing: number, list: readonly Candidate[]): QuarterCoverageProperty['missingLeaseAction'] {
-  if (!missing) return null;
+  // Jobber did this quarter's visit with no stop of the plan's: a second would send somebody twice.
+  if (!missing || list.some((candidate) => candidate.visit.doneInJobber)) return null;
   const ended = list.filter((candidate) => candidate.visit.stopId && candidate.visit.previousLease);
   if (ended.some((candidate) => candidate.rank === 2)) return 'ALREADY_BOOKED';
   return missing === 1 && ended.filter((candidate) => candidate.carriable).length === 1 ? 'CARRY_OVER' : 'ADD';
@@ -76,6 +78,7 @@ const GROUP_OF_RANK: Record<Candidate['rank'], CoverageGroup> = {
 const dayOf = (date: Date | null | undefined) => date?.toISOString().slice(0, 10) ?? null;
 
 function rankOf(visit: CoverageVisit): Candidate['rank'] {
+  if (visit.doneInJobber) return 1;
   if (visit.inspectionStatus && isDoneInspectionStatus(visit.inspectionStatus as InspectionStatus)) return 1;
   // Not cancelled (those are left out) and not done: booked, under way, or asking for another visit.
   if (visit.inspectionStatus) return 2;
@@ -86,7 +89,8 @@ function detailOf(candidate: Candidate, today: string): CoverageDetail {
   const { visit } = candidate;
   switch (candidate.rank) {
     case 1:
-      return visit.inspectionStatus === InspectionStatus.COMPLETED ? 'FINISHED' : 'IN_REVIEW';
+      // Done in Jobber with nothing here to review.
+      return visit.doneInJobber || visit.inspectionStatus === InspectionStatus.COMPLETED ? 'FINISHED' : 'IN_REVIEW';
     case 2:
       return visit.scheduledOn && visit.scheduledOn < today ? 'PAST_DUE' : 'UPCOMING';
     case 3:
@@ -102,11 +106,13 @@ function detailOf(candidate: Candidate, today: string): CoverageDetail {
 
 /**
  * Whether `next` speaks for its property better than `best`: the furthest
- * along first; then the current lease's over an ended one; then, among done
+ * along first; then an inspection over a visit done only in Jobber, which has
+ * no report; then the current lease's over an ended one; then, among done
  * visits the latest, and among the rest the soonest.
  */
 function betterThan(next: Candidate, best: Candidate): boolean {
   if (next.rank !== best.rank) return next.rank < best.rank;
+  if (Boolean(next.visit.doneInJobber) !== Boolean(best.visit.doneInJobber)) return !next.visit.doneInJobber;
   if (next.visit.previousLease !== best.visit.previousLease) return !next.visit.previousLease;
   const a = next.visit.scheduledOn ?? '';
   const b = best.visit.scheduledOn ?? '';
@@ -127,6 +133,94 @@ function finishedOn(inspection: { status: string; submittedAt: Date | null; comp
   return at ? businessDate(at) : null;
 }
 
+/**
+ * The programme's name in a Jobber title, written out or short: "Q4 2026 Tenant
+ * Benefit Package", "Q4 TBP Filter Change + Pest Control". A Postgres pattern
+ * (`\m` and `\M` are its word edges), sent as a value.
+ */
+const BENEFIT_PACKAGE_PATTERN = '(tenant benefit package|\\mtbp\\M)';
+const BENEFIT_PACKAGE_TITLE = /tenant benefit package|\btbp\b/i;
+
+/**
+ * The quarter a benefit-package visit's title names, or null when it names
+ * none.
+ *
+ * The office writes the year or leaves it out: "Q4 2026 Tenant Benefit
+ * Package", "Q4 Tenant Benefit Package", "Q4 TBP Filter Change + Pest Control".
+ * With no year it is the named quarter nearest the visit's day: a "Q4 TBP" done
+ * on Sep 29 is the coming Q4, booked a few days early (Jobber, 2026-12-10).
+ */
+export function benefitPackageQuarter(title: string | null | undefined, day: string): string | null {
+  if (!title || !BENEFIT_PACKAGE_TITLE.test(title)) return null;
+  const named = /\bQ([1-4])(?:\s+(\d{4}))?\b/i.exec(title);
+  if (!named) return null;
+  const quarter = Number(named[1]);
+  if (named[2]) return `Q${quarter} ${named[2]}`;
+  const [year, month] = day.split('-').map(Number);
+  const distance = (candidate: number) => Math.abs(candidate * 12 + (quarter - 1) * 3 + 1 - (year * 12 + month - 1));
+  const nearest = [year - 1, year + 1].reduce((best, candidate) => (distance(candidate) < distance(best) ? candidate : best), year);
+  return `Q${quarter} ${nearest}`;
+}
+
+/** A visit Jobber completed under the programme's name that never became an inspection. */
+interface DoneInJobberRow {
+  buildingId: string;
+  title: string | null;
+  startAt: string;
+  completedAt: string | null;
+  jobNumber: string | null;
+  technician: string | null;
+}
+
+/**
+ * Visits Jobber completed under the programme's name that are no inspection
+ * here (the office, 2026-12-10: "sync it in jobber if it says those remaining
+ * property is already done in jobber").
+ *
+ * The office books the quarter's filter change and pest control on their own
+ * beside a move-in -- "Q4 TBP Filter Change + Pest Control" -- and the import
+ * reads that as a filter delivery and skips it on purpose: nobody inspects
+ * anything. So twelve properties Jobber had done for Q4 2026 read as not done
+ * here, and a thirteenth whose visit was held for a property link until it was
+ * out of the sync's reach.
+ *
+ * Read from the copy the sync keeps of every visit it sees, whatever it
+ * decided (`JobberVisitImport.payload`), re-read each sync until a week after
+ * the visit's day: a visit done on its day is kept as done. Its property is the
+ * one its Jobber property is linked to. A visit any inspection holds is left to
+ * that inspection, which says more.
+ */
+function doneInJobberVisits(prisma: PrismaService, organizationId: string, quarterYear: number, quarterNumber: number) {
+  // A quarter either side: a title with no year can name the next quarter from this one's last days.
+  const from = new Date(Date.UTC(quarterYear, (quarterNumber - 2) * 3, 1)).toISOString();
+  const to = new Date(Date.UTC(quarterYear, (quarterNumber + 1) * 3, 1)).toISOString();
+  return prisma.$queryRaw<DoneInJobberRow[]>`
+    SELECT link."propertywareBuildingId"::text AS "buildingId",
+           visit.payload->>'title' AS title,
+           visit.payload->>'startAt' AS "startAt",
+           visit.payload->>'completedAt' AS "completedAt",
+           visit.payload->'job'->>'jobNumber' AS "jobNumber",
+           visit.payload->'assignedUsers'->'nodes'->0->'name'->>'full' AS technician
+    FROM "JobberVisitImport" visit
+    JOIN "JobberPropertyLink" link
+      ON link."organizationId" = visit."organizationId"
+     AND link."jobberPropertyId" = visit.payload->'property'->>'id'
+     AND link.status = 'LINKED'
+     AND link."propertywareBuildingId" IS NOT NULL
+    WHERE visit."organizationId" = ${organizationId}::uuid
+      AND visit."inspectionId" IS NULL
+      AND (visit.payload->>'completedAt' IS NOT NULL OR visit.payload->>'visitStatus' = 'COMPLETED')
+      AND visit.payload->>'title' ~* ${BENEFIT_PACKAGE_PATTERN}
+      AND visit.payload->>'startAt' >= ${from}
+      AND visit.payload->>'startAt' < ${to}
+      AND NOT EXISTS (
+        SELECT 1 FROM "Inspection" inspection
+        WHERE inspection."organizationId" = visit."organizationId"
+          AND inspection."jobberVisitId" = visit."jobberVisitId"
+      )
+  `;
+}
+
 @Injectable()
 export class QuarterCoverageService {
   constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
@@ -140,7 +234,7 @@ export class QuarterCoverageService {
     const label = `Q${plan.quarterNumber} ${plan.quarterYear}`;
     const today = businessDate(now);
 
-    const [membership, stops, jobberVisits] = await Promise.all([
+    const [membership, stops, jobberVisits, doneInJobber] = await Promise.all([
       packageMembership(this.prisma, organizationId),
       this.prisma.tbpQuarterPlanStop.findMany({
         where: { organizationId, planId: plan.id },
@@ -194,6 +288,7 @@ export class QuarterCoverageService {
           assignments: { where: { isCurrent: true }, select: { technician: { select: { displayName: true } } }, take: 1 },
         },
       }),
+      doneInJobberVisits(this.prisma, organizationId, plan.quarterYear, plan.quarterNumber),
     ]);
 
     const candidates: Candidate[] = [];
@@ -217,6 +312,7 @@ export class QuarterCoverageService {
         fromJobber: false,
         previousLease: !stop.tenant.isActive,
         note: stop.blockedMessage,
+        doneInJobber: null,
       }, !stop.tenant.isActive && !stop.inspection && CARRIABLE_STOP_STATUSES.has(stop.status));
     }
     for (const inspection of jobberVisits) {
@@ -235,6 +331,26 @@ export class QuarterCoverageService {
         fromJobber: true,
         previousLease: false,
         note: null,
+        doneInJobber: null,
+      });
+    }
+    for (const visit of doneInJobber) {
+      const scheduledOn = businessDate(new Date(visit.startAt));
+      if (benefitPackageQuarter(visit.title, scheduledOn) !== label) continue;
+      add(visit.buildingId, {
+        stopId: null,
+        inspectionId: null,
+        inspectionType: null,
+        scheduledOn,
+        technician: visit.technician,
+        inspectionStatus: null,
+        finishedOn: visit.completedAt ? businessDate(new Date(visit.completedAt)) : scheduledOn,
+        stopStatus: null,
+        bookedInJobber: true,
+        fromJobber: true,
+        previousLease: false,
+        note: null,
+        doneInJobber: { jobNumber: visit.jobNumber },
       });
     }
 
