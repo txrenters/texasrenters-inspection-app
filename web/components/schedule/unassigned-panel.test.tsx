@@ -1,4 +1,4 @@
-import type { AdminInspection } from '@texasrenters/shared';
+import type { AdminInspection, JobberUnscheduledVisit } from '@texasrenters/shared';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -19,7 +19,26 @@ const state = vi.hoisted(() => ({
   visitReads: [] as string[],
   lists: [] as unknown[],
   total: 2,
+  inJobber: [] as JobberUnscheduledVisit[],
 }));
+
+/** One of Jobber's visits with no day, as the server hands it. */
+const unscheduled = (over: Partial<JobberUnscheduledVisit>): JobberUnscheduledVisit => ({
+  jobberVisitId: 'v-1',
+  title: '56 Invented Rd - Winterization - #90002',
+  property: '56 Invented Rd',
+  buildingId: null,
+  team: ['Ada Lane'],
+  technicianIds: ['tech-a'],
+  createdAt: '2026-11-25T15:00:00Z',
+  inspectionId: null,
+  jobNumber: '90300',
+  jobId: 'job 9',
+  clientId: 'client 9',
+  details: 'Wrap the outside pipes.',
+  address: '56 Invented Rd, Katy, TX 00000',
+  ...over,
+});
 
 const visit = (over: Partial<AdminInspection>): AdminInspection =>
   ({
@@ -50,6 +69,7 @@ const occupied = visit({
 vi.mock('@/lib/auth', () => ({ usePermissions: () => ({ has: (name: string) => state.permissions.has(name) }) }));
 vi.mock('@/lib/queries', () => ({
   useUnassignedCount: () => ({ data: 2 }),
+  useJobberUnscheduled: () => ({ data: { visits: state.inJobber, more: false, readAt: '2026-12-10T12:00:00Z' } }),
   useInspections: (query: unknown) => {
     state.lists.push(query);
     return { isError: false, isLoading: false, data: { items: [repair, occupied], total: state.total } };
@@ -90,6 +110,7 @@ beforeEach(() => {
   state.visitReads = [];
   state.lists = [];
   state.total = 2;
+  state.inJobber = [];
 });
 
 const mount = () => render(<UnassignedPanel onClose={() => {}} />);
@@ -154,6 +175,74 @@ describe('the Unassigned panel', () => {
   it('reads no work order until a popup is opened', () => {
     mount();
     expect(state.workOrderReads).toEqual([]);
+  });
+});
+
+/**
+ * The office, 2026-12-10, with Jobber's panel beside ours: "in jobber the
+ * unscheduled is already assigned by technicians, so when select or filter by
+ * team the unscheduled card also change".
+ */
+describe('Jobber’s unscheduled visits in the panel', () => {
+  const ofTheRepair = unscheduled({ jobberVisitId: 'v-repair', jobId: 'job 1', inspectionId: 'repair-1', team: ['Ben Sample'], technicianIds: ['tech-b'] });
+
+  it('lists a visit only Jobber has as its own card, with who is on it, and counts it', () => {
+    state.inJobber = [unscheduled({})];
+    mount();
+    const panel = within(screen.getByRole('region', { name: 'Unscheduled' }));
+    expect(panel.getByText('3')).toBeInTheDocument();
+    const jobbers = card(/56 Invented Rd - Winterization - #90002/);
+    expect(jobbers).toHaveAttribute('title', 'In Jobber, unscheduled · Ada Lane');
+    fireEvent.click(jobbers);
+    const popup = within(screen.getByRole('dialog'));
+    expect(popup.getByText('Ada Lane')).toBeInTheDocument();
+    expect(popup.getByText('Unscheduled')).toBeInTheDocument();
+    expect(popup.getByRole('link', { name: '56 Invented Rd' })).toHaveAttribute('href', '/jobs/jobber/client?id=client%209');
+    expect(popup.getByRole('link', { name: 'Details' })).toHaveAttribute('href', '/jobs/jobber?id=job%209');
+  });
+
+  it('draws a work order here and Jobber’s visit of its job as one card, with Jobber’s person on it', () => {
+    state.inJobber = [ofTheRepair];
+    mount();
+    expect(within(screen.getByRole('region', { name: 'Unscheduled' })).getByText('2')).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: /12 Sample St/ })).toHaveLength(1);
+    fireEvent.click(card(/12 Sample St - Maintenance - #90001/));
+    const popup = within(screen.getByRole('dialog'));
+    expect(popup.getByText('Ben Sample')).toBeInTheDocument();
+    expect(popup.queryByText('Unassigned')).toBeNull();
+    expect(popup.getByText(/Nobody is on it in this app yet/)).toBeInTheDocument();
+  });
+
+  it('follows the calendar’s Team filter: a card shows while anyone on it is ticked, one with nobody while Unassigned is', () => {
+    state.inJobber = [unscheduled({}), ofTheRepair];
+    const names = () => screen.getAllByRole('button', { name: / - / }).map((button) => button.textContent);
+
+    // Only Ada ticked: her visit, and nothing of Ben's or nobody's.
+    const { unmount } = render(<UnassignedPanel hiddenTechnicians={new Set(['tech-b', 'nobody'])} onClose={() => {}} />);
+    expect(names()).toEqual([expect.stringContaining('56 Invented Rd - Winterization - #90002')]);
+    expect(within(screen.getByRole('region', { name: 'Unscheduled' })).getByText('1')).toBeInTheDocument();
+    unmount();
+
+    // Ada unticked: Ben's work order, and the inspection nobody is on.
+    render(<UnassignedPanel hiddenTechnicians={new Set(['tech-a'])} onClose={() => {}} />);
+    expect(names()).toEqual([expect.stringContaining('12 Sample St - Maintenance - #90001'), expect.stringContaining('34 Example Ave - Occupied')]);
+  });
+
+  it('says so when the people ticked have nothing unscheduled', () => {
+    render(<UnassignedPanel hiddenTechnicians={new Set(['nobody'])} onClose={() => {}} />);
+    expect(screen.getByText('Nothing unscheduled for the people ticked under Team.')).toBeInTheDocument();
+  });
+
+  it('orders the two kinds together, oldest first', () => {
+    state.inJobber = [unscheduled({ createdAt: '2026-11-01T15:00:00Z' })];
+    mount();
+    expect(screen.getAllByRole('button', { name: / - / })[0]).toHaveTextContent('56 Invented Rd');
+  });
+
+  it('adds Jobber’s own to the toolbar’s count, once for a work order that is already counted here', () => {
+    state.inJobber = [unscheduled({}), ofTheRepair];
+    render(<UnassignedButton onToggle={() => {}} open={false} />);
+    expect(screen.getByRole('button', { name: /Unscheduled\s*3/ })).toBeInTheDocument();
   });
 });
 

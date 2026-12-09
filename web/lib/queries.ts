@@ -93,6 +93,7 @@ import type {
   JobNextNumber,
   JobberConnection,
   JobberDayComparison,
+  JobberUnscheduled,
   JobberVisitDetails,
   JobberAssignee,
   JobberMismatchCheck,
@@ -136,6 +137,7 @@ export const keys = {
   all: ['admin'] as const,
   dashboard: ['admin', 'dashboard'] as const,
   jobberDay: (date: string) => ['admin', 'jobber', 'day', date] as const,
+  jobberUnscheduled: ['admin', 'jobber', 'unscheduled'] as const,
   jobberVisitDetails: (jobberVisitId: string) => ['admin', 'jobber', 'visit-details', jobberVisitId] as const,
   tenants: (query: Record<string, string | number | boolean | undefined>) =>
     ['admin', 'tenants', query] as const,
@@ -1511,6 +1513,20 @@ export const jobberDayQuery = (date: string) => ({
 });
 export const useJobberDay = (date: string, enabled = true) =>
   useQuery({ ...jobberDayQuery(date), enabled });
+
+/**
+ * Jobber's Unscheduled list (2026-12-10): the visits with no day, and who is
+ * on each. This app's own copies -- no call to Jobber. Read for the Schedule's
+ * Unscheduled button and its panel, at the pace of the button's other count.
+ */
+export const useJobberUnscheduled = (enabled = true) =>
+  useQuery({
+    queryKey: keys.jobberUnscheduled,
+    queryFn: ({ signal }) => api<JobberUnscheduled>(`${JOBBER}/unscheduled`, { signal }),
+    enabled,
+    staleTime: 60_000,
+    refetchInterval: 120_000,
+  });
 
 /**
  * One visit's "Visit details", read from Jobber only while the window is open

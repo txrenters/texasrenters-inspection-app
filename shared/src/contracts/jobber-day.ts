@@ -207,6 +207,35 @@ export interface JobberDayOtherWork extends JobberVisitExtras {
   change?: JobberVisitPendingChange | null;
 }
 
+/**
+ * One visit Jobber has with no day yet: a card of the Schedule's Unscheduled
+ * panel, as Jobber's own (the office, 2026-12-10, with Jobber's panel: "in
+ * jobber the unscheduled is already assigned by technicians, so when select or
+ * filter by team the unscheduled card also change").
+ */
+export interface JobberUnscheduledVisit extends JobberVisitExtras {
+  jobberVisitId: string;
+  title: string | null;
+  property: string;
+  /** The building Jobber's property is linked to; null when unlinked. */
+  buildingId: string | null;
+  /** Who Jobber has on it, as this app names them where it knows them; empty for nobody. */
+  team: string[];
+  /** The technicians here among them, for the Team filter; empty for nobody known here. */
+  technicianIds: string[];
+  /** When Jobber made the visit: what "Oldest first" orders by. */
+  createdAt: string | null;
+  /** The work order here whose Jobber job it is a visit of; null for anything else. */
+  inspectionId: string | null;
+}
+
+export interface JobberUnscheduled {
+  visits: JobberUnscheduledVisit[];
+  /** True when there were more than the list carries. */
+  more: boolean;
+  readAt: string;
+}
+
 export interface JobberDayComparison {
   /** The Texas day, `YYYY-MM-DD`. */
   date: string;

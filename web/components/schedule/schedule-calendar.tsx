@@ -447,7 +447,7 @@ export function ScheduleCalendar({
           // One cell that holds both side by side under the calendar, until the window has a column for each, when it steps aside.
           <div className="grid min-w-0 items-start gap-4 sm:grid-cols-2 lg:contents">
             {unassignedOn ? (
-              <UnassignedPanel beside onClose={() => setUnassigned(false)} />
+              <UnassignedPanel beside hiddenTechnicians={hidden.technicians} onClose={() => setUnassigned(false)} />
             ) : (
               <AiSuggestionsCard beside onClose={closeCard} onPick={pick} pickedId={picked?.inspectionId ?? null} />
             )}
@@ -461,7 +461,7 @@ export function ScheduleCalendar({
             />
           </div>
         ) : unassignedOn ? (
-          <UnassignedPanel onClose={() => setUnassigned(false)} />
+          <UnassignedPanel hiddenTechnicians={hidden.technicians} onClose={() => setUnassigned(false)} />
         ) : cardOn ? (
           <AiSuggestionsCard onClose={closeCard} onPick={pick} pickedId={picked?.inspectionId ?? null} />
         ) : mapOn ? (

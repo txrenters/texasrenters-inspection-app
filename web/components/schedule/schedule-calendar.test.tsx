@@ -51,6 +51,7 @@ vi.mock('@/lib/queries', () => ({
     },
   }),
   useUnassignedCount: () => ({ data: 3 }),
+  useJobberUnscheduled: () => ({ data: { visits: [], more: false, readAt: '' } }),
   useInspections: (query: unknown) => {
     lists.calls.push(query);
     return {
