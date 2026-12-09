@@ -38,7 +38,7 @@ import { SegmentedControl } from '@/components/ui/segmented';
 import { Skeleton } from '@/components/ui/skeleton';
 import { usePermissions } from '@/lib/auth';
 import { visitsByProperty } from '@/lib/day-visits';
-import { formatDay, formatRelative } from '@/lib/format';
+import { formatDay } from '@/lib/format';
 import {
   useAdminMutations,
   useMapAssignments,
@@ -53,24 +53,36 @@ import {
 } from '@/lib/queries';
 import { technicianColors } from '@/lib/technician-colors';
 import { PropertyList } from '@/components/property-list';
-import {
-  buildRoster,
-  isOnTheDay,
-  rosterPresence,
-  TechnicianRoster,
-  type RosterEntry,
-} from '@/components/technician-roster';
-import { TechnicianDaySummary } from '@/components/technician-day-summary';
+import { buildRoster, isOnTheDay, TechnicianRoster, type RosterEntry } from '@/components/technician-roster';
+import { TechnicianDayPanel } from '@/components/technician-day-panel';
+import type { PlacedByApp } from '@/components/technician-map';
 import { DatePicker } from '@/components/ui/date-picker';
-import { businessToday } from '@/lib/clock';
+import { businessTimeOfDay, businessToday } from '@/lib/clock';
+import { motionOf, type Motion } from '@/lib/technician-motion';
+import {
+  countStatuses,
+  firstName,
+  hasFreshPosition,
+  rowStatus,
+  startedVisit,
+  statusGroup,
+  statusHeadline,
+  type RowStatus,
+} from '@/lib/technician-status';
+import { useMotionTracks } from '@/lib/use-motion-tracks';
+import { useNow } from '@/lib/use-now';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   isWithinOfficeHours,
   OFFICE_HOURS_TEXT,
-  presenceOf,
   type AssignedStop,
-  type TechnicianPresence,
+  type TechnicianMapStatusGroup,
+  type TechnicianPosition,
+  type TechnicianRoute,
 } from '@texasrenters/shared';
+
+/** Stable empties, so a page with nothing loaded does not rebuild what hangs off them every render. */
+const NO_POSITIONS: readonly TechnicianPosition[] = [];
 
 /**
  * `ssr: false` is not optional, and stayed so when the map moved to Google.
@@ -103,6 +115,26 @@ function TechnicianSwatch({ stale = false }: { stale?: boolean }) {
       />
       <circle cx="14" cy="11.1" fill="#fff" r="2.9" />
       <path d="M8.1 20.4c0-3.2 2.7-5.2 5.9-5.2s5.9 2 5.9 5.2z" fill="#fff" />
+    </svg>
+  );
+}
+
+/** A position a few minutes behind: the badge, hollow, as the row's dot is. */
+function BehindSwatch() {
+  return (
+    <svg aria-hidden="true" height="14" viewBox="0 0 28 28" width="14">
+      <circle className="stroke-map-technician" cx="14" cy="14" fill="#fff" r="10" strokeWidth="4" />
+      <path className="stroke-map-technician" d="M14 9v5.5l3.5 2" fill="none" strokeLinecap="round" strokeWidth="2.5" />
+    </svg>
+  );
+}
+
+/** Where somebody is by the visit they started, not by GPS: the dashed ring. */
+function ByAppSwatch() {
+  return (
+    <svg aria-hidden="true" height="14" viewBox="0 0 28 28" width="14">
+      <circle className="stroke-warning" cx="14" cy="14" fill="#fff" r="10.5" strokeDasharray="4 3" strokeWidth="3" />
+      <circle className="fill-warning" cx="14" cy="14" r="4" />
     </svg>
   );
 }
@@ -227,6 +259,47 @@ function LegendPopover({ entries }: { entries: readonly LegendEntry[] }) {
   );
 }
 
+/**
+ * What the map is drawing of the portfolio, said on the map: everybody's, or
+ * only the picked technician's day, with the one press that brings the rest
+ * back. Beside the Legend, in the map's own row of controls.
+ */
+function PropertiesShown({
+  mine,
+  name,
+  onShowAll,
+  showAll,
+  total,
+}: {
+  /** How many properties are on the picked technician's day. */
+  mine: number;
+  /** The picked technician's first name, or null when nobody is picked. */
+  name: string | null;
+  onShowAll: (showAll: boolean) => void;
+  showAll: boolean;
+  total: number;
+}) {
+  if (!total) return null;
+  const chip =
+    'bg-secondary text-secondary-foreground inline-flex h-8 items-center rounded-md px-3 text-xs font-medium whitespace-nowrap shadow-xs';
+  if (!name)
+    return (
+      <span className={chip}>Everyone · all {total.toLocaleString()} properties</span>
+    );
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <span className={chip}>
+        {showAll
+          ? `All ${total.toLocaleString()} properties`
+          : `Only ${name}’s day · ${mine} ${mine === 1 ? 'property' : 'properties'}`}
+      </span>
+      <Button onClick={() => onShowAll(!showAll)} size="sm" type="button" variant="secondary">
+        {showAll ? `Only ${name}’s day` : `Show all ${total.toLocaleString()}`}
+      </Button>
+    </span>
+  );
+}
+
 export default function TechnicianMapPage() {
   // `technicians:locate` rather than `technicians:read`: where a named person was
   // at a given minute is a fact about them, not about an inspection, and the
@@ -268,9 +341,17 @@ export default function TechnicianMapPage() {
   // empty map for the technicians who were actually out.
   const today = useMemo(() => businessToday(), []);
   const [date, setDate] = useState(today);
-  const assignments = useMapAssignments(date, canView);
+  // Every minute on today, so a visit somebody has just started shows; a day
+  // that is over or not begun changes only when the office moves work.
+  const assignments = useMapAssignments(date, canView, date === today ? 60_000 : 5 * 60_000);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  /** Every property back on the map while one technician's day is open. See `onlyDay`. */
+  const [showAll, setShowAll] = useState(false);
+  /** The map is following the picked technician now, as the map itself reports it. */
+  const [following, setFollowing] = useState(false);
+  /** Which of the panel's two lists is open, kept while a technician's day takes its place. */
+  const [tab, setTab] = useState('technicians');
 
   /**
    * Opened from a stop on the timesheet (`?technician=…&date=…`): that
@@ -305,6 +386,8 @@ export default function TechnicianMapPage() {
 
   const selectTechnician = useCallback((technicianId: string | null) => {
     setSelectedId(technicianId);
+    // Each technician's day opens on that day alone.
+    setShowAll(false);
     // Cleared whichever way the selection went. Deselecting used to leave a
     // focused stop behind, pointing at a property whose list had just
     // collapsed.
@@ -401,20 +484,59 @@ export default function TechnicianMapPage() {
   const timeline = useTechnicianTimeline(selectedId ?? '', date, Boolean(selectedId));
 
   /**
-   * Which technicians to show: everybody, only those reporting now, or only
-   * those who are not.
+   * Which technicians to show: everybody, those sharing a location, those with
+   * the app open and no location, or those who are offline.
    *
    * Page level rather than inside the Technicians tab, because it moves the
    * markers on the map as well as the rows in the list. A control tucked into
    * one tab would carry on filtering the map while somebody was looking at the
    * Properties tab and could not see it.
    */
-  const [presence, setPresence] = useState<TechnicianPresence | 'ALL'>('ALL');
+  const [shown, setShown] = useState<TechnicianMapStatusGroup | 'ALL'>('ALL');
 
   const roster = useMemo(
     () => buildRoster(positions.data ?? [], assignments.data ?? [], phones.data ?? []),
     [positions.data, assignments.data, phones.data],
   );
+
+  /**
+   * The people with work on this day -- see `isOnTheDay`. Everything below
+   * derives from this one set, so the counts on the filter, the rows in the
+   * list and the markers on the map cannot disagree about who is there.
+   */
+  const dayRoster = useMemo(() => roster.filter(isOnTheDay), [roster]);
+
+  /** The day the page shows is the one happening, so the live positions belong to it. */
+  const live = date === today;
+
+  /**
+   * One clock and one status each, for the whole page (2026-12-09).
+   *
+   * The header, the filter, the rows, the pins and the panel under the map
+   * each used to decide for themselves whether a technician was "online", from
+   * their own reading of the clock and their own rule: the filter counted an
+   * open app, the pins did not, and the page said "Online 1" over a map with
+   * nobody on it. Now every one of them is handed `statuses`, worked out here
+   * from `rowStatus` at one instant.
+   *
+   * Every five seconds while the day is today, so "8 s ago" and "12 min
+   * behind" stay true with nobody touching the page; a day that is over has
+   * nothing ticking on it.
+   */
+  const now = useNow(live ? 5_000 : 60_000);
+  const tracks = useMotionTracks(positions.data ?? NO_POSITIONS);
+  const motions = useMemo(() => {
+    const byTechnician = new Map<string, Motion | null>();
+    for (const entry of roster)
+      byTechnician.set(entry.technicianId, motionOf(tracks.get(entry.technicianId) ?? [], now));
+    return byTechnician;
+  }, [now, roster, tracks]);
+  const statuses = useMemo(() => {
+    const byTechnician = new Map<string, RowStatus>();
+    for (const entry of roster)
+      byTechnician.set(entry.technicianId, rowStatus(entry, motions.get(entry.technicianId), now));
+    return byTechnician;
+  }, [motions, now, roster]);
 
   /**
    * The counts, computed before filtering.
@@ -423,19 +545,10 @@ export default function TechnicianMapPage() {
    * usually opened to answer, and a number answers it without anyone having to
    * click the filter to find out it is empty.
    */
-  /**
-   * The people with work on this day -- see `isOnTheDay`. Everything below
-   * derives from this one set, so the counts on the filter, the rows in the
-   * list and the markers on the map cannot disagree about who is there.
-   */
-  const dayRoster = useMemo(() => roster.filter(isOnTheDay), [roster]);
-
-  const presenceCounts = useMemo(() => {
-    const now = Date.now();
-    let online = 0;
-    for (const entry of dayRoster) if (rosterPresence(entry, now) === 'ONLINE') online += 1;
-    return { all: dayRoster.length, online, offline: dayRoster.length - online };
-  }, [dayRoster]);
+  const counts = useMemo(
+    () => countStatuses(dayRoster.map((entry) => statuses.get(entry.technicianId) ?? 'OFFLINE')),
+    [dayRoster, statuses],
+  );
 
   /**
    * Nobody with work today has the app open, in hours when a phone would be
@@ -447,35 +560,41 @@ export default function TechnicianMapPage() {
    * this is what a quiet day looks like. Only for today, and only once the
    * phones have loaded: a past day's roster says nothing about who is out now.
    */
-  const nobodyHasTheAppOpen = useMemo(
-    () =>
-      phones.data !== undefined &&
-      date === today &&
-      presenceCounts.all > 0 &&
-      presenceCounts.online === 0 &&
-      isWithinOfficeHours(Date.now()),
-    [date, phones.data, presenceCounts, today],
-  );
+  const nobodyHasTheAppOpen =
+    phones.data !== undefined &&
+    live &&
+    counts.all > 0 &&
+    counts.live === 0 &&
+    counts.appOpen === 0 &&
+    isWithinOfficeHours(now);
 
   const visibleRoster = useMemo(
     () =>
-      presence === 'ALL'
+      shown === 'ALL'
         ? dayRoster
-        : dayRoster.filter((entry) => rosterPresence(entry) === presence),
-    [dayRoster, presence],
+        : dayRoster.filter(
+            (entry) => statusGroup(statuses.get(entry.technicianId) ?? 'OFFLINE') === shown,
+          ),
+    [dayRoster, shown, statuses],
   );
 
-  // The markers follow the same rule, so the list and the map never disagree
-  // about who is being shown -- and a marker for somebody who is offline with
-  // nothing scheduled can no longer pull the map's bounds halfway round the
-  // world.
-  const visiblePositions = useMemo(() => {
-    const onTheDay = new Set(dayRoster.map((entry) => entry.technicianId));
-    return (positions.data ?? []).filter(
-      (row) =>
-        onTheDay.has(row.technicianId) && (presence === 'ALL' || presenceOf(row) === presence),
-    );
-  }, [dayRoster, positions.data, presence]);
+  /** The technician whose day is open, on the day or not: a link from the timesheet may name anybody. */
+  const picked = useMemo(
+    () => (selectedId ? (roster.find((entry) => entry.technicianId === selectedId) ?? null) : null),
+    [roster, selectedId],
+  );
+  const pickedStatus = picked ? (statuses.get(picked.technicianId) ?? 'OFFLINE') : null;
+
+  /**
+   * Only the picked technician's day on the map (the office, 2026-12-08: "it
+   * should only show the technicians scheduled property on the map and hide
+   * other property that is not on that days group schedule").
+   *
+   * Everything else used to recede to a grey that five hundred discs of it
+   * still buried a day of nine under. Hidden now, with one press to bring the
+   * rest back for somebody weighing what is nearby.
+   */
+  const onlyDay = Boolean(selectedId) && !showAll;
 
   // Null when nobody is selected, which the map reads as "show everything at
   // full strength". An empty set is different and means the selected person
@@ -508,12 +627,32 @@ export default function TechnicianMapPage() {
     .join('|');
   const colors = useMemo(() => technicianColors(dayKey ? dayKey.split('|') : []), [dayKey]);
 
-  /** Who is drawn, in the same stable form, for the lines' requests. */
-  const visibleKey = visibleRoster.map((entry) => entry.technicianId).join('|');
+  /**
+   * Who is drawn: the people the filter shows, or the picked technician alone
+   * while the map is on their day. In a stable form, for the lines' requests
+   * and so the markers are not rebuilt on every tick of the clock.
+   */
+  const visibleKey = (
+    onlyDay && selectedId
+      ? [selectedId]
+      : [
+          ...visibleRoster.map((entry) => entry.technicianId),
+          // Picked from a marker and then filtered out of the list: still drawn.
+          ...(selectedId && !visibleRoster.some((entry) => entry.technicianId === selectedId)
+            ? [selectedId]
+            : []),
+        ]
+  ).join('|');
   const visibleIds = useMemo(() => (visibleKey ? visibleKey.split('|') : []), [visibleKey]);
 
-  /** The day the page shows is the one happening, so the live positions belong to it. */
-  const live = date === today;
+  // The markers follow the same rule, so the list and the map never disagree
+  // about who is being shown -- and a marker for somebody who is offline with
+  // nothing scheduled can no longer pull the map's bounds halfway round the
+  // world.
+  const visiblePositions = useMemo(() => {
+    const drawn = new Set(visibleIds);
+    return (positions.data ?? []).filter((row) => drawn.has(row.technicianId));
+  }, [positions.data, visibleIds]);
 
   /**
    * Everybody's lines: where they went (the office, 2026-10-02: "the trailing
@@ -524,12 +663,74 @@ export default function TechnicianMapPage() {
   const trails = useTechnicianTrails(visibleIds, date, live, canView);
   // Not the selected technician's: theirs is the followed route above, drawn
   // in orange, and the dashed one would be a second request for a line the map
-  // does not draw.
+  // does not draw. And nobody else's while the map is on one technician's
+  // day: a line the map does not draw is not asked for.
   const contextIds = useMemo(
     () => visibleIds.filter((technicianId) => technicianId !== selectedId),
     [selectedId, visibleIds],
   );
   const crewRoutes = useTechnicianRoutes(contextIds, date, canView);
+  /** The same planned drives by technician, for the rows: which stop is next. */
+  const routesByTechnician = useMemo(() => {
+    const byTechnician = new Map<string, TechnicianRoute>();
+    for (const each of crewRoutes) byTechnician.set(each.technicianId, each);
+    return byTechnician;
+  }, [crewRoutes]);
+
+  /**
+   * Where a technician is by the visit they pressed Start on, for somebody
+   * whose phone gives no position worth following (2026-12-09).
+   *
+   * The one technician "online" on 2026-12-08 had started a visit at a known
+   * address twenty minutes earlier, and the map drew nothing for them at all.
+   * Only today, only for people being drawn, and only at a property the reader
+   * may see.
+   */
+  const placedByApp = useMemo<PlacedByApp[]>(() => {
+    if (!live) return [];
+    const drawn = new Set(visibleIds);
+    const places = new Map((properties.data ?? []).map((property) => [property.id, property]));
+    return dayRoster.flatMap((entry) => {
+      if (!drawn.has(entry.technicianId)) return [];
+      const status = statuses.get(entry.technicianId);
+      if (!status || hasFreshPosition(status)) return [];
+      const started = startedVisit(entry.stops);
+      const place = started?.buildingId ? places.get(started.buildingId) : undefined;
+      if (!started?.startedAt || !place) return [];
+      return [
+        {
+          technicianId: entry.technicianId,
+          displayName: entry.displayName,
+          latitude: place.latitude,
+          longitude: place.longitude,
+          propertyName: started.propertyName,
+          startedAt: started.startedAt,
+        },
+      ];
+    });
+  }, [dayRoster, live, properties.data, statuses, visibleIds]);
+
+  /**
+   * Who is out and has no mark on the map, and why, so a name in the list
+   * with nothing to find on the map is explained where the reader is looking.
+   */
+  const notOnTheMap = useMemo(() => {
+    if (!live || selectedId) return [];
+    const placed = new Set(placedByApp.map((each) => each.technicianId));
+    return visibleRoster.flatMap((entry) => {
+      const status = statuses.get(entry.technicianId);
+      if (placed.has(entry.technicianId))
+        return [
+          `${entry.displayName} is placed by the visit they started. Their phone gives no location.`,
+        ];
+      if (entry.position) return [];
+      return [
+        status === 'NEVER_SIGNED_IN'
+          ? `${entry.displayName}: never signed in to the app.`
+          : `${entry.displayName}: no position from their phone.`,
+      ];
+    });
+  }, [live, placedByApp, selectedId, statuses, visibleRoster]);
 
   /** The day's inspections by property: the ticks on the discs, and the links in their windows. */
   const visits = useMemo(() => visitsByProperty(assignments.data), [assignments.data]);
@@ -578,27 +779,40 @@ export default function TechnicianMapPage() {
     [date, mutations.assign, refreshMapDay],
   );
 
-  const newest = positions.data?.reduce<string | null>(
-    (latest, position) => (!latest || position.recordedAt > latest ? position.recordedAt : latest),
-    null,
-  );
-
   // The swatches repeat the markers' own shapes rather than reducing them all
   // to dots. A legend whose keys look nothing like the thing they explain makes
-  // the reader do the translation twice.
+  // the reader do the translation twice. In the row's own words for each
+  // status, so the list and the map are read with one vocabulary.
   const legend: LegendEntry[] = [
-    { key: 'live', swatch: <TechnicianSwatch />, short: 'Live', full: 'Technician, reported recently' },
     {
       key: 'driving',
       swatch: <DrivingSwatch />,
-      short: 'Driving',
-      full: 'Driving, pointing the way they are going',
+      short: 'Live, driving',
+      full: 'Live and driving: a position in the last 3 minutes, pointing the way they are going',
+    },
+    {
+      key: 'live',
+      swatch: <TechnicianSwatch />,
+      short: 'Live, not driving',
+      full: 'Live and not driving: a position in the last 3 minutes',
+    },
+    {
+      key: 'behind',
+      swatch: <BehindSwatch />,
+      short: '3 to 30 min behind',
+      full: 'Live, 3 to 30 minutes behind: where they were then, with no speed or heading',
+    },
+    {
+      key: 'by-app',
+      swatch: <ByAppSwatch />,
+      short: 'By the app, no GPS',
+      full: 'Here by the visit they started in the app: the phone gives no location',
     },
     {
       key: 'stale',
       swatch: <TechnicianSwatch stale />,
-      short: '30 min+',
-      full: 'Technician, last reported over 30 minutes ago',
+      short: 'Last seen 30 min+',
+      full: 'Last seen 30 minutes or more ago: faded, and never followed',
     },
     ...(discCounts
       ? [
@@ -646,10 +860,15 @@ export default function TechnicianMapPage() {
   return (
     <>
       <PageHeader
+        // The day, the time it is in Texas, and who can be seen -- in the same
+        // three numbers as the filter under it. "Most recent report 4 days ago"
+        // said none of it.
         description={
-          newest
-            ? `Where each technician was last seen. Most recent report ${formatRelative(newest)}.`
-            : 'Last known position of each technician, reported while their app is open.'
+          !canView
+            ? 'Where each technician is, while their app is open.'
+            : live
+              ? `${formatDay(date, 'long')} · ${businessTimeOfDay(new Date(now).toISOString())} in Texas · ${statusHeadline(counts)}`
+              : `${formatDay(date, 'long')} · ${counts.all} ${counts.all === 1 ? 'technician' : 'technicians'} had work that day. The pins show where each phone is now.`
         }
         title="Technician map"
       />
@@ -670,94 +889,14 @@ export default function TechnicianMapPage() {
               narrow one. Above rather than below: on a phone the list is the
               faster answer to "who is out", and a map you have to scroll past
               to reach it is the wrong way round. */}
-          <div className="grid gap-3 lg:grid-cols-[280px_minmax(0,1fr)]">
+          {/* 380 pixels, not 280: a row carries a status, a reason in whole
+              sentences and a count, and at 280 the one line it had was cut
+              off before it said anything ("Phone last seen Fri 5:0..."). */}
+          <div className="grid gap-3 lg:grid-cols-[380px_minmax(0,1fr)]">
             <div
               className="bg-card flex h-[70vh] flex-col overflow-hidden rounded-lg border"
               style={fill.height ? { height: fill.height } : undefined}
             >
-              {/*
-                Who the page is about, at the head of the panel and above both
-                of its tabs, because it moves the markers on the map as well as
-                the rows in the list (console-development: it was a second row
-                of tabs that looked exactly like the Technicians / Properties
-                switch below, doing a different job).
-
-                Counts on the options because "how many are out right now" is
-                the question this page is usually opened for. They count the
-                whole roster, not the filtered view, or the number would change
-                to match whatever was already selected.
-              */}
-              <div className="shrink-0 border-b px-2 py-2">
-                <SegmentedControl
-                  aria-label="Filter technicians by whether they are reporting now"
-                  onChange={setPresence}
-                  options={[
-                    { value: 'ALL', label: 'All', count: presenceCounts.all },
-                    // The marker's own colours, so the filter and the map read alike.
-                    { value: 'ONLINE', label: 'Online', count: presenceCounts.online, dotClassName: 'bg-map-technician' },
-                    {
-                      value: 'OFFLINE',
-                      label: 'Offline',
-                      count: presenceCounts.offline,
-                      dotClassName: 'bg-map-technician-stale',
-                    },
-                  ]}
-                  value={presence}
-                />
-                {nobodyHasTheAppOpen ? (
-                  <p
-                    className="border-l-warning text-muted-foreground mt-2 border-l-2 py-0.5 pl-2 text-xs"
-                    role="status"
-                  >
-                    <span className="text-foreground font-medium">Nobody has the app open.</span>{' '}
-                    A phone shares its location only after its technician opens the inspection app
-                    in office hours ({OFFICE_HOURS_TEXT}). Work done only in Jobber does not put
-                    them on this map.
-                  </p>
-                ) : null}
-              </div>
-              <Tabs className="flex min-h-0 flex-1 flex-col" defaultValue="technicians">
-                <TabsList className="m-2 grid shrink-0 grid-cols-2">
-                  <TabsTrigger value="technicians">Technicians</TabsTrigger>
-                  <TabsTrigger value="properties">
-                    Properties
-                    {properties.data?.length ? (
-                      <span className="text-muted-foreground ml-1.5 tabular-nums">
-                        {properties.data.length}
-                      </span>
-                    ) : null}
-                  </TabsTrigger>
-                </TabsList>
-
-                <TabsContent
-                  className="mt-0 flex min-h-0 flex-1 flex-col"
-                  value="technicians"
-                >
-              {/* The date sits above the list rather than beside the map,
-                  because it governs the list: positions are always live, and
-                  only the assignments below answer to it. Putting it over the
-                  map would suggest it moved the pins through time. */}
-              <div className="space-y-2 border-b px-3 py-3">
-                <label className={`${SECTION_LABEL} block`} htmlFor="roster-date">
-                  Assignments for
-                </label>
-                <DatePicker
-                  aria-label="Show assignments for this date"
-                  id="roster-date"
-                  onChange={(next) => {
-                    // Empty means the picker was cleared. A day is required
-                    // here, so it falls back to today rather than asking the
-                    // API for assignments on no date at all.
-                    setDate(next || today);
-                    // The selected technician may have no work on the new day,
-                    // and a highlight left over from a different date would be
-                    // quietly wrong.
-                    setSelectedId(null);
-                    setAddingFor(null);
-                  }}
-                  value={date}
-                />
-              </div>
               {addingFor ? (
                 /* The whole sidebar, not a box inside the list: the panel
                    scrolls its own results under a search box that stays put. */
@@ -776,48 +915,139 @@ export default function TechnicianMapPage() {
                     technicianName={addingFor.displayName}
                   />
                 </div>
-              ) : (
-              <div className="min-h-0 flex-1 overflow-y-auto">
-                {/* Above the list, because it describes the person whose row
-                    is open rather than any one stop in it. Only when somebody
-                    is selected: there is no such thing as the roster's day. */}
-                {selectedId && timeline.data ? (
-                  <TechnicianDaySummary
-                    dayPhrase={dayPhrase}
-                    stops={assignments.data?.find((entry) => entry.technicianId === selectedId)?.stops}
-                    timeline={timeline.data}
-                  />
-                ) : null}
-
-                <TechnicianRoster
-                  colors={colors}
-                  dayPhrase={dayPhrase}
-                  entries={visibleRoster}
+              ) : picked && pickedStatus ? (
+                /* One technician's day, in place of the list they were picked
+                   from: who, how their phone is doing and why, the day's
+                   figures, and every visit on one timeline. */
+                <TechnicianDayPanel
+                  color={colors.get(picked.technicianId) ?? null}
+                  dateLabel={dateLabel}
+                  entry={picked}
+                  following={following}
+                  live={live}
+                  motion={motions.get(picked.technicianId) ?? null}
+                  now={now}
                   onAddVisit={canAssign || canCreate ? setAddingFor : undefined}
+                  onBack={() => selectTechnician(null)}
                   onFocusTechnician={focusTechnician}
                   onRemoveStop={canAssign ? removeStop : undefined}
-                  onSelect={selectTechnician}
                   onSelectStop={selectStop}
-                  timeline={selectedId ? (timeline.data ?? null) : null}
-                  route={selectedId ? (route.data ?? null) : null}
-                  selectedId={selectedId}
+                  route={route.data ?? null}
                   selectedStopBuildingId={selectedPropertyId}
+                  status={pickedStatus}
+                  timeline={timeline.data ?? null}
                 />
-              </div>
-              )}
-                </TabsContent>
+              ) : (
+                <>
+                  {/*
+                    Who the page is about, at the head of the panel and above both
+                    of its tabs, because it moves the markers on the map as well as
+                    the rows in the list (console-development: it was a second row
+                    of tabs that looked exactly like the Technicians / Properties
+                    switch below, doing a different job).
 
-                {/* Selecting one takes the map to it, exactly as the roster
-                    does for a technician -- the panel behaves the same way
-                    whichever tab is open. */}
-                <TabsContent className="mt-0 min-h-0 flex-1" value="properties">
-                  <PropertyList
-                    onSelect={selectProperty}
-                    properties={properties.data ?? []}
-                    selectedId={selectedPropertyId}
-                  />
-                </TabsContent>
-              </Tabs>
+                    Counts on the options because "how many are out right now" is
+                    the question this page is usually opened for. They count the
+                    whole roster, not the filtered view, or the number would change
+                    to match whatever was already selected. The same three numbers
+                    as the line under the page's title, from the same statuses the
+                    rows and the pins are drawn from.
+                  */}
+                  <div className="shrink-0 border-b px-2 py-2">
+                    <SegmentedControl
+                      aria-label="Filter technicians by what their phone is sharing"
+                      onChange={setShown}
+                      options={[
+                        { value: 'ALL', label: 'All', count: counts.all },
+                        // The marker's own colours, so the filter and the map read alike.
+                        { value: 'LIVE', label: 'Live', count: counts.live, dotClassName: 'bg-map-technician' },
+                        { value: 'APP_OPEN', label: 'App open', count: counts.appOpen, dotClassName: 'bg-warning' },
+                        {
+                          value: 'OFFLINE',
+                          label: 'Offline',
+                          count: counts.offline,
+                          dotClassName: 'bg-map-technician-stale',
+                        },
+                      ]}
+                      value={shown}
+                    />
+                    {nobodyHasTheAppOpen ? (
+                      <p
+                        className="border-l-warning text-muted-foreground mt-2 border-l-2 py-0.5 pl-2 text-xs"
+                        role="status"
+                      >
+                        <span className="text-foreground font-medium">Nobody has the app open.</span>{' '}
+                        A phone shares its location only after its technician opens the inspection app
+                        in office hours ({OFFICE_HOURS_TEXT}). Work done only in Jobber does not put
+                        them on this map.
+                      </p>
+                    ) : null}
+                  </div>
+                  <Tabs className="flex min-h-0 flex-1 flex-col" onValueChange={setTab} value={tab}>
+                    <TabsList className="m-2 grid shrink-0 grid-cols-2">
+                      <TabsTrigger value="technicians">Technicians</TabsTrigger>
+                      <TabsTrigger value="properties">
+                        Properties
+                        {properties.data?.length ? (
+                          <span className="text-muted-foreground ml-1.5 tabular-nums">
+                            {properties.data.length}
+                          </span>
+                        ) : null}
+                      </TabsTrigger>
+                    </TabsList>
+
+                    <TabsContent className="mt-0 flex min-h-0 flex-1 flex-col" value="technicians">
+                      {/* The date sits above the list rather than beside the map,
+                          because it governs the list: positions are always live, and
+                          only the assignments below answer to it. Putting it over the
+                          map would suggest it moved the pins through time. */}
+                      <div className="space-y-2 border-b px-3 py-3">
+                        <label className={`${SECTION_LABEL} block`} htmlFor="roster-date">
+                          Assignments for
+                        </label>
+                        <DatePicker
+                          aria-label="Show assignments for this date"
+                          id="roster-date"
+                          onChange={(next) => {
+                            // Empty means the picker was cleared. A day is required
+                            // here, so it falls back to today rather than asking the
+                            // API for assignments on no date at all.
+                            setDate(next || today);
+                            // The selected technician may have no work on the new day,
+                            // and a highlight left over from a different date would be
+                            // quietly wrong.
+                            setSelectedId(null);
+                            setAddingFor(null);
+                          }}
+                          value={date}
+                        />
+                      </div>
+                      <div className="min-h-0 flex-1 overflow-y-auto">
+                        <TechnicianRoster
+                          colors={colors}
+                          dayPhrase={dayPhrase}
+                          entries={visibleRoster}
+                          motions={motions}
+                          now={now}
+                          onSelect={selectTechnician}
+                          routes={routesByTechnician}
+                        />
+                      </div>
+                    </TabsContent>
+
+                    {/* Selecting one takes the map to it, exactly as the roster
+                        does for a technician -- the panel behaves the same way
+                        whichever tab is open. */}
+                    <TabsContent className="mt-0 min-h-0 flex-1" value="properties">
+                      <PropertyList
+                        onSelect={selectProperty}
+                        properties={properties.data ?? []}
+                        selectedId={selectedPropertyId}
+                      />
+                    </TabsContent>
+                  </Tabs>
+                </>
+              )}
             </div>
 
             {/* `isolate` is load-bearing, not decoration. Leaflet gives its own
@@ -837,7 +1067,18 @@ export default function TechnicianMapPage() {
                 // Beside Basemap, in the map's own row of controls: placed in
                 // the same corner on its own, the two were drawn on top of each
                 // other.
-                controls={<LegendPopover entries={legend} />}
+                controls={
+                  <>
+                    <LegendPopover entries={legend} />
+                    <PropertiesShown
+                      mine={highlighted?.size ?? 0}
+                      name={picked ? firstName(picked.displayName) : null}
+                      onShowAll={setShowAll}
+                      showAll={showAll}
+                      total={properties.data?.length ?? 0}
+                    />
+                  </>
+                }
                 crewRoutes={crewRoutes}
                 currentInspectionIds={
                   selectedId ? (timeline.data?.projection.current?.inspectionIds ?? null) : null
@@ -845,17 +1086,42 @@ export default function TechnicianMapPage() {
                 followRequest={followRequest}
                 highlightedBuildingIds={highlighted}
                 live={live}
+                now={now}
                 onFocusTechnician={focusTechnician}
+                onFollowingChange={setFollowing}
                 onSelectTechnician={selectTechnician}
+                onlyHighlighted={onlyDay}
+                placedByApp={placedByApp}
                 positions={visiblePositions}
+                projection={selectedId ? (timeline.data?.projection ?? null) : null}
                 properties={properties.data ?? []}
                 route={selectedId ? (route.data ?? null) : null}
                 searchedPropertyIds={searched}
+                selected={picked && pickedStatus ? { entry: picked, status: pickedStatus } : null}
                 selectedPropertyId={selectedPropertyId}
                 selectedTechnicianId={selectedId}
+                statuses={statuses}
+                tracks={tracks}
                 trails={trails}
                 visits={visits}
               />
+
+              {/* Who is out with no mark on the map, where the reader is
+                  looking for them (2026-12-09): a name in the list with
+                  nothing to find on the map was the whole of "the indicator
+                  is gone". Clear of Mapbox's logo in the corner under it. */}
+              {notOnTheMap.length ? (
+                <div className="pointer-events-none absolute bottom-9 left-2.5 z-10 max-w-[min(20rem,calc(100%-9rem))]">
+                  <div className="bg-background/95 pointer-events-auto rounded-md border px-3 py-2 text-xs leading-relaxed shadow-sm">
+                    <p className={SECTION_LABEL}>Not on the map</p>
+                    <ul className="mt-1 space-y-1">
+                      {notOnTheMap.map((line) => (
+                        <li key={line}>{line}</li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+              ) : null}
 
               {positions.isError || (!positions.isLoading && !positions.data?.length) ? (
                 /* `pointer-events-none` on the wrapper and restored on the

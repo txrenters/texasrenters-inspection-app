@@ -15,6 +15,7 @@ import {
   type WorkStop,
 } from '@texasrenters/shared';
 
+import { BUILDING_POSITION_SELECT, propertyPosition } from '../admin/property-position';
 import type { AuthenticatedUser } from '../common/auth';
 import { businessDayBounds } from '../common/business-day';
 import { PrismaService } from '../common/prisma.service';
@@ -73,9 +74,15 @@ export class TechnicianTimelineService {
         inspection: {
           select: {
             id: true,
+            // A visit started and not handed in is where they are, by the app.
+            status: true,
+            startedAt: true,
             propertywareBuildingId: true,
+            // At the centre the office corrected, as the map's disc and the
+            // route's stop are (2026-12-09): the arrival radius was measured
+            // from the geocoder's pin, a different point from the one drawn.
             propertywareBuilding: {
-              select: { id: true, name: true, latitude: true, longitude: true },
+              select: { id: true, name: true, ...BUILDING_POSITION_SELECT },
             },
           },
         },
@@ -86,21 +93,39 @@ export class TechnicianTimelineService {
       string,
       { propertyName: string; latitude: number; longitude: number; inspectionIds: string[] }
     >();
+    /** Assigned, but with no coordinate to time them against. */
+    const unplaceable: string[] = [];
+    /** The visit under way by the app: started that day, not handed in. The newest. */
+    let started: { placeId: string; startedAt: string } | null = null;
     for (const row of assignments) {
       const building = row.inspection.propertywareBuilding;
+      const position = propertyPosition(building);
       // A stop with no coordinate cannot be a place on a trail. It is still a
       // real inspection, and it is carried out separately rather than silently
       // dropped, so "you have five stops and I can time four" is visible.
-      if (!building?.latitude || !building.longitude) continue;
+      if (!building || !position) {
+        unplaceable.push(row.inspection.id);
+        continue;
+      }
       const existing = places.get(building.id);
       if (existing) existing.inspectionIds.push(row.inspection.id);
       else
         places.set(building.id, {
           propertyName: building.name,
-          latitude: building.latitude.toNumber(),
-          longitude: building.longitude.toNumber(),
+          latitude: position.latitude,
+          longitude: position.longitude,
           inspectionIds: [row.inspection.id],
         });
+
+      const { status, startedAt } = row.inspection;
+      if (
+        status === InspectionStatus.IN_PROGRESS &&
+        startedAt &&
+        startedAt >= start &&
+        startedAt < end &&
+        (!started || startedAt.toISOString() > started.startedAt)
+      )
+        started = { placeId: building.id, startedAt: startedAt.toISOString() };
     }
 
     const fixes = await this.prisma.technicianLocationPing.findMany({
@@ -142,10 +167,6 @@ export class TechnicianTimelineService {
       onSiteSeconds: secondsAtPlace(segments, buildingId),
       driveToSeconds: driveToPlace(segments, buildingId),
     }));
-
-    const unplaceable = assignments
-      .filter((row) => !row.inspection.propertywareBuilding?.latitude)
-      .map((row) => row.inspection.id);
 
     /**
      * Real drive times, in the order the route would drive them.
@@ -204,6 +225,8 @@ export class TechnicianTimelineService {
       projection: projectRemainder(segments, work, {
         now,
         underway: start.getTime() <= now && now < end.getTime(),
+        // Read by a phone that gives no location too: see `projectRemainder`.
+        started,
       }),
       /** Assigned, but with no coordinate to time them against. */
       untimedInspectionIds: unplaceable,

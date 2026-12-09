@@ -1,7 +1,6 @@
 'use client';
 
 import type { PropertyPosition, TechnicianPosition } from '@texasrenters/shared';
-import { ONLINE_WITHIN_MS } from '@texasrenters/shared';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Layer, Marker, Popup, Source, useMap } from 'react-map-gl/mapbox';
 
@@ -31,7 +30,15 @@ import { allSubmitted, type PropertyVisit } from '@/lib/day-visits';
 import { humanize } from '@/lib/format';
 import { useGlide } from '@/lib/map-animation';
 import { drawsAsDriving, motionOf, type Motion } from '@/lib/technician-motion';
+import {
+  firstName,
+  hasFreshPosition,
+  markerNote,
+  rowStatus,
+  type RowStatus,
+} from '@/lib/technician-status';
 import { useMotionTracks } from '@/lib/use-motion-tracks';
+import { cn } from '@/lib/utils';
 
 /**
  * The portfolio and the crew, as every map in this console draws them.
@@ -45,14 +52,6 @@ import { useMotionTracks } from '@/lib/use-motion-tracks';
  * Moved here unchanged. The technician map still draws with them, and so do
  * the plan's day map, its needs-attention map and its Groups tab.
  */
-
-/** Past this, a position is history rather than an answer to "where are they". */
-/**
- * Kept as a re-export so this file reads the same as it did, but the number
- * now lives in `shared` -- the roster list asks the same question, and two
- * thresholds would let the list say online while the pin said otherwise.
- */
-export const STALE_AFTER_MS = ONLINE_WITHIN_MS;
 
 /**
  * How far past the edge of the map markers are still drawn, as a share of the
@@ -600,6 +599,37 @@ export const PropertyLayer = memo(function PropertyLayer({
 });
 
 /**
+ * A name beside a marker, clear of it and never in the way of a click: on a
+ * map with five people on it, which badge is whose was a hover away.
+ */
+export function MarkerLabel({
+  dim = false,
+  note = null,
+  quiet = false,
+  text,
+}: {
+  dim?: boolean;
+  /** A second, smaller line: how the first is known. */
+  note?: string | null;
+  /** Greyed: about the past, not about now. */
+  quiet?: boolean;
+  text: string;
+}) {
+  return (
+    <span
+      className={cn(
+        'bg-background/95 pointer-events-none absolute top-1/2 left-full -ml-1 flex -translate-y-1/2 flex-col rounded border px-1.5 py-1 text-[11px] leading-none font-medium whitespace-nowrap shadow-sm',
+        quiet ? 'text-muted-foreground' : 'text-foreground',
+        dim && 'opacity-60',
+      )}
+    >
+      {text}
+      {note ? <span className="text-muted-foreground mt-1 text-[10px] font-normal">{note}</span> : null}
+    </span>
+  );
+}
+
+/**
  * One technician on the map: where they are, and how they are moving.
  *
  * The arrow while they are driving, the person badge otherwise. Slides from fix
@@ -613,26 +643,41 @@ export const PropertyLayer = memo(function PropertyLayer({
 export const TechnicianMarker = memo(function TechnicianMarker({
   color = null,
   dim,
+  label = null,
   motion,
   onSelect,
   position,
   selected,
+  status,
 }: {
   /** Their colour on the map, ringed round the marker. Null where a map gives people none. */
   color?: string | null;
   dim: boolean;
+  /**
+   * Their name and what the marker is saying, beside it: "Alex · 52 km/h",
+   * "Alex · 12 min ago", "Alex · last seen Fri 5:03 PM". Null where a map
+   * draws people without names.
+   */
+  label?: string | null;
   motion: Motion | null;
   /** Absent on a map where picking a person leads nowhere: then nothing is clickable. */
   onSelect?: (technicianId: string) => void;
   position: TechnicianPosition;
   selected: boolean;
+  /**
+   * What their phone is doing, by the one rule the technician map reads
+   * everywhere (`rowStatus`): the marker is the arrow exactly when the row
+   * says "driving", has the clock exactly when it says "behind", and is faded
+   * exactly when it says neither.
+   */
+  status: RowStatus;
 }) {
   const at = useGlide(position.latitude, position.longitude);
-  const stale = Date.now() - Date.parse(position.recordedAt) > STALE_AFTER_MS;
-  // A stale fix's course is the direction they were travelling whenever it was
-  // taken, which may be hours ago. `motion.live` already refuses anything over
-  // a few minutes; `stale` is the half-hour line the rest of the map uses.
-  const driving = !stale && drawsAsDriving(motion);
+  // Past half an hour: the position is history, drawn faded. A stale fix's
+  // course is the direction they were travelling whenever it was taken, which
+  // may be hours ago, so it never points anywhere.
+  const stale = !hasFreshPosition(status);
+  const driving = status === 'LIVE_DRIVING' && drawsAsDriving(motion);
 
   return (
     <Marker
@@ -649,7 +694,11 @@ export const TechnicianMarker = memo(function TechnicianMarker({
       }
       style={{ zIndex: selected ? 520 : 500 }}
     >
-      <span title={position.technician?.displayName ?? 'Unknown technician'}>
+      <span
+        className="relative block"
+        data-status={status}
+        title={position.technician?.displayName ?? 'Unknown technician'}
+      >
         {driving && motion ? (
           <DrivingPin
             dim={dim}
@@ -659,14 +708,18 @@ export const TechnicianMarker = memo(function TechnicianMarker({
           />
         ) : (
           <TechnicianPin
+            behind={status === 'LIVE_BEHIND'}
             dim={dim}
             heading={
-              !stale && motion?.live && motion.state === 'ON_FOOT' ? motion.headingDegrees : null
+              status === 'LIVE_STILL' && motion?.live && motion.state === 'ON_FOOT'
+                ? motion.headingDegrees
+                : null
             }
             ring={color}
             stale={stale}
           />
         )}
+        {label ? <MarkerLabel dim={dim} quiet={stale} text={label} /> : null}
       </span>
     </Marker>
   );
@@ -716,6 +769,16 @@ export interface CrewOptions {
   tracks?: ReadonlyMap<string, Parameters<typeof motionOf>[0]>;
   /** Each person's colour, where the page draws their lines in it -- ringed round their marker to match. */
   colors?: ReadonlyMap<string, string> | null;
+  /** Their first name and what the marker says, beside each one. Off, markers are bare. */
+  labelled?: boolean;
+  /** The page's clock, where it keeps one: every marker, row and count then reads the same instant. */
+  now?: number;
+  /**
+   * What each person's phone is doing, where the page has already worked it
+   * out for its rows -- from their phone as well as their position, which a
+   * marker alone cannot see. A marker then says exactly what its row says.
+   */
+  statuses?: ReadonlyMap<string, RowStatus>;
 }
 
 /**
@@ -803,30 +866,46 @@ export function CrewLayers({
   onSelect,
   tracks,
   colors = null,
+  labelled = false,
+  now: given,
+  statuses,
 }: Required<Pick<CrewOptions, 'positions'>> & Omit<CrewOptions, 'positions'>) {
   // Always called, so the hook order never changes; the page's own tracks win
   // when it keeps them, which the technician map does for its heads-up panel.
   const own = useMotionTracks(positions);
   const motion = tracks ?? own;
-  const now = Date.now();
+  const now = given ?? Date.now();
 
   return (
     <>
       <AccuracyLayer positions={positions} />
-      {positions.map((position) => (
-        // Keyed on the technician, not the fix. The fix's id is new on every
-        // report, which remounted the marker each time -- so there was nothing
-        // to slide, only a marker destroyed and drawn again.
-        <TechnicianMarker
-          color={colors?.get(position.technicianId) ?? null}
-          dim={Boolean(selectedTechnicianId) && position.technicianId !== selectedTechnicianId}
-          key={position.technicianId}
-          motion={motionOf(motion.get(position.technicianId) ?? [], now)}
-          onSelect={onSelect}
-          position={position}
-          selected={position.technicianId === selectedTechnicianId}
-        />
-      ))}
+      {positions.map((position) => {
+        const moving = motionOf(motion.get(position.technicianId) ?? [], now);
+        // The page's word when it has one. Otherwise the position alone: a
+        // marker is about where they were and when.
+        const status = statuses?.get(position.technicianId) ?? rowStatus({ position }, moving, now);
+        const name = position.technician?.displayName;
+        return (
+          // Keyed on the technician, not the fix. The fix's id is new on every
+          // report, which remounted the marker each time -- so there was nothing
+          // to slide, only a marker destroyed and drawn again.
+          <TechnicianMarker
+            color={colors?.get(position.technicianId) ?? null}
+            dim={Boolean(selectedTechnicianId) && position.technicianId !== selectedTechnicianId}
+            key={position.technicianId}
+            label={
+              labelled && name
+                ? [firstName(name), markerNote(status, position, moving, now)].filter(Boolean).join(' · ')
+                : null
+            }
+            motion={moving}
+            onSelect={onSelect}
+            position={position}
+            selected={position.technicianId === selectedTechnicianId}
+            status={status}
+          />
+        );
+      })}
     </>
   );
 }

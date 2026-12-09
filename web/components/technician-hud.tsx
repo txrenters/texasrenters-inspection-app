@@ -1,74 +1,55 @@
 'use client';
 
-import { isLocationPaused, type TechnicianPosition } from '@texasrenters/shared';
+import type { TechnicianPhone, TechnicianPosition } from '@texasrenters/shared';
 import { InfoIcon, LocateFixedIcon, LocateIcon, TriangleAlertIcon } from 'lucide-react';
-import { useEffect, useState } from 'react';
 
 import { MAP_OVERLAY_ATTRIBUTE } from '@/components/map-camera';
 import { Button } from '@/components/ui/button';
+import { businessTimeOfDay } from '@/lib/clock';
 import { formatCompass, formatDuration } from '@/lib/format';
-import { motionOf, speedKmh, type Motion, type MotionSample } from '@/lib/technician-motion';
+import { motionOf, speedKmh, type MotionSample } from '@/lib/technician-motion';
+import {
+  ageText,
+  firstName,
+  hasFreshPosition,
+  statusDetail,
+  statusReasons,
+  type RowStatus,
+} from '@/lib/technician-status';
 import { trackingProblem, trackingSummary } from '@/lib/tracking-status';
+import { useNow } from '@/lib/use-now';
 import { cn } from '@/lib/utils';
 
 /**
- * The followed technician's speed and heading, along the bottom of the map.
+ * The picked technician, along the bottom of the map.
  *
  * The way a navigation app shows a drive: how fast, which way, and whether any
- * of it is current. It sits inside the map as a Google control, not over it, so
- * it stays on screen in fullscreen and Google keeps it clear of its own logo
- * and buttons.
+ * of it is current. It sits inside the map as a control, not over it, so it
+ * stays on screen in fullscreen and clear of the map's own logo and buttons.
+ *
+ * **It is there for everybody now, not only for somebody with a position**
+ * (2026-12-09). It used to be drawn only when the picked technician had sent
+ * one, so picking the one person "online" -- an open app on a phone that
+ * allows no location -- showed nothing under the map at all, and the office
+ * took the speed and the heading for removed. Somebody with no position to
+ * read gets the same panel saying so, and why.
  */
 
 const overlay = { [MAP_OVERLAY_ATTRIBUTE]: '' };
 
-/** The clock, ticking, so "8s ago" and "no update for 4 min" stay true. */
-function useNow(intervalMs: number) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), intervalMs);
-    return () => clearInterval(timer);
-  }, [intervalMs]);
-  return now;
+/** Who the panel is about: a row of the roster, or anything shaped like one. */
+export interface HudSubject {
+  displayName: string;
+  position: TechnicianPosition | null;
+  phone?: TechnicianPhone | null;
 }
 
-/**
- * How long ago, to the second while it is seconds.
- *
- * `formatRelative` stops at minutes, which is right for a row in a table and
- * wrong here: on a live drive the difference between four seconds and fifty is
- * the whole question.
- */
-export function formatAge(milliseconds: number) {
-  const seconds = Math.max(0, Math.round(milliseconds / 1000));
-  if (seconds < 5) return 'just now';
-  if (seconds < 60) return `${seconds}s ago`;
-  const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return `${minutes} min ago`;
-  const hours = Math.floor(minutes / 60);
-  return `${hours} hr ago`;
-}
-
-type Tone = 'live' | 'quiet' | 'warning';
-
-/** What to call what they are doing, and how loudly. */
-export function describeMotion(
-  motion: Motion | null,
-  { paused, now }: { paused: boolean; now: number },
-): { label: string; tone: Tone } {
-  if (paused) return { label: 'Location paused', tone: 'warning' };
-  if (!motion) return { label: 'No location yet', tone: 'quiet' };
-  if (!motion.live) return { label: `No update for ${formatAge(now - motion.recordedAt).replace(' ago', '')}`, tone: 'warning' };
-  switch (motion.state) {
-    case 'DRIVING':
-      return { label: 'Driving', tone: 'live' };
-    case 'STOPPED':
-      return { label: 'Stopped', tone: 'live' };
-    case 'ON_FOOT':
-      return { label: 'On foot', tone: 'live' };
-    default:
-      return { label: 'Not moving', tone: 'quiet' };
-  }
+/** The first stop still ahead of them, with the drive to it and when they get there. */
+export interface HudNextStop {
+  name: string;
+  driveSeconds: number | null;
+  /** ISO 8601, from the day's projection. Absent where nothing projects one. */
+  arriveAt?: string | null;
 }
 
 /** A small compass needle, turned to the heading. */
@@ -97,127 +78,233 @@ function Cell({ children, className }: { children: React.ReactNode; className?: 
   return <div className={cn('flex min-w-0 items-center gap-2.5 px-3.5 py-2', className)}>{children}</div>;
 }
 
+/** Where they are headed: dropped first when the map is narrow, because it is also in the list beside it. */
+function NextStopCell({ nextStop }: { nextStop: HudNextStop }) {
+  const arrives = businessTimeOfDay(nextStop.arriveAt);
+  return (
+    <Cell className="hidden max-w-[16rem] md:flex">
+      <div className="flex min-w-0 flex-col leading-tight">
+        <span className="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">
+          Next stop
+        </span>
+        <span className="truncate text-sm font-medium">{nextStop.name}</span>
+        {nextStop.driveSeconds === null ? null : (
+          <span className="text-muted-foreground font-mono text-xs tabular-nums">
+            {formatDuration(nextStop.driveSeconds)} drive{arrives ? ` · arrives ${arrives}` : ''}
+          </span>
+        )}
+      </div>
+    </Cell>
+  );
+}
+
 export function TechnicianHud({
+  current = null,
   nextStop,
-  position,
+  placed = null,
+  status,
+  subject,
   track,
 }: {
-  /** The first stop still ahead of them, with the drive to it. */
-  nextStop: { name: string; driveSeconds: number | null } | null;
-  position: TechnicianPosition;
+  /** The visit under way, by their trail or by the Start they pressed, and how long they have been there. */
+  current?: { name: string | null; onSiteSeconds: number } | null;
+  nextStop: HudNextStop | null;
+  /** Where the visit they started puts them, for somebody with no position to read. */
+  placed?: { propertyName: string; startedAt: string } | null;
+  /** What their phone is doing, by the rule the rest of the page reads. */
+  status: RowStatus;
+  subject: HudSubject;
   track: readonly MotionSample[];
 }) {
   const now = useNow(1_000);
-  const motion = motionOf(track, now);
-  const paused = isLocationPaused(position, now);
-  // Nothing old is presented as current: a speed from a fix minutes ago is a
-  // claim about the past dressed as the present.
-  const current = Boolean(motion?.live) && !paused;
-  const kmh = current ? speedKmh(motion?.speedMetersPerSecond ?? null) : null;
-  const heading = current ? (motion?.headingDegrees ?? null) : null;
-  const { label, tone } = describeMotion(motion, { paused, now });
-  const name = position.technician?.displayName ?? 'Unknown technician';
+  const { position } = subject;
+  const name = subject.displayName;
+  const first = firstName(name);
+  const tracking = subject.phone?.tracking ?? position?.tracking ?? null;
   // Why the marker may not be telling the whole story, in the phone's own
   // words -- the reason a stalled marker used to arrive without.
-  const problem = trackingProblem(position.tracking);
-  const phone = trackingSummary(position.tracking);
+  const problem = trackingProblem(tracking);
+  const phone = trackingSummary(tracking);
+
+  // An account nobody has signed in to: there is no phone to say anything about.
+  if (status === 'NEVER_SIGNED_IN') return null;
+
+  if (!hasFreshPosition(status) || !position) {
+    const reasons = statusReasons({ ...subject, stops: [] }, status, now);
+    const detail = statusDetail(subject, status, null, now);
+    const title =
+      status === 'APP_OPEN' ? `No location from ${first}’s phone` : detail ? `Offline · ${detail}` : 'Offline';
+    const why =
+      status === 'APP_OPEN'
+        ? `Speed and heading need it. ${reasons[0] ?? ''}`
+        : `The map shows ${first}’s planned day, not the old position.`;
+    return (
+      <div
+        {...overlay}
+        aria-label={`${name}: ${title}. ${why}`}
+        className="bg-popover text-popover-foreground mx-2.5 mb-2 flex max-w-[calc(100vw-2rem)] items-stretch divide-x overflow-hidden rounded-xl border shadow-lg"
+        data-hud={status}
+        role="group"
+        title={phone ?? undefined}
+      >
+        <Cell className="max-w-[22rem] items-start">
+          {status === 'APP_OPEN' && problem?.tone !== 'advice' ? (
+            <TriangleAlertIcon aria-hidden className="text-warning mt-0.5 size-4 shrink-0" />
+          ) : (
+            <InfoIcon aria-hidden className="text-muted-foreground mt-0.5 size-4 shrink-0" />
+          )}
+          <div className="flex min-w-0 flex-col leading-tight">
+            <span className="text-sm font-semibold">{title}</span>
+            <span className="text-muted-foreground mt-0.5 text-xs leading-snug">{why}</span>
+          </div>
+        </Cell>
+        <Cell className="min-w-[9rem]">
+          <div className="flex min-w-0 flex-col leading-tight">
+            <span className="flex items-center gap-1.5 text-sm font-semibold">
+              <span
+                aria-hidden
+                className={cn(
+                  'inline-block size-2 shrink-0 rounded-full',
+                  status === 'APP_OPEN' ? 'bg-warning' : 'bg-map-technician-stale',
+                )}
+              />
+              {status === 'APP_OPEN' ? 'App open now' : 'Offline'}
+            </span>
+            <span className="text-muted-foreground text-xs">
+              {name}
+              {placed ? ` · at ${placed.propertyName}` : ''}
+            </span>
+            {placed ? (
+              <span className="text-muted-foreground text-[11px]">
+                since {businessTimeOfDay(placed.startedAt)}, by Start in the app
+              </span>
+            ) : null}
+          </div>
+        </Cell>
+        {nextStop ? <NextStopCell nextStop={nextStop} /> : null}
+      </div>
+    );
+  }
+
+  const motion = motionOf(track, now);
+  const behind = status === 'LIVE_BEHIND';
+  // Nothing old is presented as current: a speed from a fix minutes ago is a
+  // claim about the past dressed as the present.
+  const fresh = !behind && Boolean(motion?.live);
+  const still = status === 'LIVE_STILL';
+  // Standing still is a speed of nought, not an unknown one: a still phone
+  // sends nothing, and says it is recording.
+  const kmh = fresh ? speedKmh(motion?.speedMetersPerSecond ?? null) : still ? 0 : null;
+  const heading = fresh ? (motion?.headingDegrees ?? null) : null;
+  const age = Math.max(0, now - Date.parse(position.recordedAt));
+  const label = behind
+    ? `Last position ${ageText(age)}`
+    : status === 'LIVE_DRIVING'
+      ? motion?.state === 'STOPPED'
+        ? 'Stopped'
+        : 'Driving'
+      : current?.name
+        ? `At ${current.name}`
+        : motion?.live && motion.state === 'ON_FOOT'
+          ? 'On foot'
+          : 'Not moving';
+  /** What the dials cannot say for themselves, under them. */
+  const notes: { tone: 'warning' | 'advice'; message: string }[] = [
+    ...(behind
+      ? [{ tone: 'advice' as const, message: 'Speed and heading come back with the next position.' }]
+      : []),
+    ...(still && current
+      ? [
+          {
+            tone: 'advice' as const,
+            message: `There for ${formatDuration(current.onSiteSeconds)}. No heading while still.`,
+          },
+        ]
+      : []),
+    ...(problem ? [problem] : []),
+  ];
 
   return (
     <div
       {...overlay}
       aria-label={`${name}: ${label}${problem ? `. ${problem.message}` : ''}`}
       className="bg-popover text-popover-foreground mx-2.5 mb-2 flex max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-xl border shadow-lg"
+      data-hud={status}
       role="group"
       title={phone ?? undefined}
     >
       <div className="flex items-stretch divide-x">
-      <Cell className="pr-4">
-        <div
-          className={cn(
-            'flex size-14 shrink-0 flex-col items-center justify-center rounded-full border-[3px]',
-            current && motion?.state === 'DRIVING' ? 'border-map-technician' : 'border-border',
-          )}
-        >
-          <span className="font-mono text-xl leading-none font-semibold tabular-nums">
-            {kmh ?? '–'}
-          </span>
-          <span className="text-muted-foreground mt-0.5 text-[10px] leading-none font-medium">
-            km/h
-          </span>
-        </div>
-        {/* Said, rather than implied by a smaller number: a speed read off
-            two positions is an estimate, and a dispatcher deciding whether
-            somebody was speeding deserves to know which kind they are
-            looking at. */}
-        {current && motion?.source === 'TRAIL' && kmh ? (
-          <span className="text-muted-foreground text-[11px] leading-tight">
-            estimated
-            <br />
-            from trail
-          </span>
-        ) : null}
-      </Cell>
-
-      <Cell>
-        <HeadingNeedle heading={heading} />
-        <div className="flex flex-col leading-tight">
-          <span className="text-sm font-semibold">{heading === null ? '–' : formatCompass(heading)}</span>
-          <span className="text-muted-foreground font-mono text-xs tabular-nums">
-            {heading === null ? 'Heading' : `${Math.round(heading)}°`}
-          </span>
-        </div>
-      </Cell>
-
-      <Cell className="min-w-[9rem]">
-        <div className="flex min-w-0 flex-col leading-tight">
-          <span className="flex items-center gap-1.5 text-sm font-semibold">
-            <span
-              aria-hidden
-              className={cn(
-                'inline-block size-2 shrink-0 rounded-full',
-                tone === 'live' && 'bg-map-technician',
-                tone === 'quiet' && 'bg-map-technician-stale',
-                tone === 'warning' && 'bg-warning',
-              )}
-            />
-            {label}
-          </span>
-          <span className="text-muted-foreground truncate text-xs">
-            {name}
-            {motion ? <> · {formatAge(now - motion.recordedAt)}</> : null}
-          </span>
-        </div>
-      </Cell>
-
-      {nextStop ? (
-        // Dropped first when the map is narrow: it is also in the list beside
-        // the map, and speed and heading are not.
-        <Cell className="hidden max-w-[16rem] md:flex">
-          <div className="flex min-w-0 flex-col leading-tight">
-            <span className="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">
-              Next stop
-            </span>
-            <span className="truncate text-sm font-medium">{nextStop.name}</span>
-            {nextStop.driveSeconds === null ? null : (
-              <span className="text-muted-foreground font-mono text-xs tabular-nums">
-                {formatDuration(nextStop.driveSeconds)} drive
-              </span>
+        <Cell className="pr-4">
+          <div
+            className={cn(
+              'flex size-14 shrink-0 flex-col items-center justify-center rounded-full border-[3px]',
+              status === 'LIVE_DRIVING' && motion?.state === 'DRIVING' ? 'border-map-technician' : 'border-border',
+              // Dashed: the dial is waiting for a position, not reading zero.
+              behind && 'border-dashed',
             )}
+          >
+            <span className="font-mono text-xl leading-none font-semibold tabular-nums">{kmh ?? '–'}</span>
+            <span className="text-muted-foreground mt-0.5 text-[10px] leading-none font-medium">km/h</span>
+          </div>
+          {/* Said, rather than implied by a smaller number: a speed read off
+              two positions is an estimate, and a dispatcher deciding whether
+              somebody was speeding deserves to know which kind they are
+              looking at. */}
+          {fresh && motion?.source === 'TRAIL' && kmh ? (
+            <span className="text-muted-foreground text-[11px] leading-tight">
+              estimated
+              <br />
+              from trail
+            </span>
+          ) : null}
+        </Cell>
+
+        <Cell>
+          <HeadingNeedle heading={heading} />
+          <div className="flex flex-col leading-tight">
+            <span className="text-sm font-semibold">{heading === null ? '–' : formatCompass(heading)}</span>
+            <span className="text-muted-foreground font-mono text-xs tabular-nums">
+              {heading === null ? 'Heading' : `${Math.round(heading)}°`}
+            </span>
           </div>
         </Cell>
-      ) : null}
+
+        <Cell className="min-w-[9rem]">
+          <div className="flex min-w-0 flex-col leading-tight">
+            <span className="flex items-center gap-1.5 text-sm font-semibold">
+              <span
+                aria-hidden
+                className={cn(
+                  'inline-block size-2 shrink-0 rounded-full',
+                  behind ? 'border-map-technician border-2' : 'bg-map-technician',
+                )}
+              />
+              <span className="truncate">{label}</span>
+            </span>
+            <span className="text-muted-foreground truncate text-xs">
+              {name}
+              {behind ? null : !fresh && still ? (
+                <> · no movement since {businessTimeOfDay(position.recordedAt)}</>
+              ) : (
+                <> · {ageText(age)}</>
+              )}
+            </span>
+          </div>
+        </Cell>
+
+        {nextStop ? <NextStopCell nextStop={nextStop} /> : null}
       </div>
 
-      {problem ? (
-        <div className="flex items-start gap-2 border-t px-3.5 py-2 text-xs leading-snug">
-          {problem.tone === 'warning' ? (
+      {notes.map((note) => (
+        <div className="flex items-start gap-2 border-t px-3.5 py-2 text-xs leading-snug" key={note.message}>
+          {note.tone === 'warning' ? (
             <TriangleAlertIcon aria-hidden className="text-warning mt-px size-3.5 shrink-0" />
           ) : (
             <InfoIcon aria-hidden className="text-muted-foreground mt-px size-3.5 shrink-0" />
           )}
-          <span>{problem.message}</span>
+          <span>{note.message}</span>
         </div>
-      ) : null}
+      ))}
     </div>
   );
 }

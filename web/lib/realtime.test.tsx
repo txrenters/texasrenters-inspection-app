@@ -174,6 +174,24 @@ describe('the console realtime connection', () => {
     });
   });
 
+  it('moves the technician map on a submitted visit, and on nothing else', () => {
+    // "3 of 5 done" and the next stop waited for the map's own poll, up to five
+    // minutes behind the toast that announced the submit (2026-12-09).
+    const queryClient = mount();
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+
+    fire('notification', { ...submitted, id: 'notification-2', kind: 'LATE_VIDEOS_ARRIVED' });
+
+    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: ['map-assignments'] });
+    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: ['technician-route'] });
+
+    fire('notification', submitted);
+
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['map-assignments'] });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['technician-route'] });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['technician-timeline'] });
+  });
+
   it('leaves an added area to its stored notification, so it is announced once', () => {
     mount();
 

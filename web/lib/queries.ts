@@ -993,15 +993,21 @@ export const usePropertyLocations = (enabled = true) =>
  * Refetched slowly. Assignments change when the office moves work, not minute
  * to minute — unlike positions, which arrive over the socket. Polling this at
  * the same rate would spend requests to be told the same roster.
+ *
+ * The technician map asks every minute while it is on today (`everyMs`): it
+ * places somebody whose phone gives no position at the visit they pressed Start
+ * on, and nothing over the socket says a visit was started, so five minutes
+ * would leave them off the map that long. A read of our own database, with no
+ * provider behind it.
  */
-export const useMapAssignments = (date: string, enabled = true) =>
+export const useMapAssignments = (date: string, enabled = true, everyMs = 5 * 60_000) =>
   useQuery({
     queryKey: keys.mapAssignments(date),
     queryFn: ({ signal }) =>
       api<TechnicianAssignments[]>(`/api/v1/admin/map/assignments${queryString({ date })}`, {
         signal,
       }),
-    refetchInterval: 5 * 60_000,
+    refetchInterval: everyMs,
     enabled,
   });
 /**

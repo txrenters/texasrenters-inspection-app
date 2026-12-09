@@ -1,4 +1,5 @@
 import {
+  LIVE_NOW_WITHIN_MS,
   MOVING_SPEED_MS,
   normaliseMotion,
   type TechnicianPosition,
@@ -75,8 +76,11 @@ export const DRIVE_HOLDS_THROUGH_STOP_MS = 2 * 60_000;
  * A moving handset sends every ten to fifteen seconds, so three quiet minutes
  * is several missed sends -- a dead zone at best. Speed read off a fix that old
  * would be the map asserting a present fact from stale evidence.
+ *
+ * The shared contract's own line, so the row's "live" and the marker's arrow
+ * can never be two different three minutes.
  */
-export const LIVE_WITHIN_MS = 3 * 60_000;
+export const LIVE_WITHIN_MS = LIVE_NOW_WITHIN_MS;
 
 /** How much trail is kept per technician. */
 export const TRACK_WINDOW_MS = 10 * 60_000;

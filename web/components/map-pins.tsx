@@ -63,11 +63,19 @@ const SHADOW = 'drop-shadow-[0_1px_1px_rgba(0,0,0,0.35)]';
  */
 export const TechnicianPin = memo(function TechnicianPin({
   stale,
+  behind = false,
   dim = false,
   heading = null,
   ring = null,
 }: {
   stale: boolean;
+  /**
+   * A position three to thirty minutes old (2026-12-09): still green, because
+   * it is still about where they are, with a clock on it and no pulse, because
+   * it is not where they are this second. It was drawn exactly as a position
+   * eight seconds old was.
+   */
+  behind?: boolean;
   dim?: boolean;
   /**
    * Their colour on the map, as a ring round the badge -- the colour of their
@@ -102,7 +110,7 @@ export const TechnicianPin = memo(function TechnicianPin({
    * rest of the marker. That is what dimming should do: make something quieter
    * without changing what it says.
    */
-  const live = !stale;
+  const live = !stale && !behind;
 
   return (
     /* 0.45 rather than 0.3. At 0.3 an online marker's colour was too faint to
@@ -137,6 +145,73 @@ export const TechnicianPin = memo(function TechnicianPin({
         <circle cx="14" cy="11.1" fill="#fff" r="2.9" />
         <path d="M8.1 20.4c0-3.2 2.7-5.2 5.9-5.2s5.9 2 5.9 5.2z" fill="#fff" />
       </g>
+      {behind && !stale ? (
+        <g data-pin="behind" transform="translate(27,3)">
+          <circle className="stroke-map-technician" cx="6.5" cy="6.5" fill="#fff" r="6" strokeWidth="1.5" />
+          <path
+            className="stroke-map-technician"
+            d="M6.5 3.4v3.3l2.1 1.3"
+            fill="none"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            strokeWidth="1.5"
+          />
+        </g>
+      ) : null}
+    </svg>
+  );
+});
+
+/**
+ * Where a technician is by the visit they pressed Start on, not by GPS
+ * (2026-12-09).
+ *
+ * A dashed ring in the warning colour, with the person hollow inside it: the
+ * same person as the badge, so it reads as a technician, and nothing like a
+ * position, so nobody takes it for one. No pulse and no arrow -- there is no
+ * fix behind it to be current or to point anywhere.
+ */
+export const AppPlacedPin = memo(function AppPlacedPin({
+  dim = false,
+  ring = null,
+}: {
+  dim?: boolean;
+  /** Their colour on the map, as `TechnicianPin` draws it. */
+  ring?: string | null;
+}) {
+  return (
+    <svg className={SHADOW} height="44" opacity={dim ? 0.45 : 1} viewBox="0 0 44 44" width="44">
+      {ring ? <circle cx="22" cy="22" fill="none" r="16.5" stroke={ring} strokeWidth="3" /> : null}
+      <circle
+        className="stroke-warning"
+        cx="22"
+        cy="22"
+        fill="#fff"
+        r="12"
+        strokeDasharray="4 3"
+        strokeWidth="2.5"
+      />
+      <g transform="translate(8,8)">
+        <circle className="fill-warning" cx="14" cy="11.1" r="2.9" />
+        <path className="fill-warning" d="M8.1 20.4c0-3.2 2.7-5.2 5.9-5.2s5.9 2 5.9 5.2z" />
+      </g>
+    </svg>
+  );
+});
+
+/** The office: where a day's drive starts when nobody has a position yet. A square, like no other mark here. */
+export const OfficePin = memo(function OfficePin() {
+  return (
+    <svg className={SHADOW} height="22" viewBox="0 0 24 24" width="22">
+      <rect className="fill-foreground" height="20" rx="4" stroke="#fff" strokeWidth="2" width="20" x="2" y="2" />
+      <path
+        className="stroke-background"
+        d="M7.5 17.5v-9h6v9m0-5h3v5M6.5 17.5h11M9.7 11h1.6M9.7 14h1.6"
+        fill="none"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="1.4"
+      />
     </svg>
   );
 });

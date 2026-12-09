@@ -282,9 +282,14 @@ export function ConsoleMap({
         {crewOptions ? (
           <CrewLayers
             colors={crewOptions.colors ?? null}
+            labelled={crewOptions.labelled}
+            now={crewOptions.now}
             onSelect={crewOptions.onSelect}
             positions={positions}
             selectedTechnicianId={crewOptions.selectedTechnicianId ?? null}
+            // The page's word for each phone, or every marker works one out
+            // from its position alone and can disagree with its own row.
+            statuses={crewOptions.statuses}
             tracks={crewOptions.tracks}
           />
         ) : null}
