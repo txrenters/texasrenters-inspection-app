@@ -3,12 +3,14 @@
 import 'mapbox-gl/dist/mapbox-gl.css';
 
 import type {
+  JobberOnlyStop,
   PropertyPosition,
+  RemainderProjection,
   TechnicianPosition,
   TechnicianRoute,
   TechnicianTrail,
 } from '@texasrenters/shared';
-import { splitRouteAtPosition, withLivePosition } from '@texasrenters/shared';
+import { OFFICE, splitRouteAtPosition, withLivePosition } from '@texasrenters/shared';
 import { Fragment, memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Layer, Marker, Popup, Source, useMap, type LayerProps } from 'react-map-gl/mapbox';
 
@@ -18,13 +20,32 @@ import { pointsToFit } from '@/components/map-bounds';
 import { ConsoleMap } from '@/components/console-map';
 import { useMapStroke } from '@/components/map-colors';
 import { featureCollection, lineFeature } from '@/components/map-geometry';
-import { RecenterControl, TechnicianHud } from '@/components/technician-hud';
+import { MarkerLabel } from '@/components/map-portfolio';
+import { RecenterControl, TechnicianHud, type HudSubject } from '@/components/technician-hud';
+import { businessTimeOfDay } from '@/lib/clock';
 import type { PropertyVisit } from '@/lib/day-visits';
 import { greatCirclePath, pathMidpoint } from '@/lib/great-circle';
 import { formatDistance, formatDuration, formatTime } from '@/lib/format';
+import type { MotionSample } from '@/lib/technician-motion';
+import { firstName, hasFreshPosition, type RowStatus } from '@/lib/technician-status';
 import { namedByOpenStreetMap, stopDetail, stopTitle } from '@/lib/timesheet-queries';
 import { useMotionTracks } from '@/lib/use-motion-tracks';
-import { AwayStopPin, DonePin, PlanePin, StopPin } from '@/components/map-pins';
+import { AppPlacedPin, AwayStopPin, DonePin, OfficePin, PlanePin, StopPin } from '@/components/map-pins';
+
+/**
+ * Where a technician is by the visit they pressed Start on, for somebody whose
+ * phone gives no position worth following (2026-12-09). The property's own
+ * position: the Start says which address, never where on it.
+ */
+export interface PlacedByApp {
+  technicianId: string;
+  displayName: string;
+  latitude: number;
+  longitude: number;
+  propertyName: string;
+  /** ISO 8601. When they pressed Start. */
+  startedAt: string;
+}
 
 /**
  * Where every technician was when their handset last reported, over the
@@ -79,11 +100,17 @@ const ROUTE_SOURCE = 'technician-routes';
 const RouteLayer = memo(function RouteLayer({
   currentInspectionIds,
   drawDriven,
+  nextDriveSeconds = null,
   position,
   route,
 }: {
   /** The visit under way, from the location trail, so its stop can say so. */
   currentInspectionIds: readonly string[] | null;
+  /**
+   * The drive to the next stop from where they are now, for the label on its
+   * pin: "Next · 9 min". Null where nothing has measured it.
+   */
+  nextDriveSeconds?: number | null;
   /**
    * Whether to draw the road already behind them, in grey.
    *
@@ -272,8 +299,17 @@ const RouteLayer = memo(function RouteLayer({
                   </span>
                   <StopPin order={index + 1} />
                 </div>
+              ) : stop.inspectionId === nextId ? (
+                // Where they are headed, and how far off, on the pin itself:
+                // the one stop on a day of nine the reader is looking for.
+                <div className="flex flex-col items-center gap-0.5">
+                  <span className="bg-map-route-next rounded-full px-1.5 py-px text-[10px] font-semibold whitespace-nowrap text-white shadow">
+                    Next{nextDriveSeconds === null ? '' : ` · ${formatDuration(nextDriveSeconds)}`}
+                  </span>
+                  <StopPin next order={index + 1} />
+                </div>
               ) : (
-                <StopPin next={stop.inspectionId === nextId} order={index + 1} />
+                <StopPin order={index + 1} />
               )}
             </Marker>
             {openStop === stop.inspectionId ? (
@@ -674,25 +710,62 @@ const NO_COLORS: ReadonlyMap<string, string> = new Map();
 const NO_TRAILS: readonly TechnicianTrail[] = [];
 const NO_ROUTES: readonly TechnicianRoute[] = [];
 
+const NO_PLACED: readonly PlacedByApp[] = [];
+
 export function TechnicianMap({
   colors = NO_COLORS,
   crewRoutes = NO_ROUTES,
   currentInspectionIds = null,
   highlightedBuildingIds = null,
   live = true,
+  now,
+  onFollowingChange,
   onSelectTechnician,
+  onlyHighlighted = false,
+  placedByApp = NO_PLACED,
   positions,
+  projection = null,
   properties = [],
   route = null,
+  selected = null,
   selectedPropertyId = null,
   selectedTechnicianId = null,
+  tracks: givenTracks,
   trails = NO_TRAILS,
   visits = null,
   searchedPropertyIds = null,
+  statuses,
   followRequest = 0,
   onFocusTechnician,
   controls,
 }: {
+  /** What each technician's phone is doing, as the page's rows say it, so each marker says the same. */
+  statuses?: ReadonlyMap<string, RowStatus>;
+  /** The page's clock, so the markers and their labels read the instant the rows do. */
+  now?: number;
+  /** Whether the map is following the picked technician, each time that changes: the page's button says so. */
+  onFollowingChange?: (following: boolean) => void;
+  /**
+   * Draw only the picked technician's properties, and hide the rest (the
+   * office, 2026-12-08). A property picked or searched for is still drawn: the
+   * reader asked for it. Off, the rest recede as they always did.
+   */
+  onlyHighlighted?: boolean;
+  /** Technicians placed by the visit they started. See `PlacedByApp`. */
+  placedByApp?: readonly PlacedByApp[];
+  /** The picked technician's day as their trail and their app read it: the arrivals, and the visit under way. */
+  projection?: RemainderProjection | null;
+  /**
+   * The picked technician and what their phone is doing, for the panel along
+   * the bottom and for whether the camera follows them. Absent, the map
+   * follows whoever is picked if they have a position, as it always did.
+   */
+  selected?: {
+    entry: HudSubject & { technicianId: string; jobberOnly?: readonly JobberOnlyStop[] };
+    status: RowStatus;
+  } | null;
+  /** The last few minutes of fixes, when the page already keeps them for its rows. */
+  tracks?: ReadonlyMap<string, readonly MotionSample[]>;
   /** Buttons for the map's top-left corner, beside its settings (see `ConsoleMap`). */
   controls?: ReactNode;
   /**
@@ -756,6 +829,29 @@ export function TechnicianMap({
     () => positions.find((position) => position.technicianId === selectedTechnicianId) ?? null,
     [positions, selectedTechnicianId],
   );
+  /**
+   * The position the camera follows and the route is cut at: only one that
+   * says where they are, or were a few minutes ago (2026-12-09).
+   *
+   * Picking somebody whose last position was four days old flew the map to
+   * where they were last Friday and cut today's route there. Their day is
+   * framed instead -- see `CameraDirector`'s `fallback`.
+   */
+  const followedPosition = selected && !hasFreshPosition(selected.status) ? null : selectedPosition;
+
+  /** What the portfolio draws: everything, or the picked technician's day alone. */
+  const drawnProperties = useMemo(
+    () =>
+      onlyHighlighted && highlightedBuildingIds
+        ? properties.filter(
+            (property) =>
+              highlightedBuildingIds.has(property.id) ||
+              property.id === selectedPropertyId ||
+              Boolean(searchedPropertyIds?.has(property.id)),
+          )
+        : properties,
+    [highlightedBuildingIds, onlyHighlighted, properties, searchedPropertyIds, selectedPropertyId],
+  );
 
   // Where the selected technician's work is, for the case where they have no
   // position to fly to yet.
@@ -781,8 +877,13 @@ export function TechnicianMap({
     [positions, properties],
   );
 
-  /** Every technician's last few minutes of fixes, for how they are moving. */
-  const tracks = useMotionTracks(positions);
+  /**
+   * Every technician's last few minutes of fixes, for how they are moving.
+   * The page's own when it keeps them, so a row cannot say "driving" beside a
+   * pin worked out from a different few minutes.
+   */
+  const ownTracks = useMotionTracks(positions);
+  const tracks = givenTracks ?? ownTracks;
 
   /**
    * What the camera is about, and whether the reader has taken it.
@@ -859,22 +960,57 @@ export function TechnicianMap({
   }, [followRequest]);
 
   // The first stop still ahead of them, by the same rule the route layer uses
-  // to colour its next stop.
+  // to colour its next stop. The drive to it from where they are now, and
+  // when they get there, from the day's projection -- the route's own leg is
+  // from wherever the line was last drawn.
   const nextStop = useMemo(() => {
     if (!route?.geometry.length) return null;
     const current = new Set(currentInspectionIds ?? []);
     const index = route.stops.findIndex((stop) => !current.has(stop.inspectionId));
     const stop = route.stops[index];
     if (!stop) return null;
-    return { name: stop.propertyName, driveSeconds: route.legs[index]?.durationSeconds ?? null };
-  }, [currentInspectionIds, route]);
+    const arrival = projection?.arrivals.find((each) => each.inspectionId === stop.inspectionId);
+    return {
+      name: stop.propertyName,
+      driveSeconds: arrival?.driveSeconds ?? route.legs[index]?.durationSeconds ?? null,
+      arriveAt: arrival?.arriveAt ?? null,
+    };
+  }, [currentInspectionIds, projection, route]);
+
+  /** The visit under way, named, for the panel along the bottom. */
+  const currentVisit = useMemo(() => {
+    const current = projection?.current;
+    if (!current) return null;
+    const stop = route?.stops.find((each) => current.inspectionIds.includes(each.inspectionId));
+    return { name: stop?.propertyName ?? null, onSiteSeconds: current.onSiteSeconds };
+  }, [projection, route]);
+
+  const selectedPlaced = placedByApp.find((each) => each.technicianId === selectedTechnicianId) ?? null;
+
+  /** The picked technician's open Jobber visits that have a place on the map: tagged, since no route line reaches them. */
+  const jobberVisits = useMemo(() => {
+    const open = (selected?.entry.jobberOnly ?? []).filter((visit) => !visit.completed && visit.buildingId);
+    if (!open.length) return [];
+    const wanted = new Set(open.map((visit) => visit.buildingId));
+    return properties.filter((property) => wanted.has(property.id));
+  }, [properties, selected]);
 
   const recenterSubject =
     focus.kind === 'TECHNICIAN'
-      ? (selectedPosition?.technician?.displayName ?? 'the technician')
+      ? (selected?.entry.displayName ?? selectedPosition?.technician?.displayName ?? 'the technician')
       : focus.kind === 'PROPERTY'
         ? 'the property'
         : 'everyone';
+
+  // Following: the camera is on a technician with a position worth following,
+  // and the reader has not taken it. Told to the page, whose button says so.
+  const isFollowing = focus.kind === 'TECHNICIAN' && Boolean(followedPosition) && !readerMoved;
+  useEffect(() => {
+    onFollowingChange?.(isFollowing);
+  }, [isFollowing, onFollowingChange]);
+
+  /** Whether the panel along the bottom is drawn: for anybody picked but an account nobody has signed in to. */
+  const hudShown = selected ? selected.status !== 'NEVER_SIGNED_IN' : Boolean(selectedPosition);
 
   // Whether the selected person's real path is on the map, which retires the
   // routed guess at it -- see `RouteLayer`'s `drawDriven`.
@@ -888,18 +1024,27 @@ export function TechnicianMap({
       // The same portfolio and the same crew every other map in the console
       // draws: this page hands over its own lists, filtered by its roster, and
       // says who and what is picked.
-      crew={{ colors, onSelect: selectFromMap, positions, selectedTechnicianId, tracks }}
+      crew={{
+        colors,
+        labelled: true,
+        now,
+        onSelect: selectFromMap,
+        positions,
+        selectedTechnicianId,
+        statuses,
+        tracks,
+      }}
       initialView={FALLBACK_VIEW}
       portfolio={{
         highlighted: highlightedBuildingIds,
-        properties,
+        properties: drawnProperties,
         searched: searchedPropertyIds,
         selectedPropertyId,
         visits,
       }}
     >
       <SearchFramer
-        hudShown={Boolean(selectedPosition)}
+        hudShown={hudShown}
         ids={searchedPropertyIds}
         onFramed={readerMovedTheMap}
         properties={properties}
@@ -908,7 +1053,7 @@ export function TechnicianMap({
         fallback={selectedStops}
         fitKey={fitKey}
         focus={focus}
-        followed={selectedPosition}
+        followed={followedPosition}
         onReaderMoved={readerMovedTheMap}
         points={points}
         properties={properties}
@@ -940,10 +1085,81 @@ export function TechnicianMap({
       <RouteLayer
         currentInspectionIds={currentInspectionIds}
         drawDriven={!selectedHasTrail}
-        position={selectedPosition}
+        nextDriveSeconds={nextStop?.driveSeconds ?? null}
+        position={followedPosition}
         route={route}
       />
       <AirTravelLayer route={route} />
+
+      {/* Where the day starts from, while one technician's day is open: the
+          grey line through the finished stops begins here, and so does a route
+          for somebody who has sent no position. */}
+      {selectedTechnicianId ? (
+        <Marker anchor="center" latitude={OFFICE.latitude} longitude={OFFICE.longitude} style={{ zIndex: 450 }}>
+          <span className="relative block">
+            <OfficePin />
+            <MarkerLabel quiet text="Office" />
+          </span>
+        </Marker>
+      ) : null}
+
+      {/* What Jobber has them on that no route line reaches: said on the map,
+          so a highlighted disc off the line is not taken for a mistake. */}
+      {jobberVisits.map((property) => (
+        <Marker
+          anchor="top"
+          key={`jobber-${property.id}`}
+          latitude={property.latitude}
+          longitude={property.longitude}
+          offset={[0, 12]}
+          style={{ zIndex: 440 }}
+        >
+          <span className="border-map-route bg-background/95 pointer-events-none block rounded border-2 px-1.5 py-0.5 text-[10px] leading-none font-semibold whitespace-nowrap shadow-sm">
+            Jobber visit
+          </span>
+        </Marker>
+      ))}
+
+      {/* Somebody whose phone gives no position worth following, at the
+          address of the visit they pressed Start on. Its own mark, dashed, and
+          it says how it is known -- so nobody reads it as a position. */}
+      {placedByApp.map((each) => {
+        const picked = each.technicianId === selectedTechnicianId;
+        const since = businessTimeOfDay(each.startedAt);
+        return (
+          <Marker
+            anchor="center"
+            key={`placed-${each.technicianId}`}
+            latitude={each.latitude}
+            longitude={each.longitude}
+            onClick={(event) => {
+              event.originalEvent.stopPropagation();
+              selectFromMap(each.technicianId);
+            }}
+            style={{ zIndex: picked ? 515 : 495 }}
+          >
+            <span
+              className="relative block"
+              data-placed-by-app={each.technicianId}
+              title={`${each.displayName}: at ${each.propertyName} since ${since}, by the visit they started. Not from GPS.`}
+            >
+              <AppPlacedPin
+                dim={Boolean(selectedTechnicianId) && !picked}
+                ring={colors.get(each.technicianId) ?? null}
+              />
+              <MarkerLabel
+                dim={Boolean(selectedTechnicianId) && !picked}
+                note={picked ? 'from Start in the app, not GPS' : null}
+                text={
+                  picked
+                    ? `${firstName(each.displayName)} · here since ${since}`
+                    : `${firstName(each.displayName)} · by the app, no GPS`
+                }
+              />
+            </span>
+          </Marker>
+        );
+      })}
 
       {/* Inside the map rather than over it, so they stay on screen in
           fullscreen. Lifted clear of the bottom edge, which belongs to
@@ -958,21 +1174,31 @@ export function TechnicianMap({
       <div className="pointer-events-none absolute inset-x-0 bottom-6 z-10 flex flex-col items-end">
         <div {...{ [MAP_OVERLAY_ATTRIBUTE]: '' }} className="pointer-events-auto">
           <RecenterControl
-            following={focus.kind === 'TECHNICIAN' && Boolean(selectedPosition)}
+            following={focus.kind === 'TECHNICIAN' && Boolean(followedPosition)}
             onRecenter={recenter}
             readerMoved={readerMoved}
             subject={recenterSubject}
           />
         </div>
-        {selectedPosition ? (
+        {hudShown && selectedTechnicianId ? (
           <div
             {...{ [MAP_OVERLAY_ATTRIBUTE]: '' }}
             className="pointer-events-auto max-w-full self-center"
           >
             <TechnicianHud
+              current={currentVisit}
               nextStop={nextStop}
-              position={selectedPosition}
-              track={tracks.get(selectedPosition.technicianId) ?? []}
+              placed={selectedPlaced}
+              // With no word from the page, the position alone decides, as it
+              // always did: live if it is fresh, and said to be old if not.
+              status={selected?.status ?? 'LIVE_STILL'}
+              subject={
+                selected?.entry ?? {
+                  displayName: selectedPosition?.technician?.displayName ?? 'Unknown technician',
+                  position: selectedPosition,
+                }
+              }
+              track={tracks.get(selectedTechnicianId) ?? []}
             />
           </div>
         ) : null}

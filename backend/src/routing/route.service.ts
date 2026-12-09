@@ -15,10 +15,12 @@ import {
   type RouteStop,
   type RouteTimingSource,
   shortestRouteOrder,
+  type StartedVisit,
   type TechnicianAssignments,
   type TechnicianRoute,
 } from '@texasrenters/shared';
 
+import { BUILDING_POSITION_SELECT, propertyPosition } from '../admin/property-position';
 import { PrismaService } from '../common/prisma.service';
 import { businessDayBounds } from '../common/business-day';
 import { getJobberConfig } from '../integrations/jobber/jobber.config';
@@ -104,6 +106,22 @@ function isFinished(status: InspectionStatus | null | undefined) {
 function finishedAtOf(inspection: { submittedAt?: Date | null; completedAt?: Date | null }) {
   const at = inspection.submittedAt ?? inspection.completedAt ?? null;
   return at ? at.getTime() : null;
+}
+
+/**
+ * Where an inspection's property is, by the one rule every map shares.
+ *
+ * The synced building at the centre the office corrected, when it has one
+ * (`propertyPosition`); the `Property` row's own coordinates for the handful
+ * of inspections that have no building. Null when it was never placed.
+ */
+function placeOf(inspection: {
+  propertywareBuilding: Parameters<typeof propertyPosition>[0];
+  property: Parameters<typeof propertyPosition>[0];
+}): { latitude: number; longitude: number } | null {
+  return inspection.propertywareBuilding
+    ? propertyPosition(inspection.propertywareBuilding)
+    : propertyPosition(inspection.property);
 }
 
 /**
@@ -412,6 +430,8 @@ export class RouteService {
           select: {
             id: true,
             status: true,
+            // When they pressed Start: a visit under way is a place they are.
+            startedAt: true,
             submittedAt: true,
             completedAt: true,
             // Both, and the building first.
@@ -426,14 +446,18 @@ export class RouteService {
             // The building is also what the map draws, so a route and a pin
             // now refer to the same record rather than two views of a
             // property that may not agree.
+            //
+            // With its geofence, for `propertyPosition` (2026-12-09): the
+            // map's disc stands at the centre the office corrected, and the
+            // numbered stop and the line to it stood at the geocoder's pin --
+            // two marks for one property wherever a centre had been moved.
             propertywareBuilding: {
               select: {
                 id: true,
                 name: true,
                 addressLine1: true,
                 city: true,
-                latitude: true,
-                longitude: true,
+                ...BUILDING_POSITION_SELECT,
               },
             },
             property: {
@@ -484,6 +508,7 @@ export class RouteService {
     const routable: RouteStop[] = [];
     const unroutable: TechnicianRoute['unroutable'] = [];
     const finished: { stop: RouteStop; finishedAt: number | null }[] = [];
+    let started: StartedVisit | null = null;
 
     for (const { inspection } of assignments) {
       const done = isFinished(inspection.status);
@@ -491,10 +516,11 @@ export class RouteService {
       // `Property` row is a fallback for the handful of inspections created
       // through the floor-plan or technician paths.
       const property = inspection.propertywareBuilding ?? inspection.property;
+      const placed = placeOf(inspection);
       // Carried, not dropped. A property that never geocoded cannot be routed
       // to, and quietly omitting it turns "you have five inspections" into a
       // route of four with nothing to explain the difference.
-      if (!property?.latitude || !property.longitude) {
+      if (!property || !placed) {
         // A finished stop with no coordinate is simply not drawn. It is not
         // somewhere left to go, so it is no concern of `unroutable`.
         if (done) continue;
@@ -514,11 +540,27 @@ export class RouteService {
         // drive to, a missing stop is a property nobody is told about.
         addressLine1: property.addressLine1 ?? '',
         city: property.city ?? '',
-        latitude: property.latitude.toNumber(),
-        longitude: property.longitude.toNumber(),
+        latitude: placed.latitude,
+        longitude: placed.longitude,
       };
       if (done) finished.push({ stop, finishedAt: finishedAtOf(inspection) });
       else routable.push(stop);
+
+      // The visit under way by the app: started today, not handed in. The
+      // newest, for somebody who left one open and started the next.
+      if (
+        inspection.status === InspectionStatus.IN_PROGRESS &&
+        inspection.startedAt &&
+        inspection.startedAt >= dayStart &&
+        inspection.startedAt < dayEnd &&
+        (!started || inspection.startedAt.toISOString() > started.startedAt)
+      )
+        started = {
+          inspectionId: inspection.id,
+          latitude: placed.latitude,
+          longitude: placed.longitude,
+          startedAt: inspection.startedAt.toISOString(),
+        };
     }
 
     // In the order they were handed in. One with no time sorts last rather
@@ -555,9 +597,14 @@ export class RouteService {
         : null,
       dayStart,
       now,
+      // The same start for every caller -- the map, the day's timeline and the
+      // phone share one drawn route, and two answers to "where does it start"
+      // would have each of them redrawing the other's, on every poll.
+      started,
     );
     const origin = chosen.point;
     const originKind = chosen.kind;
+    const originId = chosen.inspectionId;
 
     const key = `${organizationId}:${technicianId}:${dayStart.toISOString()}`;
     const history = await this.historyFor(key, finishedStops);
@@ -598,7 +645,7 @@ export class RouteService {
     const cached = this.drawn.get(key);
     const decision = needsReroute(
       cached?.drawn ?? null,
-      { originKind, stopIds, position: originKind === 'LIVE' ? origin : null },
+      { originKind, originId, stopIds, position: originKind === 'LIVE' ? origin : null },
       now,
       options,
     );
@@ -625,7 +672,7 @@ export class RouteService {
      * finished stop was still on it. An office route never redraws for age, so
      * that lasted the rest of the day.
      */
-    const flightKey = `${key}:${originKind}:${[...stopIds].sort().join(',')}`;
+    const flightKey = `${key}:${originKind}:${originId ?? ''}:${[...stopIds].sort().join(',')}`;
     const pending =
       this.inFlight.get(flightKey) ??
       this.drawRoute(technicianId, origin, originKind, routable, unroutable, empty).finally(() =>
@@ -649,7 +696,7 @@ export class RouteService {
     this.drawn.delete(key);
     this.drawn.set(key, {
       route,
-      drawn: { originKind, stopIds, geometry: route.geometry, computedAt: Date.now() },
+      drawn: { originKind, originId, stopIds, geometry: route.geometry, computedAt: Date.now() },
       failed: !route.legs.length,
     });
     for (const oldest of this.drawn.keys()) {
@@ -722,12 +769,9 @@ export class RouteService {
       return null;
     }
 
-    const property = match.inspection.propertywareBuilding ?? match.inspection.property;
-    if (!property?.latitude || !property.longitude) return null;
-    const to: GeoPoint = {
-      latitude: property.latitude.toNumber(),
-      longitude: property.longitude.toNumber(),
-    };
+    // The same place the day's route puts the stop at -- see `placeOf`.
+    const to: GeoPoint | null = placeOf(match.inspection);
+    if (!to) return null;
 
     /**
      * Google only, in practice and by configuration.

@@ -163,6 +163,11 @@ export interface DrawnRoute {
   stopIds: readonly string[];
   geometry: LatLngPath;
   computedAt: number;
+  /**
+   * Which visit a `STARTED_VISIT` route was drawn from, so that starting the
+   * next one moves the start. Absent for every other kind.
+   */
+  originId?: string | null;
 }
 
 /**
@@ -207,13 +212,32 @@ export function needsReroute(
     originKind: RouteOriginKind | null;
     stopIds: readonly string[];
     position: { latitude: number; longitude: number } | null;
+    /** The visit a `STARTED_VISIT` start is at. */
+    originId?: string | null;
   },
   now: number = Date.now(),
   options: { follow?: boolean } = {},
 ): { reroute: boolean; reason: RerouteReason | null } {
   if (!drawn) return { reroute: true, reason: 'NO_ROUTE' };
-  const wentQuiet = drawn.originKind === 'LIVE' && current.originKind === 'LAST_KNOWN';
+  /**
+   * Going quiet is not a new start, whichever of the two it lands on: the
+   * last position, or the visit started in the app (2026-12-09). A technician
+   * who drives up, presses Start and goes indoors was live a minute ago at
+   * that same property, and the line drawn from there still stands -- without
+   * this every arrival would buy a redraw for a start a few metres away.
+   */
+  const wentQuiet =
+    drawn.originKind === 'LIVE' &&
+    (current.originKind === 'LAST_KNOWN' || current.originKind === 'STARTED_VISIT');
   if (drawn.originKind !== current.originKind && !wentQuiet)
+    return { reroute: true, reason: 'ORIGIN_CHANGED' };
+  // Started the next visit with the last still open: the start has moved to
+  // another property. Once per Start, never on a timer.
+  if (
+    drawn.originKind === 'STARTED_VISIT' &&
+    current.originKind === 'STARTED_VISIT' &&
+    (drawn.originId ?? null) !== (current.originId ?? null)
+  )
     return { reroute: true, reason: 'ORIGIN_CHANGED' };
 
   const before = new Set(drawn.stopIds);
@@ -251,7 +275,14 @@ export function routeProgress(route: {
   origin: { latitude: number; longitude: number } | null;
   geometry: LatLngPath;
 }): number {
-  if (route.originKind === 'OFFICE' || !route.origin || route.geometry.length < 2) return 0;
+  // From the office, or from the property they are standing in: not started.
+  if (
+    route.originKind === 'OFFICE' ||
+    route.originKind === 'STARTED_VISIT' ||
+    !route.origin ||
+    route.geometry.length < 2
+  )
+    return 0;
   const projected = projectOntoPath(route.origin, route.geometry);
   if (!projected || projected.totalMeters <= 0 || projected.offsetMeters > OFF_ROUTE_M) return 0;
   return projected.alongMeters / projected.totalMeters;

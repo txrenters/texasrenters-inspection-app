@@ -321,8 +321,19 @@ export interface CurrentVisit {
   placeId: string;
   /** Every inspection at the place. Two at one address are one visit. */
   inspectionIds: string[];
-  /** ISO 8601. When the trail first put them there. */
+  /**
+   * ISO 8601. When the trail first put them there -- or, for a visit known
+   * only from the app, when they pressed Start.
+   */
   arrivedAt: string;
+  /**
+   * How it is known (2026-12-09). `TRAIL`: their positions put them there.
+   * `APP`: they pressed Start there and have not handed it in, and no position
+   * says otherwise -- the only way a phone that gives no location says where
+   * its technician is. Absent from an API older than this, which only ever
+   * read the trail.
+   */
+  source?: 'TRAIL' | 'APP';
   /** How long they have been there, to now. */
   onSiteSeconds: number;
   /** What is left of a visit by the per-visit figure. Never below zero. */
@@ -429,6 +440,11 @@ export function projectRemainder(
     assumedVisitSeconds?: number;
     /** Whether the day is the one happening now. Defaults to true. */
     underway?: boolean;
+    /**
+     * The visit they started in the app and have not handed in, at one of the
+     * day's places. The newest, when there are several.
+     */
+    started?: { placeId: string; startedAt: string } | null;
   } = {},
 ): RemainderProjection {
   const now = options.now ?? Date.now();
@@ -466,8 +482,32 @@ export function projectRemainder(
    * is no longer on the list -- its inspection already submitted -- nothing of
    * it is left to wait for.
    */
-  const here =
+  const onTrail =
     underway && last?.kind === 'AT_PLACE' && last.placeId !== null ? last : null;
+  /**
+   * Or the visit they started in the app (2026-12-09).
+   *
+   * The trail was the only witness, so a technician whose phone gives no
+   * location was never anywhere: no "here now", and every arrival counted
+   * from the office. Pressing Start is the app saying where they are. It is
+   * the answer when the trail does not put them at that same property and has
+   * heard nothing since the Start -- a position after it is fresher news, and
+   * an inspection can sit unsubmitted long after its technician has left.
+   */
+  const started = underway ? (options.started ?? null) : null;
+  const startedAt = started ? Date.parse(started.startedAt) : Number.NaN;
+  const byApp =
+    started !== null &&
+    Number.isFinite(startedAt) &&
+    startedAt <= now &&
+    onTrail?.placeId !== started.placeId &&
+    (!last || startedAt > Date.parse(last.endedAt));
+  const here: { placeId: string | null; startedAt: string; source: 'TRAIL' | 'APP' } | null =
+    byApp && started
+      ? { placeId: started.placeId, startedAt: started.startedAt, source: 'APP' }
+      : onTrail
+        ? { placeId: onTrail.placeId, startedAt: onTrail.startedAt, source: 'TRAIL' }
+        : null;
   const hereIds = here
     ? everyStop.filter((stop) => stop.placeId === here.placeId).map((stop) => stop.inspectionId)
     : [];
@@ -478,12 +518,16 @@ export function projectRemainder(
       placeId: here.placeId,
       inspectionIds: [...new Set(hereIds)],
       arrivedAt: here.startedAt,
+      source: here.source,
       onSiteSeconds,
       remainingSeconds: Math.max(0, perVisitSeconds - onSiteSeconds),
     };
   }
 
   const visited = new Set(finished.map((segment) => segment.placeId));
+  // Started somewhere else since: the place the trail last had them at is one
+  // they have left.
+  if (byApp && onTrail?.placeId) visited.add(onTrail.placeId);
   if (current) visited.delete(current.placeId);
 
   const isHere = (stop: WorkStop) => current !== null && stop.placeId === current.placeId;

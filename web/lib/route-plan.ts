@@ -153,6 +153,10 @@ export function describeOrigin(route: TechnicianRoute): string | null {
       return 'from their live position';
     case 'OFFICE':
       return 'from the office';
+    // No position to go by, and a visit they pressed Start on (2026-12-09):
+    // the drive on from there is the only one worth drawing.
+    case 'STARTED_VISIT':
+      return 'from the visit they started';
     case 'LAST_KNOWN': {
       const time = businessTimeOfDay(route.origin?.recordedAt);
       return time ? `from where they were last seen at ${time}` : 'from where they were last seen';

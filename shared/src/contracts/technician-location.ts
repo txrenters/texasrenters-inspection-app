@@ -378,6 +378,111 @@ export function presenceOfTechnician(
   return presenceOf(position, now);
 }
 
+/**
+ * Under this, a position says where somebody is now: the map draws their
+ * speed and heading from it. Three minutes is several missed reports from a
+ * phone that sends every ten to fifteen seconds while it moves.
+ */
+export const LIVE_NOW_WITHIN_MS = 3 * 60_000;
+
+/**
+ * What a technician's phone is doing, as the technician map says it
+ * (2026-12-09).
+ *
+ * **One rule, read by every part of the map**: the count in the header, the
+ * filter, the row, the pin and the panel along the bottom. They each had their
+ * own. The filter counted an open app as online and the pins did not, so a
+ * technician whose phone gave no location was "Online 1" in the filter with no
+ * marker on the map and no panel under it -- which the office read as the
+ * arrow, the speed and the heading having been removed (2026-12-08).
+ *
+ * - `LIVE` -- a position under three minutes old, or an older one from a phone
+ *   that has said since that it is still recording and has nothing waiting to
+ *   send (see `isStandingStill`). Where they are.
+ * - `LIVE_BEHIND` -- a position three to thirty minutes old from a phone that
+ *   has not said so. Where they were a few minutes ago: a phone indoors, or
+ *   one whose positions arrive late.
+ * - `APP_OPEN` -- the app is on screen and no position has arrived in thirty
+ *   minutes. Somebody at work whose phone gives no location.
+ * - `OFFLINE` -- neither.
+ * - `NEVER_SIGNED_IN` -- an account that has never signed in to the app and has
+ *   no position. Offline, with nothing to wait for until somebody signs in.
+ */
+export type TechnicianMapStatus =
+  | 'LIVE'
+  | 'LIVE_BEHIND'
+  | 'APP_OPEN'
+  | 'OFFLINE'
+  | 'NEVER_SIGNED_IN';
+
+/** The three the filter offers. Every status is in exactly one. */
+export type TechnicianMapStatusGroup = 'LIVE' | 'APP_OPEN' | 'OFFLINE';
+
+/**
+ * Whether a position that is no longer fresh is still where they are: the
+ * phone has said, since, that it is recording, and that nothing is waiting to
+ * be sent (2026-12-09).
+ *
+ * **A phone earns no position until it moves.** A still iPhone records nothing
+ * at all (its settled profile wants 25 metres first), so a technician inside a
+ * property for an hour sends none -- and is exactly where the last one says.
+ * Age alone would call every one of them "behind" after three minutes and "no
+ * location" after thirty, on every visit long enough to be worth doing: the
+ * fault the console already reported once for a technician who had moved
+ * eleven metres in twenty-three minutes (2026-09-21, see `isLocationPaused`,
+ * whose test this is).
+ *
+ * The phone reports how it is recording every five minutes while the app
+ * runs, with or without a position. A report newer than
+ * `LOCATION_PAUSED_AFTER_MS`, from a phone that is recording and holds no
+ * unsent positions, means a position would have arrived had there been one to
+ * send. Positions waiting on the phone mean the opposite -- it has moved and
+ * the office has not been told where -- so those fall back to age.
+ */
+export function isStandingStill(
+  position: { recordedAt: string; tracking?: TrackingWord | null } | null | undefined,
+  phone: { tracking?: TrackingWord | null } | null | undefined,
+  now = Date.now(),
+): boolean {
+  if (!position) return false;
+  const tracking = phone?.tracking ?? position.tracking;
+  if (!tracking || tracking.recording === 'OFF') return false;
+  if ((tracking.queuedFixes ?? 0) > 0) return false;
+  const reportedAt = Date.parse(tracking.reportedAt);
+  if (!Number.isFinite(reportedAt)) return false;
+  // Said after the position, or it says nothing about the time since.
+  if (reportedAt < Date.parse(position.recordedAt)) return false;
+  return now - reportedAt <= LOCATION_PAUSED_AFTER_MS;
+}
+
+/** What `isStandingStill` reads of a phone's report on how it records. */
+type TrackingWord = { recording: string; reportedAt: string; queuedFixes?: number };
+
+export function technicianMapStatus(
+  position:
+    | { recordedAt: string; app?: { connected: boolean } | null; tracking?: TrackingWord | null }
+    | null
+    | undefined,
+  phone: (Pick<TechnicianPhone, 'app'> & { tracking?: TrackingWord | null }) | null | undefined,
+  now = Date.now(),
+): TechnicianMapStatus {
+  const at = position ? Date.parse(position.recordedAt) : Number.NaN;
+  // A position stamped a little ahead of this clock is a fresh one.
+  const age = Number.isFinite(at) ? Math.max(0, now - at) : Number.POSITIVE_INFINITY;
+  if (age <= LIVE_NOW_WITHIN_MS) return 'LIVE';
+  if (isStandingStill(position, phone, now)) return 'LIVE';
+  if (age <= ONLINE_WITHIN_MS) return 'LIVE_BEHIND';
+  if (phone?.app.connected || position?.app?.connected) return 'APP_OPEN';
+  // Somebody with a position has signed in, whatever the record of it says.
+  if (!position && phone?.app.everSignedIn === false) return 'NEVER_SIGNED_IN';
+  return 'OFFLINE';
+}
+
+export function mapStatusGroup(status: TechnicianMapStatus): TechnicianMapStatusGroup {
+  if (status === 'LIVE' || status === 'LIVE_BEHIND') return 'LIVE';
+  return status === 'APP_OPEN' ? 'APP_OPEN' : 'OFFLINE';
+}
+
 /** Fold a presence change into the phones a console holds. */
 export function applyPresenceToPhones(
   phones: TechnicianPhone[],

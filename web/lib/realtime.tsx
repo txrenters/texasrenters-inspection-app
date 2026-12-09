@@ -145,6 +145,17 @@ export function AdminRealtimeProvider({ children }: { children: React.ReactNode 
       // points at, or clicking through lands on a stale page.
       void queryClient.invalidateQueries({ queryKey: keys.inspection(event.inspectionId) });
       void queryClient.invalidateQueries({ queryKey: keys.inspectionsRoot });
+      // And the technician map, where a submitted visit is one more done, a
+      // new next stop and a new arrival at every stop after it. The map used
+      // to learn of it at its next poll, up to five minutes after the toast
+      // had said so. Nothing is billed for asking sooner: the server draws a
+      // route again only when the day changed, and this is the same single
+      // change the poll would have found.
+      if (event.kind === 'INSPECTION_SUBMITTED') {
+        void queryClient.invalidateQueries({ queryKey: ['map-assignments'] });
+        void queryClient.invalidateQueries({ queryKey: ['technician-route'] });
+        void queryClient.invalidateQueries({ queryKey: ['technician-timeline'] });
+      }
     });
 
     /**

@@ -571,10 +571,24 @@ export const OFFICE_ADDRESS = '5225 Katy Fwy, Suite 545, Houston, TX 77007';
  * - `LAST_KNOWN` — they have reported today but gone quiet. They are out in the
  *   field somewhere, most likely indoors at a property, and the last place they
  *   were seen is a far better start than the office.
+ * - `STARTED_VISIT` — the visit they started in the app and have not handed
+ *   in, when no position is fresher than that Start (2026-12-09). A phone that
+ *   gives no location still says where its technician is each time they press
+ *   Start: the route ahead was drawn from the office for somebody who had been
+ *   at their fifth property for twenty minutes.
  * - `OFFICE` — nothing today yet. They have not set off, so the day starts
  *   where the crew sets out from (`OFFICE`).
  */
-export type RouteOriginKind = 'LIVE' | 'LAST_KNOWN' | 'OFFICE';
+export type RouteOriginKind = 'LIVE' | 'LAST_KNOWN' | 'STARTED_VISIT' | 'OFFICE';
+
+/** The visit under way by the app: started, not handed in, and placed on the map. */
+export interface StartedVisit {
+  inspectionId: string;
+  latitude: number;
+  longitude: number;
+  /** ISO 8601. When they pressed Start. */
+  startedAt: string;
+}
 
 /**
  * How recent a fix must be to count as where somebody *is*.
@@ -601,14 +615,44 @@ export const LIVE_POSITION_WITHIN_MS = 5 * 60_000;
  * Never falls back from a position today to the office. A technician whose
  * phone has gone quiet mid-afternoon inside a property is not at the office,
  * and redrawing their remaining route from there would be confidently wrong.
+ *
+ * **A visit started in the app counts as a place they are** (`started`), when
+ * it is the freshest thing known: later than today's newest position, or on a
+ * day with none. A live position still wins -- it is where they are this
+ * minute -- and so does a position newer than the Start, because an inspection
+ * can sit unsubmitted for hours after its technician has driven away.
+ * `inspectionId` says which visit, so a second Start moves the route's start.
  */
 export function chooseRouteOrigin(
   latestFix: { latitude: number; longitude: number; recordedAt: string } | null,
   dayStart: Date,
   now: number = Date.now(),
-): { point: { latitude: number; longitude: number; recordedAt: string | null }; kind: RouteOriginKind } {
+  started: StartedVisit | null = null,
+): {
+  point: { latitude: number; longitude: number; recordedAt: string | null };
+  kind: RouteOriginKind;
+  /** The visit a `STARTED_VISIT` start is at; null for every other kind. */
+  inspectionId: string | null;
+} {
   const fixAt = latestFix ? Date.parse(latestFix.recordedAt) : Number.NaN;
   const fixToday = Number.isFinite(fixAt) && fixAt >= dayStart.getTime() && fixAt <= now;
+  const live = fixToday && now - fixAt <= LIVE_POSITION_WITHIN_MS;
+
+  const startedAt = started ? Date.parse(started.startedAt) : Number.NaN;
+  const startedToday =
+    Number.isFinite(startedAt) && startedAt >= dayStart.getTime() && startedAt <= now;
+
+  if (started && startedToday && !live && (!fixToday || startedAt > fixAt)) {
+    return {
+      point: {
+        latitude: started.latitude,
+        longitude: started.longitude,
+        recordedAt: started.startedAt,
+      },
+      kind: 'STARTED_VISIT',
+      inspectionId: started.inspectionId,
+    };
+  }
 
   if (latestFix && fixToday) {
     return {
@@ -617,9 +661,10 @@ export function chooseRouteOrigin(
         longitude: latestFix.longitude,
         recordedAt: latestFix.recordedAt,
       },
-      kind: now - fixAt <= LIVE_POSITION_WITHIN_MS ? 'LIVE' : 'LAST_KNOWN',
+      kind: live ? 'LIVE' : 'LAST_KNOWN',
+      inspectionId: null,
     };
   }
 
-  return { point: { ...OFFICE, recordedAt: null }, kind: 'OFFICE' };
+  return { point: { ...OFFICE, recordedAt: null }, kind: 'OFFICE', inspectionId: null };
 }

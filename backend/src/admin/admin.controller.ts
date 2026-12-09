@@ -29,6 +29,7 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import {
   ApiAuthGuard,
   PermissionsGuard,
+  RequireAnyPermission,
   RequirePermissions,
   type AuthenticatedRequest,
 } from '../common/auth';
@@ -1424,11 +1425,16 @@ export class AdminController {
   /**
    * Who is working today and which properties are theirs, for the map panel.
    *
-   * `technicians:read`, the same key as the map itself: this says where named
-   * people are expected to be, which is a fact about them.
+   * `technicians:read`, or `technicians:locate`: this says where named people
+   * are expected to be, which is a fact about them. Either key, because the
+   * technician map opens on `locate` alone and every other thing it reads --
+   * positions, the route with its stops, the day's timeline -- answers to
+   * `locate` (2026-12-09). A role holding `locate` without `read` got a map
+   * of positions with an empty roster, which hides every one of them. The
+   * Schedule's map still reads this on `read`.
    */
   @Get('map/assignments')
-  @RequirePermissions('technicians:read')
+  @RequireAnyPermission('technicians:read', 'technicians:locate')
   async mapAssignments(@Req() request: AuthenticatedRequest, @Query('date') date?: string) {
     const day = businessDayFromQuery(date);
     /**

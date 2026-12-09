@@ -27,6 +27,7 @@ import {
   REPORTABLE_VISIT_SERVICES,
   UserRole,
   type ReportableVisitService,
+  type RouteOriginKind,
   type RouteTimingSource,
 } from '@texasrenters/shared';
 import { diskStorage } from 'multer';
@@ -117,6 +118,18 @@ const PHONE_TIMING_SOURCE: Record<RouteTimingSource, 'GOOGLE_TRAFFIC' | 'OSRM_FR
   MAPBOX_FREE_FLOW: 'OSRM_FREE_FLOW',
 };
 
+/**
+ * A route's start, by the names every installed app parses. `Record` over the
+ * whole type, so a kind added to the contract cannot reach a phone unnamed:
+ * the phones before 1.4.1 throw on one they do not know and drop the route.
+ */
+const PHONE_ORIGIN_KIND: Record<RouteOriginKind, 'LIVE' | 'LAST_KNOWN' | 'HOME'> = {
+  LIVE: 'LIVE',
+  LAST_KNOWN: 'LAST_KNOWN',
+  STARTED_VISIT: 'LAST_KNOWN',
+  OFFICE: 'HOME',
+};
+
 @ApiTags('Technician mobile application')
 @ApiBearerAuth()
 @UseGuards(ApiAuthGuard, RolesGuard)
@@ -167,12 +180,16 @@ export class TechnicianController {
      * `recordedAt`. No phone reads the kind beyond that parse, so the name it
      * gets changes nothing it shows. Remove once every phone accepts `OFFICE`.
      *
+     * `STARTED_VISIT` goes as `LAST_KNOWN` for the same reason (2026-12-09):
+     * a start at the visit they pressed Start on is the last place they are
+     * known to be, and no installed app names the new kind.
+     *
      * `source` is renamed for the same phones and the same reason: see
      * `PHONE_TIMING_SOURCE`.
      */
     return {
       ...route,
-      originKind: route.originKind === 'OFFICE' ? ('HOME' as const) : route.originKind,
+      originKind: route.originKind ? PHONE_ORIGIN_KIND[route.originKind] : route.originKind,
       source: route.source ? PHONE_TIMING_SOURCE[route.source] : null,
     };
   }

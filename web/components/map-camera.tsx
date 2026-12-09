@@ -211,8 +211,11 @@ export function CameraDirector({
         map.easeTo({ center: literal(position), zoom: FOLLOW_ZOOM });
       } else if (stops.length) {
         // Not reporting yet, but they have work: framing it answers "where is
-        // this person working" when "where are they" has no answer.
-        fitTo(map, stops, 64);
+        // this person working" when "where are they" has no answer. Clear of
+        // the panel along the bottom, and with room on the right for the
+        // name beside a pin: a stop at the edge had its label cut off and sat
+        // under the panel (seen on the page, 2026-12-09).
+        fitTo(map, stops, { top: 80, left: 64, right: 200, bottom: 170 });
       }
       return;
     }
