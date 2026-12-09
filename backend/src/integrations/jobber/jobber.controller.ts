@@ -29,6 +29,7 @@ import { JobberDayActionsService } from './jobber-day-actions.service';
 import { isVisitChangeKind, JobberVisitChangeService } from './jobber-visit-change.service';
 import { JobberVisitDetailsService } from './jobber-visit-details.service';
 import { JobberDayService } from './jobber-day.service';
+import { JobberUnscheduledService } from './jobber-unscheduled.service';
 import { JobberClientService } from './jobber-client.service';
 import { JobberJobService } from './jobber-job.service';
 import { JobberSchemaCheckService } from './jobber-schema-check.service';
@@ -68,6 +69,7 @@ export class JobberIntegrationController {
     private readonly sync: JobberSyncWorker,
     private readonly outbound: JobberOutboundWorker,
     private readonly days: JobberDayService,
+    private readonly unscheduledVisits: JobberUnscheduledService,
     private readonly dayActions: JobberDayActionsService,
     private readonly mirror: JobberMirrorService,
     private readonly visitDetails: JobberVisitDetailsService,
@@ -93,6 +95,17 @@ export class JobberIntegrationController {
   @RequirePermissions('inspections:read')
   day(@Req() request: AuthenticatedRequest, @Query('date') date?: string) {
     return this.days.day(request.user.organizationId, date);
+  }
+
+  /**
+   * Jobber's Unscheduled list (2026-12-10): every visit with no day, and who
+   * is on it. From the copies of Jobber's visits this app already holds, as
+   * the day is: no call to Jobber, nothing changed.
+   */
+  @Get('unscheduled')
+  @RequirePermissions('inspections:read')
+  unscheduled(@Req() request: AuthenticatedRequest) {
+    return this.unscheduledVisits.list(request.user.organizationId);
   }
 
   /**

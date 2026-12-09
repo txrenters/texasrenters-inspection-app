@@ -19,6 +19,7 @@ import { JobberDayActionsService } from './jobber-day-actions.service';
 import { JobberVisitChangeService } from './jobber-visit-change.service';
 import { JobberVisitDetailsService } from './jobber-visit-details.service';
 import { JobberDayService } from './jobber-day.service';
+import { JobberUnscheduledService } from './jobber-unscheduled.service';
 import { JobberClientService } from './jobber-client.service';
 import { JobberJobService } from './jobber-job.service';
 import { JobberSchemaCheckService } from './jobber-schema-check.service';
@@ -51,6 +52,8 @@ import { ScheduleJobberRequestService } from './schedule-jobber-request.service'
     JobberMappingService,
     JobberService,
     JobberDayService,
+    // Jobber's Unscheduled list, from the copies this app holds (2026-12-10).
+    JobberUnscheduledService,
     // The daily check that work here and in Jobber agree (2026-12-04).
     JobberMismatchCheckService,
     JobberMismatchCheckScheduler,
