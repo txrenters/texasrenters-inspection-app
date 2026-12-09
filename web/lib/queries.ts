@@ -1084,9 +1084,9 @@ export const useTechnicianTrails = (ids: readonly string[], date: string, today:
  *
  * Asked for as context (`follow=false`): the server redraws one of these only
  * when that technician's day changes -- a stop finished, work moved, their
- * start changing kind -- and never for age or for leaving the line, which is
- * what following someone costs. Following everybody would be a billed matrix
- * and drive per technician every five minutes for as long as the map is open.
+ * start changing kind -- and never for leaving the line, which is what
+ * following someone costs. Following everybody would be a billed matrix and
+ * drive per technician every time one of them took another road.
  * The map still cuts each line at the live position while they are on it, so
  * the part already driven drops away. The selected technician's route is
  * `useTechnicianRoute`, which does follow.

@@ -1,4 +1,4 @@
-import { OFFICE } from '@texasrenters/shared';
+import { MIN_OFF_ROUTE_REDRAW_MS, OFFICE } from '@texasrenters/shared';
 
 import { FAILED_DRAW_RETRY_MS, MAX_DRAWN_ROUTES, RouteService } from '../src/routing/route.service';
 
@@ -84,9 +84,11 @@ function day(initial: string[]) {
 type Matrix = (points: unknown[]) => Promise<{ durations: number[][]; distances: number[][] }>;
 
 function google(draws: 'succeed' | 'fail' = 'succeed') {
-  const calls = { matrix: 0, route: 0 };
+  /** `elements` is what the matrix is billed by: the points asked about, squared. */
+  const calls = { matrix: 0, route: 0, elements: 0 };
   const matrix: Matrix = async (points) => {
     calls.matrix += 1;
+    calls.elements += points.length * points.length;
     const size = points.length;
     const grid = Array.from({ length: size }, (_, i) =>
       Array.from({ length: size }, (_, j) => (i === j ? 0 : 600)),
@@ -266,8 +268,8 @@ describe('redrawing a route', () => {
   it('reuses a route drawn as context however old, until the day changes', async () => {
     /**
      * Everybody's dashed route on the technician map. Following each of them
-     * live would cost a matrix and a drive per technician every five minutes;
-     * as context it is redrawn only when their stops do.
+     * live would cost a matrix and a drive per technician every time one took
+     * another road; as context it is redrawn only when their stops do.
      */
     const { prisma, state } = day(['a', 'b']);
     const { client, calls } = google();
@@ -289,10 +291,57 @@ describe('redrawing a route', () => {
     await service.planDay('org', 'tech', DAY, { follow: false });
     expect(calls.route).toBe(2);
 
-    // The same day, followed, redraws for the position as it always did.
+    // The same day, followed, redraws for the position -- once the line drawn
+    // a moment ago for the changed stops is two minutes old.
     state.ping = { latitude: PLACE.latitude + 0.03, longitude: PLACE.longitude, recordedAt: new Date(later - MINUTE) };
     await service.planDay('org', 'tech', DAY);
+    expect(calls.route).toBe(2);
+
+    const afterTheFloor = later + MIN_OFF_ROUTE_REDRAW_MS;
+    jest.spyOn(Date, 'now').mockReturnValue(afterTheFloor);
+    state.ping = { latitude: PLACE.latitude + 0.03, longitude: PLACE.longitude, recordedAt: new Date(afterTheFloor - 5_000) };
+    await service.planDay('org', 'tech', DAY);
     expect(calls.route).toBe(3);
+  });
+
+  it('redraws at most once every two minutes for a technician who stays off the line all hour', async () => {
+    /**
+     * The expensive case, at its real size. Nine stops left and a technician
+     * working them in another order than the one drawn: every new line heads
+     * for a stop they are not driving to, so they are off it again at once.
+     * For an hour the console asks for the route every fifteen seconds (its
+     * own re-ask while somebody is off the line), and the day's timeline and
+     * the technician's phone ask on top -- three callers a tick, 723 asks.
+     *
+     * Each redraw is a matrix of (9 + 1) squared = 100 billed elements and a
+     * billed drive. Without a floor that was 723 redraws and 72,300 elements,
+     * more than twice the whole day's allowance (`DAILY_MATRIX_ELEMENTS`,
+     * 30,000) from one technician in one hour. With it: one to begin with and
+     * one every two minutes.
+     */
+    const { prisma, state } = day(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i']);
+    const { client, calls } = google();
+    const service = new RouteService(prisma as never, osrmUnused, client as never, {} as never);
+
+    const HOUR = 60 * MINUTE;
+    let asks = 0;
+    for (let elapsed = 0; elapsed <= HOUR; elapsed += 15_000) {
+      const now = NOW + elapsed;
+      jest.spyOn(Date, 'now').mockReturnValue(now);
+      // Three kilometres from the drawn line, and reported five seconds ago.
+      state.ping = { latitude: PLACE.latitude + 0.03, longitude: PLACE.longitude, recordedAt: new Date(now - 5_000) };
+      for (const caller of ['console route', 'timeline', 'phone']) {
+        void caller;
+        expect((await service.planDay('org', 'tech', DAY)).originKind).toBe('LIVE');
+        asks += 1;
+      }
+    }
+
+    expect(asks).toBe(723);
+    expect(calls.route).toBe(31);
+    expect(calls.matrix).toBe(31);
+    expect(calls.elements).toBe(31 * 100);
+    expect(HOUR / MIN_OFF_ROUTE_REDRAW_MS + 1).toBe(31);
   });
 
   it('keeps the live route while the handset is quiet', async () => {

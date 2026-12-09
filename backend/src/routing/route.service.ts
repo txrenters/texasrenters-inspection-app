@@ -464,7 +464,7 @@ export class RouteService {
     date: Date,
     /**
      * `follow: false` for a route drawn as context rather than followed --
-     * redrawn only when the day changes, never for age or position. See
+     * redrawn only when the day changes, never for position. See
      * `needsReroute`.
      */
     options: { follow?: boolean } = {},

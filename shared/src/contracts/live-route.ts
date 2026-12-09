@@ -30,13 +30,29 @@ type LatLngPath = readonly (readonly [number, number])[];
 export const OFF_ROUTE_M = 150;
 
 /**
- * How old a live route may get before traffic is worth asking about again.
+ * The least time between two redraws made because somebody left the line.
  *
- * Five minutes. Congestion builds and clears on that scale, and the ETA only
- * changes meaningfully when it does. Applied to live routes only: a route drawn
- * from somebody's house has no traffic of theirs to track until they set off.
+ * Two minutes. A redraw is a billed matrix of (stops + 1) squared elements and a
+ * billed drive, and "off the line" is true again seconds after every one of
+ * them for a technician who is working their day in another order than the one
+ * drawn: the new line heads for the stop the router would go to first, and
+ * they are driving to a different one. The console asks for that technician's
+ * route every thirty seconds, again every fifteen while they are off it, and
+ * their day's timeline and their own phone ask too -- so without a floor each
+ * of those was a redraw, eight a minute, for as long as the drive lasted
+ * (found reading the code, 2026-12-09; never measured on production).
+ *
+ * Two minutes is long enough that the worst case is thirty redraws an hour
+ * rather than four hundred and eighty, and short enough that a wrong turn is
+ * followed before the next junction matters. Until the redraw lands the map
+ * shows the whole drawn line untrimmed (`splitRouteAtPosition`), which is the
+ * honest picture of a route nobody is on.
+ *
+ * It bounds redraws for leaving the line only. A stop finished or added, or
+ * the origin changing kind, still redraws at once: those are the day changing,
+ * and they happen a handful of times in it.
  */
-export const MAX_LIVE_ROUTE_AGE_MS = 5 * 60_000;
+export const MIN_OFF_ROUTE_REDRAW_MS = 2 * 60_000;
 
 /**
  * Where a point sits relative to a path.
@@ -150,12 +166,7 @@ export function splitRouteAtPosition(
   return { travelled: [], ahead: geometry };
 }
 
-export type RerouteReason =
-  | 'NO_ROUTE'
-  | 'ORIGIN_CHANGED'
-  | 'STOPS_CHANGED'
-  | 'OFF_ROUTE'
-  | 'STALE';
+export type RerouteReason = 'NO_ROUTE' | 'ORIGIN_CHANGED' | 'STOPS_CHANGED' | 'OFF_ROUTE';
 
 /** What is remembered about a route that has been drawn. */
 export interface DrawnRoute {
@@ -177,29 +188,37 @@ export interface DrawnRoute {
  * - **The remaining stops changed.** A visit finished, or the office moved an
  *   inspection onto or off their day. Compared as a set, because the order is
  *   what the redraw would decide.
- * - **They left the line** -- more than `OFF_ROUTE_M` from it while live.
- * - **Traffic has had time to change** -- a live route older than
- *   `MAX_LIVE_ROUTE_AGE_MS`.
+ * - **They left the line** -- more than `OFF_ROUTE_M` from it while live, and
+ *   the line is at least `MIN_OFF_ROUTE_REDRAW_MS` old.
  *
- * An office route is never redrawn for age or for position. Until somebody's
- * handset is reporting, there is no drive in progress to track, and the only
- * thing that should move the line is their day changing.
+ * **Nothing is redrawn for its age.** A live route used to be redrawn every
+ * five minutes "for traffic", and the router has none to report: it is
+ * `mapbox/driving`, free-flow by the office's own choice, so the answer to the
+ * same question five minutes later is the same line. A technician forty minutes
+ * into a visit was eight billed redraws of a route that had not moved. What age
+ * was also standing in for -- somebody coming back from a dead zone somewhere
+ * else -- is leaving the line, and is caught as that.
+ *
+ * An office route is never redrawn for position. Until somebody's handset is
+ * reporting, there is no drive in progress to track, and the only thing that
+ * should move the line is their day changing.
  *
  * Nor is a live route redrawn because the handset stopped reporting. Routes are
  * recalculated while somebody is online and sending; once they go quiet, the
  * line last drawn from their live position is still the newest thing known
  * about where they are headed, and redrawing it from the last point it already
  * started near would be a billed request for the same line. When they come back
- * the route is older than `MAX_LIVE_ROUTE_AGE_MS`, and redraws from where they
- * are.
+ * on it there is nothing to redraw; when they come back off it, it is redrawn
+ * from where they are.
  *
  * **A route nobody is following is redrawn only when the day changes**
  * (`follow: false`): no route yet, the origin changing kind, the stops
- * changing -- never for age or for leaving the line. The technician map draws
+ * changing -- never for leaving the line. The technician map draws
  * everybody's route at once as dashed context (the office, 2026-10-02), and
  * following every one of them live would be a billed matrix and drive for each
- * technician every five minutes all day. The selected technician's route still
- * follows them; the map cuts each dashed line at the live position on its own.
+ * technician every time one of them took another road. The selected
+ * technician's route still follows them; the map cuts each dashed line at the
+ * live position on its own.
  */
 export function needsReroute(
   drawn: DrawnRoute | null,
@@ -221,13 +240,16 @@ export function needsReroute(
     before.size === current.stopIds.length && current.stopIds.every((id) => before.has(id));
   if (!sameStops) return { reroute: true, reason: 'STOPS_CHANGED' };
 
-  if (current.originKind === 'LIVE' && options.follow !== false) {
-    if (current.position && drawn.geometry.length >= 2) {
-      const projected = projectOntoPath(current.position, drawn.geometry);
-      if (projected && projected.offsetMeters > OFF_ROUTE_M)
-        return { reroute: true, reason: 'OFF_ROUTE' };
-    }
-    if (now - drawn.computedAt > MAX_LIVE_ROUTE_AGE_MS) return { reroute: true, reason: 'STALE' };
+  if (
+    current.originKind === 'LIVE' &&
+    options.follow !== false &&
+    current.position &&
+    drawn.geometry.length >= 2 &&
+    now - drawn.computedAt >= MIN_OFF_ROUTE_REDRAW_MS
+  ) {
+    const projected = projectOntoPath(current.position, drawn.geometry);
+    if (projected && projected.offsetMeters > OFF_ROUTE_M)
+      return { reroute: true, reason: 'OFF_ROUTE' };
   }
 
   return { reroute: false, reason: null };
