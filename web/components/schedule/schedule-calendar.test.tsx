@@ -559,9 +559,9 @@ describe('the Unassigned panel', () => {
     mount();
     expect(lists.calls).toHaveLength(0);
 
-    fireEvent.click(screen.getByRole('button', { name: /Unassigned\s*3/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Unscheduled\s*3/ }));
     // A column of the page, as Jobber's Unscheduled (2026-12-08): no dialog is opened over it.
-    const panel = await screen.findByRole('region', { name: 'Unassigned' });
+    const panel = await screen.findByRole('region', { name: 'Unscheduled' });
     expect(screen.queryByRole('dialog')).toBeNull();
     // A row opens the visit's popup, not the inspection page; the popup is unassigned-panel.test's.
     expect(within(panel).getByRole('button', { name: /5 Unassigned Way/ })).toBeTruthy();
@@ -571,23 +571,23 @@ describe('the Unassigned panel', () => {
 
   it('is put away by its own button and by its close', async () => {
     mount();
-    const button = screen.getByRole('button', { name: /Unassigned\s*3/ });
+    const button = screen.getByRole('button', { name: /Unscheduled\s*3/ });
     fireEvent.click(button);
-    fireEvent.click(within(await screen.findByRole('region', { name: 'Unassigned' })).getByRole('button', { name: 'Close Unassigned' }));
-    expect(screen.queryByRole('region', { name: 'Unassigned' })).toBeNull();
+    fireEvent.click(within(await screen.findByRole('region', { name: 'Unscheduled' })).getByRole('button', { name: 'Close Unscheduled' }));
+    expect(screen.queryByRole('region', { name: 'Unscheduled' })).toBeNull();
 
     fireEvent.click(button);
-    expect(await screen.findByRole('region', { name: 'Unassigned' })).toBeTruthy();
+    expect(await screen.findByRole('region', { name: 'Unscheduled' })).toBeTruthy();
     fireEvent.click(button);
-    expect(screen.queryByRole('region', { name: 'Unassigned' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Unscheduled' })).toBeNull();
   });
 
   it('shares its column with the AI suggestions: opening one puts the other away', async () => {
     mount();
     fireEvent.click(screen.getByRole('button', { name: 'AI suggestions' }));
-    fireEvent.click(screen.getByRole('button', { name: /Unassigned\s*3/ }));
-    expect(await screen.findByRole('region', { name: 'Unassigned' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: /Unassigned\s*3/ }).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: /Unscheduled\s*3/ }));
+    expect(await screen.findByRole('region', { name: 'Unscheduled' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Unscheduled\s*3/ }).getAttribute('aria-pressed')).toBe('true');
   });
 });
 

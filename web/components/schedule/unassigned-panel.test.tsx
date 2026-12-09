@@ -108,7 +108,7 @@ const openOccupied = () => {
 describe('the toolbar’s Unassigned button', () => {
   it('says how many are waiting and whether the panel is open', () => {
     render(<UnassignedButton onToggle={() => {}} open />);
-    const button = screen.getByRole('button', { name: /Unassigned\s*2/ });
+    const button = screen.getByRole('button', { name: /Unscheduled\s*2/ });
     expect(button.getAttribute('aria-pressed')).toBe('true');
   });
 
@@ -122,7 +122,7 @@ describe('the toolbar’s Unassigned button', () => {
 describe('the Unassigned panel', () => {
   it('is a panel of the page with its count, as Jobber’s Unscheduled, and not a window over it', () => {
     mount();
-    const panel = screen.getByRole('region', { name: 'Unassigned' });
+    const panel = screen.getByRole('region', { name: 'Unscheduled' });
     expect(within(panel).getByText('2')).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(state.lists.at(-1)).toEqual({ unassignedOnly: true, page: 1, pageSize: 50, scheduledOrder: 'asc' });
