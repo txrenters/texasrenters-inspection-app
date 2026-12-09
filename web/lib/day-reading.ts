@@ -265,3 +265,42 @@ export function trailByKind(
   }
   return lines;
 }
+
+/**
+ * The day's properties in the order they were first reached, each with all
+ * its time on site that day: the numbers the map writes beside them.
+ */
+export function placesInOrder(
+  reading: DayReading,
+): { place: DayReadingPlace; order: number; onSiteSeconds: number }[] {
+  const places = new Map(reading.places.map((place) => [place.id, place]));
+  const reached = new Map<string, { place: DayReadingPlace; order: number; onSiteSeconds: number }>();
+  for (const stretch of reading.stretches) {
+    if (stretch.kind !== 'ONSITE' || !stretch.placeId) continue;
+    const place = places.get(stretch.placeId);
+    if (!place) continue;
+    const known = reached.get(place.id);
+    if (known) known.onSiteSeconds += stretch.seconds;
+    else reached.set(place.id, { place, order: reached.size + 1, onSiteSeconds: stretch.seconds });
+  }
+  return [...reached.values()];
+}
+
+/**
+ * A stop on the day, by the timesheet's row: the stretch, with what kind of
+ * place it was, and the property they had come from and how far that is --
+ * what the stop's window on the map says beside its name and times.
+ */
+export function stopOnTheDay(
+  reading: DayReading,
+  stopId: string,
+): { stretch: DayStretch; from: DayReadingPlace | null; meters: number | null } | null {
+  const places = new Map(reading.places.map((place) => [place.id, place]));
+  let from: DayReadingPlace | null = null;
+  for (const stretch of reading.stretches) {
+    if (stretch.kind === 'ONSITE' && stretch.placeId) from = places.get(stretch.placeId) ?? from;
+    if (stretch.kind === 'STOP' && stretch.stop?.id === stopId)
+      return { stretch, from, meters: stopDistanceFrom(stretch, from) };
+  }
+  return null;
+}

@@ -24,13 +24,13 @@ import { featureCollection, lineFeature } from '@/components/map-geometry';
 import { MarkerLabel } from '@/components/map-portfolio';
 import { RecenterControl, TechnicianHud, type HudSubject } from '@/components/technician-hud';
 import { businessTimeOfDay } from '@/lib/clock';
-import { TRAIL_KIND_COLOR, trailByKind } from '@/lib/day-reading';
+import { placesInOrder, stopOnTheDay, TRAIL_KIND_COLOR, trailByKind } from '@/lib/day-reading';
 import type { PropertyVisit } from '@/lib/day-visits';
 import { greatCirclePath, pathMidpoint } from '@/lib/great-circle';
 import { formatDistance, formatDuration, formatTime } from '@/lib/format';
 import type { MotionSample } from '@/lib/technician-motion';
 import { firstName, hasFreshPosition, type RowStatus } from '@/lib/technician-status';
-import { namedByOpenStreetMap, stopDetail, stopTitle } from '@/lib/timesheet-queries';
+import { namedByOpenStreetMap, stopDetail, stopKind, stopTitle } from '@/lib/timesheet-queries';
 import { useMotionTracks } from '@/lib/use-motion-tracks';
 import { AppPlacedPin, AwayStopPin, DonePin, OfficePin, PlanePin, StopPin } from '@/components/map-pins';
 
@@ -568,11 +568,14 @@ export interface ShownStop {
  */
 export const TrailStopsLayer = memo(function TrailStopsLayer({
   colors,
+  reading = null,
   selectedTechnicianId,
   shownStop = null,
   trails,
 }: {
   colors: ReadonlyMap<string, string>;
+  /** The selected technician's day: what kind of place each of their stops was, and how far from the last property. */
+  reading?: DayReading | null;
   selectedTechnicianId: string | null;
   /** A stop picked in the day's list: its window opens, and the map goes to it. */
   shownStop?: ShownStop | null;
@@ -595,9 +598,14 @@ export const TrailStopsLayer = memo(function TrailStopsLayer({
       {trails.flatMap((trail) =>
         (trail.stops ?? []).map((stop) => {
           const receded = Boolean(selectedTechnicianId) && trail.technicianId !== selectedTechnicianId;
-          const place = stop.kind ? { kind: stop.kind, name: stop.name, address: stop.address } : null;
+          const onTheDay =
+            reading && trail.technicianId === selectedTechnicianId ? stopOnTheDay(reading, stop.id) : null;
+          const place = stop.kind
+            ? { kind: stop.kind, name: stop.name, address: stop.address, category: onTheDay?.stretch.stop?.category ?? null }
+            : null;
           const title = stopTitle({ place });
           const detail = stopDetail({ place });
+          const kindOfPlace = stopKind({ place });
           const when = `${formatTime(stop.startedAt)} – ${formatTime(stop.endedAt)}`;
           return (
             <Fragment key={stop.id}>
@@ -628,11 +636,16 @@ export const TrailStopsLayer = memo(function TrailStopsLayer({
                 >
                   <div className="text-popover-foreground grid gap-0.5 text-xs leading-relaxed">
                     <div className="text-sm font-medium">{title}</div>
+                    {kindOfPlace ? <div>{kindOfPlace}</div> : null}
                     {detail ? <div className="text-muted-foreground">{detail}</div> : null}
                     <div className="mt-1">
                       {when} · {formatDuration(stop.durationSeconds)}
                     </div>
-                    <div className="text-muted-foreground">Stop away from the properties</div>
+                    <div className="text-muted-foreground">
+                      {onTheDay?.from && onTheDay.meters !== null
+                        ? `${formatDistance(onTheDay.meters)} from ${onTheDay.from.name}`
+                        : 'Stop away from the properties'}
+                    </div>
                     {namedByOpenStreetMap({ place }) ? (
                       <div className="text-muted-foreground mt-1 text-[10px]">
                         Place name © OpenStreetMap contributors
@@ -1166,6 +1179,7 @@ export function TechnicianMap({
       />
       <TrailStopsLayer
         colors={colors}
+        reading={reading}
         selectedTechnicianId={selectedTechnicianId}
         shownStop={shownStop}
         trails={trails}
@@ -1190,6 +1204,35 @@ export function TechnicianMap({
           </span>
         </Marker>
       ) : null}
+
+      {/* The day's properties in the order they were reached, each with its
+          time on site, under its disc (the canvas approved 2026-12-10):
+          "1 · <property> · 55 min". */}
+      {selectedTechnicianId && reading
+        ? placesInOrder(reading).map(({ place, order, onSiteSeconds }) => (
+            <Marker
+              anchor="top"
+              key={`reached-${place.id}`}
+              latitude={place.latitude}
+              longitude={place.longitude}
+              offset={[0, 14]}
+              style={{ zIndex: 445 }}
+            >
+              <span
+                className="bg-background/95 pointer-events-none flex max-w-56 items-center gap-1 rounded border px-1.5 py-0.5 text-[10.5px] leading-none font-medium whitespace-nowrap shadow-sm"
+                data-reached={order}
+              >
+                <span className="font-bold tabular-nums">{order}</span>
+                <span aria-hidden>·</span>
+                <span className="truncate">{place.name}</span>
+                <span aria-hidden>·</span>
+                <span className="tabular-nums" style={{ color: TRAIL_KIND_COLOR.ONSITE }}>
+                  {formatDuration(onSiteSeconds)}
+                </span>
+              </span>
+            </Marker>
+          ))
+        : null}
 
       {/* What Jobber has them on that no route line reaches: said on the map,
           so a highlighted disc off the line is not taken for a mistake. */}

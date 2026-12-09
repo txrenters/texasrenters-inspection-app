@@ -37,6 +37,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { SegmentedControl } from '@/components/ui/segmented';
 import { Skeleton } from '@/components/ui/skeleton';
 import { usePermissions } from '@/lib/auth';
+import { TRAIL_KIND_COLOR } from '@/lib/day-reading';
 import { visitsByProperty } from '@/lib/day-visits';
 import { formatDay } from '@/lib/format';
 import {
@@ -184,6 +185,26 @@ function LineSwatch({ dashed = false }: { dashed?: boolean }) {
         strokeDasharray={dashed ? '4 3' : undefined}
         strokeLinecap={dashed ? 'butt' : 'round'}
         strokeWidth={dashed ? 2 : 3}
+      />
+    </svg>
+  );
+}
+
+/**
+ * A piece of the selected technician's trail in the colour of its kind of time
+ * (2026-12-10): solid for on site, driving and a stop, dotted for a silent
+ * phone, dashed for before the first job. The colours are the map's own, the
+ * same in light and dark.
+ */
+function KindSwatch({ color, pattern = 'solid' }: { color: string; pattern?: 'solid' | 'dotted' | 'dashed' }) {
+  return (
+    <svg aria-hidden="true" height="8" viewBox="0 0 20 8" width="20">
+      <path
+        d="M2 4h16"
+        stroke={color}
+        strokeDasharray={pattern === 'dotted' ? '0.1 4' : pattern === 'dashed' ? '4 3' : undefined}
+        strokeLinecap={pattern === 'dashed' ? 'butt' : 'round'}
+        strokeWidth={3}
       />
     </svg>
   );
@@ -877,7 +898,27 @@ export default function TechnicianMapPage() {
           },
         ]),
     { key: 'done', swatch: <DoneSwatch />, short: 'Submitted', full: 'Inspection submitted that day' },
-    { key: 'driven', swatch: <LineSwatch />, short: 'Driven', full: 'Where they drove, in their colour' },
+    // The picked technician's trail is drawn in the four kinds of time instead
+    // of their colour, and the legend says which is which.
+    ...(selectedId && timeline.data?.reading
+      ? [
+          { key: 'kind-onsite', swatch: <KindSwatch color={TRAIL_KIND_COLOR.ONSITE} />, short: 'On site', full: 'On site: inside the circle of one of the day’s properties' },
+          { key: 'kind-driving', swatch: <KindSwatch color={TRAIL_KIND_COLOR.DRIVING} />, short: 'Driving', full: 'Driving: moving between places, with positions arriving' },
+          { key: 'kind-stop', swatch: <KindSwatch color={TRAIL_KIND_COLOR.STOP} />, short: 'Stop', full: 'Stop: five minutes or more standing still somewhere that is not one of the day’s properties' },
+          {
+            key: 'kind-general',
+            swatch: <KindSwatch color={TRAIL_KIND_COLOR.GENERAL} pattern="dotted" />,
+            short: 'Phone silent',
+            full: 'General time: the phone sent nothing for over five minutes, drawn straight across',
+          },
+          {
+            key: 'kind-outside',
+            swatch: <KindSwatch color={TRAIL_KIND_COLOR.OUTSIDE} pattern="dashed" />,
+            short: 'Not counted',
+            full: 'Before the first job, and after the last on a day that is over: not in the hours, as on the timesheet',
+          },
+        ]
+      : [{ key: 'driven', swatch: <LineSwatch />, short: 'Driven', full: 'Where they drove, in their colour' }]),
     {
       key: 'ahead',
       swatch: <LineSwatch dashed />,
@@ -897,7 +938,7 @@ export default function TechnicianMapPage() {
             ? 'Where each technician is, while their app is open.'
             : live
               ? `${formatDay(date, 'long')} · ${businessTimeOfDay(new Date(now).toISOString())} in Texas · ${statusHeadline(counts)}`
-              : `${formatDay(date, 'long')} · ${counts.all} ${counts.all === 1 ? 'technician' : 'technicians'} had work that day. The pins show where each phone is now.`
+              : `${formatDay(date, 'long')} · ${counts.all} ${counts.all === 1 ? 'technician' : 'technicians'} had work that day. Where each phone is now is on today’s map.`
         }
         title="Technician map"
       />

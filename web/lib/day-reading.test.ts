@@ -3,7 +3,15 @@ import { describe, expect, it } from 'vitest';
 
 import { labelsThatFit } from '@/components/map-portfolio';
 
-import { dayBar, readDay, stopItWasDoneAt, trailByKind, unknownSilence } from './day-reading';
+import {
+  dayBar,
+  placesInOrder,
+  readDay,
+  stopItWasDoneAt,
+  stopOnTheDay,
+  trailByKind,
+  unknownSilence,
+} from './day-reading';
 
 /**
  * The day as the map's panel lists it, from the timesheet's own reading (the
@@ -134,6 +142,34 @@ describe('what the panel says about a silence and a stop', () => {
       ['ONSITE', 0.5],
       ['DRIVING', 0.5],
     ]);
+  });
+});
+
+describe('what the map writes beside the day', () => {
+  const day = reading([
+    stretch('ONSITE', 0, 30, { placeId: 'b-b' }),
+    stretch('DRIVING', 30, 40),
+    stretch('STOP', 40, 68, { stop: HARDWARE }),
+    stretch('DRIVING', 68, 80),
+    stretch('ONSITE', 80, 135, { placeId: 'b-a' }),
+    stretch('DRIVING', 135, 140),
+    stretch('ONSITE', 140, 150, { placeId: 'b-b' }),
+  ]);
+
+  it('numbers the properties in the order they were first reached, with all their time on site', () => {
+    expect(placesInOrder(day).map(({ place, order, onSiteSeconds }) => [order, place.id, onSiteSeconds / 60])).toEqual([
+      [1, 'b-b', 40],
+      [2, 'b-a', 55],
+    ]);
+  });
+
+  it('says how far a stop was from the property they had come from', () => {
+    const found = stopOnTheDay(day, 'seg-9');
+    expect(found?.from?.id).toBe('b-b');
+    // 0.05 degrees of latitude: about 5.6 km.
+    expect(found?.meters).toBeGreaterThan(5_500);
+    expect(found?.meters).toBeLessThan(5_600);
+    expect(stopOnTheDay(day, 'seg-unknown')).toBeNull();
   });
 });
 

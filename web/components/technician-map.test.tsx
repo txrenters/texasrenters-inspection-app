@@ -332,3 +332,41 @@ describe('what the map follows', () => {
     );
   });
 });
+
+/** The canvas the office approved on 2026-12-10. */
+describe('the picked technician’s day on the map', () => {
+  const onSite = (placeId: string, from: number, to: number) => ({
+    kind: 'ONSITE' as const,
+    placeId,
+    startedAt: new Date(NOW - from * MINUTE).toISOString(),
+    endedAt: new Date(NOW - to * MINUTE).toISOString(),
+    seconds: (from - to) * 60,
+    quietSeconds: 0,
+    distanceMeters: null,
+    stop: null,
+  });
+  const reading = {
+    stretches: [onSite('building-2', 300, 245), onSite('building-1', 200, 160)],
+    places: [
+      { id: 'building-1', name: THEIRS.name, latitude: THEIRS.latitude, longitude: THEIRS.longitude, inspectionIds: [], jobber: [] },
+      { id: 'building-2', name: ALSO_THEIRS.name, latitude: ALSO_THEIRS.latitude, longitude: ALSO_THEIRS.longitude, inspectionIds: [], jobber: [] },
+    ],
+    firstFixAt: null,
+    lastFixAt: null,
+    totals: { onSiteSeconds: 95 * 60, drivingSeconds: 0, stopSeconds: 0, generalSeconds: 0, stops: 0 },
+  };
+
+  it('numbers each property in the order it was reached, with its time on site', () => {
+    mount({ ...picked('LIVE_STILL'), reading });
+
+    expect(document.querySelector('[data-reached="1"]')).toHaveTextContent(`1·${ALSO_THEIRS.name}·55 min`);
+    expect(document.querySelector('[data-reached="2"]')).toHaveTextContent(`2·${THEIRS.name}·40 min`);
+  });
+
+  it('says a day that is over has no live arrow or speed, instead of the panel along the bottom', () => {
+    mount({ ...picked('LIVE_STILL'), live: false, reading });
+
+    expect(screen.getByRole('note')).toHaveTextContent('Dana’s day is over: no live arrow or speed here.');
+    expect(document.querySelector('[data-hud]')).toBeNull();
+  });
+});
