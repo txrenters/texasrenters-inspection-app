@@ -49,7 +49,7 @@ export function UnassignedButton({ open, onToggle }: { open: boolean; onToggle: 
   return (
     <Button aria-pressed={open} onClick={onToggle} size="sm" variant={open ? 'default' : 'outline'}>
       <UserRoundXIcon />
-      Unassigned
+      Unscheduled
       {count ? (
         <span
           className={cn(
@@ -116,7 +116,7 @@ export function UnassignedPanel({ onClose, beside = false }: { onClose: () => vo
 
   return (
     <section
-      aria-label="Unassigned"
+      aria-label="Unscheduled"
       className={cn(
         'bg-card flex min-h-40 min-w-0 flex-col overflow-hidden rounded-xl border',
         // In its own column it goes no lower than the bottom of the screen, and stays in view as the calendar scrolls.
@@ -127,12 +127,12 @@ export function UnassignedPanel({ onClose, beside = false }: { onClose: () => vo
       ref={panel}
     >
       <div className="flex items-center gap-2 px-3 pt-2.5">
-        <h2 className="text-heading text-sm font-semibold">Unassigned</h2>
+        <h2 className="text-heading text-sm font-semibold">Unscheduled</h2>
         {total !== null ? (
           <span className="bg-muted rounded-full px-1.5 text-[11px] leading-5 font-semibold tabular-nums">{total}</span>
         ) : null}
         <button
-          aria-label="Close Unassigned"
+          aria-label="Close Unscheduled"
           className="text-muted-foreground hover:text-heading ml-auto rounded p-1"
           onClick={onClose}
           type="button"
@@ -154,7 +154,7 @@ export function UnassignedPanel({ onClose, beside = false }: { onClose: () => vo
       <div className="min-h-0 flex-1 overflow-y-auto p-2">
         {list.isError ? (
           <p className="text-destructive px-1 py-2 text-sm" role="alert">
-            {list.error instanceof Error ? list.error.message : 'The unassigned visits could not be read.'}{' '}
+            {list.error instanceof Error ? list.error.message : 'The unscheduled visits could not be read.'}{' '}
             <button className="text-primary font-medium underline" onClick={() => void list.refetch()} type="button">
               Try again
             </button>
