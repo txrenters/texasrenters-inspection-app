@@ -8,25 +8,16 @@ import { PrismaService } from '../../common/prisma.service';
 import { PORTFOLIO_VISIBLE } from '../../admin/inspection-creation';
 import {
   addressKeyCandidates,
-  buildAddressIndex,
-  buildLooseAddressIndex,
+  buildBuildingIndex,
   type AddressMatch,
+  type BuildingIndex,
   formatJobberAddress,
   looseAddressKey,
-  matchBuildingWithFallback,
+  matchBuildingByAddressOrName,
   normalizeAddressKey,
 } from './jobber.address';
 
-/**
- * The two tiers, kept together so they cannot be passed separately.
- *
- * `strict` decides. `loose` is consulted only when `strict` had nothing at
- * all, and only when it names exactly one building.
- */
-export interface BuildingIndex {
-  strict: Map<string, string[]>;
-  loose: Map<string, string[]>;
-}
+export type { BuildingIndex } from './jobber.address';
 
 export interface JobberPropertyDescriptor {
   jobberPropertyId: string;
@@ -92,12 +83,12 @@ export class JobberMappingService {
    * run over hundreds of visits reads the building set once rather than per
    * visit.
    */
-  async buildingIndex(organizationId: string) {
+  async buildingIndex(organizationId: string): Promise<BuildingIndex> {
     const buildings = await this.prisma.propertywareBuilding.findMany({
       where: { organizationId, isActive: true, ...PORTFOLIO_VISIBLE },
-      select: { id: true, addressLine1: true, postalCode: true },
+      select: { id: true, name: true, addressLine1: true, postalCode: true },
     });
-    return { strict: buildAddressIndex(buildings), loose: buildLooseAddressIndex(buildings) };
+    return buildBuildingIndex(buildings);
   }
 
   /**
@@ -139,9 +130,8 @@ export class JobberMappingService {
       property.postalCode,
     );
     const normalizedAddressKey = normalizeAddressKey(property.addressLine1, property.postalCode);
-    const match = matchBuildingWithFallback(
-      index.strict,
-      index.loose,
+    const match = matchBuildingByAddressOrName(
+      index,
       candidates,
       looseAddressKey(property.addressLine1, property.postalCode),
     );
@@ -214,6 +204,8 @@ export class JobberMappingService {
         propertywareBuildingId: match.buildingId,
         unresolvedReason: 'This property has units. Choose which unit Jobber means.',
       };
+    // A match through the building's name too: its house number and ZIP are
+    // the building's own, only the street is written the office's way.
     return {
       status: JobberLinkStatus.LINKED,
       method: JobberLinkMethod.ADDRESS_EXACT,

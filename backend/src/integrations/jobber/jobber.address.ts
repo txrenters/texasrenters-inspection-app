@@ -330,6 +330,85 @@ export function matchBuildingWithFallback(
   return matchBuilding(looseIndex, looseKey);
 }
 
+/**
+ * A building, with the name the office gave it.
+ */
+export interface NamedAddressCandidate extends AddressCandidate {
+  name: string | null;
+}
+
+/**
+ * Every tier a Jobber address is tried against, in order, kept together so
+ * none can be passed without the others.
+ *
+ * `strict` decides. `loose` is consulted only when `strict` had nothing at
+ * all, and `byName` only when the address had nothing at all; each only when
+ * it names exactly one building.
+ */
+export interface BuildingIndex {
+  strict: Map<string, string[]>;
+  loose: Map<string, string[]>;
+  byName: { strict: Map<string, string[]>; loose: Map<string, string[]> };
+}
+
+function houseNumber(line: string | null | undefined): string {
+  const first = normalizeWords(streetPart(line)).split(' ')[0] ?? '';
+  return /^\d/.test(first) ? first : '';
+}
+
+/**
+ * A building's name, filed as an address, when the name is one.
+ *
+ * Propertyware keeps two forms of the same house. The address line is the
+ * postal form -- `5150 Faux Bird Ln`, `3307 Pretend Rdg` -- and the name is
+ * what the office typed: `5150 Fauxbird Lane`, `3307 Pretend Ridge`. Jobber
+ * holds what the office typed too, so the name is often the only form the two
+ * share (2026-12-09: a move-in at one such house, and visits at another, sat
+ * in the mapping queue with "No active property matches this address" while
+ * both were active properties here).
+ *
+ * Only a name that starts with the house number of the building's own address.
+ * A name is free text and may be a label ("Oak duplex"), or carry another
+ * house's number by mistake. Requiring the number to agree means the name can
+ * only ever bridge how the street is written, never which house it is; the ZIP
+ * is the building's own, as for its address.
+ */
+export function namesAsAddresses(candidates: readonly NamedAddressCandidate[]): AddressCandidate[] {
+  return candidates.flatMap((candidate) => {
+    const number = houseNumber(candidate.addressLine1);
+    if (!number || houseNumber(candidate.name) !== number) return [];
+    return [{ id: candidate.id, addressLine1: candidate.name, postalCode: candidate.postalCode }];
+  });
+}
+
+/** Every tier, built once for a run from the buildings it may link to. */
+export function buildBuildingIndex(candidates: readonly NamedAddressCandidate[]): BuildingIndex {
+  const named = namesAsAddresses(candidates);
+  return {
+    strict: buildAddressIndex(candidates),
+    loose: buildLooseAddressIndex(candidates),
+    byName: { strict: buildAddressIndex(named), loose: buildLooseAddressIndex(named) },
+  };
+}
+
+/**
+ * The building's address first, its name only when the address had no answer
+ * at all.
+ *
+ * The same one-way rule as `matchBuildingWithFallback`: an address that is
+ * ambiguous stays ambiguous, because the names can only add candidates, and an
+ * address that matches is never overruled by somebody else's name.
+ */
+export function matchBuildingByAddressOrName(
+  index: BuildingIndex,
+  keys: string | readonly string[],
+  looseKey: string,
+): AddressMatch {
+  const byAddress = matchBuildingWithFallback(index.strict, index.loose, keys, looseKey);
+  if (byAddress.outcome !== 'NONE') return byAddress;
+  return matchBuildingWithFallback(index.byName.strict, index.byName.loose, keys, looseKey);
+}
+
 /** A Jobber property's address as the console shows it: `206 Winding Road • Friendswood, Texas • 77546`. */
 export function formatJobberAddress(address: {
   addressLine1?: string | null;
