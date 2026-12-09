@@ -20,11 +20,14 @@ import { jobberVisitSchema, type JobberVisit } from './jobber.schemas';
  * copy of one is up to a day old. So the copy read last speaks for a visit,
  * and it is unscheduled when that copy has no start and is not completed.
  *
- * Left out, whatever the copy says: a visit gone from Jobber or ruled out by
- * the office, one whose job is archived, and one whose work order here is
- * already done -- finished in the maintenance app, or no longer to come (the
- * office, 2026-12-09: "if we can detect if the job is complete somehow do not
- * show it there").
+ * Only the visits of work orders still to come here. Jobber keeps dateless
+ * visits of work finished long ago, and listing all of them filled the panel
+ * with old work orders (the office, 2026-12-10: "can we only use the data from
+ * the current work order we got in the inspection app"). Left out as well,
+ * whatever the copy says: a visit gone from Jobber or ruled out by the
+ * office, one whose job is archived, and one whose work order is already
+ * finished in the maintenance app (2026-12-09: "if we can detect if the job
+ * is complete somehow do not show it there").
  *
  * Pure, over what is stored: nothing asks Jobber.
  */
@@ -81,8 +84,10 @@ export function unscheduledVisits(input: UnscheduledInput): JobberUnscheduledVis
     const visit = parsed.data;
     const jobId = visit.job?.id ?? null;
     if (jobId && input.archivedJobs.has(jobId)) continue;
+    // Only a work order still to come here (the office, 2026-12-10: "it fetch the old work order, can we only use
+    // the data from the current work order we got in the inspection app"), and not one already done.
     const workOrder = jobId ? input.workOrders.get(jobId) : undefined;
-    if (workOrder?.done) continue;
+    if (!workOrder || workOrder.done) continue;
 
     const people = assignees(visit).map((entry) => ({
       ...entry,
@@ -97,7 +102,7 @@ export function unscheduledVisits(input: UnscheduledInput): JobberUnscheduledVis
       team: people.map((person) => person.here?.displayName ?? person.name).filter((name): name is string => Boolean(name)),
       technicianIds: [...new Set(people.map((person) => person.here?.id).filter((id): id is string => Boolean(id)))],
       createdAt: visit.createdAt ?? null,
-      inspectionId: workOrder?.inspectionId ?? null,
+      inspectionId: workOrder.inspectionId,
       jobNumber: jobNumber === null || jobNumber === undefined || jobNumber === '' ? null : String(jobNumber),
       jobId,
       clientId: visit.client?.id ?? null,

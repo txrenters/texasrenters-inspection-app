@@ -186,19 +186,12 @@ describe('the Unassigned panel', () => {
 describe('Jobber’s unscheduled visits in the panel', () => {
   const ofTheRepair = unscheduled({ jobberVisitId: 'v-repair', jobId: 'job 1', inspectionId: 'repair-1', team: ['Ben Sample'], technicianIds: ['tech-b'] });
 
-  it('lists a visit only Jobber has as its own card, with who is on it, and counts it', () => {
+  // The office, 2026-12-10: "it fetch the old work order, can we only use the data from the current work order we got in the inspection app".
+  it('lists nothing because Jobber alone has it: only the work waiting here is a card', () => {
     state.inJobber = [unscheduled({})];
     mount();
-    const panel = within(screen.getByRole('region', { name: 'Unscheduled' }));
-    expect(panel.getByText('3')).toBeInTheDocument();
-    const jobbers = card(/56 Invented Rd - Winterization - #90002/);
-    expect(jobbers).toHaveAttribute('title', 'In Jobber, unscheduled · Ada Lane');
-    fireEvent.click(jobbers);
-    const popup = within(screen.getByRole('dialog'));
-    expect(popup.getByText('Ada Lane')).toBeInTheDocument();
-    expect(popup.getByText('Unscheduled')).toBeInTheDocument();
-    expect(popup.getByRole('link', { name: '56 Invented Rd' })).toHaveAttribute('href', '/jobs/jobber/client?id=client%209');
-    expect(popup.getByRole('link', { name: 'Details' })).toHaveAttribute('href', '/jobs/jobber?id=job%209');
+    expect(within(screen.getByRole('region', { name: 'Unscheduled' })).getByText('2')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /56 Invented Rd/ })).toBeNull();
   });
 
   it('draws a work order here and Jobber’s visit of its job as one card, with Jobber’s person on it', () => {
@@ -217,15 +210,15 @@ describe('Jobber’s unscheduled visits in the panel', () => {
     state.inJobber = [unscheduled({}), ofTheRepair];
     const names = () => screen.getAllByRole('button', { name: / - / }).map((button) => button.textContent);
 
-    // Only Ada ticked: her visit, and nothing of Ben's or nobody's.
-    const { unmount } = render(<UnassignedPanel hiddenTechnicians={new Set(['tech-b', 'nobody'])} onClose={() => {}} />);
-    expect(names()).toEqual([expect.stringContaining('56 Invented Rd - Winterization - #90002')]);
+    // Only Ben ticked: his work order, and nothing of nobody's.
+    const { unmount } = render(<UnassignedPanel hiddenTechnicians={new Set(['tech-a', 'nobody'])} onClose={() => {}} />);
+    expect(names()).toEqual([expect.stringContaining('12 Sample St - Maintenance - #90001')]);
     expect(within(screen.getByRole('region', { name: 'Unscheduled' })).getByText('1')).toBeInTheDocument();
     unmount();
 
-    // Ada unticked: Ben's work order, and the inspection nobody is on.
-    render(<UnassignedPanel hiddenTechnicians={new Set(['tech-a'])} onClose={() => {}} />);
-    expect(names()).toEqual([expect.stringContaining('12 Sample St - Maintenance - #90001'), expect.stringContaining('34 Example Ave - Occupied')]);
+    // Ben unticked: only the inspection nobody is on.
+    render(<UnassignedPanel hiddenTechnicians={new Set(['tech-b'])} onClose={() => {}} />);
+    expect(names()).toEqual([expect.stringContaining('34 Example Ave - Occupied')]);
   });
 
   it('says so when the people ticked have nothing unscheduled', () => {
@@ -233,16 +226,10 @@ describe('Jobber’s unscheduled visits in the panel', () => {
     expect(screen.getByText('Nothing unscheduled for the people ticked under Team.')).toBeInTheDocument();
   });
 
-  it('orders the two kinds together, oldest first', () => {
-    state.inJobber = [unscheduled({ createdAt: '2026-11-01T15:00:00Z' })];
-    mount();
-    expect(screen.getAllByRole('button', { name: / - / })[0]).toHaveTextContent('56 Invented Rd');
-  });
-
-  it('adds Jobber’s own to the toolbar’s count, once for a work order that is already counted here', () => {
+  it('counts on the toolbar what is waiting here, and nothing of Jobber’s own', () => {
     state.inJobber = [unscheduled({}), ofTheRepair];
     render(<UnassignedButton onToggle={() => {}} open={false} />);
-    expect(screen.getByRole('button', { name: /Unscheduled\s*3/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Unscheduled\s*2/ })).toBeInTheDocument();
   });
 });
 

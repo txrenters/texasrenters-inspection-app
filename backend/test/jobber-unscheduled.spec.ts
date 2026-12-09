@@ -39,7 +39,8 @@ const list = (copies: StoredVisitCopy[], over: Partial<Parameters<typeof unsched
     technicians: [ADA, BEN],
     buildingOfProperty: new Map([['prop-1', 'b-1']]),
     archivedJobs: new Set(),
-    workOrders: new Map(),
+    // Every visit's job is a work order still to come here, unless a test says otherwise.
+    workOrders: new Map(copies.map((entry) => [`job-${entry.jobberVisitId}`, { inspectionId: `wo-${entry.jobberVisitId}`, done: false }])),
     ...over,
   });
 
@@ -55,7 +56,7 @@ describe("Jobber's Unscheduled list", () => {
         team: ['Ada Lane'],
         technicianIds: ['tech-a'],
         createdAt: '2026-12-01T15:00:00Z',
-        inspectionId: null,
+        inspectionId: 'wo-1',
         jobNumber: '21000',
         jobId: 'job-1',
         clientId: 'client-1',
@@ -108,10 +109,19 @@ describe("Jobber's Unscheduled list", () => {
     expect(visit).toMatchObject({ team: [], technicianIds: [] });
   });
 
+  // The office, 2026-12-10: "it fetch the old work order, can we only use the data from the current work order we got in the inspection app".
+  it('is only the visits of work orders still to come here: one of any other job is left out', () => {
+    const visits = list([copy('1'), copy('old'), copy('nojob', { job: null })], {
+      workOrders: new Map([['job-1', { inspectionId: 'wo-1', done: false }]]),
+    });
+    expect(visits.map((visit) => visit.jobberVisitId)).toEqual(['1']);
+  });
+
   it('leaves out a visit of an archived job, and of a work order that is already done', () => {
     const visits = list([copy('1'), copy('2'), copy('3')], {
       archivedJobs: new Set(['job-1']),
       workOrders: new Map([
+        ['job-1', { inspectionId: 'wo-1', done: false }],
         ['job-2', { inspectionId: 'wo-2', done: true }],
         ['job-3', { inspectionId: 'wo-3', done: false }],
       ]),
@@ -154,17 +164,17 @@ describe('reading it', () => {
         findMany: jest.fn().mockResolvedValue([
           {
             id: 'wo-1',
-            status: 'SCHEDULED',
             jobberJobId: 'job-1',
             workOrderImports: [{ payload: { work_order: { service_status: 'Assigned - Waiting on Scheduling' } } }],
           },
+          { id: 'wo-2', jobberJobId: 'job-2', workOrderImports: [] },
         ]),
       },
     };
     return { prisma, service: new JobberUnscheduledService(prisma as never) };
   };
 
-  it("is this app's own tables, kept to the organization, and names the work order of a visit's job", async () => {
+  it("is this app's own tables, kept to the organization, and only the visits of work orders still to come", async () => {
     const { prisma, service } = database(['1', '2']);
 
     const read = await service.list(ORG, NOW);
@@ -175,11 +185,16 @@ describe('reading it', () => {
     expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
     const sql = prisma.$queryRaw.mock.calls[0][0] as { sql: string; values: unknown[] };
     expect(sql.values).toContain(ORG);
+    // Asked only for the jobs of those work orders.
+    expect(sql.values).toContainEqual(['job-1', 'job-2']);
     expect(sql.sql).toContain('"JobberVisitImport"');
     expect(sql.sql).toContain('"JobberRecord"');
     for (const table of [prisma.jobberVisitImport, prisma.userProfile, prisma.jobberPropertyLink, prisma.inspection])
       expect(JSON.stringify(table.findMany.mock.calls[0][0].where)).toContain(ORG);
-    expect(prisma.inspection.findMany.mock.calls[0][0].where).toMatchObject({ source: 'WORK_ORDER', jobberJobId: { in: ['job-1', 'job-2'] } });
+    const asked = prisma.inspection.findMany.mock.calls[0][0].where;
+    expect(asked).toMatchObject({ source: 'WORK_ORDER', jobberJobId: { not: null } });
+    expect(asked.status.in).toContain('SCHEDULED');
+    for (const over of ['CANCELLED', 'COMPLETED', 'TECHNICIAN_SUBMITTED']) expect(asked.status.in).not.toContain(over);
   });
 
   it('leaves out a visit whose work order the maintenance app has as finished', async () => {
@@ -187,7 +202,6 @@ describe('reading it', () => {
     prisma.inspection.findMany.mockResolvedValue([
       {
         id: 'wo-1',
-        status: 'SCHEDULED',
         jobberJobId: 'job-1',
         workOrderImports: [{ payload: { work_order: { service_status: 'COMPLETED - VERIFIED - WAITING ON BILL' } } }],
       },
@@ -197,10 +211,18 @@ describe('reading it', () => {
     await expect(service.list(ORG, NOW)).resolves.toMatchObject({ visits: [] });
   });
 
-  it('reads nothing more when Jobber has nothing unscheduled, and says when there were more than it carries', async () => {
+  it('reads no visit at all when no work order is still to come, and nothing more when theirs have none unscheduled', async () => {
+    const idle = database(['1']);
+    idle.prisma.inspection.findMany.mockResolvedValue([]);
+    await expect(idle.service.list(ORG, NOW)).resolves.toEqual({ visits: [], more: false, readAt: NOW.toISOString() });
+    expect(idle.prisma.$queryRaw).not.toHaveBeenCalled();
+
     const none = database([]);
     await expect(none.service.list(ORG, NOW)).resolves.toEqual({ visits: [], more: false, readAt: NOW.toISOString() });
     expect(none.prisma.jobberVisitImport.findMany).not.toHaveBeenCalled();
+  });
+
+  it('says when there were more than it carries', async () => {
 
     const many = database(Array.from({ length: UNSCHEDULED_MOST + 1 }, (_, index) => `v-${index}`));
     const read = await many.service.list(ORG, NOW);
