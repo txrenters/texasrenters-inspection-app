@@ -20,6 +20,7 @@ import { DayRouteSummary } from '@/src/components/DayRouteSummary';
 import { MyTruckCard } from '@/src/components/MyTruckCard';
 import { TruckCountCard } from '@/src/components/TruckCountCard';
 import { DayTasks } from '@/src/components/TaskRow';
+import { LocationNoticeCard } from '@/src/components/LocationNoticeCard';
 import { texasToday } from '@/src/utils/job-day';
 import { hasNeverBeenAssigned } from '@/src/utils/home-state';
 import { useLocalNow } from '@/src/features/useLocalNow';
@@ -176,6 +177,8 @@ export default function HomeScreen() {
           </Text>
         </View>
 
+        {/* The office cannot see this phone on the map (2026-12-09): nothing at all when it can, or outside office hours. */}
+        <LocationNoticeCard className="mx-5 mt-3" now={now} />
         {/* A truck count the office has opened for this technician: nothing at all when there is none. */}
         <TruckCountCard className="mx-5 mt-4" onOpen={(countId) => router.push(`/truck-count/${countId}`)} />
         {/* My truck (2026-11-24): for anybody the office has put on a truck; nothing at all otherwise. */}
