@@ -453,8 +453,8 @@ describe('a phone that goes quiet', () => {
    */
   it('keeps the silence on site when the phone wakes just outside the circle, on the way out', () => {
     const { stretches } = computeDayLedger(
-      // Ten minutes inside, forty silent, then woken 40 m out and walking on to the van and away.
-      [...standing(0, 600, 5), ...driving(3_000, 300, 40, 600)],
+      // Ten minutes inside, forty silent, then woken 50 m out and walking on to the van and away.
+      [...standing(0, 600, 5), ...driving(3_000, 300, 50, 600)],
       [HOME],
     );
 
@@ -539,15 +539,15 @@ describe('the boundary itself', () => {
   });
 
   it('does not start the clock for somebody who only ever stood between them', () => {
-    expect(computeDayLedger(standing(0, 1_800, 25), [HOME]).stretches).toEqual([]);
+    expect(computeDayLedger(standing(0, 1_800, 35), [HOME]).stretches).toEqual([]);
   });
 });
 
 describe('the settings', () => {
-  /** The office's number, asked for on 2026-10-06. It was 40 and 60. */
-  it('arrives at 20 m and leaves at 30 m', () => {
-    expect(SEGMENT_DEFAULTS.enterRadiusMeters).toBe(20);
-    expect(SEGMENT_DEFAULTS.exitRadiusMeters).toBe(30);
+  /** The office's number, 2026-12-10: "use 30/40 for the circle". It was 20 and 30, and before that 40 and 60. */
+  it('arrives at 30 m and leaves at 40 m', () => {
+    expect(SEGMENT_DEFAULTS.enterRadiusMeters).toBe(30);
+    expect(SEGMENT_DEFAULTS.exitRadiusMeters).toBe(40);
   });
 
   it('ignores fixes vaguer than 25 m, far tighter than the map allows', () => {
