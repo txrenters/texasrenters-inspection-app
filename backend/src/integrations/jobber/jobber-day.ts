@@ -79,8 +79,14 @@ export interface DayInput {
   buildingOfProperty?: Map<string, string>;
   connection: {
     connected: boolean;
-    lastSyncStartedAt: Date | null;
     lastSyncCompletedAt: Date | null;
+    /**
+     * When the last run that read the whole rolling window started: a visit
+     * not read since has left Jobber's day. Not `lastSyncStartedAt`, which
+     * moves when the next run begins and, before 2026-12-10, left every visit
+     * ever stored for the day on it until that run finished.
+     */
+    lastCompletedSyncStartedAt: Date | null;
   } | null;
   pushesEnabled: boolean;
   /** JOBBER_DAY_ACTIONS_ENABLED: whether the buttons that send to Jobber are offered. */
@@ -190,16 +196,13 @@ export function compareJobberDay(input: DayInput): JobberDayComparison {
 
   /**
    * A full run of the sync touches every visit in its window. One the last
-   * completed run did not touch has gone from Jobber's day: deleted, or moved
-   * to Unscheduled. Without a completed run there is no basis to say so.
+   * full run did not touch has gone from Jobber's day: deleted, or moved to
+   * Unscheduled. Without a full run there is no basis to say so. A run still
+   * going does not count: it has not reached every visit yet.
    */
-  const lastRun = input.connection?.lastSyncCompletedAt && input.connection.lastSyncStartedAt;
+  const since = input.connection?.lastCompletedSyncStartedAt ?? null;
   const unseen = (visit: StoredJobberVisit) =>
-    Boolean(
-      lastRun &&
-        input.connection!.lastSyncCompletedAt! >= input.connection!.lastSyncStartedAt! &&
-        (!visit.lastAttemptAt || visit.lastAttemptAt < input.connection!.lastSyncStartedAt!),
-    );
+    Boolean(since && (!visit.lastAttemptAt || visit.lastAttemptAt < since));
 
   const rows: JobberDayRow[] = [];
   const otherWork: JobberDayOtherWork[] = [];

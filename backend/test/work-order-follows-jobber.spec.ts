@@ -467,8 +467,8 @@ describe("the Day view's read of a work order that follows a visit", () => {
       jobberConnection: {
         findUnique: jest.fn().mockResolvedValue({
           status: 'CONNECTED',
-          lastSyncStartedAt: RUN_STARTED,
           lastSyncCompletedAt: new Date('2026-12-04T15:01:00.000Z'),
+          lastCompletedSyncStartedAt: RUN_STARTED,
         }),
       },
       userProfile: { findMany: jest.fn().mockResolvedValue([MOSES_HERE]) },

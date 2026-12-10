@@ -99,7 +99,7 @@ export class JobberDayService {
       }),
       this.prisma.jobberConnection.findUnique({
         where: { organizationId },
-        select: { status: true, lastSyncStartedAt: true, lastSyncCompletedAt: true },
+        select: { status: true, lastSyncCompletedAt: true, lastCompletedSyncStartedAt: true },
       }),
       this.technicians(organizationId),
     ]);
@@ -207,8 +207,8 @@ export class JobberDayService {
       connection: connection
         ? {
             connected: connection.status === JobberConnectionStatus.CONNECTED,
-            lastSyncStartedAt: connection.lastSyncStartedAt,
             lastSyncCompletedAt: connection.lastSyncCompletedAt,
+            lastCompletedSyncStartedAt: connection.lastCompletedSyncStartedAt,
           }
         : null,
       pushesEnabled: getJobberConfig().pushEditsEnabled,
@@ -230,7 +230,7 @@ export class JobberDayService {
       this.technicians(organizationId),
       this.prisma.jobberConnection.findUnique({
         where: { organizationId },
-        select: { lastSyncStartedAt: true, lastSyncCompletedAt: true },
+        select: { lastCompletedSyncStartedAt: true },
       }),
       this.visitIdsOn(organizationId, date, start, end),
     ]);
@@ -254,8 +254,6 @@ export class JobberDayService {
           })
         : [],
     ]);
-    const completed = connection?.lastSyncCompletedAt;
-    const started = connection?.lastSyncStartedAt;
     return jobberWorkByTechnician({
       date,
       visits,
@@ -273,7 +271,9 @@ export class JobberDayService {
           },
         ]),
       ),
-      lastCompletedSyncStartedAt: completed && started && completed >= started ? started : null,
+      // The last full run's start, not the current run's: mid-run, that left
+      // every visit ever stored for the day on the map (2026-12-10).
+      lastCompletedSyncStartedAt: connection?.lastCompletedSyncStartedAt ?? null,
     });
   }
 

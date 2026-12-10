@@ -21,7 +21,8 @@ const TWO_THIRTY = '2026-10-09T19:30:00Z';
 const MOSES = { id: 't-moses', displayName: 'Moses R.', email: 'moses@example.test' };
 const AMY = { id: 't-amy', displayName: 'Amy W.', email: 'amy@example.test' };
 
-const lastSyncStartedAt = new Date('2026-10-09T13:55:00Z');
+/** The start of the last run that read the whole window. */
+const lastCompletedSyncStartedAt = new Date('2026-10-09T13:55:00Z');
 const seen = new Date('2026-10-09T13:56:00Z');
 
 function inspection(over: Partial<DayInspection> = {}): DayInspection {
@@ -75,7 +76,7 @@ function day(over: Partial<DayInput> = {}) {
     visits: [visit()],
     linkedElsewhere: new Map(),
     technicians: [MOSES, AMY],
-    connection: { connected: true, lastSyncStartedAt, lastSyncCompletedAt: new Date('2026-10-09T13:57:00Z') },
+    connection: { connected: true, lastSyncCompletedAt: new Date('2026-10-09T13:57:00Z'), lastCompletedSyncStartedAt },
     pushesEnabled: true,
     ...over,
   });
@@ -158,6 +159,30 @@ describe('a day against Jobber', () => {
     const result = day({ visits: [visit({ lastAttemptAt: new Date('2026-10-08T10:00:00Z') })] });
 
     expect(result.rows[0].state).toBe('UNSEEN');
+  });
+
+  it('calls nothing gone before a run has read the whole window', () => {
+    const result = day({
+      visits: [visit({ lastAttemptAt: new Date('2026-10-08T10:00:00Z') })],
+      connection: { connected: true, lastSyncCompletedAt: null, lastCompletedSyncStartedAt: null },
+    });
+
+    expect(result.rows[0].state).not.toBe('UNSEEN');
+  });
+
+  it("leaves off other work the last full run no longer read, and keeps what it did read (2026-12-10)", () => {
+    // Visits the office unscheduled in the console are marked ignored and the
+    // sync stops reading them. Mid-run they came back as 18 extra stops.
+    const gone = visit({
+      jobberVisitId: 'jv-gone',
+      status: 'IGNORED',
+      inspectionId: null,
+      lastAttemptAt: new Date('2026-10-08T10:00:00Z'),
+    });
+    const kept = visit({ jobberVisitId: 'jv-kept', status: 'SKIPPED_NOT_SYNCED', inspectionId: null });
+    const result = day({ inspections: [], visits: [gone, kept] });
+
+    expect(result.otherWork.map((row) => row.jobberVisitId)).toEqual(['jv-kept']);
   });
 
   it('lists an inspection with no Jobber visit as not booked there', () => {
