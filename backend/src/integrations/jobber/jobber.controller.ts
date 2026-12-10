@@ -51,6 +51,7 @@ import { JobberMappingService } from './jobber.mapping.service';
 import { JobberOAuthService } from './jobber.oauth.service';
 import { JobberService } from './jobber.service';
 import { ScheduleItemService } from './schedule-item.service';
+import { JobberJobVisitsService } from './jobber-job-visits.service';
 import { ScheduleJobberJobService } from './schedule-jobber-job.service';
 import { ScheduleJobberRequestService } from './schedule-jobber-request.service';
 import { JobberOutboundWorker } from '../../workers/jobber-sync/jobber-outbound.worker';
@@ -81,6 +82,7 @@ export class JobberIntegrationController {
     private readonly scheduleJobs: ScheduleJobberJobService,
     private readonly scheduleRequests: ScheduleJobberRequestService,
     private readonly mismatchChecks: JobberMismatchCheckService,
+    private readonly jobVisits: JobberJobVisitsService,
   ) {}
 
   /**
@@ -140,6 +142,18 @@ export class JobberIntegrationController {
   jobDetails(@Req() request: AuthenticatedRequest, @Query('id') id?: string) {
     if (!id || id.length > 200) throw new ApplicationError(400, 'JOBBER_JOB_ID_REQUIRED', 'Say which job.');
     return this.jobs.details(request.user.organizationId, id);
+  }
+
+  /**
+   * "+ Add Single Visit / Add Multiple Visits" on a job's page here
+   * (2026-12-10): sent to Jobber at once, as New job's visit is, under the same
+   * switches and the same permission. See JobberJobVisitsService.
+   */
+  @Post('jobs/visits')
+  @RequirePermissions('inspections:manage')
+  addJobVisits(@Req() request: AuthenticatedRequest, @Query('id') id: string | undefined, @Body() body: Record<string, unknown>) {
+    if (!id || id.length > 200) throw new ApplicationError(400, 'JOBBER_JOB_ID_REQUIRED', 'Say which job.');
+    return this.jobVisits.add(request.user, id, body);
   }
 
   /**

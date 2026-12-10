@@ -291,6 +291,11 @@ export class JobberJobService {
     return { items, page, pageSize: JOB_PAGE_SIZE, total: Number(rows[0]?.total ?? 0) };
   }
 
+  /** Lets the next open read the job from Jobber again: visits were just added to it here (2026-12-10). */
+  forget(organizationId: string, jobberJobId: string) {
+    this.remembered.delete(`${organizationId}:${jobberJobId}`);
+  }
+
   async details(organizationId: string, jobberJobId: string, now = new Date()): Promise<JobberJobDetails> {
     const key = `${organizationId}:${jobberJobId}`;
     const copy = this.remembered.get(key);

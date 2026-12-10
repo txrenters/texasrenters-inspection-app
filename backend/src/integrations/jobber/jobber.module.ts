@@ -37,6 +37,7 @@ import { JobberTokenService } from './jobber.tokens.service';
 import { JobberTaskService } from './jobber-task.service';
 import { ScheduleItemService } from './schedule-item.service';
 import { InspectionMediaStorageService } from '../../technician/inspection-media-storage.service';
+import { JobberJobVisitsService } from './jobber-job-visits.service';
 import { ScheduleJobberJobService } from './schedule-jobber-job.service';
 import { ScheduleJobberRequestService } from './schedule-jobber-request.service';
 
@@ -69,6 +70,7 @@ import { ScheduleJobberRequestService } from './schedule-jobber-request.service'
     // Jobber's own tasks on the Schedule (2026-12-08): read by the sync, shown by the day.
     JobberTaskService,
     ScheduleJobberJobService,
+    JobberJobVisitsService,
     ScheduleJobberRequestService,
     JobberSyncWorker,
     JobberOutboundWorker,

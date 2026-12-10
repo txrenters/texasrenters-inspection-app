@@ -12,7 +12,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const JOBBER = '/api/v1/admin/integrations/jobber';
 const state = vi.hoisted(() => ({ id: 'Z2lkOi8vSm9iYmVyL0pvYi8x/w==' as string | null }));
 const server = vi.hoisted(() => ({
-  calls: [] as Array<{ path: string; method: string }>,
+  calls: [] as Array<{ path: string; method: string; body?: unknown }>,
   job: null as unknown,
   list: null as unknown,
   refuse: null as string | null,
@@ -31,8 +31,9 @@ vi.mock('@/lib/api', async (original) => ({
       server.costCalls.push({ path, method: init.method ?? 'GET', body: init.body ? JSON.parse(init.body) : undefined });
       return init.method ? { id: 'saved-1' } : server.costs;
     }
-    server.calls.push({ path, method: init.method ?? 'GET' });
+    server.calls.push({ path, method: init.method ?? 'GET', ...(init.body ? { body: JSON.parse(init.body) } : {}) });
     if (server.refuse) throw new Error(server.refuse);
+    if (path.includes('/jobs/visits')) return { jobberJobId: 'job-1', jobberVisitIds: ['v-9', 'v-10'], sentToJobber: true };
     return path.includes('/jobs/details') ? server.job : server.list;
   },
 }));
@@ -134,7 +135,7 @@ describe("one Jobber job's page", () => {
     expect(days.map((link) => link.getAttribute('href'))).toEqual(['/schedule?view=day&date=2026-11-28']);
     expect(screen.getByText('No day yet')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Open in Jobber' }).getAttribute('href')).toBe('https://secure.getjobber.com/jobs/1');
-    expect(screen.getByRole('note').textContent).toContain('nothing on this page is sent to Jobber');
+    expect(screen.getByRole('note').textContent).toContain('only a visit added here is sent to Jobber');
   });
 
   it('says what could not be read, instead of showing it as none', async () => {
@@ -376,5 +377,62 @@ describe("a job's time and expenses added in this app", () => {
     expect(sent.body).toMatchObject({ itemName: 'Furnace filter', totalCents: 4599, accountingCode: 'MAT-01', reimburseToId: null });
     // Nothing went to Jobber.
     expect(server.calls.every((call) => call.method === 'GET')).toBe(true);
+  });
+});
+
+/**
+ * Visits added to the job from its page (the office, 2026-12-10, with
+ * Jobber's "+ Add Single Visit / Add Multiple Visits"): sent to Jobber.
+ */
+describe('adding visits to the job', () => {
+  const openMenu = async () => {
+    permissions.granted = new Set(['inspections:read', 'inspections:manage']);
+    mount(<JobberJobPage />);
+    const plus = await screen.findByRole('button', { name: 'Add visits' });
+    fireEvent.pointerDown(plus, { button: 0, pointerId: 1, pointerType: 'mouse' });
+  };
+
+  it('is not offered to someone who may not manage inspections', async () => {
+    mount(<JobberJobPage />);
+    await screen.findByRole('heading', { name: 'Zone 1 - Move in Inspection' });
+    expect(screen.queryByRole('button', { name: 'Add visits' })).toBeNull();
+  });
+
+  it('adds a single Anytime visit with the latest visit’s title, sent to Jobber once', async () => {
+    await openMenu();
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Add Single Visit' }));
+    const dialog = await screen.findByRole('dialog');
+    expect((within(dialog).getByLabelText('Title') as HTMLInputElement).value).toBe('First visit');
+    fireEvent.change(within(dialog).getByLabelText('Start date'), { target: { value: '2026-12-14' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(server.calls.some((call) => call.method === 'POST')).toBe(true));
+    const sent = server.calls.filter((call) => call.method === 'POST');
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.path).toBe(`${JOBBER}/jobs/visits?id=job-1`);
+    expect(sent[0]!.body).toMatchObject({
+      title: 'First visit',
+      startDate: '2026-12-14',
+      endDate: '2026-12-14',
+      anytime: true,
+      startTime: null,
+      endTime: null,
+      teamJobberUserIds: [],
+      repeat: null,
+    });
+  });
+
+  it('says how many visits a repeat makes, and refuses more than 52 before asking Jobber', async () => {
+    await openMenu();
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Add Multiple Visits' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Start date'), { target: { value: '2026-12-14' } });
+    fireEvent.change(within(dialog).getByLabelText('Until'), { target: { value: '2027-01-04' } });
+    expect(within(dialog).getByText('This makes 4 visits.')).toBeTruthy();
+
+    fireEvent.change(within(dialog).getByLabelText('Until'), { target: { value: '2028-01-04' } });
+    expect(within(dialog).getByText(/more than 52 visits/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(within(dialog).getByRole('alert').textContent).toBe('At most 52 visits at once.');
+    expect(server.calls.filter((call) => call.method === 'POST')).toEqual([]);
   });
 });

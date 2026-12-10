@@ -64,6 +64,7 @@ export * from './jobber-day.js';
 export * from './jobber-mismatch.js';
 export * from './jobber-job.js';
 export * from './job-costs.js';
+export * from './jobber-job-visits.js';
 export * from './jobber-visit-change.js';
 export * from './schedule-item.js';
 export * from './schedule-jobber-job.js';

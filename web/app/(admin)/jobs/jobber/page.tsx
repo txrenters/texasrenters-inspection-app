@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, type ReactNode } from 'react';
 
+import { AddJobVisits } from '@/components/jobs/job-add-visits';
 import { JobExpenses } from '@/components/jobs/job-expenses';
 import { JobTimeEntries } from '@/components/jobs/job-time-entries';
 import { BillingInvoices } from '@/components/jobs/jobber-billing';
@@ -14,7 +15,7 @@ import { PageHeader } from '@/components/page-header';
 import { ErrorState, PageSkeleton } from '@/components/states';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { formatCurrency, formatDateTime, formatDay } from '@/lib/format';
 import { businessToday } from '@/lib/clock';
@@ -263,6 +264,10 @@ function JobView({ job }: { job: JobberJobDetails }) {
           <Card>
             <CardHeader>
               <CardTitle>Scheduled visits</CardTitle>
+              {/* Jobber's + (2026-12-10): Add Single Visit / Add Multiple Visits, sent to Jobber at once. */}
+              <CardAction>
+                <AddJobVisits job={job} />
+              </CardAction>
             </CardHeader>
             <CardContent className="text-sm">
               {job.visits === null ? (
@@ -376,7 +381,7 @@ function JobView({ job }: { job: JobberJobDetails }) {
             </CardContent>
           </Card>
           <p className="text-muted-foreground text-xs" role="note">
-            Read from Jobber {formatDateTime(job.readAt)}. Time and expenses added here stay in this app; nothing on this page is sent to Jobber.
+            Read from Jobber {formatDateTime(job.readAt)}. Time and expenses added here stay in this app; only a visit added here is sent to Jobber.
           </p>
         </aside>
       </div>
