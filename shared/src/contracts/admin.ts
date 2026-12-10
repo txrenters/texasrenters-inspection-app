@@ -552,6 +552,16 @@ export interface BookedWithInspection {
   status: string;
 }
 
+/** See `AdminInspection.reportedDone`. */
+export interface WorkOrderReportedDone {
+  /** The sentence, word for word as it stands in the note or the summary. */
+  quote: string;
+  /** Where it is: one of the work order's notes, or the summary of its messages. */
+  source: 'NOTE' | 'MESSAGES';
+  /** The note's date, or when the summary was written; ISO. */
+  saidOn: string | null;
+}
+
 export interface AdminInspection {
   id: string;
   status: AdminInspectionStatus;
@@ -609,6 +619,12 @@ export interface AdminInspection {
   jobberJobNumber?: string | null;
   /** Jobber's id for that job, on the lists: with it the number opens the job's page here. */
   jobberJobId?: string | null;
+  /**
+   * A work order whose notes or messages say the work was done, as the AI
+   * read them (2026-12-10), with the sentence it relied on. Null when nothing
+   * says so, or somebody said "Not done". On the lists.
+   */
+  reportedDone?: WorkOrderReportedDone | null;
   /**
    * The property's Jobber client (2026-12-08), for the link to that client's page.
    * On the Unassigned list only; null where no link names one client.

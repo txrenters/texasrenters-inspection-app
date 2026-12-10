@@ -15,8 +15,13 @@ const hooks = vi.hoisted(() => ({
   useInspections: vi.fn(),
   useInspection: vi.fn(),
   useInspectionWorkOrder: vi.fn(),
+  readNotes: vi.fn(),
+  useReadWaitingWorkOrderNotes: () => ({ isPending: false, mutate: hooks.readNotes }),
+  useDismissWorkOrderDoneReading: () => ({ isPending: false, mutate: vi.fn() }),
 }));
 vi.mock('@/lib/queries', () => hooks);
+const permissions = vi.hoisted(() => ({ granted: new Set<string>(['inspections:read', 'inspections:assign']) }));
+vi.mock('@/lib/auth', () => ({ usePermissions: () => ({ has: (name: string) => permissions.granted.has(name) }) }));
 const url = vi.hoisted(() => ({
   state: {} as Record<string, unknown>,
   set: vi.fn(),
@@ -421,5 +426,45 @@ describe('Create job', () => {
     expect(screen.getAllByRole('link', { name: 'Create job' }).map((link) => link.getAttribute('href'))).toEqual([
       '/schedule?view=day&wo=a',
     ]);
+  });
+});
+
+/**
+ * A work order whose notes or messages say the work was done (the office,
+ * 2026-12-10, with work order 44871: "Job is complete." in a vendor's note
+ * while the maintenance app still had it "Open / Scheduled").
+ */
+describe('a work order its notes say is done', () => {
+  beforeEach(() => {
+    hooks.readNotes.mockReset();
+    permissions.granted = new Set(['inspections:read', 'inspections:assign']);
+  });
+
+  it('says so on its row, with the sentence and a way to put it back', () => {
+    mount({ open: '1' }, [
+      row({
+        assignments: [],
+        reportedDone: { quote: 'Furnace now heats properly. Job is complete.', source: 'NOTE', saidOn: '2026-12-02T18:00:00.000Z' },
+      }),
+    ]);
+    expect(screen.getByText(/^Notes say done/)).toBeInTheDocument();
+    expect(screen.getByText('Furnace now heats properly. Job is complete.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Not done' })).toBeInTheDocument();
+  });
+
+  it('reads the waiting ones on a press, and shows those found done under the filter', () => {
+    mount();
+    fireEvent.click(screen.getByRole('button', { name: 'Read notes of waiting work orders' }));
+    expect(hooks.readNotes).toHaveBeenCalledTimes(1);
+    const [, options] = hooks.readNotes.mock.calls[0]!;
+    options.onSuccess({ checked: 30, done: 2 });
+    expect(toast.success).toHaveBeenCalledWith('Read 30 waiting work orders: 2 reported done.', expect.anything());
+    expect(url.set).toHaveBeenCalledWith({ open: '1', page: 1 });
+  });
+
+  it('is not offered to someone who may not assign', () => {
+    permissions.granted = new Set(['inspections:read']);
+    mount();
+    expect(screen.queryByRole('button', { name: 'Read notes of waiting work orders' })).toBeNull();
   });
 });

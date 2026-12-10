@@ -84,7 +84,11 @@ import { readQuarterCoverage } from '../planning/quarter-coverage.service';
 import { TBP_TITLE_MARKER } from '../planning/tbp-plan.service';
 import { isAllowedPhotoWidth, resizeImage } from '../common/image-resizing';
 import { inspectedAreaWhere } from '../common/inspected-areas';
-import { finishedNotDoneInJobber, unassignedWorkOrdersAlreadyDone } from '../work-orders/work-order-finished';
+import {
+  finishedNotDoneInJobber,
+  reportedDoneOf,
+  unassignedWorkOrdersAlreadyDone,
+} from '../work-orders/work-order-finished';
 import { jobberScheduleOf } from '../work-orders/work-order-jobber-schedule';
 import { workOrderStanding } from '../work-orders/work-order-standing';
 import { workOrderView } from '../work-orders/work-order-view';
@@ -1808,6 +1812,10 @@ export class AdminService {
       workOrderNumber: true,
       // Its Jobber job, for the Work orders list's "In Jobber" column (2026-11-26).
       jobberJobId: true,
+      // Whether its notes or messages say the work was done, and in which words (2026-12-10).
+      workOrderDoneReading: {
+        select: { outcome: true, quote: true, quoteSource: true, saidOn: true, dismissedAt: true },
+      },
       baselineInspectionId: true,
       baselineInspection: {
         select: { id: true, inspectionType: true, scheduledAt: true, completedAt: true },
@@ -2069,8 +2077,9 @@ export class AdminService {
     const jobRecordOf = new Map(jobRecords.map((record) => [record.jobberId, record]));
 
     const listed = this.page(
-      items.map(({ rescheduleRequests, jobberCompanionOf, jobberCompanions, ...item }) => ({
+      items.map(({ rescheduleRequests, jobberCompanionOf, jobberCompanions, workOrderDoneReading, ...item }) => ({
         ...item,
+        reportedDone: reportedDoneOf(workOrderDoneReading),
         jobberJobNumber: item.jobberJobNumber ?? jobRecordOf.get(item.jobberJobId ?? '')?.number ?? null,
         // The job's own client first: it is the client Jobber's popup opens.
         jobberClientId:

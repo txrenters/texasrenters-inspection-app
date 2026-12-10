@@ -437,6 +437,41 @@ export function useAssignSuggestedWorkOrder() {
     },
   });
 }
+/** What a work order's notes or messages saying it is done changes: the lists, the counts and the suggestions. */
+const DONE_READING_AFFECTS = [
+  keys.inspectionsRoot,
+  keys.dashboard,
+  ['admin', 'work-order-matching', 'suggestions'],
+] as const;
+
+/**
+ * "Read notes of waiting work orders" (2026-12-10): whether each waiting work
+ * order's notes or messages say the work was done. At most 100 a press, each
+ * a short AI reading on the server, under its daily ceiling; one already read
+ * with the same text costs nothing.
+ */
+export function useReadWaitingWorkOrderNotes() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      api<{ checked: number; done: number }>('/api/v1/admin/work-order-matching/done-readings/read-waiting', { method: 'POST' }),
+    onSuccess: () => void verifyAffectedQueries(client, [...DONE_READING_AFFECTS]),
+  });
+}
+
+/** "Not done": the work order waits again, whatever its notes said. Recorded in the audit log. */
+export function useDismissWorkOrderDoneReading() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (inspectionId: string) =>
+      api<{ inspectionId: string; waiting: true }>(
+        `/api/v1/admin/work-order-matching/done-readings/${inspectionId}/dismiss`,
+        { method: 'POST' },
+      ),
+    onSuccess: () => void verifyAffectedQueries(client, [...DONE_READING_AFFECTS]),
+  });
+}
+
 /** One job, for its page (2026-11-20): its inspections, their states, the lead's services. */
 export const useJob = (id: string) =>
   useQuery({

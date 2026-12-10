@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { InspectionStatus, WorkOrderImportStatus, WorkOrderTriageOutcome } from '@prisma/client';
+import { InspectionStatus, WorkOrderDoneOutcome, WorkOrderImportStatus, WorkOrderTriageOutcome } from '@prisma/client';
 import type { WorkOrderSuggestion, WorkOrderSuggestionKind, WorkOrderSuggestionList } from '@texasrenters/shared';
 
 import { propertyPosition } from '../admin/property-position';
@@ -46,7 +46,9 @@ const POSITION = { latitude: true, longitude: true, geofence: { select: { latitu
  * has since taken, cancelled or finished is no longer a suggestion -- and
  * neither is one already done in Jobber or marked completed by the
  * maintenance app (the office, 2026-12-01: "all done should not get ai
- * suggestion").
+ * suggestion"), or one whose notes or messages say the work was done
+ * (`WorkOrderDoneReaderService`, 2026-12-10). With no suggestion listed,
+ * "Assign as suggested" refuses it too.
  *
  * A fixed handful of queries however many are listed: the readings, the
  * Jobber visits of their jobs, and the suggested technicians' stops over the
@@ -66,6 +68,8 @@ export class WorkOrderSuggestionsService {
           organizationId,
           status: InspectionStatus.SCHEDULED,
           assignments: { none: { isCurrent: true } },
+          // Its notes or messages say the work was done, and nobody has said "Not done" (2026-12-10).
+          NOT: { workOrderDoneReading: { is: { outcome: WorkOrderDoneOutcome.DONE, dismissedAt: null } } },
         },
       },
       orderBy: [{ inspection: { scheduledAt: 'asc' } }, { createdAt: 'asc' }],

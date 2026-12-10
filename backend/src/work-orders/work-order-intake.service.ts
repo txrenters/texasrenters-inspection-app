@@ -13,6 +13,7 @@ import { businessDate } from '../common/business-day';
 import { ApplicationError } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
 import { workOrderHandoffSchema, type WorkOrderHandoff } from './work-order-handoff.schema';
+import { WorkOrderDoneReaderService } from './work-order-done-reader';
 import { WorkOrderTriageService } from './work-order-triage.service';
 
 /**
@@ -48,6 +49,9 @@ export class WorkOrderIntakeService {
     @Optional()
     @Inject(WorkOrderTriageService)
     private readonly triage?: WorkOrderTriageService,
+    @Optional()
+    @Inject(WorkOrderDoneReaderService)
+    private readonly doneReader?: WorkOrderDoneReaderService,
   ) {}
 
   async receive(user: AuthenticatedUser, body: unknown) {
@@ -118,6 +122,11 @@ export class WorkOrderIntakeService {
       // cancelled or closed work order has nobody to send.
       if (filed.inspectionId && (filed.outcome === 'created' || filed.outcome === 'updated'))
         this.triage?.runInBackground(user, filed.inspectionId, handoff);
+      // Whether its notes or messages say the work was done (2026-12-10). Also on
+      // a send that changed nothing on the visit: a new message changes only the
+      // summary. Read again only when the notes or the summary changed.
+      if (filed.inspectionId && filed.outcome !== 'cancelled' && filed.outcome !== 'ignored_closed')
+        this.doneReader?.runInBackground(user, filed.inspectionId, handoff);
       return { id: filed.inspectionId, importId: staged.id, outcome: filed.outcome };
     } catch (error) {
       const refusal =

@@ -1,9 +1,10 @@
 'use client';
 
 import { isUpcomingVisit, visitStateOf } from '@texasrenters/shared';
-import { CalendarPlusIcon, HammerIcon } from 'lucide-react';
+import { CalendarPlusIcon, FileSearchIcon, HammerIcon } from 'lucide-react';
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
+import { toast } from 'sonner';
 
 import { DataTable, DataTableSkeleton, type Column } from '@/components/data-table';
 import { useConsoleShell } from '@/components/console-shell-context';
@@ -16,10 +17,12 @@ import { StatusBadge } from '@/components/status-badge';
 import { Button } from '@/components/ui/button';
 import { WorkOrderDialog } from '@/components/work-order-dialog';
 import { WorkOrderMatchingActions } from '@/components/work-order-matching-actions';
+import { WorkOrderReportedDoneNote } from '@/components/work-order-reported-done';
 import { EMERGENCY_ROW, EmergencyTag, workOrderGaps, WorkOrderTag } from '@/components/schedule/work-order-tag';
 import { businessTimeOfDay } from '@/lib/clock';
 import { EMPTY, formatScheduledDate, humanize } from '@/lib/format';
-import { useInspections } from '@/lib/queries';
+import { usePermissions } from '@/lib/auth';
+import { useInspections, useReadWaitingWorkOrderNotes } from '@/lib/queries';
 import { useUrlState } from '@/lib/url-state';
 import { useDebouncedValue } from '@/lib/use-debounced-value';
 import {
@@ -85,7 +88,16 @@ const columns: Array<Column<WorkOrderRow>> = [
   {
     key: 'status',
     header: 'Status',
-    cell: (row) => <StatusBadge value={visitStateOf(row)} />,
+    cell: (row) =>
+      row.reportedDone ? (
+        // Its notes or messages say the work was done (2026-12-10): said here, with the sentence.
+        <div className="grid gap-1.5">
+          <StatusBadge value={visitStateOf(row)} />
+          <WorkOrderReportedDoneNote inspectionId={row.id} reportedDone={row.reportedDone} />
+        </div>
+      ) : (
+        <StatusBadge value={visitStateOf(row)} />
+      ),
   },
   {
     // Where it stands before anyone goes (2026-11-26). A work order not approved
@@ -200,6 +212,42 @@ function InJobber({ schedule }: { schedule: WorkOrderRow['jobberSchedule'] }) {
   );
 }
 
+/**
+ * Reads the notes and messages of the work orders already waiting, for whether
+ * the work was done (2026-12-10). For those whose last hand-off came before the
+ * reader; a work order sent since is read as it arrives. At most 100 a press,
+ * a short AI reading each on the server, under its daily ceiling, and one
+ * already read with the same text costs nothing, so a second press is free.
+ */
+function ReadNotesButton({ onDone }: { onDone: () => void }) {
+  const allowed = usePermissions().has('inspections:assign');
+  const read = useReadWaitingWorkOrderNotes();
+  if (!allowed) return null;
+  return (
+    <Button
+      disabled={read.isPending}
+      onClick={() => {
+        read.mutate(undefined, {
+          onSuccess: (result) => {
+            if (!result.checked) return void toast.success('No work orders are waiting.');
+            toast.success(
+              `Read ${result.checked} waiting work order${result.checked === 1 ? '' : 's'}: ${result.done} reported done.`,
+              { description: result.done ? `Listed under “${FINISHED_FILTER}”, and out of Unscheduled.` : undefined },
+            );
+            if (result.done) onDone();
+          },
+          onError: (error) => toast.error(error instanceof Error ? error.message : 'The reading did not finish.'),
+        });
+      }}
+      size="sm"
+      variant="outline"
+    >
+      <FileSearchIcon />
+      {read.isPending ? 'Reading notes…' : 'Read notes of waiting work orders'}
+    </Button>
+  );
+}
+
 export default function WorkOrdersPage() {
   // `open`: only the work orders finished in the maintenance app whose Jobber job nobody completed (2026-12-08).
   const [state, setState] = useUrlState({ page: 1, q: '', open: '' });
@@ -265,6 +313,7 @@ export default function WorkOrdersPage() {
         >
           {FINISHED_FILTER}
         </Button>
+        <ReadNotesButton onDone={() => setState({ open: '1', page: 1 })} />
         {/* At the row's end in the classic shell; in the Jobber-style one the
             search field already takes the right-hand side. */}
         <ExportMenu
@@ -281,7 +330,7 @@ export default function WorkOrdersPage() {
       ) : rows.length === 0 ? (
         finishedOnly ? (
           <EmptyState
-            description="Every work order the maintenance app has as finished is completed in Jobber too, as far as the last sync read."
+            description="Every work order the maintenance app has as finished, or whose notes or messages say it is done, is completed in Jobber too, as far as the last sync read."
             icon={HammerIcon}
             title="Nothing finished is still open in Jobber"
           />

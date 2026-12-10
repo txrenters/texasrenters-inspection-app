@@ -5,6 +5,7 @@ import { AiProviderSettingsService } from '../admin/ai-provider-settings.service
 import { ApiAuthGuard, PermissionsGuard } from '../common/auth';
 import { TechnicianScopeSheetService } from './technician-scope-sheet';
 import { WorkOrderCrewService } from './work-order-crew';
+import { WorkOrderDoneReaderService } from './work-order-done-reader';
 import { WorkOrderIntakeService } from './work-order-intake.service';
 import { WorkOrderMatchingController } from './work-order-matching.controller';
 import { WorkOrderSuggestionAssignService } from './work-order-suggestion-assign.service';
@@ -22,6 +23,7 @@ import { WorkOrderTriageService } from './work-order-triage.service';
   providers: [
     WorkOrderIntakeService,
     WorkOrderTriageService,
+    WorkOrderDoneReaderService,
     WorkOrderSuggestionsService,
     WorkOrderSuggestionAssignService,
     TechnicianScopeSheetService,

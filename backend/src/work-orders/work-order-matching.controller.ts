@@ -11,6 +11,7 @@ import {
 } from '../common/auth';
 import { TechnicianScopeSheetService } from './technician-scope-sheet';
 import { WorkOrderCrewService } from './work-order-crew';
+import { WorkOrderDoneReaderService } from './work-order-done-reader';
 import { WorkOrderSuggestionAssignService } from './work-order-suggestion-assign.service';
 import { WorkOrderSuggestionsService } from './work-order-suggestions.service';
 import { autoAssignLive, autoAssignMode, WorkOrderTriageService } from './work-order-triage.service';
@@ -44,6 +45,7 @@ export class WorkOrderMatchingController {
     @Inject(WorkOrderCrewService) private readonly crew: WorkOrderCrewService,
     @Inject(WorkOrderSuggestionsService) private readonly suggested: WorkOrderSuggestionsService,
     @Inject(WorkOrderSuggestionAssignService) private readonly suggestionAssign: WorkOrderSuggestionAssignService,
+    @Inject(WorkOrderDoneReaderService) private readonly doneReader: WorkOrderDoneReaderService,
   ) {}
 
   @Get('crew')
@@ -81,6 +83,30 @@ export class WorkOrderMatchingController {
   @RequirePermissions('inspections:assign')
   assignSuggested(@Req() request: AuthenticatedRequest, @Param('inspectionId', new ParseUUIDPipe()) inspectionId: string) {
     return this.suggestionAssign.accept(request.user, inspectionId);
+  }
+
+  /**
+   * "Read notes of waiting work orders" on the Work orders page (2026-12-10):
+   * whether each one's notes or messages say the work was done. For those
+   * whose last hand-off came before the reader; at most 100 a press, under its
+   * daily ceiling, and one already read with the same text costs nothing.
+   */
+  @Post('done-readings/read-waiting')
+  @HttpCode(200)
+  @RequirePermissions('inspections:assign')
+  readWaitingNotes(@Req() request: AuthenticatedRequest) {
+    return this.doneReader.readWaiting(request.user);
+  }
+
+  /**
+   * "Not done": the AI's reading that the notes say it is done is set aside,
+   * and the work order waits again. Recorded in the audit log.
+   */
+  @Post('done-readings/:inspectionId/dismiss')
+  @HttpCode(200)
+  @RequirePermissions('inspections:assign')
+  dismissDoneReading(@Req() request: AuthenticatedRequest, @Param('inspectionId', new ParseUUIDPipe()) inspectionId: string) {
+    return this.doneReader.dismiss(request.user, inspectionId);
   }
 
   @Get()

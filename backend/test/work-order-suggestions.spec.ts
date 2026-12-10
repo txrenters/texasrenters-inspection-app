@@ -77,7 +77,13 @@ describe("the matcher's suggestions for work orders still waiting", () => {
     expect(query.where).toEqual({
       organizationId: ORG,
       outcome: { in: ['SUGGESTED', 'NO_FIT', 'LOW_CONFIDENCE'] },
-      inspection: { organizationId: ORG, status: 'SCHEDULED', assignments: { none: { isCurrent: true } } },
+      inspection: {
+        organizationId: ORG,
+        status: 'SCHEDULED',
+        assignments: { none: { isCurrent: true } },
+        // Nor one whose notes or messages say it is done, unless somebody said "Not done" (2026-12-10).
+        NOT: { workOrderDoneReading: { is: { outcome: 'DONE', dismissedAt: null } } },
+      },
     });
     // With nothing to suggest, nothing else is read.
     expect(prisma.jobberVisitImport.findMany).not.toHaveBeenCalled();

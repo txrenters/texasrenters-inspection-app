@@ -491,6 +491,7 @@ model Organization {
   jobberOutboundTasks  JobberOutboundTask[]
   workOrderImports     WorkOrderImport[]
   workOrderTriages     WorkOrderTriage[]
+  workOrderDoneReadings WorkOrderDoneReading[]
   workOrderCrew        WorkOrderCrewMember[]
   inspectionImportJobs InspectionImportJob[]
   clientErrorReports   ClientErrorReport[]
@@ -1452,6 +1453,7 @@ model Inspection {
   workOrderNumber            Int?
   workOrderImports           WorkOrderImport[]
   workOrderTriage            WorkOrderTriage?
+  workOrderDoneReading       WorkOrderDoneReading?
   /// The Jobber visit this inspection was created from, and the job it belongs
   /// to. Null for anything booked here.
   jobberVisitId              String?
@@ -4508,6 +4510,49 @@ model WorkOrderTriage {
   technician   UserProfile? @relation("WorkOrderTriageTechnician", fields: [technicianId], references: [id], onDelete: SetNull)
 
   @@index([organizationId, outcome])
+}
+
+/// What a reading of a waiting work order's notes and messages summary found:
+/// whether the work was reported done, and the sentence that says so (the
+/// office, 2026-12-10, with work order 44871 -- "Job is complete." in a
+/// vendor's note, "Open / Scheduled" in the maintenance app). One row per
+/// visit; the hash of the text read stops a re-send being read again.
+///
+/// DONE keeps the work order out of Unscheduled and the matcher until somebody
+/// says "Not done" (`dismissedAt`), which holds for that sentence only: a new
+/// one saying it is done counts again.
+model WorkOrderDoneReading {
+  id             String               @id @default(uuid()) @db.Uuid
+  organizationId String               @db.Uuid
+  inspectionId   String               @unique @db.Uuid
+  inputHash      String
+  promptVersion  String
+  outcome        WorkOrderDoneOutcome
+  /// The sentence relied on, as it stands in the note or the summary. DONE only.
+  quote          String?
+  /// "NOTE" or "MESSAGES": where the sentence is.
+  quoteSource    String?
+  /// The note's date, or when the summary was written.
+  saidOn         DateTime?
+  dismissedAt    DateTime?
+  /// The person who said "Not done"; the audit log has the rest.
+  dismissedById  String?              @db.Uuid
+  /// The sentence that was set aside, so the same one does not hide it again.
+  dismissedQuote String?
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  inspection   Inspection   @relation(fields: [inspectionId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, outcome])
+}
+
+enum WorkOrderDoneOutcome {
+  DONE
+  NOT_DONE
+  AI_FAILED
+  DAILY_LIMIT
 }
 
 /// A technician the work-order matcher may pick (the office, 2026-11-24: "can

@@ -1,4 +1,5 @@
-import { Prisma } from '@prisma/client';
+import { Prisma, WorkOrderDoneOutcome } from '@prisma/client';
+import type { WorkOrderReportedDone } from '@texasrenters/shared';
 
 import { UPCOMING_INSPECTION_STATUSES } from '../common/inspection-done';
 import type { PrismaService } from '../common/prisma.service';
@@ -13,7 +14,9 @@ import type { PrismaService } from '../common/prisma.service';
  * with "Completed" or "Service completed" ("COMPLETED - VERIFIED - WAITING ON
  * BILL", "SERVICE COMPLETED - CALL TENANT FOR FOLLOWUP"), or it carries a
  * `completed_date`. The maintenance app sends a work order again whenever it
- * changes, so the last hand-off is its status now.
+ * changes, so the last hand-off is its status now. Or its notes or messages
+ * say the work was done (`reportedDone`, 2026-12-10: work order 44871's
+ * vendor wrote "Job is complete." while its status still said "Scheduled").
  *
  * **Not done in Jobber**: no visit the sync stored for its Jobber job is
  * completed -- the job is unscheduled, or scheduled and still open -- or it has
@@ -28,6 +31,41 @@ export const FINISHED_SERVICE_STATUS = '^\\s*(service\\s+)?completed';
 /** The same rule in JavaScript, for one status already in hand. */
 export const isFinishedServiceStatus = (status: string | null | undefined) =>
   typeof status === 'string' && new RegExp(FINISHED_SERVICE_STATUS, 'i').test(status);
+
+/**
+ * **Reported done**: its notes or messages say the work was done, as the AI
+ * read them (`WorkOrderDoneReaderService`, 2026-12-10), and nobody has said
+ * "Not done" since. For the visit `i`.
+ */
+const reportedDone = Prisma.sql`EXISTS (
+           SELECT 1
+             FROM "WorkOrderDoneReading" r
+            WHERE r."organizationId" = i."organizationId"
+              AND r."inspectionId" = i."id"
+              AND r."outcome" = 'DONE'
+              AND r."dismissedAt" IS NULL
+         )`;
+
+/**
+ * The same, for one visit's stored reading: the sentence and its date while it
+ * stands, null when there is none or somebody said "Not done".
+ */
+export function reportedDoneOf(
+  reading: {
+    outcome: WorkOrderDoneOutcome;
+    quote: string | null;
+    quoteSource: string | null;
+    saidOn: Date | null;
+    dismissedAt: Date | null;
+  } | null | undefined,
+): WorkOrderReportedDone | null {
+  if (!reading || reading.outcome !== WorkOrderDoneOutcome.DONE || reading.dismissedAt || !reading.quote) return null;
+  return {
+    quote: reading.quote,
+    source: reading.quoteSource === 'MESSAGES' ? 'MESSAGES' : 'NOTE',
+    saidOn: reading.saidOn?.toISOString() ?? null,
+  };
+}
 
 /** Enough for years of them; a list this long is itself the finding. */
 const MOST = 5000;
@@ -53,6 +91,7 @@ export async function finishedNotDoneInJobber(
        AND (
          (h."payload"->'work_order'->>'service_status') ~* ${FINISHED_SERVICE_STATUS}
          OR NULLIF(h."payload"->'work_order'->>'completed_date', '') IS NOT NULL
+         OR ${reportedDone}
        )
        AND NOT EXISTS (
          SELECT 1
@@ -76,8 +115,9 @@ export async function finishedNotDoneInJobber(
  *
  * A work order's visit here stays scheduled until the maintenance app closes
  * the work order, and "completed, waiting on bill" is not closed. Done is
- * either way of knowing: the maintenance app has it as finished (the rule
- * above), or a visit the sync stored for its Jobber job is completed.
+ * any way of knowing: the maintenance app has it as finished (the rule
+ * above), a visit the sync stored for its Jobber job is completed, or its
+ * notes or messages say so and nobody has said "Not done".
  *
  * Only among the visits that list shows -- still to come, nobody on them -- so
  * the answer is as short as that list. They stay on the Work orders list, under
@@ -124,6 +164,7 @@ export async function unassignedWorkOrdersAlreadyDone(
               AND v."jobberJobId" = i."jobberJobId"
               AND NULLIF(v."payload"->>'completedAt', '') IS NOT NULL
          )
+         OR ${reportedDone}
        )
      LIMIT ${MOST}
   `);
