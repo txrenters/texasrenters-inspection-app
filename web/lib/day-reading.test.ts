@@ -7,6 +7,7 @@ import {
   dayBar,
   placesInOrder,
   readDay,
+  readingToNow,
   stopItWasDoneAt,
   stopOnTheDay,
   trailByKind,
@@ -212,6 +213,41 @@ describe('the trail in the four kinds', () => {
   });
 });
 
+/**
+ * Production, 2026-12-10: "On site 23 min" from the last position at 8:26,
+ * beside a card and a map box saying 28 min to 8:31.
+ */
+describe('a stay at the property they are still at', () => {
+  const stillThere = (): DayReading => ({
+    ...reading([stretch('ONSITE', 0, 23, { placeId: 'b-a' })]),
+    totals: { onSiteSeconds: 23 * 60, drivingSeconds: 0, stopSeconds: 0, generalSeconds: 0, stops: 0 },
+  });
+  const fiveLater = T0 + 28 * 60_000;
+
+  it('runs to now, on the figures and on the stretch', () => {
+    const now = readingToNow(stillThere(), { live: true, now: fiveLater, driving: false })!;
+
+    expect(now.totals.onSiteSeconds).toBe(28 * 60);
+    expect(now.stretches[0]).toMatchObject({ endedAt: at(28), seconds: 28 * 60 });
+    expect(placesInOrder(now)[0]!.onSiteSeconds).toBe(28 * 60);
+  });
+
+  it('is left as it was read on a day that is over, while driving, or once the last position is old', () => {
+    const day = stillThere();
+
+    expect(readingToNow(day, { live: false, now: fiveLater, driving: false })).toBe(day);
+    expect(readingToNow(day, { live: true, now: fiveLater, driving: true })).toBe(day);
+    expect(readingToNow(day, { live: true, now: T0 + 40 * 60_000, driving: false })).toBe(day);
+  });
+
+  it('never stretches a drive or a silence: only a stay at a property', () => {
+    const drive = reading([stretch('ONSITE', 0, 10, { placeId: 'b-a' }), stretch('DRIVING', 10, 23)]);
+
+    expect(readingToNow(drive, { live: true, now: fiveLater, driving: false })).toBe(drive);
+    expect(readingToNow(null, { live: true, now: fiveLater, driving: false })).toBeNull();
+  });
+});
+
 describe('name labels on the map', () => {
   it('keeps the first of two labels that would cover each other, and both when apart', () => {
     expect(
@@ -226,5 +262,33 @@ describe('name labels on the map', () => {
         { id: 'other', x: 100, y: 200, text: 'Lee' },
       ]),
     ).toEqual(new Set(['picked', 'other']));
+  });
+
+  /** Production, 2026-12-10: the first property's label hidden under the second's, a few streets away. */
+  it('reads a label drawn under its point as centred across it', () => {
+    const close = [
+      { id: 'first', x: 100, y: 100, text: '1 · 1 Sample St · 15 min' },
+      { id: 'second', x: 130, y: 108, text: '2 · 2 Mock Ave · 45 min' },
+    ];
+    expect(labelsThatFit(close, 'below')).toEqual(new Set(['first']));
+    // To the left of the first, as a right-hand label would never clash.
+    expect(
+      labelsThatFit(
+        [
+          { id: 'first', x: 300, y: 100, text: '1 · 1 Sample St · 15 min' },
+          { id: 'second', x: 200, y: 100, text: '2 · 2 Mock Ave · 45 min' },
+        ],
+        'below',
+      ),
+    ).toEqual(new Set(['first']));
+    expect(
+      labelsThatFit(
+        [
+          { id: 'first', x: 100, y: 100, text: '1 · 1 Sample St · 15 min' },
+          { id: 'second', x: 100, y: 160, text: '2 · 2 Mock Ave · 45 min' },
+        ],
+        'below',
+      ),
+    ).toEqual(new Set(['first', 'second']));
   });
 });

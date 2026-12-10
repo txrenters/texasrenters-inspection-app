@@ -37,7 +37,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { SegmentedControl } from '@/components/ui/segmented';
 import { Skeleton } from '@/components/ui/skeleton';
 import { usePermissions } from '@/lib/auth';
-import { TRAIL_KIND_COLOR } from '@/lib/day-reading';
+import { readingToNow, TRAIL_KIND_COLOR } from '@/lib/day-reading';
 import { visitsByProperty } from '@/lib/day-visits';
 import { formatDay } from '@/lib/format';
 import {
@@ -608,6 +608,21 @@ export default function TechnicianMapPage() {
   const pickedStatus = picked ? (statuses.get(picked.technicianId) ?? 'OFFLINE') : null;
 
   /**
+   * The picked technician's day, with a stay at the property they are still
+   * standing at counted to now (`readingToNow`), so the panel's figures and the
+   * number on the map say what the visit's card and the box on the map say.
+   */
+  const pickedTimeline = useMemo(() => {
+    if (!timeline.data) return null;
+    const reading = readingToNow(timeline.data.reading ?? null, {
+      live,
+      now,
+      driving: pickedStatus === 'LIVE_DRIVING',
+    });
+    return reading === (timeline.data.reading ?? null) ? timeline.data : { ...timeline.data, reading };
+  }, [timeline.data, live, now, pickedStatus]);
+
+  /**
    * Only the picked technician's day on the map (the office, 2026-12-08: "it
    * should only show the technicians scheduled property on the map and hide
    * other property that is not on that days group schedule").
@@ -1008,7 +1023,7 @@ export default function TechnicianMapPage() {
                   route={route.data ?? null}
                   selectedStopBuildingId={selectedPropertyId}
                   status={pickedStatus}
-                  timeline={timeline.data ?? null}
+                  timeline={pickedTimeline}
                 />
               ) : (
                 <>
@@ -1167,7 +1182,7 @@ export default function TechnicianMapPage() {
                 // Where they are now belongs to today, not to a day that is over.
                 placedByApp={live ? placedByApp : []}
                 positions={live ? visiblePositions : NO_POSITIONS}
-                reading={selectedId ? (timeline.data?.reading ?? null) : null}
+                reading={selectedId ? (pickedTimeline?.reading ?? null) : null}
                 shownStop={shownStop}
                 projection={selectedId ? (timeline.data?.projection ?? null) : null}
                 properties={properties.data ?? []}

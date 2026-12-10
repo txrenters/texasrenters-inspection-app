@@ -29,7 +29,7 @@ import type { RosterEntry } from '@/components/technician-roster';
 import { Button } from '@/components/ui/button';
 import { INSPECTION_TYPE_CHILDREN } from '@/lib/admin-navigation';
 import { businessTimeOfDay } from '@/lib/clock';
-import { readDay } from '@/lib/day-reading';
+import { HERE_NOW_MS, readDay } from '@/lib/day-reading';
 import { formatDistance, formatDuration, humanize, initials } from '@/lib/format';
 import {
   actualDayTotals,
@@ -58,6 +58,9 @@ import {
 } from '@/lib/technician-status';
 import { trackingProblem, trackingSummary } from '@/lib/tracking-status';
 import { cn } from '@/lib/utils';
+
+/** A route shorter than this is no drive at all: the stops left are where they stand. */
+const NOTHING_TO_DRIVE_METERS = 50;
 
 /**
  * One technician's day, in place of the list they were picked from
@@ -254,7 +257,7 @@ export function TechnicianDayPanel({
       live &&
       lastItem?.type === 'visit' &&
       status !== 'LIVE_DRIVING' &&
-      now - Date.parse(lastItem.endedAt) < 15 * 60_000,
+      now - Date.parse(lastItem.endedAt) < HERE_NOW_MS,
   );
   const shownPlaces = new Set(reading?.places.map((place) => place.id) ?? []);
   const lastAtWork = reading ? reading.stretches[reading.stretches.length - 1]!.endedAt : null;
@@ -576,6 +579,7 @@ export function TechnicianDayPanel({
                 <Button
                   aria-pressed={live && followable ? following : undefined}
                   disabled={!(live && followable) && total === 0 && !reading}
+                  className="min-w-0"
                   onClick={() => onFocusTechnician(entry.technicianId)}
                   type="button"
                   variant={followable && following ? 'default' : 'outline'}
@@ -592,17 +596,22 @@ export function TechnicianDayPanel({
                   {/* An old position is not followed: the map frames the day
                       instead of flying to where they were last week. Nor is
                       today's, on a day that is over. */}
-                  {!live
-                    ? `Show ${name}’s ${dateLabel}`
-                    : followable
-                      ? following
-                        ? 'Following on map'
-                        : 'Follow on map'
-                      : `Show ${name}’s day`}
+                  {/* Short, beside "Add visit" in half the panel: "Show <name>’s
+                      Wed, Dec 9" ran under it on production (2026-12-10). The panel
+                      already names who and when. */}
+                  <span className="truncate">
+                    {!live
+                      ? `Show ${dateLabel}`
+                      : followable
+                        ? following
+                          ? 'Following on map'
+                          : 'Follow on map'
+                        : `Show ${name}’s day`}
+                  </span>
                 </Button>
               ) : null}
               {onAddVisit ? (
-                <Button onClick={() => onAddVisit(entry)} type="button" variant="outline">
+                <Button className="min-w-0" onClick={() => onAddVisit(entry)} type="button" variant="outline">
                   <PlusIcon aria-hidden />
                   Add visit
                 </Button>
@@ -728,11 +737,19 @@ export function TechnicianDayPanel({
               from the office and one from where they are standing are
               different claims. Only beside an order that exists. */}
           {planned && route ? (
-            <p className="text-muted-foreground mb-1 text-xs leading-relaxed">
-              <span className="text-foreground font-medium">{formatDuration(route.totalDurationSeconds)}</span>{' '}
-              driving · {formatDistance(route.totalDistanceMeters)} · suggested order
-              {describeOrigin(route) ? ` ${describeOrigin(route)}` : ''}
-            </p>
+            route.totalDistanceMeters < NOTHING_TO_DRIVE_METERS ? (
+              // The stops still to do are where they are standing: production,
+              // 2026-12-10, said "1 min driving · 0.0 km" for it.
+              <p className="text-muted-foreground mb-1 text-xs leading-relaxed">
+                No driving left: what is still to do in this app is where they are.
+              </p>
+            ) : (
+              <p className="text-muted-foreground mb-1 text-xs leading-relaxed">
+                <span className="text-foreground font-medium">{formatDuration(route.totalDurationSeconds)}</span>{' '}
+                driving · {formatDistance(route.totalDistanceMeters)} · suggested order
+                {describeOrigin(route) ? ` ${describeOrigin(route)}` : ''}
+              </p>
+            )
           ) : null}
 
           {total === 0 ? (

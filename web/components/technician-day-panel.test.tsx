@@ -225,6 +225,25 @@ describe('a route the planner refused', () => {
 });
 
 describe('a route the planner produced', () => {
+  /** Production, 2026-12-10: "1 min driving · 0.0 km" for a technician standing at the one stop left. */
+  it('says there is no driving left when what is still to do is where they are', () => {
+    const { container } = day([STOP], {
+      // Routed, from where they stand to the one stop left: one leg, no length.
+      route: {
+        ...PLANNED,
+        stops: [PLANNED.stops[1]!],
+        legs: [{ fromStopId: null, toStopId: 'inspection-1', distanceMeters: 0, durationSeconds: 0 }],
+        totalDistanceMeters: 0,
+        totalDurationSeconds: 0,
+      },
+    });
+
+    const text = container.textContent ?? '';
+    expect(text).toMatch(/No driving left: what is still to do in this app is where they are\./);
+    expect(text).not.toMatch(/0\.0 km/);
+    expect(text).not.toMatch(/1 min driving/);
+  });
+
   it('shows the order, the total and the estimate caveat', () => {
     const { container } = day([STOP, SECOND_STOP], { route: PLANNED });
 
@@ -957,6 +976,47 @@ describe('the day in four kinds of time', () => {
     ).toHaveTextContent('Set off 7:29 AM; the 31 min to the first job is not counted, as on the timesheet.');
   });
 
+  /** Production, 2026-12-10: "23 min + 1 min + 1 min + 1 min = 23 min", with the three shown as "–". */
+  it('leaves a kind the day did not have out of the sum, rather than calling it a minute', () => {
+    const reading = readingOf([
+      piece('ONSITE', 0, 33, { placeId: 'building-1' }),
+      piece('DRIVING', 33, 60, { distanceMeters: 11_000 }),
+      piece('ONSITE', 60, 97, { placeId: 'building-2' }),
+    ]);
+    const { container } = day([done, SECOND_STOP], { timeline: timelineOf(projection(), { reading }) });
+
+    expect(container.textContent).toMatch(/They add up to the day: 1 h 10 \+ 27 min = 1 h 37\./);
+    expect(container.textContent).not.toMatch(/\+ 1 min/);
+    expect(screen.getByText('Stops · 0').closest('div')).toHaveTextContent('–');
+  });
+
+  /** Production, 2026-12-10: "1 h 01 + 27 min + 26 min = 1 h 53". */
+  it('sums the minutes it shows, so the line adds up', () => {
+    const seconds = (kind: 'ONSITE' | 'DRIVING' | 'GENERAL', from: number, length: number, over = {}) => ({
+      ...piece(kind, from, from + 1, over),
+      endedAt: new Date(T0 + from * MINUTE + length * 1000).toISOString(),
+      seconds: length,
+      quietSeconds: kind === 'GENERAL' ? length : 0,
+    });
+    // 60.5, 26.5 and 25.5 minutes: 61 + 27 + 26 shown, 112.5 in all.
+    const reading = readingOf([
+      seconds('ONSITE', 0, 3_630, { placeId: 'building-1' }),
+      seconds('DRIVING', 61, 1_590),
+      seconds('GENERAL', 88, 1_530),
+    ]);
+    const { container } = day([done, SECOND_STOP], { timeline: timelineOf(projection(), { reading }) });
+
+    expect(container.textContent).toMatch(/They add up to the day: 1 h 01 \+ 27 min \+ 26 min = 1 h 54\./);
+  });
+
+  it('gives no sum for a day of one kind of time', () => {
+    const reading = readingOf([piece('ONSITE', 0, 23, { placeId: 'building-1' })]);
+    const { container } = day([done], { timeline: timelineOf(projection(), { reading }) });
+
+    expect(container.textContent).not.toMatch(/add up to the day/);
+    expect(container.textContent).toMatch(/Set off 7:29 AM; the 31 min to the first job is not counted/);
+  });
+
   it('lists the drive, the stop and the silence between two jobs, and opens the stop on the map', () => {
     const onShowStop = vi.fn();
     day([done, SECOND_STOP], { onShowStop, timeline: timelineOf(projection(), { reading: DAY }) });
@@ -1010,7 +1070,8 @@ describe('the day in four kinds of time', () => {
     expect(screen.getByText('Day over')).toBeInTheDocument();
     expect(screen.getAllByText('Last at work 10:30 AM').length).toBeGreaterThan(0);
     expect(screen.queryByRole('button', { name: /Follow on map/ })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /’s Dec 1, 2026$/ })).toBeInTheDocument();
+    // Short enough to sit beside "Add visit": "Show <name>’s Wed, Dec 9" ran under it (2026-12-10).
+    expect(screen.getByRole('button', { name: 'Show Dec 1, 2026' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Open today' }));
     expect(onOpenToday).toHaveBeenCalled();
   });

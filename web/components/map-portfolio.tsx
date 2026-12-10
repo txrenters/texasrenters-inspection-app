@@ -873,6 +873,17 @@ const labelWidth = (text: string) => 6.2 * text.length + 16;
 const LABEL_HEIGHT = 22;
 /** From the marker's centre to the label's left edge: half the badge. */
 const LABEL_OFFSET = 12;
+/** From a property's centre to the top of a label drawn under it: the technician map's order labels. */
+const BELOW_OFFSET = 14;
+/** Those labels stop growing here (`max-w-56`) and cut the property's name short. */
+const BELOW_MAX_WIDTH = 224;
+
+/**
+ * Where a label is drawn beside its point: to the right of it, centred on it
+ * (`MarkerLabel`), or under it, centred across it (the technician map's
+ * "1 · <property> · 55 min").
+ */
+export type LabelPlacement = 'right' | 'below';
 
 /**
  * The labels that fit without covering one another (2026-12-09: one technician's "last
@@ -883,16 +894,25 @@ const LABEL_OFFSET = 12;
  * overlap one already kept. A marker with no label still says who it is on
  * hover, and a click picks it as before.
  */
-export function labelsThatFit(boxes: readonly LabelBox[]): Set<string> {
+export function labelsThatFit(boxes: readonly LabelBox[], placement: LabelPlacement = 'right'): Set<string> {
   const kept: { left: number; right: number; top: number; bottom: number }[] = [];
   const fit = new Set<string>();
   for (const box of boxes) {
-    const area = {
-      left: box.x + LABEL_OFFSET,
-      right: box.x + LABEL_OFFSET + labelWidth(box.text),
-      top: box.y - LABEL_HEIGHT / 2,
-      bottom: box.y + LABEL_HEIGHT / 2,
-    };
+    const width = placement === 'below' ? Math.min(labelWidth(box.text), BELOW_MAX_WIDTH) : labelWidth(box.text);
+    const area =
+      placement === 'below'
+        ? {
+            left: box.x - width / 2,
+            right: box.x + width / 2,
+            top: box.y + BELOW_OFFSET,
+            bottom: box.y + BELOW_OFFSET + LABEL_HEIGHT,
+          }
+        : {
+            left: box.x + LABEL_OFFSET,
+            right: box.x + LABEL_OFFSET + width,
+            top: box.y - LABEL_HEIGHT / 2,
+            bottom: box.y + LABEL_HEIGHT / 2,
+          };
     const clash = kept.some(
       (other) =>
         area.left < other.right && other.left < area.right && area.top < other.bottom && other.top < area.bottom,
@@ -905,8 +925,9 @@ export function labelsThatFit(boxes: readonly LabelBox[]): Set<string> {
 }
 
 /** Which of these labels fit on the screen as the map stands, read again whenever it stops moving. */
-function useLabelsThatFit(
+export function useLabelsThatFit(
   wanted: readonly { id: string; latitude: number; longitude: number; text: string }[],
+  placement: LabelPlacement = 'right',
 ): Set<string> | null {
   const { current: map } = useMap();
   const key = wanted.map((each) => `${each.id}:${each.text}:${each.latitude.toFixed(4)},${each.longitude.toFixed(4)}`).join('|');
@@ -920,6 +941,7 @@ function useLabelsThatFit(
             const point = map.project([each.longitude, each.latitude]);
             return { id: each.id, x: point.x, y: point.y, text: each.text };
           }),
+          placement,
         ),
       );
     read();
@@ -928,7 +950,7 @@ function useLabelsThatFit(
       map.off('moveend', read);
     };
     // The key says when what is wanted has changed.
-  }, [map, key]);
+  }, [map, key, placement]);
   return fit;
 }
 

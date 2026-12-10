@@ -21,7 +21,7 @@ import { pointsToFit } from '@/components/map-bounds';
 import { ConsoleMap } from '@/components/console-map';
 import { useMapStroke } from '@/components/map-colors';
 import { featureCollection, lineFeature } from '@/components/map-geometry';
-import { MarkerLabel } from '@/components/map-portfolio';
+import { MarkerLabel, useLabelsThatFit } from '@/components/map-portfolio';
 import { RecenterControl, TechnicianHud, type HudSubject } from '@/components/technician-hud';
 import { businessTimeOfDay } from '@/lib/clock';
 import { placesInOrder, stopOnTheDay, TRAIL_KIND_COLOR, trailByKind } from '@/lib/day-reading';
@@ -794,6 +794,58 @@ const NO_ROUTES: readonly TechnicianRoute[] = [];
 
 const NO_PLACED: readonly PlacedByApp[] = [];
 
+/**
+ * The day's properties in the order they were reached, each with its time on
+ * site, under its disc: "1 · <property> · 55 min".
+ *
+ * Where two properties are close enough for their labels to cover one
+ * another, the later one keeps only its number (production, 2026-12-10: the
+ * first property's label was hidden under the second's, a few streets away).
+ * Zooming in gives it back. The panel lists every one in full.
+ */
+function ReachedLabels({ reading }: { reading: DayReading }) {
+  const reached = placesInOrder(reading).map((each) => ({
+    ...each,
+    text: `${each.order} · ${each.place.name} · ${formatDuration(each.onSiteSeconds)}`,
+  }));
+  const fit = useLabelsThatFit(
+    reached.map(({ place, text }) => ({ id: place.id, latitude: place.latitude, longitude: place.longitude, text })),
+    'below',
+  );
+  return reached.map(({ place, order, onSiteSeconds }) => {
+    // Until the map has said where they fall, every label is drawn whole.
+    const whole = !fit || fit.has(place.id);
+    return (
+      <Marker
+        anchor="top"
+        key={`reached-${place.id}`}
+        latitude={place.latitude}
+        longitude={place.longitude}
+        offset={[0, 14]}
+        style={{ zIndex: whole ? 445 : 444 }}
+      >
+        <span
+          className="bg-background/95 pointer-events-none flex max-w-56 items-center gap-1 rounded border px-1.5 py-0.5 text-[10.5px] leading-none font-medium whitespace-nowrap shadow-sm"
+          data-reached={order}
+          data-whole={whole ? 'true' : 'false'}
+        >
+          <span className="font-bold tabular-nums">{order}</span>
+          {whole ? (
+            <>
+              <span aria-hidden>·</span>
+              <span className="truncate">{place.name}</span>
+              <span aria-hidden>·</span>
+              <span className="tabular-nums" style={{ color: TRAIL_KIND_COLOR.ONSITE }}>
+                {formatDuration(onSiteSeconds)}
+              </span>
+            </>
+          ) : null}
+        </span>
+      </Marker>
+    );
+  });
+}
+
 export function TechnicianMap({
   colors = NO_COLORS,
   crewRoutes = NO_ROUTES,
@@ -1208,31 +1260,7 @@ export function TechnicianMap({
       {/* The day's properties in the order they were reached, each with its
           time on site, under its disc (the canvas approved 2026-12-10):
           "1 · <property> · 55 min". */}
-      {selectedTechnicianId && reading
-        ? placesInOrder(reading).map(({ place, order, onSiteSeconds }) => (
-            <Marker
-              anchor="top"
-              key={`reached-${place.id}`}
-              latitude={place.latitude}
-              longitude={place.longitude}
-              offset={[0, 14]}
-              style={{ zIndex: 445 }}
-            >
-              <span
-                className="bg-background/95 pointer-events-none flex max-w-56 items-center gap-1 rounded border px-1.5 py-0.5 text-[10.5px] leading-none font-medium whitespace-nowrap shadow-sm"
-                data-reached={order}
-              >
-                <span className="font-bold tabular-nums">{order}</span>
-                <span aria-hidden>·</span>
-                <span className="truncate">{place.name}</span>
-                <span aria-hidden>·</span>
-                <span className="tabular-nums" style={{ color: TRAIL_KIND_COLOR.ONSITE }}>
-                  {formatDuration(onSiteSeconds)}
-                </span>
-              </span>
-            </Marker>
-          ))
-        : null}
+      {selectedTechnicianId && reading ? <ReachedLabels reading={reading} /> : null}
 
       {/* What Jobber has them on that no route line reaches: said on the map,
           so a highlighted disc off the line is not taken for a mistake. */}
