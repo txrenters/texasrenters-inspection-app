@@ -162,6 +162,9 @@ async function readOnIphone(key: string) {
 
 let probe: { at: number; took: boolean } | null = null;
 
+/** The test write under way, which everything asking meanwhile waits for. */
+let probing: Promise<boolean> | null = null;
+
 export const sessionStorage = {
   getItem: async (key: string) => {
     if (Platform.OS === 'ios') return readOnIphone(key);
@@ -207,24 +210,35 @@ export const sessionStorage = {
    * One answer stands for a minute. A renewal that fails for want of signal is
    * asked for again with every position recorded, and each asking would
    * otherwise be a keychain write.
+   *
+   * And one write at a time: everything that asks while it is under way gets
+   * its answer. Each asker wrote its own millisecond to the same item, so one
+   * could read back another's and hear "no" (main's CI, 2026-12-10).
    */
   takesWrites: async (now = Date.now()) => {
     if (Platform.OS !== 'ios') return true;
     if (probe && now - probe.at >= 0 && now - probe.at < PROBE_STANDS_FOR_MS) return probe.took;
-    let took = false;
-    try {
-      const stamp = String(now);
-      await write(PROBE, stamp, BEHIND_THE_LOCK);
-      took = (await read(PROBE, BEHIND_THE_LOCK)) === stamp;
-    } catch {
-      took = false;
-    }
-    probe = { at: now, took };
-    return took;
+    if (probing) return probing;
+    probing = (async () => {
+      let took = false;
+      try {
+        const stamp = String(now);
+        await write(PROBE, stamp, BEHIND_THE_LOCK);
+        took = (await read(PROBE, BEHIND_THE_LOCK)) === stamp;
+      } catch {
+        took = false;
+      }
+      probe = { at: now, took };
+      return took;
+    })().finally(() => {
+      probing = null;
+    });
+    return probing;
   },
 };
 
 /** Test seam: forget the last answer of the test write. */
 export function resetSessionStorageProbe() {
   probe = null;
+  probing = null;
 }
