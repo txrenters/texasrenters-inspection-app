@@ -3,11 +3,11 @@ import { TimeSegmentSource } from '@prisma/client';
 import type { InspectionStatus, InspectionType, Prisma, TimeStopPlaceKind } from '@prisma/client';
 import {
   MAX_USEFUL_ACCURACY_M,
-  SEGMENT_DEFAULTS,
   type DayFence,
   type DayReading,
   type SegmentFix,
   computeDayLedger,
+  defaultCircleOn,
   withoutIntervals,
 } from '@texasrenters/shared';
 
@@ -612,7 +612,7 @@ export class TimeTrackingService {
   private async dayInputs(organizationId: string, technicianId: string, day: string) {
     const instant = businessDayFromQuery(day);
     const { start, end } = businessDayBounds(instant);
-    const [visits, jobber, fixes] = await Promise.all([
+    const [visits, jobber, fixes, wideFrom] = await Promise.all([
       this.prisma.inspection.findMany({
         where: {
           organizationId,
@@ -629,11 +629,14 @@ export class TimeTrackingService {
         ? this.jobberDays.jobberPlacesOn(organizationId, instant).then((map) => map.get(technicianId) ?? [])
         : Promise.resolve([] as JobberDayPlace[]),
       this.fixesIn(organizationId, technicianId, start, end),
+      this.wideCircleFrom(organizationId),
     ]);
+    // 20/30 for a day before the 30/40 circle began, 30/40 from it.
+    const circle = defaultCircleOn(day, wideFrom);
 
     const places = new Map<string, DayPlace>();
     const add = (building: Parameters<TimeTrackingService['fenceFor']>[0] & { name: string }) => {
-      const fence = this.fenceFor(building);
+      const fence = this.fenceFor(building, circle);
       if (fence && !places.has(fence.id))
         places.set(fence.id, { fence, name: building!.name, inspectionIds: [], jobber: [] });
       return fence ? places.get(fence.id)! : null;
@@ -1312,6 +1315,8 @@ export class TimeTrackingService {
         exitRadiusMeters: number;
       } | null;
     } | null,
+    /** The circle for a property with none of its own, on the day being read: see `defaultCircleOn`. */
+    circle: { enterRadiusMeters: number; exitRadiusMeters: number },
   ): DayFence | null {
     if (!building) return null;
     const latitude = building.geofence?.latitude ?? building.latitude;
@@ -1321,9 +1326,36 @@ export class TimeTrackingService {
       id: building.id,
       latitude: Number(latitude),
       longitude: Number(longitude),
-      enterRadiusMeters: building.geofence?.enterRadiusMeters ?? SEGMENT_DEFAULTS.enterRadiusMeters,
-      exitRadiusMeters: building.geofence?.exitRadiusMeters ?? SEGMENT_DEFAULTS.exitRadiusMeters,
+      enterRadiusMeters: building.geofence?.enterRadiusMeters ?? circle.enterRadiusMeters,
+      exitRadiusMeters: building.geofence?.exitRadiusMeters ?? circle.exitRadiusMeters,
     };
+  }
+
+  /** The first day of the 30/40 circle, per organisation: written once, by a migration, so read once a process. */
+  private readonly wideFrom = new Map<string, Promise<string | null>>();
+
+  /**
+   * The first day, in Texas, of the 30 m / 40 m circle for the organisation
+   * (`Organization.wideCircleFrom`), or null when it has only ever had 30/40.
+   *
+   * Unreadable is null, which reads the day with 30/40, and is said in the log:
+   * it is not cached, so the next reading asks again.
+   */
+  private wideCircleFrom(organizationId: string): Promise<string | null> {
+    const known = this.wideFrom.get(organizationId);
+    if (known) return known;
+    const reading = Promise.resolve()
+      .then(() =>
+        this.prisma.organization.findUnique({ where: { id: organizationId }, select: { wideCircleFrom: true } }),
+      )
+      .then((row) => (row?.wideCircleFrom ? row.wideCircleFrom.toISOString().slice(0, 10) : null))
+      .catch((error: unknown) => {
+        this.wideFrom.delete(organizationId);
+        this.logger.warn(`Could not read when the 30/40 circle began: ${error instanceof Error ? error.message : error}`);
+        return null;
+      });
+    this.wideFrom.set(organizationId, reading);
+    return reading;
   }
 
   private async fixesIn(

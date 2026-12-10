@@ -451,6 +451,11 @@ model Organization {
   trackingGaps      TrackingGap[]
   id                   String                            @id @default(uuid()) @db.Uuid
   name                 String
+  /// The first day, in Texas, of the 30 m / 40 m circle for a property with
+  /// none of its own: the day the release that brought it was deployed. Days
+  /// before it keep 20 m / 30 m (the office, 2026-12-10: "Only from the
+  /// deploy"). Null for an organisation that has only ever had 30/40.
+  wideCircleFrom       DateTime?                         @db.Date
   createdAt            DateTime                          @default(now())
   updatedAt            DateTime                          @updatedAt
   notifications        OrganizationNotification[]

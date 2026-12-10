@@ -88,6 +88,8 @@ const harness = (
     stored?: unknown[];
     decided?: unknown[];
     openGaps?: number;
+    /** `Organization.wideCircleFrom`: the first day of the 30/40 circle. */
+    wideCircleFrom?: Date | null;
   } = {},
 ) => {
   const tx = {
@@ -108,7 +110,9 @@ const harness = (
   );
   const audit = jest.fn().mockResolvedValue({});
   const transaction = jest.fn((run: (client: unknown) => Promise<unknown>) => run(tx));
+  const organization = jest.fn().mockResolvedValue({ wideCircleFrom: given.wideCircleFrom ?? null });
   const prisma = {
+    organization: { findUnique: organization },
     inspection: { findMany: visits },
     technicianLocationPing: { findMany: pings, groupBy: jest.fn().mockResolvedValue([]) },
     timeSegment: { findMany: segments, groupBy: jest.fn().mockResolvedValue([]) },
@@ -116,7 +120,17 @@ const harness = (
     auditLog: { create: audit },
     $transaction: transaction,
   } as unknown as PrismaService;
-  return { service: new TimeTrackingService(prisma), prisma, tx, visits, pings, segments, audit, transaction };
+  return {
+    service: new TimeTrackingService(prisma),
+    prisma,
+    tx,
+    visits,
+    pings,
+    segments,
+    audit,
+    transaction,
+    organization,
+  };
 };
 
 const created = (tx: { timeSegment: { createMany: jest.Mock } }) =>
@@ -218,6 +232,71 @@ describe('reading a day from the trail', () => {
 
     expect(result).toMatchObject({ changed: false, onsiteSeconds: 0 });
     expect(transaction).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * The office, 2026-12-10: "use 30/40 for the circle", and "Only from the
+ * deploy". A day before the wider circle began is read with 20 m / 30 m, so
+ * reading it again never moves hours that may have been paid.
+ */
+describe('the circle on the day', () => {
+  // Twenty-five metres from the pin, all morning: outside 20 m, inside 30 m.
+  const TWENTY_FIVE_OUT = at(0, 1_800, 25);
+
+  it('keeps 20 m on a day before the wider circle began', async () => {
+    const { service, tx } = harness({ pings: TWENTY_FIVE_OUT, wideCircleFrom: new Date('2026-10-07T00:00:00Z') });
+
+    const result = await service.recomputeDay('org-1', 'tech-1', DAY, null);
+
+    expect(result.onsiteSeconds).toBe(0);
+    expect(created(tx).map((written) => written.category)).not.toContain('ONSITE');
+  });
+
+  it('is 30 m from the day it began', async () => {
+    const { service, tx } = harness({ pings: TWENTY_FIVE_OUT, wideCircleFrom: new Date('2026-10-06T00:00:00Z') });
+
+    await service.recomputeDay('org-1', 'tech-1', DAY, null);
+
+    expect(created(tx)[0]).toMatchObject({ category: 'ONSITE', buildingId: 'b1', durationSeconds: 1_800 });
+  });
+
+  it('is 30 m for an organisation that has only ever had it', async () => {
+    const { service, tx } = harness({ pings: TWENTY_FIVE_OUT, wideCircleFrom: null });
+
+    await service.recomputeDay('org-1', 'tech-1', DAY, null);
+
+    expect(created(tx)[0]).toMatchObject({ category: 'ONSITE', durationSeconds: 1_800 });
+  });
+
+  it('leaves a circle the office set alone, on any day', async () => {
+    const own = building('b1', 0, { latitude: null, longitude: null, enterRadiusMeters: 20, exitRadiusMeters: 30 });
+    const { service, tx } = harness({ visits: [visit('insp-1', own)], pings: TWENTY_FIVE_OUT, wideCircleFrom: null });
+
+    const result = await service.recomputeDay('org-1', 'tech-1', DAY, null);
+
+    expect(result.onsiteSeconds).toBe(0);
+    expect(created(tx).map((written) => written.category)).not.toContain('ONSITE');
+  });
+
+  it('asks when it began once, however many days are read', async () => {
+    const { service, organization } = harness({ pings: TWENTY_FIVE_OUT });
+
+    await service.recomputeDay('org-1', 'tech-1', DAY, null);
+    await service.recomputeDay('org-1', 'tech-2', DAY, null);
+
+    expect(organization).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads with 30 m when it cannot tell when it began, and asks again next time', async () => {
+    const { service, tx, organization } = harness({ pings: TWENTY_FIVE_OUT });
+    organization.mockRejectedValueOnce(new Error('connection reset'));
+
+    await service.recomputeDay('org-1', 'tech-1', DAY, null);
+    await service.recomputeDay('org-1', 'tech-1', DAY, null);
+
+    expect(created(tx)[0]).toMatchObject({ category: 'ONSITE' });
+    expect(organization).toHaveBeenCalledTimes(2);
   });
 });
 

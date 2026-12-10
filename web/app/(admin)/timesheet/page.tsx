@@ -56,7 +56,7 @@ import {
  * Start job and End job play no part in it. A technician looks round a
  * property before pressing Start and does not always press End when they
  * leave, so the clock follows the technician instead: it runs while they are
- * inside the 20 m circle of a property they have a visit at, and everything
+ * inside the 30 m circle of a property they have a visit at, and everything
  * else between the first arrival of the day and the last departure is general
  * time.
  *

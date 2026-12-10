@@ -51,7 +51,7 @@ describe('a property placed where a technician stood', () => {
       category: 'STOP',
     });
     const written = upsert.mock.calls[0][0].create;
-    expect(written).toMatchObject({ buildingId: 'b-1', enterRadiusMeters: 20, exitRadiusMeters: 30 });
+    expect(written).toMatchObject({ buildingId: 'b-1', enterRadiusMeters: 30, exitRadiusMeters: 40 });
     expect(String(written.latitude)).toBe('29.761234');
     expect(audit.mock.calls[0][0].data).toMatchObject({
       action: 'PROPERTY_LOCATION_FROM_STOP',
