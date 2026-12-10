@@ -492,6 +492,8 @@ model Organization {
   workOrderImports     WorkOrderImport[]
   workOrderTriages     WorkOrderTriage[]
   workOrderDoneReadings WorkOrderDoneReading[]
+  jobTimeEntries        JobTimeEntry[]
+  jobExpenses           JobExpense[]
   workOrderCrew        WorkOrderCrewMember[]
   inspectionImportJobs InspectionImportJob[]
   clientErrorReports   ClientErrorReport[]
@@ -721,6 +723,8 @@ model UserProfile {
   createdAt            DateTime                 @default(now())
   updatedAt            DateTime                 @updatedAt
   memberships          OrganizationMember[]
+  jobTimeEntries       JobTimeEntry[]     @relation("JobTimeEntryPerson")
+  jobExpensesToRepay   JobExpense[]       @relation("JobExpenseReimburseTo")
   roleAssignments      UserRoleAssignment[]
   assignments          InspectionAssignment[]   @relation("AssignedTechnician")
   assignmentsCreated   InspectionAssignment[]   @relation("AssignmentActor")
@@ -4553,6 +4557,65 @@ enum WorkOrderDoneOutcome {
   NOT_DONE
   AI_FAILED
   DAILY_LIMIT
+}
+
+/// Time entered by hand on a Jobber job's page in this app (the office,
+/// 2026-12-10, with Jobber's "Add Time Entry": "the other two here on app in
+/// our database"). Kept here only -- nothing is sent to Jobber -- and not on
+/// the Timesheet, which is GPS-tracked time.
+model JobTimeEntry {
+  id               String   @id @default(uuid()) @db.Uuid
+  organizationId   String   @db.Uuid
+  /// Jobber's id for the job: the job is Jobber's, not a row here.
+  jobberJobId      String
+  personId         String   @db.Uuid
+  /// The Texas day.
+  workDate         DateTime @db.Date
+  /// "HH:MM", Texas time; null when only a duration was given.
+  startTime        String?
+  endTime          String?
+  minutes          Int
+  costPerHourCents Int
+  /// One of the job's Jobber visits, when it was for one.
+  jobberVisitId    String?
+  note             String?
+  createdById      String?  @db.Uuid
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  person       UserProfile  @relation("JobTimeEntryPerson", fields: [personId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, jobberJobId])
+}
+
+/// An expense entered on a Jobber job's page in this app (the office,
+/// 2026-12-10, with Jobber's "Add Expense"). Kept here only. Its receipt is in
+/// the private file storage, under `job-receipts/`.
+model JobExpense {
+  id                 String       @id @default(uuid()) @db.Uuid
+  organizationId     String       @db.Uuid
+  jobberJobId        String
+  /// The Texas day.
+  spentOn            DateTime     @db.Date
+  itemName           String
+  description        String?
+  totalCents         Int
+  accountingCode     String?
+  /// Who is paid back for it; null: not reimbursable.
+  reimburseToId      String?      @db.Uuid
+  receiptFileName    String?
+  receiptContentType String?
+  receiptSizeBytes   Int?
+  receiptStorageKey  String?
+  createdById        String?      @db.Uuid
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  reimburseTo  UserProfile? @relation("JobExpenseReimburseTo", fields: [reimburseToId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, jobberJobId])
 }
 
 /// A technician the work-order matcher may pick (the office, 2026-11-24: "can

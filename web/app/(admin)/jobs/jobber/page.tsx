@@ -1,11 +1,13 @@
 'use client';
 
-import { JOBBER_JOB_STANDING_LABEL, type JobberJobDetails } from '@texasrenters/shared';
+import { JOBBER_JOB_STANDING_LABEL, type JobCosts, type JobberJobDetails } from '@texasrenters/shared';
 import { ExternalLinkIcon } from 'lucide-react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, type ReactNode } from 'react';
 
+import { JobExpenses } from '@/components/jobs/job-expenses';
+import { JobTimeEntries } from '@/components/jobs/job-time-entries';
 import { BillingInvoices } from '@/components/jobs/jobber-billing';
 import { JobberNotes } from '@/components/jobs/jobber-notes';
 import { PageHeader } from '@/components/page-header';
@@ -16,6 +18,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { formatCurrency, formatDateTime, formatDay } from '@/lib/format';
 import { businessToday } from '@/lib/clock';
+import { useJobCosts } from '@/lib/job-cost-queries';
 import { STANDING_BADGE, jobTypeLabel, jobberClientHref, laborDuration, useJobberJob } from '@/lib/jobber-jobs';
 
 /**
@@ -52,6 +55,9 @@ function JobberJob() {
 }
 
 function JobView({ job }: { job: JobberJobDetails }) {
+  // Time and expenses added in this app: this app's own database, read once as the page opens.
+  const costs = useJobCosts(job.jobberJobId);
+  const appCost = costs.data ? (costs.data.laborCostCents + costs.data.expenseCents) / 100 : 0;
   const inJobber = (words: string) =>
     job.url ? (
       <a className="text-primary font-medium underline underline-offset-2" href={job.url} rel="noreferrer" target="_blank">
@@ -199,9 +205,15 @@ function JobView({ job }: { job: JobberJobDetails }) {
                     </TableBody>
                   </Table>
                 </div>
-              ) : (
+              ) : costs.data?.timeEntries.length ? null : (
                 <p className="text-muted-foreground">No time tracked to this job.</p>
               )}
+              {/* Time added in this app (2026-12-10): kept here, never sent to Jobber. */}
+              <AppCosts costs={costs}>
+                {(data) => (
+                  <JobTimeEntries entries={data.timeEntries} jobberJobId={job.jobberJobId} people={data.people} visits={job.visits ?? []} />
+                )}
+              </AppCosts>
             </CardContent>
           </Card>
 
@@ -238,9 +250,13 @@ function JobView({ job }: { job: JobberJobDetails }) {
                     </TableBody>
                   </Table>
                 </div>
-              ) : (
+              ) : costs.data?.expenses.length ? null : (
                 <p className="text-muted-foreground">No expenses on this job.</p>
               )}
+              {/* Expenses added in this app (2026-12-10): kept here, never sent to Jobber. */}
+              <AppCosts costs={costs}>
+                {(data) => <JobExpenses expenses={data.expenses} jobberJobId={job.jobberJobId} people={data.people} />}
+              </AppCosts>
             </CardContent>
           </Card>
 
@@ -313,13 +329,21 @@ function JobView({ job }: { job: JobberJobDetails }) {
                 <CardTitle>Total cost to date</CardTitle>
               </CardHeader>
               <CardContent>
-                <p className="text-heading text-3xl font-bold tabular-nums">{formatCurrency(job.costing.cost ?? 0)}</p>
+                <p className="text-heading text-3xl font-bold tabular-nums">{formatCurrency((job.costing.cost ?? 0) + appCost)}</p>
                 <dl aria-label="Costs" className="mt-2 space-y-1 text-xs">
                   <Sum label="Revenue">{formatCurrency(job.costing.revenue ?? 0)}</Sum>
-                  <Sum label="Cost">{formatCurrency(job.costing.cost ?? 0)}</Sum>
+                  <Sum label="Cost">{formatCurrency((job.costing.cost ?? 0) + appCost)}</Sum>
+                  {appCost ? (
+                    // Said apart, so the total can be told from Jobber's own (2026-12-10).
+                    <>
+                      <Sum label="· in Jobber">{formatCurrency(job.costing.cost ?? 0)}</Sum>
+                      <Sum label="· added in this app">{formatCurrency(appCost)}</Sum>
+                    </>
+                  ) : null}
                   <Sum label="Profit">
-                    {job.costing.profitPercent === null ? '' : `${Math.round(job.costing.profitPercent)}% · `}
-                    {formatCurrency(job.costing.profit ?? 0)}
+                    {appCost
+                      ? formatCurrency((job.costing.revenue ?? 0) - (job.costing.cost ?? 0) - appCost)
+                      : `${job.costing.profitPercent === null ? '' : `${Math.round(job.costing.profitPercent)}% · `}${formatCurrency(job.costing.profit ?? 0)}`}
                   </Sum>
                 </dl>
               </CardContent>
@@ -352,12 +376,26 @@ function JobView({ job }: { job: JobberJobDetails }) {
             </CardContent>
           </Card>
           <p className="text-muted-foreground text-xs" role="note">
-            Read from Jobber {formatDateTime(job.readAt)}. This page changes nothing in Jobber.
+            Read from Jobber {formatDateTime(job.readAt)}. Time and expenses added here stay in this app; nothing on this page is sent to Jobber.
           </p>
         </aside>
       </div>
     </div>
   );
+}
+
+/** This app's own entries for the job, once read; a line saying so when they could not be. */
+function AppCosts({ costs, children }: { costs: ReturnType<typeof useJobCosts>; children: (data: JobCosts) => ReactNode }) {
+  if (costs.isError)
+    return (
+      <p className="text-muted-foreground mt-2 text-xs" role="status">
+        What was added in this app could not be read.{' '}
+        <Button className="h-auto p-0 text-xs" onClick={() => void costs.refetch()} variant="link">
+          Try again
+        </Button>
+      </p>
+    );
+  return costs.data ? <div className="mt-3">{children(costs.data)}</div> : null;
 }
 
 function Sum({ label, children }: { label: string; children: ReactNode }) {

@@ -16,11 +16,21 @@ const server = vi.hoisted(() => ({
   job: null as unknown,
   list: null as unknown,
   refuse: null as string | null,
+  /** This app's own time and expenses for the job (2026-12-10): asked of this app, never of Jobber. */
+  costs: null as unknown,
+  costCalls: [] as Array<{ path: string; method: string; body?: unknown }>,
 }));
+const permissions = vi.hoisted(() => ({ granted: new Set<string>(['inspections:read']) }));
+vi.mock('@/lib/auth', () => ({ usePermissions: () => ({ has: (name: string) => permissions.granted.has(name) }) }));
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('next/navigation', () => ({ useSearchParams: () => ({ get: (key: string) => (key === 'id' ? state.id : null) }) }));
 vi.mock('@/lib/api', async (original) => ({
   ...(await original<Record<string, unknown>>()),
-  api: async (path: string, init: { method?: string } = {}) => {
+  api: async (path: string, init: { method?: string; body?: string } = {}) => {
+    if (path.startsWith('/api/v1/admin/job-costs')) {
+      server.costCalls.push({ path, method: init.method ?? 'GET', body: init.body ? JSON.parse(init.body) : undefined });
+      return init.method ? { id: 'saved-1' } : server.costs;
+    }
     server.calls.push({ path, method: init.method ?? 'GET' });
     if (server.refuse) throw new Error(server.refuse);
     return path.includes('/jobs/details') ? server.job : server.list;
@@ -64,6 +74,9 @@ beforeEach(() => {
   server.calls = [];
   server.job = job();
   server.refuse = null;
+  server.costCalls = [];
+  server.costs = { jobberJobId: 'job-1', timeEntries: [], expenses: [], laborCostCents: 0, expenseCents: 0, people: [{ id: 'p-ada', name: 'Ada Lane' }] };
+  permissions.granted = new Set(['inspections:read']);
   server.list = {
     items: [
       {
@@ -121,7 +134,7 @@ describe("one Jobber job's page", () => {
     expect(days.map((link) => link.getAttribute('href'))).toEqual(['/schedule?view=day&date=2026-11-28']);
     expect(screen.getByText('No day yet')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Open in Jobber' }).getAttribute('href')).toBe('https://secure.getjobber.com/jobs/1');
-    expect(screen.getByRole('note').textContent).toContain('changes nothing in Jobber');
+    expect(screen.getByRole('note').textContent).toContain('nothing on this page is sent to Jobber');
   });
 
   it('says what could not be read, instead of showing it as none', async () => {
@@ -251,5 +264,117 @@ describe('the list of jobs', () => {
     server.list = { items: [], page: 1, pageSize: 50, total: 0 };
     mount(<JobsPage />);
     expect(await screen.findByText('No jobs')).toBeTruthy();
+  });
+});
+
+/**
+ * Time and expenses added on the job's page in this app (the office,
+ * 2026-12-10, with Jobber's "Add Time Entry" and "Add Expense": "the other two
+ * here on app in our database"). Asked of this app only: nothing to Jobber.
+ */
+describe("a job's time and expenses added in this app", () => {
+  const withCosts = () => {
+    server.job = job({ costing: { revenue: 200, cost: 50, profit: 150, profitPercent: 75 }, labor: [], expenses: [] });
+    server.costs = {
+      jobberJobId: 'job-1',
+      timeEntries: [
+        {
+          id: 't-1',
+          person: { id: 'p-ada', name: 'Ada Lane' },
+          date: '2026-12-10',
+          startTime: '09:00',
+          endTime: '11:30',
+          minutes: 150,
+          costPerHourCents: 2000,
+          totalCostCents: 5000,
+          jobberVisitId: 'v-1',
+          note: 'Replaced the filter',
+          createdAt: '2026-12-10T18:00:00.000Z',
+        },
+      ],
+      expenses: [
+        {
+          id: 'e-1',
+          date: '2026-12-10',
+          itemName: 'Furnace filter',
+          description: null,
+          totalCents: 2500,
+          accountingCode: 'MAT-01',
+          reimburseTo: { id: 'p-ada', name: 'Ada Lane' },
+          receipt: { fileName: 'receipt.jpg', contentType: 'image/jpeg', sizeBytes: 10 },
+          createdAt: '2026-12-10T18:00:00.000Z',
+        },
+      ],
+      laborCostCents: 5000,
+      expenseCents: 2500,
+      people: [{ id: 'p-ada', name: 'Ada Lane' }],
+    };
+  };
+
+  it('shows them beside Jobber’s, tagged as this app’s, and adds them to the cost, said apart', async () => {
+    withCosts();
+    mount(<JobberJobPage />);
+    await screen.findByText('Replaced the filter');
+    expect(screen.getAllByText('Added in this app')).toHaveLength(2);
+    expect(screen.getByText('Furnace filter')).toBeTruthy();
+    expect(screen.getByText('For First visit')).toBeTruthy();
+    const costs = screen.getByLabelText('Costs');
+    // Jobber's $50 and this app's $75.
+    expect(costs.textContent).toContain('Cost$125.00');
+    expect(costs.textContent).toContain('· in Jobber$50.00');
+    expect(costs.textContent).toContain('· added in this app$75.00');
+    expect(costs.textContent).toContain('Profit$75.00');
+    // No "nothing tracked" over entries that are there.
+    expect(screen.queryByText('No time tracked to this job.')).toBeNull();
+    // Jobber is asked once, for the page; this app once, for its own.
+    expect(server.calls).toHaveLength(1);
+    expect(server.costCalls).toEqual([{ path: '/api/v1/admin/job-costs?jobberJobId=job-1', method: 'GET', body: undefined }]);
+  });
+
+  it('offers no Add, edit or delete to someone who may not manage inspections', async () => {
+    withCosts();
+    mount(<JobberJobPage />);
+    await screen.findByText('Replaced the filter');
+    expect(screen.queryByRole('button', { name: 'Add Time Entry' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Add Expense' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Delete/ })).toBeNull();
+  });
+
+  it('adds a time entry, its hours from the start and end, to this app only', async () => {
+    permissions.granted = new Set(['inspections:read', 'inspections:manage']);
+    mount(<JobberJobPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Add Time Entry' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Employee cost per hour ($)'), { target: { value: '30' } });
+    fireEvent.change(within(dialog).getByLabelText('Start time'), { target: { value: '08:00' } });
+    fireEvent.change(within(dialog).getByLabelText('End time'), { target: { value: '09:30' } });
+    expect((within(dialog).getByLabelText('Hours') as HTMLInputElement).value).toBe('1');
+    expect((within(dialog).getByLabelText('Minutes') as HTMLInputElement).value).toBe('30');
+    expect(dialog.textContent).toContain('Total cost: $45.00');
+
+    // No employee yet: said, and nothing sent.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(within(dialog).getByRole('alert').textContent).toBe('Choose the employee.');
+    expect(server.costCalls.filter((call) => call.method !== 'GET')).toEqual([]);
+  });
+
+  it('adds an expense to this app only, and says what is missing first', async () => {
+    permissions.granted = new Set(['inspections:read', 'inspections:manage']);
+    mount(<JobberJobPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Add Expense' }));
+    const sheet = await screen.findByRole('dialog');
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Save Expense' }));
+    expect(within(sheet).getByRole('alert').textContent).toBe('Give the item name.');
+
+    fireEvent.change(within(sheet).getByLabelText('Item name'), { target: { value: 'Furnace filter' } });
+    fireEvent.change(within(sheet).getByLabelText('Total ($)'), { target: { value: '$45.99' } });
+    fireEvent.change(within(sheet).getByLabelText('Accounting code'), { target: { value: 'MAT-01' } });
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Save Expense' }));
+    await waitFor(() => expect(server.costCalls.some((call) => call.method === 'POST')).toBe(true));
+    const sent = server.costCalls.find((call) => call.method === 'POST')!;
+    expect(sent.path).toBe('/api/v1/admin/job-costs/expenses?jobberJobId=job-1');
+    expect(sent.body).toMatchObject({ itemName: 'Furnace filter', totalCents: 4599, accountingCode: 'MAT-01', reimburseToId: null });
+    // Nothing went to Jobber.
+    expect(server.calls.every((call) => call.method === 'GET')).toBe(true);
   });
 });
