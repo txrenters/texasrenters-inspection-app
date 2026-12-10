@@ -43,6 +43,8 @@ function assignment(
   over: {
     status?: string;
     startedAt?: Date | null;
+    submittedAt?: Date | null;
+    completedAt?: Date | null;
     geofence?: { latitude: number; longitude: number } | null;
   } = {},
 ) {
@@ -51,6 +53,8 @@ function assignment(
       id,
       status: over.status ?? 'SCHEDULED',
       startedAt: over.startedAt ?? null,
+      submittedAt: over.submittedAt ?? null,
+      completedAt: over.completedAt ?? null,
       propertywareBuildingId: building,
       propertywareBuilding: {
         id: building,
@@ -171,6 +175,61 @@ describe('the day of a technician whose phone gives no location', () => {
     ]).dayFor(USER, 'tech', new Date(NOW));
 
     expect(projection.current).toBeNull();
+  });
+});
+
+describe('a Start left behind by a visit finished elsewhere since', () => {
+  // On production a Start at 9:56 never handed in kept a technician "here now"
+  // with 3 h 41 on site, after a work order 74 km away was completed at 12:51.
+  const C = { latitude: 30.2, longitude: -95.6 };
+
+  it('does not keep them at the Start once a visit at another property is finished after it', async () => {
+    const { projection } = await timelineOver([
+      assignment('inspection-a', 'building-a', A, {
+        status: 'IN_PROGRESS',
+        startedAt: new Date(NOW - 221 * MINUTE),
+      }),
+      assignment('work-order-c', 'building-c', C, {
+        status: 'COMPLETED',
+        completedAt: new Date(NOW - 46 * MINUTE),
+      }),
+      assignment('inspection-b', 'building-b', B),
+    ]).dayFor(USER, 'tech', new Date(NOW));
+
+    expect(projection.current).toBeNull();
+  });
+
+  it('keeps them at the Start when the visit finished since is at the same property', async () => {
+    const { projection } = await timelineOver([
+      assignment('inspection-a', 'building-a', A, {
+        status: 'IN_PROGRESS',
+        startedAt: new Date(NOW - 24 * MINUTE),
+      }),
+      assignment('inspection-a2', 'building-a', A, {
+        status: 'TECHNICIAN_SUBMITTED',
+        startedAt: new Date(NOW - 30 * MINUTE),
+        submittedAt: new Date(NOW - 5 * MINUTE),
+      }),
+      assignment('inspection-b', 'building-b', B),
+    ]).dayFor(USER, 'tech', new Date(NOW));
+
+    expect(projection.current).toMatchObject({ placeId: 'building-a', source: 'APP' });
+  });
+
+  it('keeps them at a Start newer than the last visit finished', async () => {
+    const { projection } = await timelineOver([
+      assignment('work-order-c', 'building-c', C, {
+        status: 'COMPLETED',
+        completedAt: new Date(NOW - 60 * MINUTE),
+      }),
+      assignment('inspection-a', 'building-a', A, {
+        status: 'IN_PROGRESS',
+        startedAt: new Date(NOW - 24 * MINUTE),
+      }),
+      assignment('inspection-b', 'building-b', B),
+    ]).dayFor(USER, 'tech', new Date(NOW));
+
+    expect(projection.current).toMatchObject({ placeId: 'building-a', source: 'APP' });
   });
 });
 

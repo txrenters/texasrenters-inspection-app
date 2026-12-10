@@ -127,6 +127,7 @@ const PHONE_ORIGIN_KIND: Record<RouteOriginKind, 'LIVE' | 'LAST_KNOWN' | 'HOME'>
   LIVE: 'LIVE',
   LAST_KNOWN: 'LAST_KNOWN',
   STARTED_VISIT: 'LAST_KNOWN',
+  FINISHED_VISIT: 'LAST_KNOWN',
   OFFICE: 'HOME',
 };
 
@@ -182,7 +183,8 @@ export class TechnicianController {
      *
      * `STARTED_VISIT` goes as `LAST_KNOWN` for the same reason (2026-12-09):
      * a start at the visit they pressed Start on is the last place they are
-     * known to be, and no installed app names the new kind.
+     * known to be, and no installed app names the new kind. So does
+     * `FINISHED_VISIT` (2026-12-10), the last visit they finished.
      *
      * `source` is renamed for the same phones and the same reason: see
      * `PHONE_TIMING_SOURCE`.

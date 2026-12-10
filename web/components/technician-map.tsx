@@ -45,8 +45,14 @@ export interface PlacedByApp {
   latitude: number;
   longitude: number;
   propertyName: string;
-  /** ISO 8601. When they pressed Start. */
-  startedAt: string;
+  /**
+   * STARTED: at the visit they started and have not handed in. FINISHED: at
+   * the last visit they finished, in the app or in Jobber, when that is newer
+   * (2026-12-10). See `placeByApp`.
+   */
+  kind: 'STARTED' | 'FINISHED';
+  /** ISO 8601. When they pressed Start, or when the visit was finished. */
+  at: string;
 }
 
 /**
@@ -1280,11 +1286,13 @@ export function TechnicianMap({
       ))}
 
       {/* Somebody whose phone gives no position worth following, at the
-          address of the visit they pressed Start on. Its own mark, dashed, and
-          it says how it is known -- so nobody reads it as a position. */}
+          address of the visit they pressed Start on, or of the last one they
+          finished. Its own mark, dashed, and it says how it is known -- so
+          nobody reads it as a position. */}
       {placedByApp.map((each) => {
         const picked = each.technicianId === selectedTechnicianId;
-        const since = businessTimeOfDay(each.startedAt);
+        const since = businessTimeOfDay(each.at);
+        const started = each.kind === 'STARTED';
         return (
           <Marker
             anchor="center"
@@ -1300,7 +1308,11 @@ export function TechnicianMap({
             <span
               className="relative block"
               data-placed-by-app={each.technicianId}
-              title={`${each.displayName}: at ${each.propertyName} since ${since}, by the visit they started. Not from GPS.`}
+              title={
+                started
+                  ? `${each.displayName}: at ${each.propertyName} since ${since}, by the visit they started. Not from GPS.`
+                  : `${each.displayName}: last known at ${each.propertyName}, the last visit they finished, at ${since}. Not from GPS.`
+              }
             >
               <AppPlacedPin
                 dim={Boolean(selectedTechnicianId) && !picked}
@@ -1308,10 +1320,12 @@ export function TechnicianMap({
               />
               <MarkerLabel
                 dim={Boolean(selectedTechnicianId) && !picked}
-                note={picked ? 'from Start in the app, not GPS' : null}
+                note={picked ? (started ? 'from Start in the app, not GPS' : 'the last visit they finished, not GPS') : null}
                 text={
                   picked
-                    ? `${firstName(each.displayName)} · here since ${since}`
+                    ? started
+                      ? `${firstName(each.displayName)} · here since ${since}`
+                      : `${firstName(each.displayName)} · finished here ${since}`
                     : `${firstName(each.displayName)} · by the app, no GPS`
                 }
               />

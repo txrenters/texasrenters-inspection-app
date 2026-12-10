@@ -576,10 +576,15 @@ export const OFFICE_ADDRESS = '5225 Katy Fwy, Suite 545, Houston, TX 77007';
  *   gives no location still says where its technician is each time they press
  *   Start: the route ahead was drawn from the office for somebody who had been
  *   at their fifth property for twenty minutes.
+ * - `FINISHED_VISIT` — the last visit they finished, by Submit in the app or
+ *   by completing it in Jobber, when nothing is fresher (2026-12-10). On
+ *   production one technician finished a work order 74 km away at 12:51 and
+ *   the route still ran from the visit they had started at 9:56; another
+ *   finished one at 1:26 and theirs ran from the office.
  * - `OFFICE` — nothing today yet. They have not set off, so the day starts
  *   where the crew sets out from (`OFFICE`).
  */
-export type RouteOriginKind = 'LIVE' | 'LAST_KNOWN' | 'STARTED_VISIT' | 'OFFICE';
+export type RouteOriginKind = 'LIVE' | 'LAST_KNOWN' | 'STARTED_VISIT' | 'FINISHED_VISIT' | 'OFFICE';
 
 /** The visit under way by the app: started, not handed in, and placed on the map. */
 export interface StartedVisit {
@@ -588,6 +593,57 @@ export interface StartedVisit {
   longitude: number;
   /** ISO 8601. When they pressed Start. */
   startedAt: string;
+  /** The property, so a visit finished at the same one later does not move them. */
+  placeId?: string | null;
+}
+
+/** The last visit of the day they finished, in the app or in Jobber, placed on the map. */
+export interface FinishedVisit {
+  inspectionId: string;
+  latitude: number;
+  longitude: number;
+  /** ISO 8601. When it was submitted, or completed in Jobber. */
+  finishedAt: string;
+  placeId?: string | null;
+}
+
+/** Which of the day's witnesses last said where somebody was. */
+export type PlaceWitness = 'POSITION' | 'STARTED' | 'FINISHED';
+
+/**
+ * Which of today's three witnesses to where somebody is spoke last: their
+ * newest position, the visit they started and have not handed in, or the
+ * last visit they finished (2026-12-10). Times are epoch ms; NaN for one
+ * that has nothing to say today.
+ *
+ * The newest wins, and a position wins a tie: it is a measurement, the other
+ * two are paperwork. A visit finished at the property where the open one was
+ * started does not move them -- two inspections at one house, one handed in
+ * -- so the Start still says where they are.
+ *
+ * One rule for the route's start, the day's projection and the map's pin, so
+ * the three never disagree about where somebody is.
+ */
+export function newestWitness(witnesses: {
+  position: number;
+  started: number;
+  finished: number;
+  /** Whether the finished visit is at the property the open one was started at. */
+  finishedWhereStarted?: boolean;
+}): PlaceWitness | null {
+  const { position, started, finished } = witnesses;
+  let app: PlaceWitness | null = null;
+  let appAt = Number.NaN;
+  if (Number.isFinite(started)) {
+    app = 'STARTED';
+    appAt = started;
+  }
+  if (Number.isFinite(finished) && (!app || (finished > appAt && !witnesses.finishedWhereStarted))) {
+    app = 'FINISHED';
+    appAt = finished;
+  }
+  if (Number.isFinite(position) && (!app || position >= appAt)) return 'POSITION';
+  return app;
 }
 
 /**
@@ -622,27 +678,41 @@ export const LIVE_POSITION_WITHIN_MS = 5 * 60_000;
  * minute -- and so does a position newer than the Start, because an inspection
  * can sit unsubmitted for hours after its technician has driven away.
  * `inspectionId` says which visit, so a second Start moves the route's start.
+ *
+ * **So does the last visit they finished** (`finished`, 2026-12-10), by the
+ * same rule: when it is newer than the position and the Start. A work order
+ * completed in Jobber at 12:51 says where they were at 12:51, and an open
+ * Start from 9:56 says less. See `newestWitness`.
  */
 export function chooseRouteOrigin(
   latestFix: { latitude: number; longitude: number; recordedAt: string } | null,
   dayStart: Date,
   now: number = Date.now(),
   started: StartedVisit | null = null,
+  finished: FinishedVisit | null = null,
 ): {
   point: { latitude: number; longitude: number; recordedAt: string | null };
   kind: RouteOriginKind;
-  /** The visit a `STARTED_VISIT` start is at; null for every other kind. */
+  /** The visit a `STARTED_VISIT` or `FINISHED_VISIT` start is at; null for every other kind. */
   inspectionId: string | null;
 } {
+  const today = (at: number) => Number.isFinite(at) && at >= dayStart.getTime() && at <= now;
   const fixAt = latestFix ? Date.parse(latestFix.recordedAt) : Number.NaN;
-  const fixToday = Number.isFinite(fixAt) && fixAt >= dayStart.getTime() && fixAt <= now;
+  const fixToday = today(fixAt);
   const live = fixToday && now - fixAt <= LIVE_POSITION_WITHIN_MS;
 
   const startedAt = started ? Date.parse(started.startedAt) : Number.NaN;
-  const startedToday =
-    Number.isFinite(startedAt) && startedAt >= dayStart.getTime() && startedAt <= now;
+  const finishedAt = finished ? Date.parse(finished.finishedAt) : Number.NaN;
+  const witness = live
+    ? 'POSITION'
+    : newestWitness({
+        position: fixToday ? fixAt : Number.NaN,
+        started: today(startedAt) ? startedAt : Number.NaN,
+        finished: today(finishedAt) ? finishedAt : Number.NaN,
+        finishedWhereStarted: Boolean(started?.placeId && started.placeId === finished?.placeId),
+      });
 
-  if (started && startedToday && !live && (!fixToday || startedAt > fixAt)) {
+  if (witness === 'STARTED' && started) {
     return {
       point: {
         latitude: started.latitude,
@@ -651,6 +721,18 @@ export function chooseRouteOrigin(
       },
       kind: 'STARTED_VISIT',
       inspectionId: started.inspectionId,
+    };
+  }
+
+  if (witness === 'FINISHED' && finished) {
+    return {
+      point: {
+        latitude: finished.latitude,
+        longitude: finished.longitude,
+        recordedAt: finished.finishedAt,
+      },
+      kind: 'FINISHED_VISIT',
+      inspectionId: finished.inspectionId,
     };
   }
 

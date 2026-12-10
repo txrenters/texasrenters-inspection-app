@@ -274,8 +274,9 @@ describe('somebody whose phone gives no location', () => {
       latitude: THEIRS.latitude,
       longitude: THEIRS.longitude,
       propertyName: '2515 Example St',
+      kind: 'STARTED' as const,
       // 9:12 AM in Texas.
-      startedAt: '2026-12-08T15:12:00.000Z',
+      at: '2026-12-08T15:12:00.000Z',
     },
   ];
 
@@ -302,6 +303,17 @@ describe('somebody whose phone gives no location', () => {
     const panel = document.querySelector('[data-hud="APP_OPEN"]');
     expect(panel).toHaveTextContent('No location from Dana’s phone');
     expect(panel).toHaveTextContent('Dana Example · at 2515 Example St');
+  });
+
+  it('says the last visit they finished placed them, when that is newer than any Start', () => {
+    const finished = [{ ...PLACED[0]!, kind: 'FINISHED' as const, at: '2026-12-08T18:51:00.000Z' }];
+    mount({ ...picked('APP_OPEN', { phone: NO_LOCATION }), placedByApp: finished });
+
+    const mark = document.querySelector('[data-placed-by-app="tech-1"]');
+    expect(mark).toHaveTextContent('Dana · finished here 12:51 PM');
+    expect(mark).toHaveTextContent('the last visit they finished, not GPS');
+    expect(mark).not.toHaveTextContent('here since');
+    expect(mark).toHaveAttribute('title', expect.stringContaining('the last visit they finished'));
   });
 
   it('has no panel when the account has never been signed in to', () => {

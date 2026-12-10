@@ -175,8 +175,9 @@ export interface DrawnRoute {
   geometry: LatLngPath;
   computedAt: number;
   /**
-   * Which visit a `STARTED_VISIT` route was drawn from, so that starting the
-   * next one moves the start. Absent for every other kind.
+   * Which visit a `STARTED_VISIT` or `FINISHED_VISIT` route was drawn from, so
+   * that starting or finishing the next one moves the start. Absent for every
+   * other kind.
    */
   originId?: string | null;
 }
@@ -231,7 +232,7 @@ export function needsReroute(
     originKind: RouteOriginKind | null;
     stopIds: readonly string[];
     position: { latitude: number; longitude: number } | null;
-    /** The visit a `STARTED_VISIT` start is at. */
+    /** The visit a `STARTED_VISIT` or `FINISHED_VISIT` start is at. */
     originId?: string | null;
   },
   now: number = Date.now(),
@@ -247,14 +248,18 @@ export function needsReroute(
    */
   const wentQuiet =
     drawn.originKind === 'LIVE' &&
-    (current.originKind === 'LAST_KNOWN' || current.originKind === 'STARTED_VISIT');
+    (current.originKind === 'LAST_KNOWN' ||
+      current.originKind === 'STARTED_VISIT' ||
+      current.originKind === 'FINISHED_VISIT');
   if (drawn.originKind !== current.originKind && !wentQuiet)
     return { reroute: true, reason: 'ORIGIN_CHANGED' };
-  // Started the next visit with the last still open: the start has moved to
-  // another property. Once per Start, never on a timer.
+  // Started the next visit with the last still open, or finished another
+  // (2026-12-10): the start has moved to another property. Once per Start or
+  // finish, never on a timer -- and a finish takes the stop off the list too,
+  // so it is the one redraw that was always going to happen.
   if (
-    drawn.originKind === 'STARTED_VISIT' &&
-    current.originKind === 'STARTED_VISIT' &&
+    (current.originKind === 'STARTED_VISIT' || current.originKind === 'FINISHED_VISIT') &&
+    drawn.originKind === current.originKind &&
     (drawn.originId ?? null) !== (current.originId ?? null)
   )
     return { reroute: true, reason: 'ORIGIN_CHANGED' };
@@ -297,10 +302,12 @@ export function routeProgress(route: {
   origin: { latitude: number; longitude: number } | null;
   geometry: LatLngPath;
 }): number {
-  // From the office, or from the property they are standing in: not started.
+  // From the office, or from the property they are standing in or last
+  // finished at: not started.
   if (
     route.originKind === 'OFFICE' ||
     route.originKind === 'STARTED_VISIT' ||
+    route.originKind === 'FINISHED_VISIT' ||
     !route.origin ||
     route.geometry.length < 2
   )

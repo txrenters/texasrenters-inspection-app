@@ -101,3 +101,40 @@ describe('the day added up', () => {
     expect(actualDayTotals(actualVisits([stop('jobber', {})]))).toBeNull();
   });
 });
+
+describe('a Start left behind (2026-12-10)', () => {
+  // On production a Start at 9:56 never handed in counted 3 h 41 "on site so
+  // far" after a work order 74 km away was completed in Jobber at 12:51.
+  const NOW = Date.parse('2026-12-10T19:37:00Z');
+  const leftOpen = stop('left', { status: 'IN_PROGRESS', startedAt: '2026-12-10T15:56:00Z' });
+  const workOrder = stop('work-order', {
+    propertyName: '10458 Example Ln',
+    status: 'COMPLETED',
+    finishedAt: '2026-12-10T18:51:00Z',
+  });
+
+  it('is not counted on to now once a visit at another property is finished after it', () => {
+    const visits = actualVisits([leftOpen, workOrder], NOW);
+
+    expect(visits.get('left')).toMatchObject({
+      inProgress: true,
+      onSiteSeconds: null,
+      leftFor: { propertyName: '10458 Example Ln', finishedAt: '2026-12-10T18:51:00Z' },
+    });
+    expect(actualDayTotals(visits)?.onSiteSeconds).toBe(0);
+  });
+
+  it('is still counted when the visit finished since is at the same property', () => {
+    const sameHouse = { ...workOrder, buildingId: leftOpen.buildingId };
+    expect(actualVisits([leftOpen, sameHouse], NOW).get('left')).toMatchObject({
+      onSiteSeconds: (3 * 60 + 41) * 60,
+    });
+  });
+
+  it('is still counted when everything finished came before the Start', () => {
+    const before = { ...workOrder, finishedAt: '2026-12-10T15:00:00Z' };
+    const visit = actualVisits([leftOpen, before], NOW).get('left');
+    expect(visit?.onSiteSeconds).toBe((3 * 60 + 41) * 60);
+    expect(visit?.leftFor).toBeUndefined();
+  });
+});

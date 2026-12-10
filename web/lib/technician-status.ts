@@ -2,6 +2,7 @@ import {
   isFinishedStatus,
   isLocationPaused,
   LIVE_NOW_WITHIN_MS,
+  newestWitness,
   technicianMapStatus,
   type AssignedStop,
   type JobberOnlyStop,
@@ -272,6 +273,58 @@ export function startedVisit(stops: readonly AssignedStop[]): AssignedStop | nul
   return newest;
 }
 
+/** The visit of the day finished last, in the app or in Jobber, at a property on the map. */
+export function lastFinishedVisit(stops: readonly AssignedStop[]): AssignedStop | null {
+  let newest: AssignedStop | null = null;
+  for (const stop of stops) {
+    if (!stop.finishedAt || !stop.buildingId || !Number.isFinite(Date.parse(stop.finishedAt))) continue;
+    if (!newest || Date.parse(stop.finishedAt) > Date.parse(newest.finishedAt!)) newest = stop;
+  }
+  return newest;
+}
+
+/** Where the app or Jobber last put somebody, and how it knows. */
+export interface PlaceByApp {
+  /** STARTED: the visit they started and have not handed in. FINISHED: the last one they finished. */
+  kind: 'STARTED' | 'FINISHED';
+  stop: AssignedStop;
+  /** ISO 8601. When they pressed Start, or when the visit was finished. */
+  at: string;
+}
+
+/**
+ * Where somebody is by their visits rather than by GPS, when that is the
+ * newest thing known: the visit they started, or the last one they finished
+ * (2026-12-10) -- by the rule the route's start follows (`newestWitness`).
+ *
+ * A finish at another property after the Start is newer news: on production a
+ * work order completed in Jobber 74 km away at 12:51 left the map saying
+ * "here since 9:56" at a Start nobody had handed in. A position newer than
+ * both wins, and null says so.
+ */
+export function placeByApp(subject: Pick<StatusSubject, 'stops' | 'position'>): PlaceByApp | null {
+  const started = startedVisit(subject.stops);
+  const finished = lastFinishedVisit(subject.stops);
+  const witness = newestWitness({
+    position: subject.position ? Date.parse(subject.position.recordedAt) : Number.NaN,
+    started: started?.startedAt ? Date.parse(started.startedAt) : Number.NaN,
+    finished: finished?.finishedAt ? Date.parse(finished.finishedAt) : Number.NaN,
+    finishedWhereStarted: Boolean(started?.buildingId && started.buildingId === finished?.buildingId),
+  });
+  if (witness === 'STARTED' && started?.startedAt) return { kind: 'STARTED', stop: started, at: started.startedAt };
+  if (witness === 'FINISHED' && finished?.finishedAt) return { kind: 'FINISHED', stop: finished, at: finished.finishedAt };
+  return null;
+}
+
+/** The row's sentence for `placeByApp`: where, since when, and how it is known. */
+export function placedSentence(place: PlaceByApp | null): string | null {
+  if (!place) return null;
+  const time = businessTimeOfDay(place.at);
+  return place.kind === 'STARTED'
+    ? `At ${place.stop.propertyName} since ${time}, by the visit they started.`
+    : `Last known at ${place.stop.propertyName}: finished there at ${time}.`;
+}
+
 /**
  * Why, in full sentences, with nothing cut off: what the row says under the
  * chip. The line used to be one truncated string, and on a 280 pixel column it
@@ -287,11 +340,7 @@ export function statusReasons(
   const name = firstName(subject.displayName);
   const age = positionAge(subject.position, now);
   const problem = trackingProblem(subject.phone?.tracking ?? subject.position?.tracking);
-  const started = startedVisit(subject.stops);
-  const placed =
-    started && started.startedAt
-      ? `At ${started.propertyName} since ${businessTimeOfDay(started.startedAt)}, by the visit they started.`
-      : null;
+  const placed = placedSentence(placeByApp(subject));
 
   switch (status) {
     case 'LIVE_DRIVING':

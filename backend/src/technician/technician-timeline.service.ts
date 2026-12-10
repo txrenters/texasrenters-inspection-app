@@ -3,6 +3,7 @@ import { InspectionStatus } from '@prisma/client';
 import {
   dayTotals,
   driveToPlace,
+  newestWitness,
   projectRemainder,
   type RemainingWork,
   routeProgress,
@@ -19,7 +20,7 @@ import { BUILDING_POSITION_SELECT, propertyPosition } from '../admin/property-po
 import type { AuthenticatedUser } from '../common/auth';
 import { businessDate, businessDayBounds } from '../common/business-day';
 import { PrismaService } from '../common/prisma.service';
-import { RouteService } from '../routing/route.service';
+import { finishedAtOf, isFinished, RouteService } from '../routing/route.service';
 import { TimeTrackingService } from '../time-tracking/time-tracking.service';
 
 /**
@@ -77,9 +78,12 @@ export class TechnicianTimelineService {
         inspection: {
           select: {
             id: true,
-            // A visit started and not handed in is where they are, by the app.
+            // A visit started and not handed in is where they are, by the app,
+            // until one finished somewhere else since says otherwise.
             status: true,
             startedAt: true,
+            submittedAt: true,
+            completedAt: true,
             propertywareBuildingId: true,
             // At the centre the office corrected, as the map's disc and the
             // route's stop are (2026-12-09): the arrival radius was measured
@@ -100,6 +104,8 @@ export class TechnicianTimelineService {
     const unplaceable: string[] = [];
     /** The visit under way by the app: started that day, not handed in. The newest. */
     let started: { placeId: string; startedAt: string } | null = null;
+    /** The last visit finished that day, in the app or in Jobber. */
+    let lastFinished: { placeId: string; at: number } | null = null;
     for (const row of assignments) {
       const building = row.inspection.propertywareBuilding;
       const position = propertyPosition(building);
@@ -129,7 +135,35 @@ export class TechnicianTimelineService {
         (!started || startedAt.toISOString() > started.startedAt)
       )
         started = { placeId: building.id, startedAt: startedAt.toISOString() };
+
+      const finishedAt = isFinished(status) ? finishedAtOf(row.inspection) : null;
+      if (
+        finishedAt !== null &&
+        finishedAt >= start.getTime() &&
+        finishedAt < end.getTime() &&
+        (!lastFinished || finishedAt > lastFinished.at)
+      )
+        lastFinished = { placeId: building.id, at: finishedAt };
     }
+
+    /**
+     * A Start left behind is not where they are (2026-12-10). A visit finished
+     * at another property after it is newer news, by the rule the route's
+     * start follows (`newestWitness`): on production a work order done 74 km
+     * away at 12:51 left the map saying "here since 9:56" at the Start, with
+     * three and a half hours on site and counting.
+     */
+    if (
+      started &&
+      lastFinished &&
+      newestWitness({
+        position: Number.NaN,
+        started: Date.parse(started.startedAt),
+        finished: lastFinished.at,
+        finishedWhereStarted: lastFinished.placeId === started.placeId,
+      }) === 'FINISHED'
+    )
+      started = null;
 
     const fixes = await this.prisma.technicianLocationPing.findMany({
       where: {

@@ -31,9 +31,11 @@ afterEach(() => {
 
 interface Visit {
   id: string;
-  status: 'SCHEDULED' | 'IN_PROGRESS' | 'TECHNICIAN_SUBMITTED';
+  status: 'SCHEDULED' | 'IN_PROGRESS' | 'TECHNICIAN_SUBMITTED' | 'COMPLETED';
   startedAt: Date | null;
   submittedAt: Date | null;
+  /** Completed in Jobber, with nothing pressed in the app. */
+  completedAt?: Date | null;
   latitude: number;
   longitude: number;
   /** The centre the office corrected, when it has. */
@@ -67,7 +69,7 @@ function day(visits: Visit[]) {
             status: each.status,
             startedAt: each.startedAt,
             submittedAt: each.submittedAt,
-            completedAt: null,
+            completedAt: each.completedAt ?? null,
             propertywareBuilding: {
               id: `building-${each.id}`,
               name: `${each.id} address`,
@@ -207,6 +209,83 @@ describe('a route for a phone that gives no location', () => {
 
     expect(route.originKind).toBe('LIVE');
     expect(route.origin).toMatchObject({ latitude: 29.95, longitude: -95.55 });
+  });
+});
+
+describe('a route for somebody who finished a visit since', () => {
+  // On production a work order was completed in Jobber 74 km from a visit
+  // started at 9:56 and never handed in; the route still ran from the Start.
+  it('starts from the visit finished after a Start left open elsewhere', async () => {
+    const completedAt = new Date(NOW - 46 * MINUTE);
+    const { prisma } = day([
+      visit('a', 0, { status: 'IN_PROGRESS', startedAt: new Date(NOW - 221 * MINUTE) }),
+      visit('b', 1, { status: 'COMPLETED', completedAt }),
+      visit('c', 2),
+    ]);
+    const { client } = router();
+
+    const route = await serviceFor(prisma, client).planDay('org', 'tech', DAY);
+
+    expect(route.originKind).toBe('FINISHED_VISIT');
+    expect(route.origin).toEqual({ latitude: 29.71, longitude: -95.5, recordedAt: completedAt.toISOString() });
+  });
+
+  it('starts from the visit they handed in, not the office, on a day with no position', async () => {
+    const submittedAt = new Date(NOW - 11 * MINUTE);
+    const { prisma } = day([
+      visit('a', 0, { status: 'TECHNICIAN_SUBMITTED', startedAt: new Date(NOW - 60 * MINUTE), submittedAt }),
+      visit('b', 1),
+    ]);
+    const { client } = router();
+
+    const route = await serviceFor(prisma, client).planDay('org', 'tech', DAY);
+
+    expect(route.originKind).toBe('FINISHED_VISIT');
+    expect(route.origin).toMatchObject({ latitude: 29.7, longitude: -95.5 });
+  });
+
+  it('starts from the newest finished, and not from one finished on another day', async () => {
+    const { prisma } = day([
+      visit('a', 0, { status: 'COMPLETED', completedAt: new Date(NOW - 26 * 60 * MINUTE) }),
+      visit('b', 1, { status: 'COMPLETED', completedAt: new Date(NOW - 90 * MINUTE) }),
+      visit('c', 2, { status: 'COMPLETED', completedAt: new Date(NOW - 30 * MINUTE) }),
+      visit('d', 3),
+    ]);
+    const { client } = router();
+
+    const route = await serviceFor(prisma, client).planDay('org', 'tech', DAY);
+
+    expect(route.origin).toMatchObject({ latitude: 29.72, longitude: -95.5 });
+  });
+
+  it('prefers a position newer than the finish', async () => {
+    const { prisma, state } = day([
+      visit('a', 0, { status: 'COMPLETED', completedAt: new Date(NOW - 46 * MINUTE) }),
+      visit('b', 1),
+    ]);
+    state.ping = { latitude: 29.95, longitude: -95.55, recordedAt: new Date(NOW - 20 * MINUTE) };
+    const { client } = router();
+
+    const route = await serviceFor(prisma, client).planDay('org', 'tech', DAY);
+
+    expect(route.originKind).toBe('LAST_KNOWN');
+  });
+});
+
+describe('what the finished-visit start costs', () => {
+  it('draws once per finish, the draw the stop leaving the list always cost', async () => {
+    const { prisma, state } = day([visit('a', 0), visit('b', 1), visit('c', 2)]);
+    const { client, calls } = router();
+    const service = serviceFor(prisma, client);
+
+    await everybodyAsksFor(service, 10);
+    expect(calls.matrix).toBe(1);
+
+    // Completed in Jobber, nothing pressed in the app: one draw, from there.
+    state.visits[0] = { ...state.visits[0]!, status: 'COMPLETED', completedAt: new Date(clock) };
+    await everybodyAsksFor(service, 60);
+    expect(calls.matrix).toBe(2);
+    expect((await service.planDay('org', 'tech', DAY)).originKind).toBe('FINISHED_VISIT');
   });
 });
 
