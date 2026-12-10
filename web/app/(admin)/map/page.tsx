@@ -608,19 +608,16 @@ export default function TechnicianMapPage() {
   const pickedStatus = picked ? (statuses.get(picked.technicianId) ?? 'OFFLINE') : null;
 
   /**
-   * The picked technician's day, with a stay at the property they are still
-   * standing at counted to now (`readingToNow`), so the panel's figures and the
-   * number on the map say what the visit's card and the box on the map say.
+   * The picked technician's day, with the stay at the property they are still
+   * at counted as far as the visit's card counts it (`readingToNow`), so the
+   * panel's figures and the number on the map say what the card and the box
+   * on the map say. Both come from the one response, and change with it.
    */
   const pickedTimeline = useMemo(() => {
     if (!timeline.data) return null;
-    const reading = readingToNow(timeline.data.reading ?? null, {
-      live,
-      now,
-      driving: pickedStatus === 'LIVE_DRIVING',
-    });
+    const reading = readingToNow(timeline.data.reading ?? null, timeline.data.projection?.current);
     return reading === (timeline.data.reading ?? null) ? timeline.data : { ...timeline.data, reading };
-  }, [timeline.data, live, now, pickedStatus]);
+  }, [timeline.data]);
 
   /**
    * Only the picked technician's day on the map (the office, 2026-12-08: "it

@@ -596,17 +596,12 @@ export function TechnicianDayPanel({
                   {/* An old position is not followed: the map frames the day
                       instead of flying to where they were last week. Nor is
                       today's, on a day that is over. */}
-                  {/* Short, beside "Add visit" in half the panel: "Show <name>’s
-                      Wed, Dec 9" ran under it on production (2026-12-10). The panel
-                      already names who and when. */}
+                  {/* Short enough for half the panel, beside "Add visit": "Show
+                      <name>’s Wed, Dec 9" ran under it, and "Show Wed, De…" and
+                      "Following on m…" were cut off (production, 2026-12-10).
+                      The panel already names who and which day. */}
                   <span className="truncate">
-                    {!live
-                      ? `Show ${dateLabel}`
-                      : followable
-                        ? following
-                          ? 'Following on map'
-                          : 'Follow on map'
-                        : `Show ${name}’s day`}
+                    {live && followable ? (following ? 'Following' : 'Follow') : 'Show day'}
                   </span>
                 </Button>
               ) : null}
