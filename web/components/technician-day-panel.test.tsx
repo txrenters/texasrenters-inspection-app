@@ -656,7 +656,7 @@ describe('following the technician on the map', () => {
     const onFocusTechnician = vi.fn();
     const { rerender } = day([STOP], { onFocusTechnician });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Follow on map' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Follow' }));
     expect(onFocusTechnician).toHaveBeenCalledWith('tech-1');
 
     rerender(
@@ -670,7 +670,7 @@ describe('following the technician on the map', () => {
         status="LIVE_STILL"
       />,
     );
-    expect(screen.getByRole('button', { name: 'Following on map' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Following' })).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('shows the day instead, for somebody whose position is old: the map never flies to last week', () => {
@@ -681,7 +681,7 @@ describe('following the technician on the map', () => {
     });
 
     expect(screen.queryByRole('button', { name: /Follow/ })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Show Ernie’s day' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Show day' }));
     expect(onFocusTechnician).toHaveBeenCalledWith('tech-1');
   });
 });
@@ -839,7 +839,7 @@ describe('a technician whose phone gives no location', () => {
     day([STARTED], { entryOver: { phone: open, position: null }, onFocusTechnician: vi.fn() });
 
     expect(screen.queryByRole('button', { name: /Follow/ })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Show Ernie’s day' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Show day' })).toBeEnabled();
   });
 
   it('is plain, not a warning, when the phone stopped for the day by the office rule', () => {
@@ -1069,9 +1069,9 @@ describe('the day in four kinds of time', () => {
 
     expect(screen.getByText('Day over')).toBeInTheDocument();
     expect(screen.getAllByText('Last at work 10:30 AM').length).toBeGreaterThan(0);
-    expect(screen.queryByRole('button', { name: /Follow on map/ })).not.toBeInTheDocument();
-    // Short enough to sit beside "Add visit": "Show <name>’s Wed, Dec 9" ran under it (2026-12-10).
-    expect(screen.getByRole('button', { name: 'Show Dec 1, 2026' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Follow/ })).not.toBeInTheDocument();
+    // Short enough to fit beside "Add visit": "Show Wed, De…" was cut off (2026-12-10).
+    expect(screen.getByRole('button', { name: 'Show day' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Open today' }));
     expect(onOpenToday).toHaveBeenCalled();
   });

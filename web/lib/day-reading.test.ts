@@ -1,4 +1,4 @@
-import type { AssignedStop, DayReading, DayStretch } from '@texasrenters/shared';
+import type { AssignedStop, CurrentVisit, DayReading, DayStretch } from '@texasrenters/shared';
 import { describe, expect, it } from 'vitest';
 
 import { labelsThatFit } from '@/components/map-portfolio';
@@ -214,37 +214,50 @@ describe('the trail in the four kinds', () => {
 });
 
 /**
- * Production, 2026-12-10: "On site 23 min" from the last position at 8:26,
- * beside a card and a map box saying 28 min to 8:31.
+ * Production, 2026-12-10: "On site 41 min" from the last position at 8:44,
+ * beside a visit card and a map box saying 1 hr 21 min -- the phone indoors
+ * and quiet, the technician still there.
  */
 describe('a stay at the property they are still at', () => {
   const stillThere = (): DayReading => ({
-    ...reading([stretch('ONSITE', 0, 23, { placeId: 'b-a' })]),
-    totals: { onSiteSeconds: 23 * 60, drivingSeconds: 0, stopSeconds: 0, generalSeconds: 0, stops: 0 },
+    ...reading([stretch('DRIVING', -20, 0), stretch('ONSITE', 0, 41, { placeId: 'b-a' })]),
+    totals: { onSiteSeconds: 41 * 60, drivingSeconds: 20 * 60, stopSeconds: 0, generalSeconds: 0, stops: 0 },
   });
-  const fiveLater = T0 + 28 * 60_000;
-
-  it('runs to now, on the figures and on the stretch', () => {
-    const now = readingToNow(stillThere(), { live: true, now: fiveLater, driving: false })!;
-
-    expect(now.totals.onSiteSeconds).toBe(28 * 60);
-    expect(now.stretches[0]).toMatchObject({ endedAt: at(28), seconds: 28 * 60 });
-    expect(placesInOrder(now)[0]!.onSiteSeconds).toBe(28 * 60);
+  /** The visit under way as the card counts it: arrived at 0, counted at 81 minutes. */
+  const underWay = (over: Partial<CurrentVisit> = {}): CurrentVisit => ({
+    placeId: 'b-a',
+    inspectionIds: ['i-a'],
+    arrivedAt: at(0),
+    source: 'TRAIL',
+    onSiteSeconds: 81 * 60,
+    remainingSeconds: 0,
+    ...over,
   });
 
-  it('is left as it was read on a day that is over, while driving, or once the last position is old', () => {
+  it('runs to the moment the card counts to, however old the last position is', () => {
+    const now = readingToNow(stillThere(), underWay())!;
+
+    expect(now.totals.onSiteSeconds).toBe(81 * 60);
+    expect(now.totals.drivingSeconds).toBe(20 * 60);
+    expect(now.stretches[1]).toMatchObject({ startedAt: at(0), endedAt: at(81), seconds: 81 * 60 });
+    expect(placesInOrder(now)[0]!.onSiteSeconds).toBe(81 * 60);
+  });
+
+  it('is left as it was read with no visit under way: a day that is over, or one with nothing on the card', () => {
     const day = stillThere();
 
-    expect(readingToNow(day, { live: false, now: fiveLater, driving: false })).toBe(day);
-    expect(readingToNow(day, { live: true, now: fiveLater, driving: true })).toBe(day);
-    expect(readingToNow(day, { live: true, now: T0 + 40 * 60_000, driving: false })).toBe(day);
+    expect(readingToNow(day, null)).toBe(day);
+    expect(readingToNow(day, undefined)).toBe(day);
   });
 
-  it('never stretches a drive or a silence: only a stay at a property', () => {
+  it('never stretches a stay somewhere else, a drive, or a stay the card counts no further than', () => {
+    const day = stillThere();
     const drive = reading([stretch('ONSITE', 0, 10, { placeId: 'b-a' }), stretch('DRIVING', 10, 23)]);
 
-    expect(readingToNow(drive, { live: true, now: fiveLater, driving: false })).toBe(drive);
-    expect(readingToNow(null, { live: true, now: fiveLater, driving: false })).toBeNull();
+    expect(readingToNow(day, underWay({ placeId: 'b-b' }))).toBe(day);
+    expect(readingToNow(drive, underWay())).toBe(drive);
+    expect(readingToNow(day, underWay({ onSiteSeconds: 41 * 60 }))).toBe(day);
+    expect(readingToNow(null, underWay())).toBeNull();
   });
 });
 

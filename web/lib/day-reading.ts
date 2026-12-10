@@ -1,4 +1,4 @@
-import type { AssignedStop, DayReading, DayReadingPlace, DayStretch } from '@texasrenters/shared';
+import type { AssignedStop, CurrentVisit, DayReading, DayReadingPlace, DayStretch } from '@texasrenters/shared';
 import { haversineMeters, isFinishedStatus } from '@texasrenters/shared';
 
 /**
@@ -267,32 +267,31 @@ export function trailByKind(
 }
 
 /**
- * The day's properties in the order they were first reached, each with all
- * its time on site that day: the numbers the map writes beside them.
- */
-/**
  * The reading as it stands now, for a technician still at the property they
- * were last read at: that stay runs to now.
+ * were last read at: that stay runs to the moment the visit's card counts to.
  *
- * The reading ends at the phone's last position, and an iPhone standing still
- * sends none for a while. On production, 2026-12-10, the panel said "On site
- * 23 min" from the last position at 8:26, while the visit's own card and the
- * box on the map said 28 min to 8:31. Counted to now, the figures, the bar and
- * the number on the map say what the card says.
+ * The reading ends at the phone's last position, and an iPhone indoors sends
+ * none for most of a visit. The visit's card and the box on the map count the
+ * visit under way to now, however old that position is (`projectRemainder`'s
+ * `current`). A first rule that stopped at fifteen minutes left the panel
+ * saying "On site 41 min" from the last position at 8:44, beside a card and a
+ * box saying 1 hr 21 min (production, 2026-12-10).
  *
- * Only on a day that is still going, when they are not driving, and the last
- * position is under fifteen minutes old -- the panel's own word for "here
- * now". Otherwise the reading as it came: a stay that ended is not stretched.
+ * So it follows the card exactly: only when the card has a visit under way,
+ * at the place of the reading's last stay, and only up to the moment the card
+ * was counted at -- the two are read together and move together. Otherwise
+ * the reading as it came: a stay that ended is not stretched, and a day that
+ * is over has no visit under way.
  */
 export function readingToNow(
   reading: DayReading | null,
-  { live, now, driving }: { live: boolean; now: number; driving: boolean },
+  current: CurrentVisit | null | undefined,
 ): DayReading | null {
   const last = reading?.stretches[reading.stretches.length - 1];
-  if (!reading || !last || !live || driving || last.kind !== 'ONSITE') return reading;
-  const since = now - Date.parse(last.endedAt);
-  if (!(since > 0 && since < HERE_NOW_MS)) return reading;
-  const extra = Math.floor(since / 1000);
+  if (!reading || !last || !current || last.kind !== 'ONSITE' || last.placeId !== current.placeId) return reading;
+  const until = Date.parse(current.arrivedAt) + current.onSiteSeconds * 1000;
+  const extra = Math.floor((until - Date.parse(last.endedAt)) / 1000);
+  if (!(extra > 0)) return reading;
   return {
     ...reading,
     stretches: [
@@ -306,6 +305,10 @@ export function readingToNow(
 /** How fresh the last position at a property has to be for them to be there now. */
 export const HERE_NOW_MS = 15 * 60_000;
 
+/**
+ * The day's properties in the order they were first reached, each with all
+ * its time on site that day: the numbers the map writes beside them.
+ */
 export function placesInOrder(
   reading: DayReading,
 ): { place: DayReadingPlace; order: number; onSiteSeconds: number }[] {
