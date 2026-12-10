@@ -270,6 +270,42 @@ export function trailByKind(
  * The day's properties in the order they were first reached, each with all
  * its time on site that day: the numbers the map writes beside them.
  */
+/**
+ * The reading as it stands now, for a technician still at the property they
+ * were last read at: that stay runs to now.
+ *
+ * The reading ends at the phone's last position, and an iPhone standing still
+ * sends none for a while. On production, 2026-12-10, the panel said "On site
+ * 23 min" from the last position at 8:26, while the visit's own card and the
+ * box on the map said 28 min to 8:31. Counted to now, the figures, the bar and
+ * the number on the map say what the card says.
+ *
+ * Only on a day that is still going, when they are not driving, and the last
+ * position is under fifteen minutes old -- the panel's own word for "here
+ * now". Otherwise the reading as it came: a stay that ended is not stretched.
+ */
+export function readingToNow(
+  reading: DayReading | null,
+  { live, now, driving }: { live: boolean; now: number; driving: boolean },
+): DayReading | null {
+  const last = reading?.stretches[reading.stretches.length - 1];
+  if (!reading || !last || !live || driving || last.kind !== 'ONSITE') return reading;
+  const since = now - Date.parse(last.endedAt);
+  if (!(since > 0 && since < HERE_NOW_MS)) return reading;
+  const extra = Math.floor(since / 1000);
+  return {
+    ...reading,
+    stretches: [
+      ...reading.stretches.slice(0, -1),
+      { ...last, endedAt: new Date(Date.parse(last.endedAt) + extra * 1000).toISOString(), seconds: last.seconds + extra },
+    ],
+    totals: { ...reading.totals, onSiteSeconds: reading.totals.onSiteSeconds + extra },
+  };
+}
+
+/** How fresh the last position at a property has to be for them to be there now. */
+export const HERE_NOW_MS = 15 * 60_000;
+
 export function placesInOrder(
   reading: DayReading,
 ): { place: DayReadingPlace; order: number; onSiteSeconds: number }[] {

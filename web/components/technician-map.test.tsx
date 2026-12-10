@@ -20,6 +20,9 @@ import type { RowStatus } from '@/lib/technician-status';
  * test, and no marker said what its row said.
  */
 
+/** The map the label fit reads where points fall on, when a test gives it one. */
+const labelMap = vi.hoisted(() => ({ current: undefined as unknown }));
+
 // No WebGL here: a marker is a plain element, clicked as the map would click it.
 vi.mock('react-map-gl/mapbox', () => ({
   default: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
@@ -42,7 +45,7 @@ vi.mock('react-map-gl/mapbox', () => ({
   ),
   Popup: ({ children }: { children?: React.ReactNode }) => <div data-testid="popup">{children}</div>,
   Source: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
-  useMap: () => ({ current: undefined }),
+  useMap: () => labelMap,
 }));
 vi.mock('mapbox-gl/dist/mapbox-gl.css', () => ({}));
 vi.mock('@/components/mapbox-token', () => ({ MAPBOX_TOKEN: 'pk.test', mapboxTokenProblem: () => null }));
@@ -361,6 +364,34 @@ describe('the picked technician’s day on the map', () => {
 
     expect(document.querySelector('[data-reached="1"]')).toHaveTextContent(`1·${ALSO_THEIRS.name}·55 min`);
     expect(document.querySelector('[data-reached="2"]')).toHaveTextContent(`2·${THEIRS.name}·40 min`);
+  });
+
+  /** Production, 2026-12-10: the first property's label was hidden under the second's, a few streets away. */
+  it('keeps only the number of a label that would cover the one before it', () => {
+    // Every point falls in one place on the screen. Whatever else the page
+    // asks of the map -- the camera, the tilt -- is answered with nothing.
+    labelMap.current = new Proxy(
+      {},
+      {
+        get: (_, key) =>
+          key === 'project'
+            ? () => ({ x: 100, y: 100 })
+            : key === 'getContainer'
+              ? () => document.createElement('div')
+              : key === 'getCanvas'
+                ? () => ({ width: 0, height: 0 })
+                : () => undefined,
+      },
+    );
+    try {
+      mount({ ...picked('LIVE_STILL'), reading });
+
+      expect(document.querySelector('[data-reached="1"]')).toHaveTextContent(`1·${ALSO_THEIRS.name}·55 min`);
+      expect(document.querySelector('[data-reached="2"]')).toHaveAttribute('data-whole', 'false');
+      expect(document.querySelector('[data-reached="2"]')).toHaveTextContent(/^2$/);
+    } finally {
+      labelMap.current = undefined;
+    }
   });
 
   it('says a day that is over has no live arrow or speed, instead of the panel along the bottom', () => {

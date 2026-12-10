@@ -44,10 +44,21 @@ export const statusLabel = (status: string) => STATUS_MAP[status]?.label ?? huma
  * the page, 2026-12-09).
  */
 export function dayDuration(seconds: number) {
-  const minutes = Math.max(1, Math.round(seconds / 60));
+  return minutesText(Math.max(1, Math.round(seconds / 60)));
+}
+
+function minutesText(minutes: number) {
   if (minutes < 60) return `${minutes} min`;
   return `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, '0')}`;
 }
+
+/**
+ * The whole minutes a kind of time is shown as: none is none, and any at all
+ * is at least one. The sum is of these, so it adds up on the page -- adding
+ * the seconds and rounding once gave "1 h 01 + 27 min + 26 min = 1 h 53"
+ * (production, 2026-12-10), and a kind with none read "1 min".
+ */
+export const shownMinutes = (seconds: number) => (seconds > 0 ? Math.max(1, Math.round(seconds / 60)) : 0);
 
 const time = (iso: string | null | undefined) => businessTimeOfDay(iso ?? null) ?? '–';
 
@@ -82,7 +93,16 @@ export function DayReadingFigures({ reading, live }: { reading: DayReading; live
   const last = reading.stretches[reading.stretches.length - 1];
   if (!first || !last) return null;
   const { onSiteSeconds, drivingSeconds, stopSeconds, generalSeconds, stops } = reading.totals;
-  const total = onSiteSeconds + drivingSeconds + stopSeconds + generalSeconds;
+  const kinds = (
+    [
+      ['ONSITE', onSiteSeconds, null],
+      ['DRIVING', drivingSeconds, null],
+      ['STOP', stopSeconds, stops],
+      ['GENERAL', generalSeconds, null],
+    ] as const
+  ).map(([kind, seconds, count]) => ({ kind, count, minutes: shownMinutes(seconds) }));
+  const had = kinds.filter((each) => each.minutes > 0);
+  const total = had.reduce((sum, each) => sum + each.minutes, 0);
   const setOff = reading.firstFixAt ? Date.parse(reading.firstFixAt) : Number.NaN;
   const beforeFirst = Number.isFinite(setOff) ? (Date.parse(first.startedAt) - setOff) / 1000 : 0;
 
@@ -97,7 +117,7 @@ export function DayReadingFigures({ reading, live }: { reading: DayReading; live
         <div className="text-muted-foreground mt-1 flex justify-between gap-2 text-[11px] tabular-nums">
           <span>{time(first.startedAt)}, first job</span>
           <span>
-            {dayDuration(total)}
+            {minutesText(Math.max(1, total))}
             {live ? ' so far' : ''}
           </span>
           <span>{live ? 'now' : time(last.endedAt)}</span>
@@ -105,33 +125,33 @@ export function DayReadingFigures({ reading, live }: { reading: DayReading; live
       </div>
 
       <dl className="grid grid-cols-2 gap-x-3 gap-y-2.5">
-        {(
-          [
-            ['ONSITE', onSiteSeconds, null],
-            ['DRIVING', drivingSeconds, null],
-            ['STOP', stopSeconds, stops],
-            ['GENERAL', generalSeconds, null],
-          ] as const
-        ).map(([kind, seconds, count]) => (
+        {kinds.map(({ kind, count, minutes }) => (
           <div className="min-w-0" key={kind}>
             <dt className={`${SECTION_LABEL} flex items-center gap-1.5 whitespace-nowrap`}>
               <span aria-hidden className={cn('size-2 shrink-0 rounded-[2px]', KIND[kind].swatch)} />
               {KIND[kind].label}
               {count !== null ? ` · ${count}` : ''}
             </dt>
-            <dd className="font-mono text-sm font-medium tabular-nums">{seconds > 0 ? dayDuration(seconds) : '–'}</dd>
+            <dd className="font-mono text-sm font-medium tabular-nums">{minutes > 0 ? minutesText(minutes) : '–'}</dd>
             <dd className="text-muted-foreground text-[11px] leading-snug">{KIND[kind].caption}</dd>
           </div>
         ))}
       </dl>
 
-      <p className="text-muted-foreground text-xs leading-relaxed">
-        The four add up to the day: {dayDuration(onSiteSeconds)} + {dayDuration(drivingSeconds)} +{' '}
-        {dayDuration(stopSeconds)} + {dayDuration(generalSeconds)} = {dayDuration(total)}.
-        {beforeFirst >= 60
-          ? ` Set off ${time(reading.firstFixAt)}; the ${dayDuration(beforeFirst)} to the first job is not counted, as on the timesheet.`
-          : ''}
-      </p>
+      {had.length > 1 || beforeFirst >= 60 ? (
+        <p className="text-muted-foreground text-xs leading-relaxed">
+          {/* Only the kinds the day had: one alone needs no sum. */}
+          {had.length > 1
+            ? `${had.length === 4 ? 'The four add' : 'They add'} up to the day: ${had
+                .map((each) => minutesText(each.minutes))
+                .join(' + ')} = ${minutesText(total)}.`
+            : ''}
+          {had.length > 1 && beforeFirst >= 60 ? ' ' : ''}
+          {beforeFirst >= 60
+            ? `Set off ${time(reading.firstFixAt)}; the ${dayDuration(beforeFirst)} to the first job is not counted, as on the timesheet.`
+            : ''}
+        </p>
+      ) : null}
     </div>
   );
 }
