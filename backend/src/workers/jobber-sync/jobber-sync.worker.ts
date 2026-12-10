@@ -498,7 +498,13 @@ export class JobberSyncWorker {
 
       await this.prisma.jobberConnection.update({
         where: { organizationId },
-        data: { lastSyncCompletedAt: new Date(), lastSyncVisitCount: result.visitsSeen },
+        data: {
+          lastSyncCompletedAt: new Date(),
+          lastSyncVisitCount: result.visitsSeen,
+          // What the pages measure "left Jobber's day" from, kept until the
+          // next full run finishes: a run under way has not read everything yet.
+          ...(!over && !result.truncated ? { lastCompletedSyncStartedAt: startedAt } : {}),
+        },
       });
       return result;
     } catch (error) {

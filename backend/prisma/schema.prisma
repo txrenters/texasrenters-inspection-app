@@ -2950,6 +2950,14 @@ model JobberConnection {
   /// running, did the last one work", and that is these four columns.
   lastSyncStartedAt      DateTime?
   lastSyncCompletedAt    DateTime?
+  /// When the last run that read the whole rolling window to the end started
+  /// (2026-12-10). A stored visit not read since then has left Jobber's day.
+  /// Kept apart from `lastSyncStartedAt`, which moves the moment the next run
+  /// begins: read from that pair, every visit ever stored for a day came back
+  /// while a run was going, and the technician map showed a day of 4 visits
+  /// as 22 until the run finished. Not written by a backfill or a run cut
+  /// short, as neither read everything it would call gone.
+  lastCompletedSyncStartedAt DateTime?
   /// Sanitized. Never the provider body, which echoes the request.
   lastSyncError          String?
   lastSyncVisitCount     Int?

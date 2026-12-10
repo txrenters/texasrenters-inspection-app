@@ -43,9 +43,10 @@ export interface JobberMapWorkInput {
   /** Jobber property id -> the building it is linked to. */
   buildingOfProperty: Map<string, string>;
   /**
-   * When the last completed sync started. A visit it did not touch has left
-   * Jobber's day (deleted, or moved to Unscheduled). Null when no completed run
-   * gives a basis to say so.
+   * When the last run that read the whole rolling window started (stored, so a
+   * run under way does not move it). A visit it did not touch has left Jobber's
+   * day (deleted, or moved to Unscheduled). Null when no such run gives a basis
+   * to say so.
    */
   lastCompletedSyncStartedAt: Date | null;
 }

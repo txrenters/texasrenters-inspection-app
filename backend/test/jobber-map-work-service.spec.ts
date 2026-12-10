@@ -9,15 +9,17 @@ import { JobberDayService } from '../src/integrations/jobber/jobber-day.service'
 const MOSES = { id: 't-moses', displayName: 'Moses R.', email: 'moses@example.test' };
 const seen = new Date('2026-12-03T20:45:03Z');
 
-function service({ visits = [] as unknown[], inspections = [] as unknown[] } = {}) {
+/** The connection as it stands while the 20:50 run is still going; the 20:45 run read the whole window. */
+const midRun = {
+  lastSyncStartedAt: new Date('2026-12-03T20:50:00Z'),
+  lastSyncCompletedAt: new Date('2026-12-03T20:45:06Z'),
+  lastCompletedSyncStartedAt: new Date('2026-12-03T20:45:00Z'),
+};
+
+function service({ visits = [] as unknown[], inspections = [] as unknown[], connection = midRun as object } = {}) {
   const prisma = {
     userProfile: { findMany: jest.fn().mockResolvedValue([MOSES]) },
-    jobberConnection: {
-      findUnique: jest.fn().mockResolvedValue({
-        lastSyncStartedAt: new Date('2026-12-03T20:45:00Z'),
-        lastSyncCompletedAt: new Date('2026-12-03T20:45:06Z'),
-      }),
-    },
+    jobberConnection: { findUnique: jest.fn().mockResolvedValue(connection) },
     $queryRaw: jest.fn().mockResolvedValue((visits as Array<{ jobberVisitId: string }>).map((row) => ({ jobberVisitId: row.jobberVisitId }))),
     jobberVisitImport: { findMany: jest.fn().mockResolvedValue(visits) },
     jobberPropertyLink: {
@@ -102,6 +104,32 @@ describe("the technician map's read of Jobber's day", () => {
     expect(work.size).toBe(0);
     expect(prisma.jobberVisitImport.findMany).not.toHaveBeenCalled();
     expect(prisma.inspection.findMany).not.toHaveBeenCalled();
+  });
+
+  it('while a run is going, leaves off a visit the last full run did not read (2026-12-10)', async () => {
+    // On production a day of 4 visits showed as 22 until the run finished:
+    // visits unscheduled in the console, ignored here and read no more.
+    const { days } = service({
+      visits: [
+        stored('v-turnover'),
+        stored('v-unscheduled', { status: 'IGNORED', lastAttemptAt: new Date('2026-12-02T15:00:00Z') }),
+      ],
+    });
+
+    const work = await days.jobberWorkByTechnician('org-1', new Date('2026-12-03T18:00:00Z'));
+
+    expect(work.get(MOSES.id)?.visits.map((visit) => visit.jobberVisitId)).toEqual(['v-turnover']);
+  });
+
+  it('keeps every stored visit until a run has read the whole window', async () => {
+    const { days } = service({
+      visits: [stored('v-turnover', { lastAttemptAt: new Date('2026-12-02T15:00:00Z') })],
+      connection: { lastSyncStartedAt: new Date('2026-12-03T20:50:00Z'), lastSyncCompletedAt: null, lastCompletedSyncStartedAt: null },
+    });
+
+    const work = await days.jobberWorkByTechnician('org-1', new Date('2026-12-03T18:00:00Z'));
+
+    expect(work.get(MOSES.id)?.visits).toHaveLength(1);
   });
 });
 
