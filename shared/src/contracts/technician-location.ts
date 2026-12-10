@@ -219,6 +219,27 @@ export interface TechnicianPosition {
    * when it has not reported since the API started.
    */
   tracking?: ReportedTrackingStatus | null;
+  /**
+   * Every fix of the upload this position came in, oldest first. On a
+   * position pushed over the socket only; absent over HTTP (2026-12-10).
+   *
+   * The position is the newest of them, and it was all the map ever got. The
+   * map draws the driven line on to the marker between fetches of the trail,
+   * a minute apart, and with only the newest fix that stretch was one straight
+   * line: 1.2 km of it at highway speed on production, across a park where
+   * the road curved. With these the line bends where the road does.
+   */
+  fixes?: LiveFix[];
+}
+
+/** A fix as the map's live line needs it: where, when, how sure, and how fast. */
+export interface LiveFix {
+  latitude: number;
+  longitude: number;
+  recordedAt: string;
+  accuracyMeters: number | null;
+  /** The phone's own speed, which tells a drive from a phone wandering indoors. */
+  speedMetersPerSecond: number | null;
 }
 
 /**

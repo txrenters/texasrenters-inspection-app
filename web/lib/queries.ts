@@ -101,6 +101,7 @@ import type {
   JobberPropertyLink,
   JobberSyncResult,
   JobberVisitImport,
+  LiveFix,
 } from '@texasrenters/shared';
 import { allPropertywareEntities } from '@texasrenters/shared';
 import {
@@ -200,6 +201,7 @@ export const keys = {
   inspectionFindings: (id: string, page: number, reviewStatus: string, kind = 'ALL') =>
     ['admin', 'inspection', id, 'findings', page, reviewStatus, kind] as const,
   technicianLocations: ['technician-locations'] as const,
+  technicianLiveFixes: ['technician-live-fixes'] as const,
   technicianPhones: ['technician-phones'] as const,
   propertyLocations: ['property-locations'] as const,
   technicianRoute: (id: string, date: string) => ['technician-route', id, date] as const,
@@ -1008,6 +1010,33 @@ export const useTechnicianLocations = (enabled = true) =>
     refetchInterval: 60_000,
     enabled,
   });
+/** The fixes that came over the socket for each technician, by technician id. */
+export type LiveFixesByTechnician = Readonly<Record<string, readonly LiveFix[]>>;
+
+const NO_LIVE_FIXES: LiveFixesByTechnician = {};
+
+/**
+ * Each technician's fixes from the last few minutes, as they came over the
+ * socket: what the map draws the live end of their line through, between
+ * fetches of the trail (2026-12-10). See `withLiveFixes`.
+ *
+ * Never fetched -- there is nothing to ask the server for that the trail does
+ * not already hold. `realtime.tsx` writes it as each position arrives; this
+ * only reads it, and hands back what is held rather than emptying it.
+ */
+export const useTechnicianLiveFixes = (enabled = true): LiveFixesByTechnician => {
+  const queryClient = useQueryClient();
+  return (
+    useQuery({
+      queryKey: keys.technicianLiveFixes,
+      queryFn: () =>
+        queryClient.getQueryData<LiveFixesByTechnician>(keys.technicianLiveFixes) ?? NO_LIVE_FIXES,
+      initialData: NO_LIVE_FIXES,
+      staleTime: Number.POSITIVE_INFINITY,
+      enabled,
+    }).data ?? NO_LIVE_FIXES
+  );
+};
 /**
  * Every technician's phone: whether the app is open, when it last was, and
  * what the phone says about recording (2026-12-08).

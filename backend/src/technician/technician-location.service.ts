@@ -5,6 +5,7 @@ import {
   rejectLocationFix,
   usableLocationFixes,
   type ReportedTrackingStatus,
+  type TechnicianLocationFix,
   type TechnicianPhone,
   type TechnicianTrackingStatus,
 } from '@texasrenters/shared';
@@ -15,6 +16,12 @@ import { PresenceService } from '../realtime/presence.service';
 import { TechnicianEventsGateway } from '../realtime/technician-events.gateway';
 import type { TechnicianLocationBatchDto, TechnicianLocationStatusDto } from './technician.dto';
 import { TrackingStatusStore } from './tracking-status.store';
+
+/** A fix from an upload that passed `usableLocationFixes`. */
+type UsableFix = Pick<
+  TechnicianLocationFix,
+  'latitude' | 'longitude' | 'recordedAt' | 'accuracyMeters' | 'speedMetersPerSecond'
+>;
 
 /** What the sign-in records say about one account's use of the app. */
 interface AppSignIn {
@@ -365,7 +372,7 @@ export class TechnicianLocationService {
         })),
       });
 
-    if (usable.length) await this.publishLatest(user);
+    if (usable.length) await this.publishLatest(user, usable);
 
     return { accepted: usable.length, rejected };
   }
@@ -387,8 +394,16 @@ export class TechnicianLocationService {
    * Never throws. A position that fails to broadcast is replaced seconds later
    * by the next one, and losing one is not a reason to fail the handset's
    * upload — which would make it retry the whole batch it just delivered.
+   *
+   * **With every fix of the batch beside it** (`fixes`, 2026-12-10): one
+   * event still, so the marker moves once, but the map draws the driven line
+   * on to the marker through each of them. With the newest alone that line was
+   * one straight stretch from where the trail last ended -- 1.2 km of it at
+   * highway speed on production, across a park where the road curved. A few
+   * fixes a batch while driving; a flush from a dead zone is at most
+   * `MAX_LOCATION_BATCH`, the same rows the trail will serve a minute later.
    */
-  private async publishLatest(user: AuthenticatedUser) {
+  private async publishLatest(user: AuthenticatedUser, batch: readonly UsableFix[]) {
     if (!this.events) return;
     try {
       const newest = await this.prisma.technicianLocationPing.findFirst({
@@ -415,6 +430,15 @@ export class TechnicianLocationService {
         longitude: newest.longitude.toNumber(),
         recordedAt: newest.recordedAt.toISOString(),
         tracking: this.tracking?.get(user.id) ?? null,
+        fixes: batch
+          .map((fix) => ({
+            latitude: fix.latitude,
+            longitude: fix.longitude,
+            recordedAt: new Date(fix.recordedAt).toISOString(),
+            accuracyMeters: fix.accuracyMeters ?? null,
+            speedMetersPerSecond: normaliseMotion(fix).speedMetersPerSecond,
+          }))
+          .sort((left, right) => Date.parse(left.recordedAt) - Date.parse(right.recordedAt)),
       });
     } catch (error) {
       this.logger.warn({

@@ -104,6 +104,32 @@ afterEach(() => {
 });
 
 describe('the console realtime connection', () => {
+  it('keeps every fix of an upload for the live end of the line, apart from the position', () => {
+    // The line ran straight from where the trail ended to the marker: 1.2 km
+    // of it at highway speed on production (2026-12-10).
+    const queryClient = mount();
+    queryClient.setQueryData<TechnicianPosition[]>(keys.technicianLocations, [moses]);
+    const now = Date.now();
+    const fix = (secondsAgo: number) => ({
+      latitude: 29.77 - secondsAgo / 10_000,
+      longitude: -95.37,
+      recordedAt: new Date(now - secondsAgo * 1000).toISOString(),
+      accuracyMeters: 5,
+      speedMetersPerSecond: 20,
+    });
+
+    fire('technician:position', { ...moses, recordedAt: fix(6).recordedAt, fixes: [fix(10), fix(8), fix(6)] });
+    fire('technician:position', { ...moses, recordedAt: fix(2).recordedAt, fixes: [fix(6), fix(4), fix(2)] });
+
+    expect(queryClient.getQueryData(keys.technicianLiveFixes)).toEqual({
+      'tech-moses': [fix(10), fix(8), fix(6), fix(4), fix(2)],
+    });
+    // The position is still the one row, without them.
+    const [position] = queryClient.getQueryData<TechnicianPosition[]>(keys.technicianLocations)!;
+    expect(position!.recordedAt).toBe(fix(2).recordedAt);
+    expect(position).not.toHaveProperty('fixes');
+  });
+
   it("shows a technician's app opening on every console the moment it happens", () => {
     const queryClient = mount();
     queryClient.setQueryData<TechnicianPosition[]>(keys.technicianLocations, [moses]);

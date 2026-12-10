@@ -1,4 +1,5 @@
 import { haversineMeters } from './route-plan.js';
+import type { LiveFix } from './technician-location.js';
 import { ARRIVAL_RADIUS_M } from './technician-timeline.js';
 
 /**
@@ -293,41 +294,129 @@ function metersFromSegment(point: [number, number], from: [number, number], to: 
   return Math.hypot(x - along * dx, y - along * dy);
 }
 
+type LiveTrailFix = Pick<TrailFix, 'latitude' | 'longitude' | 'recordedAt' | 'accuracyMeters'> & {
+  speedMetersPerSecond?: number | null;
+};
+
 /**
- * The trail, carried on to where they are now.
- *
- * The trail is fetched every minute and the live position arrives over the
- * socket every few seconds, so without this the line stops short of the marker
- * by whatever was driven since. Joined by the same rules that build a trail: a
- * vague fix, an impossible jump, or a long silence a long way off joins
- * nothing, and the map shows the gap rather than a straight line across it.
- * Handed back unchanged, same array, whenever nothing is added.
+ * At this speed or faster, by the phone's own reckoning, a fix is a drive and
+ * is drawn however close it is to where the line ends: road speed, the
+ * console's `DRIVING_SPEED_MS`. Slower and within the stay radius it is
+ * somebody standing there, and a phone indoors wanders tens of metres.
  */
-export function withLivePosition(
+export const TRAIL_LIVE_MOVING_MS = 2.5;
+/** A moving fix closer than this to the last one drawn adds nothing: the phone's own step. */
+export const TRAIL_LIVE_STEP_METERS = 10;
+
+/**
+ * The trail, carried on to where they are now, through every fix since.
+ *
+ * The trail is fetched every minute and fixes arrive over the socket every few
+ * seconds, so without this the line stops short of the marker by whatever was
+ * driven since. It used to be carried on by the newest position alone: one
+ * straight line from where the trail ended to the marker, which on production
+ * grew to 1,188 m in the minute between fetches at 86 km/h and cut across a
+ * park where the road curved (2026-12-10). Through every fix, the line bends
+ * where the road does, as the trail itself does.
+ *
+ * Joined by the same rules that build a trail: a vague fix or an impossible
+ * jump is passed over, and a long silence a long way off ends it, so the map
+ * shows the gap rather than a straight line across it. A fix inside the stay
+ * radius of where the line ends adds no point -- the scribble a stay is
+ * collapsed to avoid -- unless the phone says it is moving at road speed
+ * (`TRAIL_LIVE_MOVING_MS`): the radius is 100 m, and passing over every fix
+ * inside it would leave a 100 m straight line at each corner. In any order;
+ * older than the trail's end is ignored. Handed back unchanged, same array,
+ * whenever nothing is added.
+ */
+export function withLiveFixes(
   segments: readonly TrailSegment[],
-  position: Pick<TrailFix, 'latitude' | 'longitude' | 'recordedAt' | 'accuracyMeters'> | null | undefined,
+  fixes: readonly (LiveTrailFix | null | undefined)[],
 ): readonly TrailSegment[] {
   const last = segments[segments.length - 1];
   const end = last?.points[last.points.length - 1];
-  if (!last || !end || !position) return segments;
-  if (position.accuracyMeters != null && position.accuracyMeters > TRAIL_MAX_ACCURACY_METERS) return segments;
-  const elapsedMs = Date.parse(position.recordedAt) - Date.parse(last.endedAt);
-  if (!(elapsedMs > 0)) return segments;
-  const meters = haversineMeters({ latitude: end[0], longitude: end[1] }, position);
-  if (meters / (elapsedMs / 1000) > TRAIL_MAX_SPEED_MS) return segments;
-  // Still where the line ends: a stay is one point, and drawing out to each
-  // live fix inside it would be the scribble the stay was collapsed to avoid.
-  if (meters <= TRAIL_STAY_RADIUS_METERS) return segments;
-  if (elapsedMs > TRAIL_GAP_MS && meters > TRAIL_GAP_METERS) return segments;
+  if (!last || !end) return segments;
+
+  const ordered = fixes
+    .filter((fix): fix is LiveTrailFix => Boolean(fix) && Number.isFinite(Date.parse(fix!.recordedAt)))
+    .sort((left, right) => Date.parse(left.recordedAt) - Date.parse(right.recordedAt));
+
+  const points: [number, number][] = [];
+  const times: number[] = [];
+  let from = { latitude: end[0], longitude: end[1] };
+  /** When they were last heard from: a fix inside the stay still counts. */
+  let heardAt = Date.parse(last.endedAt);
+  let endedAt = last.endedAt;
+  for (const fix of ordered) {
+    if (fix.accuracyMeters != null && fix.accuracyMeters > TRAIL_MAX_ACCURACY_METERS) continue;
+    const at = Date.parse(fix.recordedAt);
+    const elapsedMs = at - heardAt;
+    if (!(elapsedMs > 0)) continue;
+    const meters = haversineMeters(from, fix);
+    if (meters / (elapsedMs / 1000) > TRAIL_MAX_SPEED_MS) continue;
+    const driving = (fix.speedMetersPerSecond ?? 0) >= TRAIL_LIVE_MOVING_MS;
+    if (driving ? meters < TRAIL_LIVE_STEP_METERS : meters <= TRAIL_STAY_RADIUS_METERS) {
+      heardAt = at;
+      continue;
+    }
+    if (elapsedMs > TRAIL_GAP_MS && meters > TRAIL_GAP_METERS) break;
+    points.push([fix.latitude, fix.longitude]);
+    times.push(at);
+    from = { latitude: fix.latitude, longitude: fix.longitude };
+    heardAt = at;
+    endedAt = fix.recordedAt;
+  }
+  if (!points.length) return segments;
+
   return [
     ...segments.slice(0, -1),
     {
       ...last,
-      endedAt: position.recordedAt,
-      points: [...last.points, [position.latitude, position.longitude]],
-      ...(last.times ? { times: [...last.times, Date.parse(position.recordedAt)] } : {}),
+      endedAt,
+      points: [...last.points, ...points],
+      ...(last.times ? { times: [...last.times, ...times] } : {}),
     },
   ];
+}
+
+/** The trail carried on to one position: `withLiveFixes` with just that one. */
+export function withLivePosition(
+  segments: readonly TrailSegment[],
+  position: LiveTrailFix | null | undefined,
+): readonly TrailSegment[] {
+  return position ? withLiveFixes(segments, [position]) : segments;
+}
+
+/**
+ * How long the map holds the fixes that came over the socket.
+ *
+ * Only what the trail has not caught up with is drawn, and it is fetched every
+ * minute; ten minutes covers a fetch that failed several times running.
+ */
+export const LIVE_FIXES_KEEP_MS = 10 * 60_000;
+/** And at most this many per technician: a phone back from a dead zone sends up to 200 at once. */
+export const LIVE_FIXES_MAX = 600;
+
+/**
+ * The fixes held for one technician, with a batch that just arrived: oldest
+ * first, each moment once (a retried upload is broadcast again), nothing older
+ * than `LIVE_FIXES_KEEP_MS` before `now`, at most `LIVE_FIXES_MAX` of the newest.
+ */
+export function rememberLiveFixes(
+  held: readonly LiveFix[] | undefined,
+  incoming: readonly LiveFix[],
+  now: number,
+): LiveFix[] {
+  const byMoment = new Map<number, LiveFix>();
+  for (const fix of [...(held ?? []), ...incoming]) {
+    const at = Date.parse(fix.recordedAt);
+    if (!Number.isFinite(at) || now - at > LIVE_FIXES_KEEP_MS) continue;
+    byMoment.set(at, fix);
+  }
+  return [...byMoment.entries()]
+    .sort(([left], [right]) => left - right)
+    .slice(-LIVE_FIXES_MAX)
+    .map(([, fix]) => fix);
 }
 
 /** Total length of a trail, in metres -- what the day was driven, once the map has it. */
