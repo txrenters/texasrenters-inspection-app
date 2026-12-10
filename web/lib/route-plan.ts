@@ -157,6 +157,12 @@ export function describeOrigin(route: TechnicianRoute): string | null {
     // the drive on from there is the only one worth drawing.
     case 'STARTED_VISIT':
       return 'from the visit they started';
+    // The last visit they finished, in the app or in Jobber, when nothing is
+    // newer (2026-12-10).
+    case 'FINISHED_VISIT': {
+      const time = businessTimeOfDay(route.origin?.recordedAt);
+      return time ? `from the last visit they finished, at ${time}` : 'from the last visit they finished';
+    }
     case 'LAST_KNOWN': {
       const time = businessTimeOfDay(route.origin?.recordedAt);
       return time ? `from where they were last seen at ${time}` : 'from where they were last seen';
@@ -310,6 +316,14 @@ export interface ActualVisit {
   driveSeconds: number | null;
   /** The property that drive started from. */
   fromPropertyName: string | null;
+  /**
+   * A visit started, not handed in, and left behind: another property's visit
+   * was finished after it, in the app or in Jobber (2026-12-10). When they left
+   * is not known, so its time on site is not counted (`onSiteSeconds` null)
+   * rather than run on to now. The first such visit, which says they had gone
+   * by then.
+   */
+  leftFor?: { propertyName: string; finishedAt: string } | null;
 }
 
 /** Every started visit of a day, keyed by inspection. */
@@ -335,17 +349,23 @@ export function actualVisits(
       previous && stop.buildingId && previous.other.buildingId === stop.buildingId,
     );
     const drove = previous && !sameProperty ? previous : null;
+    // Still open, and a visit at another property finished since: they left
+    // at some point before that, and nobody knows when. On production a Start
+    // at 9:56 counted 3 h 41 "on site so far" after a work order 74 km away
+    // was completed in Jobber at 12:51.
+    const leftFor = stop.submittedAt ? undefined : firstFinishedElsewhereAfter(stops, stop, start);
     visits.set(stop.inspectionId, {
       startedAt: stop.startedAt!,
       submittedAt: submitted ? stop.submittedAt! : null,
       onSiteSeconds: submitted
         ? Math.round((submit - start) / 1000)
-        : stop.submittedAt
+        : stop.submittedAt || leftFor
           ? null
           : Math.max(0, Math.round((now - start) / 1000)),
       inProgress: !stop.submittedAt,
       driveSeconds: drove ? Math.round((start - drove.at) / 1000) : null,
       fromPropertyName: drove ? drove.other.propertyName : null,
+      ...(leftFor ? { leftFor: { propertyName: leftFor.propertyName, finishedAt: leftFor.finishedAt! } } : {}),
     });
   }
   return visits;
@@ -376,6 +396,23 @@ export function actualDayTotals(visits: ReadonlyMap<string, ActualVisit>) {
   }
   const onSiteSeconds = Math.round(coveredMs(spans) / 1000);
   return { visits: visits.size, submitted, onSiteSeconds, driveSeconds, totalSeconds: onSiteSeconds + driveSeconds };
+}
+
+/** The first visit at another property finished after `start`, or undefined. */
+function firstFinishedElsewhereAfter(
+  stops: readonly AssignedStop[],
+  stop: AssignedStop,
+  start: number,
+): AssignedStop | undefined {
+  if (!stop.buildingId) return undefined;
+  let first: AssignedStop | undefined;
+  for (const other of stops) {
+    if (other === stop || !other.buildingId || other.buildingId === stop.buildingId || !other.finishedAt) continue;
+    const at = Date.parse(other.finishedAt);
+    if (!Number.isFinite(at) || at <= start) continue;
+    if (!first || at < Date.parse(first.finishedAt!)) first = other;
+  }
+  return first;
 }
 
 /** How much of the clock the spans cover between them, overlaps counted once. */

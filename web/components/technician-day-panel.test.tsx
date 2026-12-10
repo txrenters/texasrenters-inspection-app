@@ -853,6 +853,39 @@ describe('a technician whose phone gives no location', () => {
     expect(text).toMatch(/Move-out · In progress · started in the app, not handed in/);
   });
 
+  /**
+   * Production, 2026-12-10: a Start at 9:56 never handed in, and a work order
+   * at another property completed in Jobber at 12:51. The map kept them "HERE
+   * NOW" at the Start with 3 h 41 on site, the drive measured from there.
+   */
+  it('places them by the visit finished after a Start left open, and counts no time at the Start', () => {
+    const leftOpen: AssignedStop = { ...STARTED, startedAt: '2026-12-08T15:56:00.000Z' };
+    const workOrder: AssignedStop = { ...SECOND_STOP, status: 'COMPLETED', finishedAt: '2026-12-08T18:51:00.000Z' };
+    const { container } = day([leftOpen, workOrder], {
+      entryOver: { phone: open, position: null },
+      route: {
+        ...PLANNED,
+        originKind: 'FINISHED_VISIT',
+        origin: { latitude: 29.85, longitude: -95.18, recordedAt: '2026-12-08T18:51:00.000Z' },
+      },
+    });
+
+    const text = container.textContent ?? '';
+    expect(screen.queryByText('HERE NOW')).toBeNull();
+    expect(text).not.toMatch(/on site so far/);
+    expect(text).toMatch(
+      /started in the app, not handed in; 10276 Sample Green Ct was finished after it, at 12:51 PM/,
+    );
+    expect(screen.getByText('On site').previousElementSibling).toHaveTextContent('–');
+    expect(screen.getByRole('status').textContent).toMatch(
+      /Last known at 10276 Sample Green Ct: finished there at 12:51 PM\./,
+    );
+    expect(text).toMatch(/suggested order from the last visit they finished, at 12:51 PM/);
+    expect(text).toMatch(
+      /The drive is measured from 10276 Sample Green Ct, the last visit Ernie finished, not from the office\./,
+    );
+  });
+
   it('never offers to follow them: there is no position to follow', () => {
     day([STARTED], { entryOver: { phone: open, position: null }, onFocusTechnician: vi.fn() });
 

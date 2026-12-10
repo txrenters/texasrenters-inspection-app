@@ -7,7 +7,9 @@ import {
   countStatuses,
   dayProgress,
   hasFreshPosition,
+  lastFinishedVisit,
   markerNote,
+  placeByApp,
   rowStatus,
   startedVisit,
   statusChip,
@@ -327,6 +329,56 @@ describe('the day and where they pressed Start', () => {
 
     expect(startedVisit([first, second, handedIn])?.inspectionId).toBe('b');
     expect(startedVisit([STOP, handedIn])).toBeNull();
+  });
+});
+
+describe('where the app puts somebody with no position (2026-12-10)', () => {
+  // On production a Start at 9:56 never handed in kept a technician "at" that
+  // property after a work order 74 km away was completed in Jobber at 12:51.
+  const leftOpen: AssignedStop = {
+    ...STOP,
+    inspectionId: 'left-open',
+    status: 'IN_PROGRESS',
+    startedAt: '2026-12-08T15:56:00.000Z', // 9:56 AM
+  };
+  const workOrder: AssignedStop = {
+    ...STOP,
+    inspectionId: 'work-order',
+    buildingId: 'building-2',
+    propertyName: '10458 Example Ln',
+    status: 'COMPLETED',
+    finishedAt: '2026-12-08T18:51:00.000Z', // 12:51 PM
+  };
+
+  it('is the last visit they finished when it is newer than the Start left open', () => {
+    expect(placeByApp({ stops: [leftOpen, workOrder], position: null })).toEqual({
+      kind: 'FINISHED',
+      stop: workOrder,
+      at: workOrder.finishedAt,
+    });
+    expect(statusReasons(subject({ stops: [leftOpen, workOrder] }), 'OFFLINE', NOW)).toContain(
+      'Last known at 10458 Example Ln: finished there at 12:51 PM.',
+    );
+  });
+
+  it('is the Start when it is newer: they went on to the next', () => {
+    const next = { ...leftOpen, startedAt: '2026-12-08T19:30:00.000Z' };
+    expect(placeByApp({ stops: [next, workOrder], position: null })?.kind).toBe('STARTED');
+  });
+
+  it('is the Start when the visit finished since is at the same property', () => {
+    const sameHouse = { ...workOrder, buildingId: leftOpen.buildingId };
+    expect(placeByApp({ stops: [leftOpen, sameHouse], position: null })?.kind).toBe('STARTED');
+  });
+
+  it('is nothing when a position is newer than both', () => {
+    expect(placeByApp({ stops: [leftOpen, workOrder], position: position(30 * 60_000) })).toBeNull();
+  });
+
+  it('is the last visit finished on a day with nothing started, not the office', () => {
+    const earlier = { ...workOrder, inspectionId: 'earlier', finishedAt: '2026-12-08T16:00:00.000Z' };
+    expect(lastFinishedVisit([earlier, workOrder, STOP])?.inspectionId).toBe('work-order');
+    expect(placeByApp({ stops: [earlier, workOrder, STOP], position: null })?.stop.inspectionId).toBe('work-order');
   });
 });
 

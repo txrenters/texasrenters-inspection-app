@@ -15,6 +15,7 @@ import {
   type RouteStop,
   type RouteTimingSource,
   shortestRouteOrder,
+  type FinishedVisit,
   type StartedVisit,
   type TechnicianAssignments,
   type TechnicianRoute,
@@ -98,12 +99,12 @@ const FINISHED: InspectionStatus[] = [
  * Whether a stop is finished work. Tolerates a missing status, which reads as
  * work still to do -- the conservative answer for a route.
  */
-function isFinished(status: InspectionStatus | null | undefined) {
+export function isFinished(status: InspectionStatus | null | undefined) {
   return Boolean(status && FINISHED.includes(status));
 }
 
 /** When a finished inspection was handed in, as epoch ms, or null. */
-function finishedAtOf(inspection: { submittedAt?: Date | null; completedAt?: Date | null }) {
+export function finishedAtOf(inspection: { submittedAt?: Date | null; completedAt?: Date | null }) {
   const at = inspection.submittedAt ?? inspection.completedAt ?? null;
   return at ? at.getTime() : null;
 }
@@ -509,6 +510,8 @@ export class RouteService {
     const unroutable: TechnicianRoute['unroutable'] = [];
     const finished: { stop: RouteStop; finishedAt: number | null }[] = [];
     let started: StartedVisit | null = null;
+    /** The last visit of the day they finished, in the app or in Jobber. */
+    let lastFinished: FinishedVisit | null = null;
 
     for (const { inspection } of assignments) {
       const done = isFinished(inspection.status);
@@ -543,8 +546,25 @@ export class RouteService {
         latitude: placed.latitude,
         longitude: placed.longitude,
       };
-      if (done) finished.push({ stop, finishedAt: finishedAtOf(inspection) });
+      const finishedAt = done ? finishedAtOf(inspection) : null;
+      if (done) finished.push({ stop, finishedAt });
       else routable.push(stop);
+
+      // The newest finished that day (2026-12-10): where they were at that
+      // moment, by the app's Submit or Jobber's completion.
+      if (
+        finishedAt !== null &&
+        finishedAt >= dayStart.getTime() &&
+        finishedAt < dayEnd.getTime() &&
+        (!lastFinished || finishedAt > Date.parse(lastFinished.finishedAt))
+      )
+        lastFinished = {
+          inspectionId: inspection.id,
+          latitude: placed.latitude,
+          longitude: placed.longitude,
+          finishedAt: new Date(finishedAt).toISOString(),
+          placeId: property.id,
+        };
 
       // The visit under way by the app: started today, not handed in. The
       // newest, for somebody who left one open and started the next.
@@ -560,6 +580,7 @@ export class RouteService {
           latitude: placed.latitude,
           longitude: placed.longitude,
           startedAt: inspection.startedAt.toISOString(),
+          placeId: property.id,
         };
     }
 
@@ -601,6 +622,7 @@ export class RouteService {
       // phone share one drawn route, and two answers to "where does it start"
       // would have each of them redrawing the other's, on every poll.
       started,
+      lastFinished,
     );
     const origin = chosen.point;
     const originKind = chosen.kind;

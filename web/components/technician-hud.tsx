@@ -109,8 +109,11 @@ export function TechnicianHud({
   /** The visit under way, by their trail or by the Start they pressed, and how long they have been there. */
   current?: { name: string | null; onSiteSeconds: number } | null;
   nextStop: HudNextStop | null;
-  /** Where the visit they started puts them, for somebody with no position to read. */
-  placed?: { propertyName: string; startedAt: string } | null;
+  /**
+   * Where the visit they started puts them, or the last one they finished
+   * when that is newer, for somebody with no position to read.
+   */
+  placed?: { propertyName: string; kind: 'STARTED' | 'FINISHED'; at: string } | null;
   /** What their phone is doing, by the rule the rest of the page reads. */
   status: RowStatus;
   subject: HudSubject;
@@ -172,11 +175,17 @@ export function TechnicianHud({
             </span>
             <span className="text-muted-foreground text-xs">
               {name}
-              {placed ? ` · at ${placed.propertyName}` : ''}
+              {placed
+                ? placed.kind === 'FINISHED'
+                  ? ` · last known at ${placed.propertyName}`
+                  : ` · at ${placed.propertyName}`
+                : ''}
             </span>
             {placed ? (
               <span className="text-muted-foreground text-[11px]">
-                since {businessTimeOfDay(placed.startedAt)}, by Start in the app
+                {placed.kind === 'FINISHED'
+                  ? `finished there at ${businessTimeOfDay(placed.at)}, no position since`
+                  : `since ${businessTimeOfDay(placed.at)}, by Start in the app`}
               </span>
             ) : null}
           </div>

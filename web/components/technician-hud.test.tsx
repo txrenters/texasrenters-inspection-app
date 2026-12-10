@@ -124,7 +124,7 @@ describe('the panel for a phone that gives no location', () => {
       <TechnicianHud
         nextStop={null}
         // 9:12 AM in Texas.
-        placed={{ propertyName: '2515 Example St', startedAt: '2026-12-08T15:12:00.000Z' }}
+        placed={{ propertyName: '2515 Example St', kind: 'STARTED', at: '2026-12-08T15:12:00.000Z' }}
         status="APP_OPEN"
         subject={subject({ phone: phone({ connected: true, lastSeenAt: ago(MINUTE) }, REFUSING) })}
         track={[]}
@@ -133,6 +133,23 @@ describe('the panel for a phone that gives no location', () => {
 
     expect(panel()).toHaveTextContent('Dana Example · at 2515 Example St');
     expect(panel()).toHaveTextContent('since 9:12 AM, by Start in the app');
+  });
+
+  it('says the last visit they finished put them there, when that is newer than any Start', () => {
+    render(
+      <TechnicianHud
+        nextStop={null}
+        // 12:51 PM in Texas.
+        placed={{ propertyName: '2515 Example St', kind: 'FINISHED', at: '2026-12-08T18:51:00.000Z' }}
+        status="OFFLINE"
+        subject={subject({ phone: phone({ connected: false, lastSeenAt: ago(MINUTE) }, REFUSING) })}
+        track={[]}
+      />,
+    );
+
+    expect(panel()).toHaveTextContent('Dana Example · last known at 2515 Example St');
+    expect(panel()).toHaveTextContent('finished there at 12:51 PM, no position since');
+    expect(panel()).not.toHaveTextContent('by Start in the app');
   });
 
   it('says an old position is not where the map is looking', () => {

@@ -50,6 +50,7 @@ import {
   dayProgress,
   firstName,
   hasFreshPosition,
+  lastFinishedVisit,
   statusChip,
   statusDetail,
   statusFix,
@@ -221,6 +222,8 @@ export function TechnicianDayPanel({
   const jobberOpen = jobberOnly.filter((visit) => !visit.completed);
   const { done, total } = dayProgress(entry);
 
+  /** The last visit they finished, for a route started there (2026-12-10). */
+  const lastDone = lastFinishedVisit(entry.stops);
   const finished = listings.filter((listing) => listing.role === 'FINISHED');
   const ahead = listings.filter((listing) => listing.role !== 'FINISHED');
   const here = ahead.find((listing) => listing.role === 'CURRENT') ?? null;
@@ -363,6 +366,11 @@ export function TechnicianDayPanel({
               ? current
                 ? ' · started in the app, not handed in'
                 : ` · ${formatDuration(visit.onSiteSeconds)} on site so far`
+              : null}
+            {/* Left behind: a visit at another property was finished after
+                the Start, so the time here is not known (2026-12-10). */}
+            {!isHere && visit?.inProgress && visit.leftFor
+              ? ` · started in the app, not handed in; ${visit.leftFor.propertyName} was finished after it, at ${businessTimeOfDay(visit.leftFor.finishedAt)}`
               : null}
             {stop.buildingId ? null : ' · not on the map'}
             {stop.buildingId && unplaced.has(stop.inspectionId) ? ' · no location on file' : null}
@@ -650,7 +658,9 @@ export function TechnicianDayPanel({
             <Figure
               label="On site"
               title={onSite === null ? undefined : formatDuration(onSite)}
-              value={onSite === null ? '–' : figureDuration(onSite)}
+              // Nought is nothing known: every Start was left behind
+              // (2026-12-10), and `figureDuration` would call it a minute.
+              value={onSite === null || onSite <= 0 ? '–' : figureDuration(onSite)}
             />
             <Figure
               label={between?.label ?? 'Driving'}
@@ -814,6 +824,9 @@ export function TechnicianDayPanel({
             <p className="text-muted-foreground mt-2 text-[11px] leading-relaxed">
               {route?.originKind === 'STARTED_VISIT' && here
                 ? `The drive is measured from ${here.stop.propertyName}, where ${name} is, not from the office. `
+                : ''}
+              {route?.originKind === 'FINISHED_VISIT' && lastDone
+                ? `The drive is measured from ${lastDone.propertyName}, the last visit ${name} finished, not from the office. `
                 : ''}
               {reading
                 ? 'All four come from the phone’s positions, read the same way as the timesheet. '

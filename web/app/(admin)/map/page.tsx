@@ -64,8 +64,8 @@ import {
   countStatuses,
   firstName,
   hasFreshPosition,
+  placeByApp,
   rowStatus,
-  startedVisit,
   statusGroup,
   statusHeadline,
   type RowStatus,
@@ -728,17 +728,20 @@ export default function TechnicianMapPage() {
       if (!drawn.has(entry.technicianId)) return [];
       const status = statuses.get(entry.technicianId);
       if (!status || hasFreshPosition(status)) return [];
-      const started = startedVisit(entry.stops);
-      const place = started?.buildingId ? places.get(started.buildingId) : undefined;
-      if (!started?.startedAt || !place) return [];
+      // The visit they started, or the last one they finished when that is
+      // newer (2026-12-10): see `placeByApp`.
+      const byApp = placeByApp(entry);
+      const place = byApp?.stop.buildingId ? places.get(byApp.stop.buildingId) : undefined;
+      if (!byApp || !place) return [];
       return [
         {
           technicianId: entry.technicianId,
           displayName: entry.displayName,
           latitude: place.latitude,
           longitude: place.longitude,
-          propertyName: started.propertyName,
-          startedAt: started.startedAt,
+          propertyName: byApp.stop.propertyName,
+          kind: byApp.kind,
+          at: byApp.at,
         },
       ];
     });
@@ -750,12 +753,15 @@ export default function TechnicianMapPage() {
    */
   const notOnTheMap = useMemo(() => {
     if (!live || selectedId) return [];
-    const placed = new Set(placedByApp.map((each) => each.technicianId));
+    const placed = new Map(placedByApp.map((each) => [each.technicianId, each]));
     return visibleRoster.flatMap((entry) => {
       const status = statuses.get(entry.technicianId);
-      if (placed.has(entry.technicianId))
+      const byApp = placed.get(entry.technicianId);
+      if (byApp)
         return [
-          `${entry.displayName} is placed by the visit they started. Their phone gives no location.`,
+          byApp.kind === 'STARTED'
+            ? `${entry.displayName} is placed by the visit they started. Their phone gives no location.`
+            : `${entry.displayName} is placed by the last visit they finished, at ${businessTimeOfDay(byApp.at)}. No position from their phone since.`,
         ];
       if (entry.position) return [];
       return [
@@ -868,7 +874,7 @@ export default function TechnicianMapPage() {
       key: 'by-app',
       swatch: <ByAppSwatch />,
       short: 'By the app, no GPS',
-      full: 'Here by the visit they started in the app: the phone gives no location',
+      full: 'Placed by the visit they started, or the last one they finished: no position from the phone since',
     },
     {
       key: 'stale',
