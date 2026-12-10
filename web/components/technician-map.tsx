@@ -11,7 +11,7 @@ import type {
   TechnicianRoute,
   TechnicianTrail,
 } from '@texasrenters/shared';
-import { OFFICE, splitRouteAtPosition, withLivePosition } from '@texasrenters/shared';
+import { OFFICE, splitRouteAtPosition, withLiveFixes } from '@texasrenters/shared';
 import { Fragment, memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Layer, Marker, Popup, Source, useMap, type LayerProps } from 'react-map-gl/mapbox';
 
@@ -30,6 +30,7 @@ import { greatCirclePath, pathMidpoint } from '@/lib/great-circle';
 import { formatDistance, formatDuration, formatTime } from '@/lib/format';
 import type { MotionSample } from '@/lib/technician-motion';
 import { firstName, hasFreshPosition, type RowStatus } from '@/lib/technician-status';
+import type { LiveFixesByTechnician } from '@/lib/queries';
 import { namedByOpenStreetMap, stopDetail, stopKind, stopTitle } from '@/lib/timesheet-queries';
 import { useMotionTracks } from '@/lib/use-motion-tracks';
 import { AppPlacedPin, AwayStopPin, DonePin, OfficePin, PlanePin, StopPin } from '@/components/map-pins';
@@ -436,15 +437,18 @@ const UNCOLOURED_LINE = '#2563eb';
  * rest of the map does. Broken where the phone went quiet, so a gap reads as a
  * gap rather than as a straight line through people's houses.
  *
- * On the day that is happening, each line runs on to the marker from the live
- * position, which arrives far more often than the trail is fetched.
+ * On the day that is happening, each line runs on to the marker through every
+ * fix that came over the socket since the trail was fetched, and the live
+ * position last -- not straight to the marker, which at highway speed was a
+ * kilometre of line across whatever the road curved around (2026-12-10).
  *
  * Always mounted, even with nothing to draw: layer order is mount order, and a
  * source that came and went would land on top of the selected route.
  */
-const TrailLayer = memo(function TrailLayer({
+export const TrailLayer = memo(function TrailLayer({
   colors,
   live,
+  liveFixes,
   positions,
   reading,
   selectedTechnicianId,
@@ -453,6 +457,8 @@ const TrailLayer = memo(function TrailLayer({
   colors: ReadonlyMap<string, string>;
   /** The day shown is today, so the live position is part of it. */
   live: boolean;
+  /** Each technician's fixes since the trail was fetched, from the socket. */
+  liveFixes?: LiveFixesByTechnician | null;
   positions: readonly TechnicianPosition[];
   /**
    * The selected technician's day in the four kinds of time: their line is
@@ -471,7 +477,10 @@ const TrailLayer = memo(function TrailLayer({
         const receded = Boolean(selectedTechnicianId) && !selected;
         const color = colors.get(trail.technicianId) ?? UNCOLOURED_LINE;
         const segments = live
-          ? withLivePosition(trail.segments, here.get(trail.technicianId))
+          ? withLiveFixes(trail.segments, [
+              ...(liveFixes?.[trail.technicianId] ?? []),
+              here.get(trail.technicianId),
+            ])
           : trail.segments;
         const kinded = selected && reading ? trailByKind(segments, reading, live) : [];
         if (kinded.length)
@@ -504,7 +513,7 @@ const TrailLayer = memo(function TrailLayer({
           ]);
       }),
     );
-  }, [colors, live, positions, reading, selectedTechnicianId, trails]);
+  }, [colors, live, liveFixes, positions, reading, selectedTechnicianId, trails]);
 
   return (
     <Source data={data} id="technician-trails" type="geojson">
@@ -858,6 +867,7 @@ export function TechnicianMap({
   currentInspectionIds = null,
   highlightedBuildingIds = null,
   live = true,
+  liveFixes = null,
   now,
   onFollowingChange,
   onSelectTechnician,
@@ -940,6 +950,8 @@ export function TechnicianMap({
   highlightedBuildingIds?: ReadonlySet<string> | null;
   /** The day shown is today: the live positions carry the lines on. */
   live?: boolean;
+  /** Each technician's fixes since their trail was fetched, which the line is carried on through. */
+  liveFixes?: LiveFixesByTechnician | null;
   /** A technician's marker was clicked: select them, which follows them. */
   onSelectTechnician?: (technicianId: string) => void;
   positions: readonly TechnicianPosition[];
@@ -1230,6 +1242,7 @@ export function TechnicianMap({
       <TrailLayer
         colors={colors}
         live={live}
+        liveFixes={liveFixes}
         positions={positions}
         reading={reading}
         selectedTechnicianId={selectedTechnicianId}

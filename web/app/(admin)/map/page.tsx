@@ -45,6 +45,7 @@ import {
   useMapAssignments,
   usePropertyLocations,
   useRefreshMapDay,
+  useTechnicianLiveFixes,
   useTechnicianLocations,
   useTechnicianPhones,
   useTechnicianRoute,
@@ -329,6 +330,9 @@ export default function TechnicianMapPage() {
   const permissions = usePermissions();
   const canView = permissions.has('technicians:locate');
   const positions = useTechnicianLocations(canView);
+  // Every fix since each trail was fetched, so the live end of the line
+  // follows the road rather than running straight to the marker.
+  const liveFixes = useTechnicianLiveFixes(canView);
   // Each technician's phone, for the people whose phone has sent no position:
   // their app being open, and why it gives none (2026-12-08).
   const phones = useTechnicianPhones(canView);
@@ -1184,6 +1188,7 @@ export default function TechnicianMapPage() {
                 onlyHighlighted={onlyDay}
                 // Where they are now belongs to today, not to a day that is over.
                 placedByApp={live ? placedByApp : []}
+                liveFixes={live ? liveFixes : null}
                 positions={live ? visiblePositions : NO_POSITIONS}
                 reading={selectedId ? (pickedTimeline?.reading ?? null) : null}
                 shownStop={shownStop}

@@ -4,10 +4,15 @@ import {
   simplifyPath,
   trailMeters,
   trailSegments,
+  LIVE_FIXES_KEEP_MS,
+  LIVE_FIXES_MAX,
+  rememberLiveFixes,
   TRAIL_GAP_MS,
+  withLiveFixes,
   withLivePosition,
   type TrailFix,
 } from '../src/contracts/technician-trail.js';
+import type { LiveFix } from '../src/contracts/technician-location.js';
 
 /** About 111m of latitude per 0.001 degree, near Houston. */
 const START = { latitude: 29.76, longitude: -95.37 };
@@ -239,5 +244,112 @@ describe('a stay', () => {
     const segments = trailSegments([fix(0, 0), fix(1, 0.003), fix(2, 0.006)]);
     // A minute later, 40 m from where the line ends: still there.
     expect(withLivePosition(segments, fix(3, 0.00636))).toBe(segments);
+  });
+});
+
+/**
+ * The live end of the line, through every fix since the trail was fetched
+ * (production, 2026-12-10). It ran straight from where the trail ended to the
+ * marker: 1,188 m of straight line after a minute at 86 km/h, across a park
+ * where the road curved.
+ */
+describe('withLiveFixes', () => {
+  // The trail ends driving north; the road then turns east.
+  const segments = trailSegments([fix(0, 0), fix(1, 0.002)]);
+  const at = (seconds: number) => new Date(T0 + MINUTE + seconds * 1000).toISOString();
+  const live = (seconds: number, north: number, east = 0, extra: Partial<LiveFix> = {}): LiveFix => ({
+    latitude: START.latitude + north,
+    longitude: START.longitude + east,
+    recordedAt: at(seconds),
+    accuracyMeters: 5,
+    speedMetersPerSecond: 12,
+    ...extra,
+  });
+  const CORNER = [
+    live(5, 0.0025),
+    live(10, 0.003),
+    live(15, 0.003, 0.0005),
+    live(20, 0.003, 0.001),
+    live(25, 0.003, 0.0015),
+  ];
+
+  it('carries the line through every fix, so it turns the corner the road turns', () => {
+    const [line] = withLiveFixes(segments, CORNER);
+
+    expect(line!.points.slice(-5)).toEqual(CORNER.map((each) => [each.latitude, each.longitude]));
+    expect(line!.points).toContainEqual([START.latitude + 0.003, START.longitude]);
+    expect(line!.endedAt).toBe(at(25));
+    // Where the newest position alone drew one straight line past the corner.
+    expect(withLivePosition(segments, CORNER.at(-1))[0]!.points.at(-2)).toEqual([START.latitude + 0.002, START.longitude]);
+  });
+
+  it('carries a time with every point it adds, for the colours of the day', () => {
+    const [line] = withLiveFixes(segments, CORNER);
+    expect(line!.times!.slice(-5)).toEqual(CORNER.map((each) => Date.parse(each.recordedAt)));
+  });
+
+  it('draws a drive inside the stay radius rather than a 100 m straight line out of it', () => {
+    const away = [live(3, 0.0022), live(6, 0.0024), live(9, 0.0026), live(12, 0.0028)];
+    expect(withLiveFixes(segments, away)[0]!.points.slice(-4)).toEqual(
+      away.map((each) => [each.latitude, each.longitude]),
+    );
+  });
+
+  it('adds nothing for a phone standing still there, however many fixes it sends', () => {
+    const indoors = [0.0021, 0.0026, 0.0019, 0.0024, 0.0023].map((north, index) =>
+      live(10 * (index + 1), north, 0.0002, { speedMetersPerSecond: 0.4 }),
+    );
+    expect(withLiveFixes(segments, indoors)).toBe(segments);
+    // And a moving fix a metre or two on adds nothing either.
+    expect(withLiveFixes(segments, [live(2, 0.00201)])).toBe(segments);
+  });
+
+  it('takes them in any order, and passes over the old, the vague and the impossible', () => {
+    const vague = live(12, 0.0031, 0.0002, { accuracyMeters: 300 });
+    const jump = live(13, 0.05, 0.05);
+    const old = { ...live(0, 0.0015), recordedAt: new Date(T0 + 30_000).toISOString() };
+    const [line] = withLiveFixes(segments, [CORNER[3]!, vague, old, CORNER[0]!, jump, CORNER[1]!]);
+
+    expect(line!.points.slice(2)).toEqual([CORNER[0], CORNER[1], CORNER[3]].map((each) => [each!.latitude, each!.longitude]));
+  });
+
+  it('stops at a long silence a long way off', () => {
+    const quiet = TRAIL_GAP_MS / 1000 + 60;
+    const [line] = withLiveFixes(segments, [CORNER[0]!, live(quiet, 0.05)]);
+    expect(line!.points.at(-1)).toEqual([CORNER[0]!.latitude, CORNER[0]!.longitude]);
+  });
+
+  it('hands the trail back unchanged with nothing to add', () => {
+    expect(withLiveFixes(segments, [])).toBe(segments);
+    expect(withLiveFixes(segments, [null, undefined])).toBe(segments);
+    expect(withLiveFixes([], CORNER)).toEqual([]);
+  });
+});
+
+describe('rememberLiveFixes', () => {
+  const NOW = T0 + 30 * MINUTE;
+  const held = (minutesAgo: number, north = 0): LiveFix => ({
+    latitude: START.latitude + north,
+    longitude: START.longitude,
+    recordedAt: new Date(NOW - minutesAgo * MINUTE).toISOString(),
+    accuracyMeters: 5,
+    speedMetersPerSecond: 10,
+  });
+
+  it('keeps each moment once, oldest first', () => {
+    const remembered = rememberLiveFixes([held(2), held(1)], [held(0.5), held(1), held(1.5)], NOW);
+    expect(remembered.map((each) => each.recordedAt)).toEqual([held(2), held(1.5), held(1), held(0.5)].map((each) => each.recordedAt));
+  });
+
+  it('forgets what is older than the trail could still be missing', () => {
+    const remembered = rememberLiveFixes([held(LIVE_FIXES_KEEP_MS / MINUTE + 1)], [held(0)], NOW);
+    expect(remembered).toEqual([held(0)]);
+  });
+
+  it('holds at most the newest few hundred', () => {
+    const many = Array.from({ length: LIVE_FIXES_MAX + 50 }, (_, index) => held(index / 100));
+    const remembered = rememberLiveFixes(undefined, many, NOW);
+    expect(remembered).toHaveLength(LIVE_FIXES_MAX);
+    expect(remembered.at(-1)!.recordedAt).toBe(held(0).recordedAt);
   });
 });

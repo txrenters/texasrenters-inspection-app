@@ -4,6 +4,7 @@ import {
   applyPresenceEvent,
   applyPresenceToPhones,
   mergeLatestPosition,
+  rememberLiveFixes,
   type TechnicianPhone,
   type TechnicianPosition,
   type TechnicianPresenceEvent,
@@ -16,7 +17,7 @@ import { toast } from 'sonner';
 import { api } from './api';
 import { useAuth } from './auth';
 import { useNotifications } from './notifications';
-import { keys } from './queries';
+import { keys, type LiveFixesByTechnician } from './queries';
 import { getSession } from './session';
 
 /**
@@ -169,12 +170,21 @@ export function AdminRealtimeProvider({ children }: { children: React.ReactNode 
      * No toast either — this is ambient. A technician walking a property would
      * otherwise bury every notification that actually needs reading.
      */
-    socket.on('technician:position', (position: TechnicianPosition) => {
+    socket.on('technician:position', ({ fixes, ...position }: TechnicianPosition) => {
       queryClient.setQueryData<TechnicianPosition[]>(keys.technicianLocations, (current) =>
         // Undefined means the map has never loaded; there is no list to fold
         // into and the fetch on mount will bring a complete one.
         current ? mergeLatestPosition(current, position) : current,
       );
+      // Every fix of the upload, held a few minutes so the map draws the live
+      // end of the line through them rather than straight to the marker
+      // (2026-12-10). Kept apart from the positions: the minute's fetch of
+      // those replaces the list, and would drop them.
+      if (fixes?.length)
+        queryClient.setQueryData<LiveFixesByTechnician>(keys.technicianLiveFixes, (current) => ({
+          ...current,
+          [position.technicianId]: rememberLiveFixes(current?.[position.technicianId], fixes, Date.now()),
+        }));
     });
 
     /**
