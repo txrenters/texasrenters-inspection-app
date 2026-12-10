@@ -97,7 +97,9 @@ function Figure({ label, value, title }: { label: string; value: string; title?:
   return (
     <div className="min-w-0" title={title}>
       <div className="font-mono text-sm font-medium tabular-nums whitespace-nowrap">{value}</div>
-      <div className={`${SECTION_LABEL} mt-0.5 whitespace-nowrap`}>{label}</div>
+      {/* Wraps inside its own quarter of the strip: "Between visits" ran on
+          into "Finish" when it was kept to one line (production, 2026-12-10). */}
+      <div className={`${SECTION_LABEL} mt-0.5 leading-tight break-words`}>{label}</div>
     </div>
   );
 }
@@ -353,8 +355,14 @@ export function TechnicianDayPanel({
             {/* Handed in with no Start: closed in Jobber or by the office. */}
             {done && !visit ? ' · not started in the app' : null}
             {isHere && hereFor !== null ? ` · ${formatDuration(hereFor)} on site so far` : null}
+            {/* Started and not handed in. Where they are is known to be
+                somewhere else, so the Start says nothing about being on site
+                there (production, 2026-12-10: "32 min on site so far" at a
+                property 94 km from the one they were at). */}
             {!isHere && visit?.inProgress && visit.onSiteSeconds !== null
-              ? ` · ${formatDuration(visit.onSiteSeconds)} on site so far`
+              ? current
+                ? ' · started in the app, not handed in'
+                : ` · ${formatDuration(visit.onSiteSeconds)} on site so far`
               : null}
             {stop.buildingId ? null : ' · not on the map'}
             {stop.buildingId && unplaced.has(stop.inspectionId) ? ' · no location on file' : null}
