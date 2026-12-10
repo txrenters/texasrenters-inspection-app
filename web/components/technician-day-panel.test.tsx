@@ -835,6 +835,24 @@ describe('a technician whose phone gives no location', () => {
     expect(text).toMatch(/The drive is measured from 10458 Example Ln, where Ernie is, not from the office\./);
   });
 
+  /**
+   * Production, 2026-12-10: Start pressed at 9:56 on two visits 94 km apart.
+   * The far one said "32 min on site so far", and On site said 1 h 04.
+   */
+  it('counts two Starts at once one time, and calls the one they are not at a Start', () => {
+    const startedToo: AssignedStop = { ...SECOND_STOP, status: 'IN_PROGRESS', startedAt: STARTED.startedAt };
+    const { container } = day([STARTED, startedToo], {
+      entryOver: { phone: open, position: null },
+      route: { ...PLANNED, originKind: 'STARTED_VISIT', stops: [PLANNED.stops[0]!], legs: [PLANNED.legs[0]!] },
+      timeline: byApp,
+    });
+
+    const text = container.textContent ?? '';
+    expect(screen.getByText('On site').previousElementSibling).toHaveTextContent('24 min');
+    expect(text.match(/on site so far/g)).toHaveLength(1);
+    expect(text).toMatch(/Move-out · In progress · started in the app, not handed in/);
+  });
+
   it('never offers to follow them: there is no position to follow', () => {
     day([STARTED], { entryOver: { phone: open, position: null }, onFocusTechnician: vi.fn() });
 
@@ -988,6 +1006,43 @@ describe('the day in four kinds of time', () => {
     expect(container.textContent).toMatch(/They add up to the day: 1 h 10 \+ 27 min = 1 h 37\./);
     expect(container.textContent).not.toMatch(/\+ 1 min/);
     expect(screen.getByText('Stops · 0').closest('div')).toHaveTextContent('–');
+  });
+
+  /**
+   * Production, 2026-12-10: "Driving –" for half an hour beside "Live ·
+   * driving 72 km/h". The drive counts once it reaches a property; until then
+   * it is said.
+   */
+  it('says how long since they left the last property, on a day still going', () => {
+    const left = {
+      ...readingOf([
+        piece('ONSITE', 0, 33, { placeId: 'building-1' }),
+        piece('DRIVING', 33, 60, { distanceMeters: 11_000 }),
+        piece('ONSITE', 60, 97, { placeId: 'building-2' }),
+      ]),
+      lastFixAt: at(126),
+    };
+    const { container } = day([done, SECOND_STOP], { timeline: timelineOf(projection(), { reading: left }) });
+
+    expect(container.textContent).toMatch(
+      /Left 10276 Sample Green Ct at 9:37 AM; the 29 min since counts when they reach the next property, as on the timesheet\./,
+    );
+    // The bar ends where the day so far does, not at "now".
+    expect(container.textContent).not.toMatch(/1 h 37 so far/);
+    expect(container.textContent).toMatch(/1 h 379:37 AM/);
+  });
+
+  it('says nothing of the time after the last property on a day that is over, or while they are still there', () => {
+    const left = { ...DAY, lastFixAt: at(180) };
+    const { container, unmount } = day([done, SECOND_STOP], {
+      live: false,
+      timeline: timelineOf(projection(), { reading: left }),
+    });
+    expect(container.textContent).not.toMatch(/Left /);
+    unmount();
+
+    const there = day([done, SECOND_STOP], { timeline: timelineOf(projection(), { reading: DAY }) });
+    expect(there.container.textContent).not.toMatch(/Left /);
   });
 
   /** Production, 2026-12-10: "1 h 01 + 27 min + 26 min = 1 h 53". */

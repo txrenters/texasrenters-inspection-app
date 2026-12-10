@@ -355,18 +355,39 @@ export function actualVisits(
  * The day's actual time, added up: on site across every visit started, and
  * driving across every drive between them. Null when nothing was started in
  * the app, so a caller can fall back to the location trail.
+ *
+ * On site is the time covered by at least one visit, counted once where
+ * visits overlap. A technician can have two started at once -- two
+ * inspections at one house, or a Start pressed on a work order across town --
+ * and each minute of the day is still one minute: on production, 2026-12-10,
+ * two visits started at 9:56 read "1 h 04 on site" thirty-two minutes later.
  */
 export function actualDayTotals(visits: ReadonlyMap<string, ActualVisit>) {
   if (!visits.size) return null;
-  let onSiteSeconds = 0;
   let driveSeconds = 0;
   let submitted = 0;
+  const spans: { from: number; to: number }[] = [];
   for (const visit of visits.values()) {
-    onSiteSeconds += visit.onSiteSeconds ?? 0;
     driveSeconds += visit.driveSeconds ?? 0;
     if (visit.submittedAt) submitted += 1;
+    if (visit.onSiteSeconds === null) continue;
+    const from = Date.parse(visit.startedAt);
+    spans.push({ from, to: from + visit.onSiteSeconds * 1000 });
   }
+  const onSiteSeconds = Math.round(coveredMs(spans) / 1000);
   return { visits: visits.size, submitted, onSiteSeconds, driveSeconds, totalSeconds: onSiteSeconds + driveSeconds };
+}
+
+/** How much of the clock the spans cover between them, overlaps counted once. */
+function coveredMs(spans: readonly { from: number; to: number }[]): number {
+  let covered = 0;
+  let reach = Number.NEGATIVE_INFINITY;
+  for (const { from, to } of [...spans].sort((left, right) => left.from - right.from)) {
+    if (to <= reach) continue;
+    covered += to - Math.max(from, reach);
+    reach = to;
+  }
+  return covered;
 }
 
 /** How long one visit took: the drive that reached it, the time there, and both. */

@@ -105,6 +105,17 @@ export function DayReadingFigures({ reading, live }: { reading: DayReading; live
   const total = had.reduce((sum, each) => sum + each.minutes, 0);
   const setOff = reading.firstFixAt ? Date.parse(reading.firstFixAt) : Number.NaN;
   const beforeFirst = Number.isFinite(setOff) ? (Date.parse(first.startedAt) - setOff) / 1000 : 0;
+  /**
+   * On a day still going, the time since they left the last property: positions
+   * after the reading's last stay. The timesheet counts a drive once it ends at
+   * a property, so it is not in the four yet -- and "Driving –" beside "Live ·
+   * driving" read as a mistake (production, 2026-12-10). It is said, not
+   * counted, as the time before the first job is.
+   */
+  const lastFix = live && reading.lastFixAt ? Date.parse(reading.lastFixAt) : Number.NaN;
+  const sinceLast = Number.isFinite(lastFix) ? (lastFix - Date.parse(last.endedAt)) / 1000 : 0;
+  const away = sinceLast >= 60;
+  const leftPlace = reading.places.find((place) => place.id === last.placeId)?.name ?? 'the last property';
 
   return (
     <div className="space-y-2.5">
@@ -118,9 +129,9 @@ export function DayReadingFigures({ reading, live }: { reading: DayReading; live
           <span>{time(first.startedAt)}, first job</span>
           <span>
             {minutesText(Math.max(1, total))}
-            {live ? ' so far' : ''}
+            {live && !away ? ' so far' : ''}
           </span>
-          <span>{live ? 'now' : time(last.endedAt)}</span>
+          <span>{live && !away ? 'now' : time(last.endedAt)}</span>
         </div>
       </div>
 
@@ -138,18 +149,24 @@ export function DayReadingFigures({ reading, live }: { reading: DayReading; live
         ))}
       </dl>
 
-      {had.length > 1 || beforeFirst >= 60 ? (
+      {had.length > 1 || beforeFirst >= 60 || away ? (
         <p className="text-muted-foreground text-xs leading-relaxed">
           {/* Only the kinds the day had: one alone needs no sum. */}
-          {had.length > 1
-            ? `${had.length === 4 ? 'The four add' : 'They add'} up to the day: ${had
-                .map((each) => minutesText(each.minutes))
-                .join(' + ')} = ${minutesText(total)}.`
-            : ''}
-          {had.length > 1 && beforeFirst >= 60 ? ' ' : ''}
-          {beforeFirst >= 60
-            ? `Set off ${time(reading.firstFixAt)}; the ${dayDuration(beforeFirst)} to the first job is not counted, as on the timesheet.`
-            : ''}
+          {[
+            had.length > 1
+              ? `${had.length === 4 ? 'The four add' : 'They add'} up to the day: ${had
+                  .map((each) => minutesText(each.minutes))
+                  .join(' + ')} = ${minutesText(total)}.`
+              : null,
+            beforeFirst >= 60
+              ? `Set off ${time(reading.firstFixAt)}; the ${dayDuration(beforeFirst)} to the first job is not counted, as on the timesheet.`
+              : null,
+            away
+              ? `Left ${leftPlace} at ${time(last.endedAt)}; the ${dayDuration(sinceLast)} since counts when they reach the next property, as on the timesheet.`
+              : null,
+          ]
+            .filter(Boolean)
+            .join(' ')}
         </p>
       ) : null}
     </div>

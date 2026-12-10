@@ -80,6 +80,23 @@ describe('the day added up', () => {
     });
   });
 
+  /** Production, 2026-12-10: two visits started at 9:56 read "1 h 04 on site" at 10:28. */
+  it('counts a minute once when two visits were started over the same time', () => {
+    const across = stop('across', { startedAt: '2026-09-14T14:55:00Z', submittedAt: null, status: 'IN_PROGRESS' });
+    const here = stop('here', { startedAt: '2026-09-14T14:55:00Z', submittedAt: null, status: 'IN_PROGRESS' });
+
+    expect(
+      actualDayTotals(actualVisits([here, across], Date.parse('2026-09-14T15:27:00Z')))?.onSiteSeconds,
+    ).toBe(32 * 60);
+  });
+
+  it('counts a visit begun before the last was handed in from where the last one ends', () => {
+    // 9:55 to 10:24, and 10:15 to 10:45: 50 minutes, not 59.
+    const overlapping = stop('late', { startedAt: '2026-09-14T15:15:00Z', submittedAt: '2026-09-14T15:45:00Z' });
+
+    expect(actualDayTotals(actualVisits([oak, overlapping]))?.onSiteSeconds).toBe(50 * 60);
+  });
+
   it('is absent when nothing was started in the app, so the trail can stand in', () => {
     expect(actualDayTotals(actualVisits([stop('jobber', {})]))).toBeNull();
   });
