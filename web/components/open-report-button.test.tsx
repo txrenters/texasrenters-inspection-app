@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { OpenReportButton } from './open-report-button';
+import { MoveInReportButtons, OpenReportButton } from './open-report-button';
 
 const mutation = vi.hoisted(() => ({ mutate: vi.fn(), isPending: false }));
 const toastError = vi.hoisted(() => vi.fn());
@@ -32,7 +32,7 @@ describe('Open report', () => {
 
     // Before any answer: a tab opened later is blocked as a popup.
     expect(open).toHaveBeenCalledWith('', '_blank');
-    expect(mutation.mutate.mock.calls[0]?.[0]).toBe('insp-1');
+    expect(mutation.mutate.mock.calls[0]?.[0]).toEqual({ id: 'insp-1', needsReview: undefined });
     answer.onSuccess({ sharePath: '/report/abc' });
     expect(tab.location.href).toBe('/report/abc');
   });
@@ -51,5 +51,20 @@ describe('Open report', () => {
     mutation.isPending = true;
     render(<OpenReportButton inspectionId="insp-1" />);
     expect(screen.getByRole('button', { name: 'Open report' })).toBeDisabled();
+  });
+});
+
+describe("a move-in's two reports", () => {
+  it('opens Good as the report, and Needs review as its own', () => {
+    vi.spyOn(window, 'open').mockReturnValue({ location: { href: '' }, close: vi.fn() } as unknown as Window);
+    render(<MoveInReportButtons inspectionId="insp-1" />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Good report' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Needs review report' }));
+
+    expect(mutation.mutate.mock.calls.map((call) => call[0])).toEqual([
+      { id: 'insp-1', needsReview: undefined },
+      { id: 'insp-1', needsReview: true },
+    ]);
   });
 });

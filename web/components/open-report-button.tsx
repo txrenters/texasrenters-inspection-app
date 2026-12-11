@@ -1,5 +1,6 @@
 'use client';
 
+import { MOVE_IN_REPORT_NAME } from '@texasrenters/shared';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
@@ -12,10 +13,15 @@ import { useAdminMutations } from '@/lib/queries';
 export function OpenReportButton({
   inspectionId,
   primary,
+  needsReview,
+  label = 'Open report',
 }: {
   inspectionId: string;
   /** The page's one filled button, where opening the report is the next thing to do. */
   primary?: boolean;
+  /** A move-in's second report, for the office; see `MoveInReportButtons`. */
+  needsReview?: boolean;
+  label?: string;
 }) {
   const { openReport } = useAdminMutations();
 
@@ -23,7 +29,7 @@ export function OpenReportButton({
     // Opened now, not on the answer: a tab opened later is no longer the click's
     // doing, and the browser blocks it as a popup.
     const tab = window.open('', '_blank');
-    openReport.mutate(inspectionId, {
+    openReport.mutate({ id: inspectionId, needsReview }, {
       onSuccess: ({ sharePath }) => {
         if (tab) tab.location.href = sharePath;
         else window.location.assign(sharePath);
@@ -37,7 +43,27 @@ export function OpenReportButton({
 
   return (
     <Button disabled={openReport.isPending} onClick={open} variant={primary ? 'default' : 'outline'}>
-      Open report
+      {label}
     </Button>
+  );
+}
+
+/**
+ * A move-in has two reports (the office, 2026-12-12). "Good report" is the one
+ * it has always had: the house as the tenant receives it, which an owner is
+ * sent and the move-out is later compared with. "Needs review report" is the
+ * office's: what the walkthrough said is not in good order, to check the
+ * make-ready against. Only the first can be sent by link.
+ */
+export function MoveInReportButtons({ inspectionId }: { inspectionId: string }) {
+  return (
+    <>
+      <OpenReportButton inspectionId={inspectionId} label={`${MOVE_IN_REPORT_NAME.good} report`} primary />
+      <OpenReportButton
+        inspectionId={inspectionId}
+        label={`${MOVE_IN_REPORT_NAME.needsReview} report`}
+        needsReview
+      />
+    </>
   );
 }
