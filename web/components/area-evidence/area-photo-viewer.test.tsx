@@ -21,7 +21,7 @@ import { forgetPhotos } from './photo-cache';
  */
 
 const bundles = vi.hoisted(() => ({}) as Record<string, unknown>);
-const decisions = vi.hoisted(() => ({ approve: vi.fn(), mark: vi.fn() }));
+const decisions = vi.hoisted(() => ({ approve: vi.fn(), mark: vi.fn(), remove: vi.fn() }));
 
 vi.mock('@/lib/api', () => ({
   apiBlob: vi.fn().mockResolvedValue(new Blob(['jpeg'], { type: 'image/jpeg' })),
@@ -48,6 +48,8 @@ vi.mock('@/lib/queries', async () => {
       },
       rejectFinding: { isPending: false, error: null, mutateAsync: async () => {} },
       editFinding: { isPending: false, error: null, mutateAsync: async () => {} },
+      removePhoto: { isPending: false, isError: false, error: null, mutate: decisions.remove },
+      replacePhoto: { isPending: false, isError: false, error: null, mutate: vi.fn() },
     }),
   };
 });
@@ -169,6 +171,31 @@ const press = (key: string) =>
   act(() => {
     fireEvent.keyDown(window, { key });
   });
+
+describe('the office removing or replacing the photograph on screen', () => {
+  it('asks why in place of the viewer, removes that photograph from its area, and comes back to it on Cancel', async () => {
+    open('entrance', 'e2');
+    await screen.findByText('Entrance · Photo e2');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Replace' }));
+    expect(screen.getByRole('heading', { name: 'Replace this photo' })).toBeInTheDocument();
+    // The viewer is gone while the question is up, so its keys act on nothing.
+    expect(screen.queryByRole('button', { name: 'Close viewer' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(await screen.findByText('Entrance · Photo e2')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'Taken at the wrong property.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Remove photo' }));
+
+    expect(decisions.remove.mock.calls[0]?.[0]).toEqual({
+      id: INSPECTION,
+      areaId: 'entrance',
+      photoId: 'e2',
+      reason: 'Taken at the wrong property.',
+    });
+  });
+});
 
 describe('walking photographs across areas', () => {
   it("carries on from an area's last photograph into the next area that has any", async () => {

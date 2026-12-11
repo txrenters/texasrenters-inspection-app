@@ -85,6 +85,8 @@ import {
   FindingReviewDto,
   InspectionFollowUpDto,
   OfficePhotoUploadDto,
+  RemovePhotoDto,
+  ReplacePhotoDto,
   InspectionListQueryDto,
   InspectionTbdDto,
   InspectionUnderReviewDto,
@@ -957,6 +959,35 @@ export class AdminController {
     @UploadedFile() file?: UploadedOfficePhoto,
   ) {
     return this.service.uploadOfficePhoto(request.user, id, areaId, body, file);
+  }
+  /**
+   * Takes a photograph off an inspection, with the reason. The file is kept in
+   * storage and the history says where, so nothing is destroyed.
+   */
+  @Post('inspections/:inspectionId/photos/:photoId/remove')
+  @ApiTags(AREA_EVIDENCE_TAG)
+  @RequirePermissions('inspections:manage')
+  removePhoto(
+    @Req() request: AuthenticatedRequest,
+    @Param('inspectionId') id: string,
+    @Param('photoId') photoId: string,
+    @Body() body: RemovePhotoDto,
+  ) {
+    return this.service.removePhoto(request.user, id, photoId, body);
+  }
+  /** Puts another photograph in a photograph's place: same area, row and finding. */
+  @Post('inspections/:inspectionId/photos/:photoId/replace')
+  @ApiTags(AREA_EVIDENCE_TAG)
+  @RequirePermissions('inspections:manage')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 30_000_000, files: 1 } }))
+  replacePhoto(
+    @Req() request: AuthenticatedRequest,
+    @Param('inspectionId') id: string,
+    @Param('photoId') photoId: string,
+    @Body() body: ReplacePhotoDto,
+    @UploadedFile() file?: UploadedOfficePhoto,
+  ) {
+    return this.service.replacePhoto(request.user, id, photoId, body, file);
   }
   @Delete('evidence-requests/:requestId')
   @ApiTags(AREA_EVIDENCE_TAG)

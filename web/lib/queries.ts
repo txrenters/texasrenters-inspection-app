@@ -3068,6 +3068,53 @@ export function useAdminMutations() {
         void client.invalidateQueries({ queryKey: keys.areaEvidenceSummary(variables.id) });
       },
     }),
+    /**
+     * The office takes a photograph off an inspection, saying why. The file is
+     * kept; the area's evidence and the history are what change.
+     */
+    removePhoto: useMutation({
+      mutationFn: ({ id, photoId, reason }: { id: string; areaId: string; photoId: string; reason: string }) =>
+        api<{ removed: boolean }>(`/api/v1/admin/inspections/${id}/photos/${photoId}/remove`, {
+          method: 'POST',
+          body: JSON.stringify({ reason }),
+        }),
+      onSuccess: (_data, variables) => {
+        refreshWorkflow(variables.id);
+        void client.invalidateQueries({ queryKey: keys.areaEvidence(variables.id, variables.areaId) });
+        void client.invalidateQueries({ queryKey: keys.areaEvidenceSummary(variables.id) });
+      },
+    }),
+    /** The same, with the photograph that takes its place. */
+    replacePhoto: useMutation({
+      mutationFn: ({
+        id,
+        photoId,
+        reason,
+        file,
+        idempotencyKey,
+      }: {
+        id: string;
+        areaId: string;
+        photoId: string;
+        reason: string;
+        file: File;
+        idempotencyKey: string;
+      }) => {
+        const form = new FormData();
+        form.append('reason', reason);
+        form.append('idempotencyKey', idempotencyKey);
+        form.append('file', file);
+        return api<{ id: string }>(`/api/v1/admin/inspections/${id}/photos/${photoId}/replace`, {
+          method: 'POST',
+          body: form,
+        });
+      },
+      onSuccess: (_data, variables) => {
+        refreshWorkflow(variables.id);
+        void client.invalidateQueries({ queryKey: keys.areaEvidence(variables.id, variables.areaId) });
+        void client.invalidateQueries({ queryKey: keys.areaEvidenceSummary(variables.id) });
+      },
+    }),
     cancelEvidenceRequest: useMutation({
       mutationFn: ({ requestId }: { requestId: string; inspectionId: string }) =>
         api<AdminEvidenceRequest>(`/api/v1/admin/evidence-requests/${requestId}`, {

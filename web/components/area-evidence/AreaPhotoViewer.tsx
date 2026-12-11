@@ -8,7 +8,8 @@ import { usePermissions } from '@/lib/auth';
 import { areaEvidenceQuery, useAreaEvidence } from '@/lib/queries';
 
 import { areaPhotoItems, nextAreaWithPhotos } from './area-photos';
-import { EvidenceViewer } from './EvidenceViewer';
+import { EvidenceViewer, type EvidenceViewerItem } from './EvidenceViewer';
+import { PhotoManageDialog } from './PhotoManageDialog';
 import { ReviewPanel } from './ReviewPanel';
 
 /** Wide enough for the photograph and the review panel side by side. */
@@ -76,7 +77,26 @@ export function AreaPhotoViewer({
   const [panelOpen, setPanelOpen] = useState(
     () => typeof window !== 'undefined' && Boolean(window.matchMedia?.(PANEL_BY_DEFAULT).matches),
   );
-  const canReview = usePermissions().has('findings:review');
+  const permissions = usePermissions();
+  const canReview = permissions.has('findings:review');
+  /**
+   * The photograph the office is removing or replacing. While it is set the
+   * dialog stands in for the viewer, so the viewer's keys (arrows, R, Escape)
+   * cannot act on a photograph that is about to go.
+   */
+  const [managing, setManaging] = useState<{
+    mode: 'remove' | 'replace';
+    photo: { id: string; title: string };
+  } | null>(null);
+  const tools = useMemo(() => {
+    if (!permissions.has('inspections:manage')) return undefined;
+    const open = (mode: 'remove' | 'replace') => (item: EvidenceViewerItem) =>
+      setManaging({ mode, photo: { id: item.id, title: item.title } });
+    return [
+      { label: 'Replace', onSelect: open('replace') },
+      { label: 'Remove', onSelect: open('remove') },
+    ];
+  }, [permissions]);
   /**
    * Each photograph's turn, held here because every area mounts a fresh
    * viewer: a kitchen photograph turned upright stays upright after a look at
@@ -147,6 +167,22 @@ export function AreaPhotoViewer({
     [announce, areas, at.areaId, client, inspectionId, onAreaChange],
   );
 
+  if (managing)
+    return (
+      <PhotoManageDialog
+        areaId={at.areaId}
+        inspectionId={inspectionId}
+        mode={managing.mode}
+        // Back to the photograph it was opened from.
+        onCancel={() => {
+          setAt((state) => ({ ...state, photoId: managing.photo.id, edge: 'first' }));
+          setManaging(null);
+        }}
+        // The photograph is gone or is another one now; the area behind shows it.
+        onDone={onClose}
+        photo={managing.photo}
+      />
+    );
   if (!items.length) return null;
 
   const ordinal = areas.findIndex((area) => area.id === at.areaId);
@@ -189,6 +225,7 @@ export function AreaPhotoViewer({
       place={place}
       position={ordinal === -1 ? undefined : `Area ${ordinal + 1} of ${areas.length}`}
       startIndex={startIndex}
+      tools={tools}
       turns={turns}
     />
   );

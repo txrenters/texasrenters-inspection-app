@@ -59,6 +59,7 @@ import {
   visitStateOf,
   jobWorkLines,
   normalizeJobNumber,
+  SERVICE_PHOTO_AREA_NAMES,
   withoutVisitServices,
   type AdminJob,
   type JobInspectionType,
@@ -163,6 +164,8 @@ import type {
   FinalizeInspectionDto,
   InspectionFollowUpDto,
   OfficePhotoUploadDto,
+  RemovePhotoDto,
+  ReplacePhotoDto,
   InspectionListQueryDto,
   InspectionTbdDto,
   InspectionUnderReviewDto,
@@ -331,6 +334,27 @@ const OFFICE_PHOTO_EXTENSIONS: Record<string, string> = {
   'image/png': '.png',
   'image/webp': '.webp',
 };
+/** Everything about a photograph that its removal writes into the history. */
+const REMOVED_PHOTO_SELECT = {
+  id: true,
+  inspectionAreaId: true,
+  checklistItemId: true,
+  findingId: true,
+  capturedById: true,
+  storageKey: true,
+  captureType: true,
+  sequenceNumber: true,
+  label: true,
+  notes: true,
+  mimeType: true,
+  sizeBytes: true,
+  sha256: true,
+  capturedAt: true,
+  captureTimeSource: true,
+  createdAt: true,
+} satisfies Prisma.InspectionPhotoSelect;
+type RemovedPhotoRecord = Prisma.InspectionPhotoGetPayload<{ select: typeof REMOVED_PHOTO_SELECT }>;
+
 /** `metadata.captureSource` on a photograph the office added from the console. */
 export const OFFICE_UPLOAD_SOURCE = 'OFFICE_UPLOAD';
 
@@ -4277,6 +4301,196 @@ export class AdminService {
       // Two sends of one file that raced: the other one is the photograph.
       const raced = await kept().catch(() => null);
       if (raced) return raced;
+      throw error;
+    }
+  }
+
+  /**
+   * The photograph the office is about to take off an inspection, or the
+   * reason it may not.
+   *
+   * A job's service photographs (AC filters, pest control) are answers to that
+   * job's checklist, which points at them by key: taken away here, the answer
+   * would read "still uploading" for good (2026-10-06). They stay.
+   */
+  private async removablePhoto(user: AuthenticatedUser, inspectionId: string, photoId: string) {
+    await this.requireInspection(user.organizationId, inspectionId);
+    const photo = await this.prisma.inspectionPhoto.findFirst({
+      where: { id: photoId, inspectionId, organizationId: user.organizationId },
+      select: {
+        ...REMOVED_PHOTO_SELECT,
+        inspectionArea: { select: { propertyArea: { select: { name: true } } } },
+      },
+    });
+    if (!photo) throw new ApplicationError(404, 'PHOTO_NOT_FOUND', 'Photo was not found.');
+    const { inspectionArea, ...record } = photo;
+    if (SERVICE_PHOTO_AREA_NAMES.has(inspectionArea.propertyArea?.name ?? ''))
+      throw new ApplicationError(
+        409,
+        'SERVICE_PHOTO_NOT_REMOVABLE',
+        'This photo answers a job’s service checklist and cannot be removed or replaced here.',
+      );
+    return record;
+  }
+
+  /**
+   * Takes the photograph's row away and says so in the history, inside the
+   * caller's transaction.
+   *
+   * The file is NOT deleted. The audit line carries its storage key and
+   * fingerprint with the rest of the row, so the photograph can be shown to
+   * have existed and be put back by hand; an inspection's evidence is never
+   * destroyed from the console (`finalizedAt` freezes it for the technician,
+   * who cannot do this at all).
+   */
+  private async takePhotoOff(
+    tx: Prisma.TransactionClient,
+    user: AuthenticatedUser,
+    inspectionId: string,
+    photo: RemovedPhotoRecord,
+    reason: string,
+    replacedByPhotoId: string | null,
+  ) {
+    await tx.inspectionPhoto.delete({ where: { id: photo.id } });
+    // A pet sighting lists its photographs by id; it must not point at nothing.
+    const sightings = await tx.petObservation.findMany({
+      where: { inspectionId, photoIds: { has: photo.id } },
+      select: { id: true, photoIds: true },
+    });
+    for (const sighting of sightings)
+      await tx.petObservation.update({
+        where: { id: sighting.id },
+        data: { photoIds: sighting.photoIds.filter((id) => id !== photo.id) },
+      });
+    await this.audit(tx, user, 'INSPECTION_PHOTO_REMOVED_BY_OFFICE', inspectionId, {
+      photoId: photo.id,
+      reason,
+      replacedByPhotoId,
+      fileKept: true,
+      photo: {
+        ...photo,
+        capturedAt: photo.capturedAt.toISOString(),
+        createdAt: photo.createdAt.toISOString(),
+      },
+    });
+  }
+
+  /** The office removes a photograph from an inspection, saying why. */
+  async removePhoto(
+    user: AuthenticatedUser,
+    inspectionId: string,
+    photoId: string,
+    input: RemovePhotoDto,
+  ) {
+    const photo = await this.removablePhoto(user, inspectionId, photoId);
+    await this.prisma.$transaction(
+      (tx) => this.takePhotoOff(tx, user, inspectionId, photo, input.reason.trim(), null),
+      ADMIN_TRANSACTION_OPTIONS,
+    );
+    await this.cacheInvalidation?.publish({
+      type: 'inspection.changed',
+      organizationId: user.organizationId,
+    });
+    return { removed: true, photoId };
+  }
+
+  /**
+   * The office puts another photograph in a photograph's place.
+   *
+   * The new one takes the old one's area, checklist row, finding, framing and
+   * place in the order, so the report prints it exactly where the old one
+   * was; it is the office's own, timed by the server (see
+   * `uploadOfficePhoto`). Both are written together: there is never a moment
+   * with both, or with neither.
+   */
+  async replacePhoto(
+    user: AuthenticatedUser,
+    inspectionId: string,
+    photoId: string,
+    input: ReplacePhotoDto,
+    file?: UploadedOfficePhoto,
+  ) {
+    if (!file?.buffer?.length)
+      throw new ApplicationError(400, 'PHOTO_FILE_REQUIRED', 'A photo file is required.');
+    if (!OFFICE_PHOTO_MIME_TYPES.has(file.mimetype))
+      throw new ApplicationError(
+        415,
+        'PHOTO_TYPE_UNSUPPORTED',
+        'Only JPEG, PNG or WebP photos can be uploaded here.',
+      );
+    if (!this.mediaStorage)
+      throw new ApplicationError(503, 'MEDIA_STORAGE_UNAVAILABLE', 'Photo storage is not configured.');
+    const select = { id: true, inspectionId: true, inspectionAreaId: true, label: true, capturedAt: true };
+    // A retry after the answer was lost: the old photograph is already gone,
+    // and the one sent under this key is the replacement.
+    const already = await this.prisma.inspectionPhoto.findUnique({
+      where: { idempotencyKey: input.idempotencyKey },
+      select,
+    });
+    if (already) {
+      if (already.inspectionId !== inspectionId)
+        throw new ApplicationError(
+          409,
+          'PHOTO_KEY_IN_USE',
+          'That upload was already used for another photo.',
+        );
+      await this.requireInspection(user.organizationId, inspectionId);
+      return already;
+    }
+    const old = await this.removablePhoto(user, inspectionId, photoId);
+
+    const id = randomUUID();
+    const storageKey = `${user.organizationId}/${inspectionId}/${old.inspectionAreaId}/photos/${id}${OFFICE_PHOTO_EXTENSIONS[file.mimetype] ?? '.jpg'}`;
+    const sha256 = createHash('sha256').update(file.buffer).digest('hex');
+    const reason = input.reason.trim();
+    await this.mediaStorage.putBytes(storageKey, file.buffer, file.mimetype);
+    try {
+      const photo = await this.prisma.$transaction(async (tx) => {
+        const created = await tx.inspectionPhoto.create({
+          data: {
+            id,
+            organizationId: user.organizationId,
+            inspectionId,
+            inspectionAreaId: old.inspectionAreaId,
+            checklistItemId: old.checklistItemId,
+            findingId: old.findingId,
+            capturedById: user.id,
+            provider: 'local',
+            storageKey,
+            captureType: old.captureType,
+            sequenceNumber: old.sequenceNumber,
+            label: old.label,
+            mimeType: file.mimetype,
+            sizeBytes: file.size,
+            idempotencyKey: input.idempotencyKey,
+            sha256,
+            captureTimeSource: PhotoCaptureTimeSource.SERVER_RECEIPT,
+            metadata: {
+              captureSource: OFFICE_UPLOAD_SOURCE,
+              originalName: file.originalname.slice(0, 200),
+              replacesPhotoId: old.id,
+            },
+          },
+          select,
+        });
+        await this.audit(tx, user, 'INSPECTION_PHOTO_ADDED_BY_OFFICE', inspectionId, {
+          photoId: created.id,
+          inspectionAreaId: old.inspectionAreaId,
+          checklistItemId: old.checklistItemId,
+          sha256,
+          sizeBytes: file.size,
+          replacesPhotoId: old.id,
+        });
+        await this.takePhotoOff(tx, user, inspectionId, old, reason, created.id);
+        return created;
+      }, ADMIN_TRANSACTION_OPTIONS);
+      await this.cacheInvalidation?.publish({
+        type: 'inspection.changed',
+        organizationId: user.organizationId,
+      });
+      return photo;
+    } catch (error) {
+      await this.mediaStorage.delete(storageKey).catch(() => undefined);
       throw error;
     }
   }

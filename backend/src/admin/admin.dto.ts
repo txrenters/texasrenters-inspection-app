@@ -450,6 +450,22 @@ export class OfficePhotoUploadDto {
   @IsOptional() @IsString() @MaxLength(120) label?: string;
 }
 
+/**
+ * The office takes a photograph off an inspection (the office, 2026-12-12:
+ * "they want to be able to remove or replace evidence too").
+ *
+ * The reason is required, as it is for a reopen: this changes what a closed
+ * report shows, so the history has to say why on every use.
+ */
+export class RemovePhotoDto {
+  @IsString() @MinLength(3) @MaxLength(500) reason!: string;
+}
+
+/** The same, with the photograph that takes its place sent beside it. */
+export class ReplacePhotoDto extends RemovePhotoDto {
+  @IsString() @Matches(/^[A-Za-z0-9_-]{8,128}$/) idempotencyKey!: string;
+}
+
 /** Move an inspection into administrator review / request more evidence. */
 export class InspectionUnderReviewDto {
   @IsOptional() @IsString() @MaxLength(500) reason?: string;

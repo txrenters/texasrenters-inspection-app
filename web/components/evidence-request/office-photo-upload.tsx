@@ -46,6 +46,12 @@ export function officePhotoProblem(files: readonly File[]): string | null {
  * One area, because a photograph is of one room. Each file goes up on its own
  * under a key made once, so pressing Upload again after a failure sends only
  * what did not arrive and never a second copy of what did.
+ *
+ * As many photographs as are needed, in one go (the office, 2026-12-12: "for
+ * the upload they should be able to upload multiple"). The picker always took
+ * several, but choosing again threw the first choice away and nothing on
+ * screen said several were allowed. Choosing again now adds to the list, which
+ * is shown, and each photograph can be taken back out of it.
  */
 export function OfficePhotoUpload({
   inspectionId,
@@ -156,26 +162,65 @@ export function OfficePhotoUpload({
         ) : null}
 
         <Field>
-          <FieldLabel htmlFor="office-photo-files">Photos</FieldLabel>
+          <FieldLabel htmlFor="office-photo-files">Photos (one or many)</FieldLabel>
           <Input
             accept={OFFICE_PHOTO_ACCEPT}
             disabled={busy}
             id="office-photo-files"
             multiple
             onChange={(event) => {
-              setFiles(Array.from(event.target.files ?? []));
-              kept.current = new Set();
-              setSent(0);
+              const chosen = Array.from(event.target.files ?? []);
+              // Added to what is already listed, never in its place; the same
+              // file picked twice is listed once.
+              setFiles((current) => [
+                ...current,
+                ...chosen.filter(
+                  (file) =>
+                    !current.some(
+                      (listed) =>
+                        listed.name === file.name &&
+                        listed.size === file.size &&
+                        listed.lastModified === file.lastModified,
+                    ),
+                ),
+              ]);
               setFailure(null);
+              // Cleared so the same file can be picked again after it is taken out.
+              event.target.value = '';
             }}
             type="file"
           />
           <FieldDescription>
-            {files.length
-              ? `${files.length} photo${files.length === 1 ? '' : 's'} chosen.`
-              : `JPEG, PNG or WebP, up to ${OFFICE_PHOTO_MAX_FILES} at a time, 30 MB each.`}{' '}
-            They are kept as added by you, with the time they were uploaded.
+            Choose as many as you need, and choose again to add more: JPEG, PNG or WebP, up to{' '}
+            {OFFICE_PHOTO_MAX_FILES} at a time, 30 MB each. They are kept as added by you, with the
+            time they were uploaded.
           </FieldDescription>
+          {files.length ? (
+            <ul
+              aria-label={`${files.length} photo${files.length === 1 ? '' : 's'} chosen`}
+              className="max-h-40 overflow-y-auto rounded-md border p-1 text-sm"
+            >
+              {files.map((file) => (
+                <li className="flex items-center gap-2 px-2 py-1" key={`${file.name}-${file.size}-${file.lastModified}`}>
+                  <span className="min-w-0 flex-1 truncate">{file.name}</span>
+                  {kept.current.has(file) ? (
+                    <span className="text-muted-foreground shrink-0 text-xs">Uploaded</span>
+                  ) : (
+                    <Button
+                      aria-label={`Take out ${file.name}`}
+                      disabled={busy}
+                      onClick={() => setFiles((current) => current.filter((listed) => listed !== file))}
+                      size="sm"
+                      type="button"
+                      variant="ghost"
+                    >
+                      Take out
+                    </Button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          ) : null}
         </Field>
 
         <Field>
