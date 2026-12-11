@@ -436,6 +436,20 @@ export class CreateEvidenceRequestDto {
   @IsString() @MinLength(3) @MaxLength(1000) note!: string;
 }
 
+/**
+ * A photograph the office adds to one area of an inspection from the console
+ * (the office, 2026-12-12: "office should be able to upload evidence also ...
+ * directly to the console").
+ *
+ * The key is the console's own, one per file, so a retried upload is the same
+ * photograph and not a second copy.
+ */
+export class OfficePhotoUploadDto {
+  @IsString() @Matches(/^[A-Za-z0-9_-]{8,128}$/) idempotencyKey!: string;
+  @IsOptional() @IsUUID() checklistItemId?: string;
+  @IsOptional() @IsString() @MaxLength(120) label?: string;
+}
+
 /** Move an inspection into administrator review / request more evidence. */
 export class InspectionUnderReviewDto {
   @IsOptional() @IsString() @MaxLength(500) reason?: string;

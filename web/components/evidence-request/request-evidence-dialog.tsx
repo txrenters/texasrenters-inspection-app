@@ -16,10 +16,18 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
+import { SegmentedControl } from '@/components/ui/segmented';
 import { Spinner } from '@/components/ui/spinner';
 import { Textarea } from '@/components/ui/textarea';
 import { fetchAreaChecklist } from '@/lib/area-checklist';
 import { useAdminMutations, useAreaEvidenceSummary } from '@/lib/queries';
+
+import { OfficePhotoUpload } from './office-photo-upload';
+
+const WHO = [
+  { value: 'technician', label: 'Ask the technician' },
+  { value: 'office', label: 'Upload it myself' },
+] as const;
 
 /**
  * Ask the technician for more evidence, in one area or several at once.
@@ -40,6 +48,10 @@ import { useAdminMutations, useAreaEvidenceSummary } from '@/lib/queries';
  * list: "this should be checkbox so we can request as many as we need"). Every
  * ticked area gets its own request with the same words, so the technician can
  * mark each room captured on its own, and they are sent as one.
+ *
+ * The office can also add the photographs itself instead of asking (the
+ * office, 2026-12-12: "add an option where it ask technician or office"), for
+ * when it already has them; that is `OfficePhotoUpload`, chosen at the top.
  */
 export function RequestEvidenceDialog({
   inspectionId,
@@ -53,6 +65,7 @@ export function RequestEvidenceDialog({
 }) {
   const mutations = useAdminMutations();
   const areas = useAreaEvidenceSummary(inspectionId).data?.areas ?? [];
+  const [who, setWho] = useState<(typeof WHO)[number]['value']>('technician');
   const [areaIds, setAreaIds] = useState<string[]>([]);
   const [itemIds, setItemIds] = useState<string[]>([]);
   const [note, setNote] = useState('');
@@ -92,11 +105,24 @@ export function RequestEvidenceDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>Request more evidence</AlertDialogTitle>
           <AlertDialogDescription>
-            Tells the technician what is missing, in one area or several. The inspection stays done and its
-            Jobber visit stays complete; the technician adds the photos from their phone, and
+            Tells the technician what is missing, in one area or several, or lets you add the photos
+            yourself. The inspection stays done and its Jobber visit stays complete, and
             everything already recorded is kept.
           </AlertDialogDescription>
         </AlertDialogHeader>
+
+        <SegmentedControl
+          aria-label="Who adds the evidence"
+          className="justify-self-start"
+          onChange={setWho}
+          options={WHO}
+          value={who}
+        />
+
+        {who === 'office' ? (
+          <OfficePhotoUpload areas={areas} inspectionId={inspectionId} onClose={onClose} />
+        ) : (
+          <>
 
         <div className="grid gap-4">
           <Field>
@@ -227,6 +253,8 @@ export function RequestEvidenceDialog({
             {mutation.isPending ? 'Sending…' : technicianName ? `Send to ${technicianName}` : 'Save request'}
           </Button>
         </AlertDialogFooter>
+          </>
+        )}
       </AlertDialogContent>
     </AlertDialog>
   );

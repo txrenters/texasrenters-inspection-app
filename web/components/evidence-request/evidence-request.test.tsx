@@ -13,6 +13,7 @@ const create = vi.hoisted(() => ({ mutate: vi.fn(), isPending: false, isError: f
 const cancel = vi.hoisted(() => ({ mutate: vi.fn(), isPending: false }));
 const requests = vi.hoisted(() => ({ data: [] as unknown[] }));
 
+vi.mock('./office-photo-upload', () => ({ OfficePhotoUpload: () => <div>office upload form</div> }));
 vi.mock('@/lib/queries', () => ({
   useAdminMutations: () => ({ createEvidenceRequest: create, cancelEvidenceRequest: cancel }),
   useAreaEvidenceSummary: () => ({
@@ -95,6 +96,17 @@ describe('Request more evidence', () => {
       inspectionAreaIds: ['area-kitchen', 'area-garage'],
       note: 'Retake both.',
     });
+  });
+
+  it('lets the office add the photos itself instead of asking', () => {
+    render(<RequestEvidenceDialog inspectionId="insp-1" onClose={vi.fn()} technicianName="Sample Technician" />);
+
+    expect(screen.getByRole('button', { name: 'Ask the technician' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Upload it myself' }));
+
+    expect(screen.getByText('office upload form')).toBeInTheDocument();
+    expect(screen.queryByLabelText('What is needed')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Send to Sample Technician' })).not.toBeInTheDocument();
   });
 
   it('says so when nobody is assigned to receive it', () => {

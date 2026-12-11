@@ -3030,6 +3030,44 @@ export function useAdminMutations() {
         void client.invalidateQueries({ queryKey: keys.evidenceRequests(variables.id) });
       },
     }),
+    /**
+     * The office adds one photograph to an area itself. One file a call, under
+     * the caller's key, so a retry is the same photograph. No provider is
+     * called beyond storing the file.
+     */
+    uploadOfficePhoto: useMutation({
+      mutationFn: ({
+        id,
+        areaId,
+        file,
+        idempotencyKey,
+        checklistItemId,
+        label,
+      }: {
+        id: string;
+        areaId: string;
+        file: File;
+        idempotencyKey: string;
+        checklistItemId?: string;
+        label?: string;
+      }) => {
+        const form = new FormData();
+        form.append('idempotencyKey', idempotencyKey);
+        if (checklistItemId) form.append('checklistItemId', checklistItemId);
+        if (label) form.append('label', label);
+        // Last, after the fields the server reads beside it.
+        form.append('file', file);
+        return api<{ id: string }>(`/api/v1/admin/inspections/${id}/areas/${areaId}/photos`, {
+          method: 'POST',
+          body: form,
+        });
+      },
+      onSuccess: (_data, variables) => {
+        refreshWorkflow(variables.id);
+        void client.invalidateQueries({ queryKey: keys.areaEvidence(variables.id, variables.areaId) });
+        void client.invalidateQueries({ queryKey: keys.areaEvidenceSummary(variables.id) });
+      },
+    }),
     cancelEvidenceRequest: useMutation({
       mutationFn: ({ requestId }: { requestId: string; inspectionId: string }) =>
         api<AdminEvidenceRequest>(`/api/v1/admin/evidence-requests/${requestId}`, {
