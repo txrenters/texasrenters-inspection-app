@@ -622,15 +622,21 @@ export function ReportDocument({ view, images }: { view: ReportView; images: Rep
                 gone with the findings lists they counted (2026-10-07), so
                 the rooms start on the cover page. */}
             <View style={styles.coverMetaCell}>
-              <Text style={styles.coverMetaLabel}>ROOMS INSPECTED</Text>
-              <Text style={styles.coverMetaValue}>
-                {view.summary.roomsInspected} of {view.summary.roomsTotal}
-              </Text>
+              <Text style={styles.coverMetaLabel}>{view.roomsFact.label.toUpperCase()}</Text>
+              <Text style={styles.coverMetaValue}>{view.roomsFact.value}</Text>
             </View>
           </View>
         </View>
 
+        {/* A move-in's Needs review report says whose it is before the rooms. */}
+        {view.notice ? (
+          <View style={styles.disclaimer} wrap={false}>
+            <Text>{view.notice}</Text>
+          </View>
+        ) : null}
+
         <Text style={styles.sectionTitle}>Room by room</Text>
+        {view.emptyNote ? <Text style={styles.sectionHint}>{view.emptyNote}</Text> : null}
         <Text style={styles.sectionHint}>
           The condition table, photographs and walkthrough recording for each area of the property.
           {photosMissing === 1

@@ -223,6 +223,37 @@ function roomObservations(
   return observations?.map((observation) => ({ text: observation.text, itemId: observation.itemId ?? null }));
 }
 
+/**
+ * A move-in's second report (the office, 2026-12-12): "we should be able to
+ * generate 2 reports ... good and second is needs review".
+ *
+ * A move-in is read for two things. It checks the make-ready -- the technician
+ * fixed, room by room, what the move-out found -- and it is the record of the
+ * house as the tenant receives it, which the move-out is later compared with
+ * and which an owner is sent. The owner's report is the Good one: the report
+ * a move-in has always printed. This is the other half, for the office: only
+ * the rooms where the walkthrough said something is not in good order, with
+ * the rows scored N or commented on, what the inspector said each needs, and
+ * the photographs filed under what was found -- the stills the Good report
+ * holds back until the office confirms their finding (`printsOnMoveIn`).
+ *
+ * Nothing here is new evidence or a new claim: every line is the inspector's
+ * own score, comment or narration, or a finding already on the inspection.
+ */
+type ReviewRow = { isClean: boolean | null; isUndamaged: boolean | null; isWorking: boolean | null; comment: string | null };
+
+/** A row the office should look at: scored N on any axis, or commented on. */
+function rowNeedsReview(row: ReviewRow) {
+  return row.isClean === false || row.isUndamaged === false || row.isWorking === false || Boolean(row.comment?.trim());
+}
+
+/** How a photograph filed under a finding is captioned on the Needs review report. */
+function findingCaption(finding: { title: string; reviewStatus: FindingReviewStatus }) {
+  const confirmed =
+    finding.reviewStatus === FindingReviewStatus.APPROVED || finding.reviewStatus === FindingReviewStatus.EDITED;
+  return confirmed ? finding.title : `${finding.title} (not yet reviewed)`;
+}
+
 /** A room's summary while it is still about the room's recordings; null otherwise. */
 function currentSummary(recordings: Parameters<typeof roomActions>[0], stored: unknown) {
   const spoken = recordings
@@ -352,6 +383,14 @@ export class ReportShareService {
     });
     if (!inspection)
       throw new ApplicationError(404, 'INSPECTION_NOT_FOUND', 'Inspection was not found.');
+    // The office's own reading (`openReport`), never a link to send: an owner
+    // is sent the Good report.
+    if (kind === ReportShareKind.NEEDS_REVIEW)
+      throw new ApplicationError(
+        400,
+        'REPORT_NOT_SHAREABLE',
+        'The Needs review report is for the office and is not sent by link.',
+      );
     if (kind === ReportShareKind.COMPARISON) await this.assertComparisonShareable(user, inspectionId);
     const token = randomBytes(32).toString('base64url');
     const expiresAt = new Date(Date.now() + SHARE_LIFETIME_DAYS * 24 * 60 * 60 * 1000);
@@ -408,17 +447,25 @@ export class ReportShareService {
    * listed for sharing, and pressing the button again inside the hour answers
    * with the same one rather than leaving a trail of them.
    */
-  async openReport(user: AuthenticatedUser, inspectionId: string) {
+  async openReport(user: AuthenticatedUser, inspectionId: string, needsReview = false) {
     // A link needs a person behind it, and a machine's id is no UserProfile.
     if (isMachinePrincipal(user))
       throw new ApplicationError(403, 'REPORT_PREVIEW_NOT_PERMITTED', 'Only a person can open a report here.');
     const inspection = await this.prisma.inspection.findFirst({
       where: { id: inspectionId, organizationId: user.organizationId },
-      select: { id: true },
+      select: { id: true, inspectionType: true },
     });
     if (!inspection)
       throw new ApplicationError(404, 'INSPECTION_NOT_FOUND', 'Inspection was not found.');
-    const opened = (token: string) => ({ sharePath: sharePathFor(ReportShareKind.INSPECTION, token) });
+    // Only a move-in has a second report; see `ReviewRow`.
+    if (needsReview && inspection.inspectionType !== InspectionType.MOVE_IN)
+      throw new ApplicationError(
+        400,
+        'REPORT_NEEDS_REVIEW_MOVE_IN_ONLY',
+        'Only a move-in inspection has a Needs review report.',
+      );
+    const kind = needsReview ? ReportShareKind.NEEDS_REVIEW : ReportShareKind.INSPECTION;
+    const opened = (token: string) => ({ sharePath: sharePathFor(kind, token) });
 
     const live = await this.prisma.inspectionReportShare.findFirst({
       where: {
@@ -426,6 +473,8 @@ export class ReportShareService {
         organizationId: user.organizationId,
         createdById: user.id,
         preview: true,
+        // The link serves the document it was opened for.
+        kind,
         revokedAt: null,
         expiresAt: { gt: new Date(Date.now() + PREVIEW_LEAST_LEFT_MS) },
       },
@@ -443,7 +492,7 @@ export class ReportShareService {
           inspectionId,
           createdById: user.id,
           token,
-          kind: ReportShareKind.INSPECTION,
+          kind,
           preview: true,
           expiresAt,
         },
@@ -455,7 +504,7 @@ export class ReportShareService {
           action: 'REPORT_PREVIEW_OPENED',
           entityType: 'Inspection',
           entityId: inspectionId,
-          metadata: { shareId: created.id, expiresAt: expiresAt.toISOString() },
+          metadata: { shareId: created.id, kind, expiresAt: expiresAt.toISOString() },
         },
       });
     });
@@ -510,7 +559,7 @@ export class ReportShareService {
     const share = await this.resolveShare(token);
     // A comparison link opens the comparison, not the move-out on its own: a
     // link serves the document it was created for.
-    if (share.kind !== ReportShareKind.INSPECTION) throw NOT_AVAILABLE();
+    if (share.kind === ReportShareKind.COMPARISON) throw NOT_AVAILABLE();
     // `withTenant`, not `enterTenant`. The share lookup runs as the system
     // tenant, and `enterWith` inside that helper did not survive back into this
     // continuation — so no `set_config` ran, and every query below was made
@@ -519,7 +568,7 @@ export class ReportShareService {
     // it silently turned every shared report into "This report is not
     // available." Wrapping the reads keeps the scope open across them.
     return withTenant(share.organizationId, () =>
-      this.buildPublicReport(share.inspectionId, token),
+      this.buildPublicReport(share.inspectionId, token, share.kind === ReportShareKind.NEEDS_REVIEW),
     );
   }
 
@@ -572,7 +621,7 @@ export class ReportShareService {
       );
   }
 
-  private async buildPublicReport(inspectionId: string, token: string) {
+  private async buildPublicReport(inspectionId: string, token: string, needsReviewLink = false) {
     const inspection = await this.prisma.inspection.findUnique({
       where: { id: inspectionId },
       select: {
@@ -701,7 +750,10 @@ export class ReportShareService {
                 // For which of them a move-in prints (`printsOnMoveIn`); never sent.
                 captureType: true,
                 findingId: true,
-                finding: { select: { reviewStatus: true } },
+                checklistItemId: true,
+                // The title captions the photograph on a move-in's Needs review
+                // report only (`findingCaption`); the Good report never sends it.
+                finding: { select: { reviewStatus: true, title: true } },
               },
             },
             /**
@@ -790,13 +842,23 @@ export class ReportShareService {
     // Findings carry the catalog area id; rooms are per-inspection areas. Map
     // one to the other so the view model can group without guessing by name.
     const roomIdByPropertyArea = new Map(areas.map((area) => [area.propertyAreaId, area.id]));
+    /**
+     * A link opened for the Needs review report serves it for a move-in only.
+     * An inspection's type does not change, so this is belt and braces: any
+     * other type prints the one report it has.
+     */
+    const needsReview = needsReviewLink && inspection.inspectionType === InspectionType.MOVE_IN;
     const photoView = (photo: (typeof areas)[number]['photos'][number], roomId: string) => ({
       id: photo.id,
       roomId,
       // The item name wins over free text: it is what the printed report
       // captions with, and a technician's ad-hoc label is the fallback for
-      // a photograph that documents the room rather than one item.
-      label: photo.checklistItem?.label ?? photo.label,
+      // a photograph that documents the room rather than one item. On the
+      // Needs review report a photograph filed under a finding says which.
+      label:
+        needsReview && photo.finding
+          ? findingCaption(photo.finding)
+          : (photo.checklistItem?.label ?? photo.label),
       checklistItem: photo.checklistItem?.label ?? null,
       notes: photo.notes,
       capturedAt: photo.capturedAt,
@@ -807,7 +869,36 @@ export class ReportShareService {
     });
     const filters = filtersRoom(inspection, areas);
     const checklistKind = checklistKindFor(inspection.inspectionType);
+    /**
+     * The Needs review report's rooms: per room, the rows to look at, what the
+     * inspector said it needs, and the photographs filed under what was found
+     * or under one of those rows. A room with none of the three is left out --
+     * it is on the Good report.
+     */
+    const reviewRooms = needsReview
+      ? areas.flatMap((area) => {
+          // Everything the summary says the room needs, as any other report
+          // sends it -- not the move-in's repaired-only list.
+          const actions = roomActions(area.media ?? [], area.recordingSummary);
+          const needed = new Set(
+            (actions ?? []).flatMap((group) => group.items.flatMap((item) => (item.itemId ? [item.itemId] : []))),
+          );
+          const rows = checklistRows(checklistKind, area).filter(
+            (row) => rowNeedsReview(row) || needed.has(row.checklistItem.id),
+          );
+          const rowIds = new Set(rows.map((row) => row.checklistItem.id));
+          const photos = area.photos.filter(
+            (photo) => photo.findingId !== null || (photo.checklistItemId !== null && rowIds.has(photo.checklistItemId)),
+          );
+          const said = (actions ?? []).some((group) => group.items.length > 0);
+          return rows.length || said || photos.length ? [{ area, rows, actions, photos }] : [];
+        })
+      : null;
+    const reviewOf = new Map((reviewRooms ?? []).map((room) => [room.area.id, room]));
+    const shownAreas = reviewRooms ? reviewRooms.map((room) => room.area) : areas;
     return {
+      // Absent on every report but a move-in's Needs review.
+      ...(needsReview ? { variant: 'NEEDS_REVIEW' as const, roomsWalked: areas.length } : {}),
       brand: this.brand(),
       property: {
         name: building?.name ?? 'Property',
@@ -859,7 +950,7 @@ export class ReportShareService {
         maintenanceComments: inspection.maintenanceComments,
         generalComments: inspection.generalComments,
       },
-      rooms: withFiltersRoom(areas, filters?.room ?? null, (area) => ({
+      rooms: withFiltersRoom(shownAreas, needsReview ? null : (filters?.room ?? null), (area) => ({
         id: area.id,
         name: area.propertyArea.name,
         floorName: area.propertyArea.floor?.name ?? null,
@@ -869,7 +960,7 @@ export class ReportShareService {
         // Nulls are carried through rather than coerced: the report prints an
         // empty cell for an unassessed axis, and a false would claim a defect
         // the technician never recorded.
-        checklist: checklistRows(checklistKind, area).map((response) => ({
+        checklist: (reviewOf.get(area.id)?.rows ?? checklistRows(checklistKind, area)).map((response) => ({
           id: response.checklistItem.id,
           label: response.checklistItem.label,
           keywords: response.checklistItem.keywords,
@@ -899,8 +990,13 @@ export class ReportShareService {
                 }
               : {}),
         })),
-        actions: roomActions(area.media ?? [], area.recordingSummary, inspection.inspectionType),
-        observations: roomObservations(inspection.inspectionType, area.media ?? [], area.recordingSummary),
+        actions: needsReview
+          ? reviewOf.get(area.id)?.actions
+          : roomActions(area.media ?? [], area.recordingSummary, inspection.inspectionType),
+        // What is in good order is the Good report's to say.
+        observations: needsReview
+          ? undefined
+          : roomObservations(inspection.inspectionType, area.media ?? [], area.recordingSummary),
       })),
       findings: inspection.findings.map((finding) => ({
         id: finding.id,
@@ -920,12 +1016,14 @@ export class ReportShareService {
         title: note.title,
       })),
       photos: [
-        ...areas.flatMap((area) =>
-          area.photos
-            .filter((photo) => inspection.inspectionType !== InspectionType.MOVE_IN || printsOnMoveIn(photo))
-            .map((photo) => photoView(photo, area.id)),
-        ),
-        ...(filters ? filters.photos.map((photo) => photoView(photo, filters.room.id)) : []),
+        ...(reviewRooms
+          ? reviewRooms.flatMap((room) => room.photos.map((photo) => photoView(photo, room.area.id)))
+          : areas.flatMap((area) =>
+              area.photos
+                .filter((photo) => inspection.inspectionType !== InspectionType.MOVE_IN || printsOnMoveIn(photo))
+                .map((photo) => photoView(photo, area.id)),
+            )),
+        ...(filters && !needsReview ? filters.photos.map((photo) => photoView(photo, filters.room.id)) : []),
       ],
       generatedAt: new Date(),
     };

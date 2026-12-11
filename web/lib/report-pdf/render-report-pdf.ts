@@ -110,5 +110,8 @@ export async function renderReportPdf(
 
 /** `318 Notional Harbor Ln_Occupied Inspection.pdf` */
 export function reportFileName(report: PublicInspectionReport) {
-  return reportPdfFileName(report.property, inspectionFileLabel(report.inspection.type));
+  const label = inspectionFileLabel(report.inspection.type);
+  // Its own name, so the office's two downloads of one move-in never overwrite
+  // each other and the one that is not an owner's says so in the folder.
+  return reportPdfFileName(report.property, report.variant === 'NEEDS_REVIEW' ? `${label} - Needs Review` : label);
 }

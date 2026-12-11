@@ -805,8 +805,13 @@ export class AdminController {
    */
   @Post('inspections/:inspectionId/report-preview')
   @RequirePermissions('inspections:read')
-  openReport(@Req() request: AuthenticatedRequest, @Param('inspectionId') id: string) {
-    return this.reportShares.openReport(request.user, id);
+  openReport(
+    @Req() request: AuthenticatedRequest,
+    @Param('inspectionId') id: string,
+    // A move-in's second report, for the office; anything else is the report.
+    @Query('variant') variant?: string,
+  ) {
+    return this.reportShares.openReport(request.user, id, variant === 'NEEDS_REVIEW');
   }
   /** `kind` narrows the list to one document's links; absent, every link. */
   @Get('inspections/:inspectionId/report-shares')
