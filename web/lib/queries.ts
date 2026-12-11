@@ -3003,9 +3003,9 @@ export function useAdminMutations() {
     /**
      * Ask the technician for more evidence in one area.
      *
-     * Refreshes the workflow as well as the request list, because the server
-     * hands the inspection back to the technician in the same transaction —
-     * the status on screen is stale the moment this succeeds.
+     * The inspection is left as it stands -- asking no longer sends it back
+     * (2026-12-12) -- so the request list is all there is to refresh. The
+     * workflow is refreshed too, for the history's new line.
      */
     createEvidenceRequest: useMutation({
       mutationFn: ({

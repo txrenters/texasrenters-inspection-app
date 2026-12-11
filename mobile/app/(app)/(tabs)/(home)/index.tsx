@@ -13,7 +13,13 @@ import {
   InspectionUrgencyBadge,
   useInspectionUrgency,
 } from '@/src/components/InspectionUrgencyBadge';
-import { useCurrentUser, useDashboard, useDayRoute, useTechnicianTasks } from '@/src/features/queries';
+import {
+  useCurrentUser,
+  useDashboard,
+  useDayRoute,
+  useOpenEvidenceRequests,
+  useTechnicianTasks,
+} from '@/src/features/queries';
 import { InspectionListSkeleton } from '@/src/components/ui/Skeleton';
 import { HomeEmptyState } from '@/src/components/HomeEmptyState';
 import { DayRouteSummary } from '@/src/components/DayRouteSummary';
@@ -21,6 +27,7 @@ import { MyTruckCard } from '@/src/components/MyTruckCard';
 import { TruckCountCard } from '@/src/components/TruckCountCard';
 import { DayTasks } from '@/src/components/TaskRow';
 import { LocationNoticeCard } from '@/src/components/LocationNoticeCard';
+import { OfficeRequestsCard } from '@/src/components/OfficeRequestsCard';
 import { texasToday } from '@/src/utils/job-day';
 import { hasNeverBeenAssigned } from '@/src/utils/home-state';
 import { useLocalNow } from '@/src/features/useLocalNow';
@@ -104,7 +111,13 @@ export default function HomeScreen() {
   const dayRoute = useDayRoute();
   // Bound to a user-initiated pull only. Wiring this to `isRefetching` made the
   // spinner appear on its own every 60s, when the assignment poll ran.
-  const pull = usePullToRefresh([dashboard.refetch, dayRoute.refetch, () => tasks.refetch()]);
+  const officeRequests = useOpenEvidenceRequests();
+  const pull = usePullToRefresh([
+    dashboard.refetch,
+    dayRoute.refetch,
+    () => tasks.refetch(),
+    () => officeRequests.refetch(),
+  ]);
   const user = useCurrentUser();
   const theme = useThemeColors();
   const firstName = user.data?.name.split(/\s+/)[0] || 'Technician';
@@ -179,6 +192,8 @@ export default function HomeScreen() {
 
         {/* The office cannot see this phone on the map (2026-12-09): nothing at all when it can, or outside office hours. */}
         <LocationNoticeCard className="mx-5 mt-3" now={now} />
+        {/* What the office asked for on a job already done (2026-12-12): nothing at all when it is waiting on nothing. */}
+        <OfficeRequestsCard className="mx-5 mt-3" />
         {/* A truck count the office has opened for this technician: nothing at all when there is none. */}
         <TruckCountCard className="mx-5 mt-4" onOpen={(countId) => router.push(`/truck-count/${countId}`)} />
         {/* My truck (2026-11-24): for anybody the office has put on a truck; nothing at all otherwise. */}

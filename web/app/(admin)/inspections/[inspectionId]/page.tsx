@@ -21,6 +21,8 @@ import { MarkCompleteDialog } from '@/components/inspection-workflow';
 import { JobHeadline } from '@/components/job-headline';
 import { JobKeyFacts } from '@/components/job-key-facts';
 import { JobNotes } from '@/components/job-notes';
+import { EvidenceRequestsCard } from '@/components/evidence-request/evidence-requests-card';
+import { RequestEvidenceDialog } from '@/components/evidence-request/request-evidence-dialog';
 import { OpenReportButton } from '@/components/open-report-button';
 import { PageHeader } from '@/components/page-header';
 import { Pagination } from '@/components/pagination';
@@ -120,6 +122,7 @@ function InspectionDetail() {
   const [cancelling, setCancelling] = useState(false);
   const [unassigning, setUnassigning] = useState(false);
   const [markingComplete, setMarkingComplete] = useState(false);
+  const [requestingEvidence, setRequestingEvidence] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [deleting, setDeleting] = useState(false);
   /** Jobber's record layout, in the Jobber-style shell only. */
@@ -221,7 +224,18 @@ function InspectionDetail() {
   const canMarkComplete =
     (item.status === 'SCHEDULED' || item.status === 'IN_PROGRESS') &&
     permissions.has('inspections:finalize');
-  const canUseMenu = canDelete || canEditOrAssign || canMarkComplete;
+  /**
+   * Asking the technician for more evidence, once there is a walkthrough to
+   * have read (the office, 2026-12-12: ask "even if the ... inspection is
+   * completed", for the photos a report turns out to be missing). It no longer
+   * sends the job back, which is why it could return; see `RequestEvidenceDialog`.
+   */
+  const canRequestEvidence =
+    reviewComesFirst(item) &&
+    item.status !== 'CANCELLED' &&
+    !workOrderVisit &&
+    permissions.has('inspections:manage');
+  const canUseMenu = canDelete || canEditOrAssign || canMarkComplete || canRequestEvidence;
   const canEditJob = !visitOver && permissions.has('inspections:manage');
   /**
    * Who did a finished visit, corrected (the office, 2026-11-25). Reassigning
@@ -269,7 +283,8 @@ function InspectionDetail() {
    * sticky "Finalize inspection" bar -- the office does not finalize, and its
    * reopen and request-more-evidence both sent the job back to the technician,
    * marking the Jobber visit incomplete and restarting their paid time. Marking
-   * a job done survives in the More menu.
+   * a job done survives in the More menu, and asking for more evidence came
+   * back there on 2026-12-12, once it no longer sent the job back.
    */
   const technicianName = current?.technician?.displayName ?? null;
   const areas = workOrderVisit ? (
@@ -291,7 +306,9 @@ function InspectionDetail() {
       )}
     </section>
   ) : (
-    <div className="mt-4" key="areas">
+    <div className="mt-4 grid gap-4" key="areas">
+      {/* What the office asked the technician to go back for, when it has. */}
+      <EvidenceRequestsCard canManage={permissions.has('inspections:manage')} inspectionId={id} />
       <AreaEvidenceWorkspace inspectionId={id} />
     </div>
   );
@@ -326,6 +343,11 @@ function InspectionDetail() {
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-56">
+                  {canRequestEvidence ? (
+                    <DropdownMenuItem onSelect={() => setRequestingEvidence(true)}>
+                      Request more evidence…
+                    </DropdownMenuItem>
+                  ) : null}
                   {canEditOrAssign && current && permissions.has('inspections:assign') ? (
                     <DropdownMenuItem onSelect={() => setUnassigning(true)}>
                       Unassign technician
@@ -632,6 +654,13 @@ function InspectionDetail() {
       ) : null}
       {markingComplete ? (
         <MarkCompleteDialog inspectionId={id} onClose={() => setMarkingComplete(false)} />
+      ) : null}
+      {requestingEvidence ? (
+        <RequestEvidenceDialog
+          inspectionId={id}
+          onClose={() => setRequestingEvidence(false)}
+          technicianName={technicianName}
+        />
       ) : null}
       {sharing ? <ReportShareDialog inspectionId={id} onClose={() => setSharing(false)} /> : null}
       {deleting ? (

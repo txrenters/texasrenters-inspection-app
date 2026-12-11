@@ -111,7 +111,14 @@ export function TechnicianRealtimeProvider({ children }: PropsWithChildren) {
         // Out of every list before the refetch, rather than after it.
         if (JOB_LEAVES_THE_PHONE.has(event.kind)) leaveThePhone(event.inspectionId);
         refreshAssignments();
-        void verifyQueries(queryClient, [queryKeys.inspection(event.inspectionId)]);
+        void verifyQueries(queryClient, [
+          queryKeys.inspection(event.inspectionId),
+          // What the office is waiting on, on every kind of change and not
+          // only EVIDENCE_REQUESTED: a request withdrawn, answered or on a job
+          // given to someone else all change what is still waiting.
+          queryKeys.openEvidenceRequests,
+          queryKeys.evidenceRequests(event.inspectionId),
+        ]);
         // Not only when no token is registered: a foreground push arrives and
         // is then dropped without being shown, so a technician working inside
         // one inspection heard nothing about the next one. See

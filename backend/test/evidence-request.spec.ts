@@ -3,53 +3,135 @@ import 'reflect-metadata';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 
+import { UserRole } from '@texasrenters/shared';
+
 import { CreateEvidenceRequestDto } from '../src/admin/admin.dto';
+import { AdminService } from '../src/admin/admin.service';
+import type { AuthenticatedUser } from '../src/common/auth';
+import { PresenceService } from '../src/realtime/presence.service';
 
 const AREA = '20000000-0000-4000-8000-000000000001';
 const ITEM = '20000000-0000-4000-8000-000000000002';
+const ORG = '20000000-0000-4000-8000-000000000003';
+const JOB = '20000000-0000-4000-8000-000000000004';
 
-/**
- * Whether creating a request should also hand the inspection back.
- *
- * The rule under test is the one in `createEvidenceRequest`: a request the
- * technician cannot reach is not a request. The technician queue is
- * SCHEDULED + IN_PROGRESS only, so anything past submission has to be returned
- * to IN_PROGRESS or the request is invisible in the field.
- *
- * The surrounding transaction needs a live database, so the decision itself is
- * exercised here as the predicate it is, alongside the payload contract.
- */
-const REOPENABLE = [
-  'TECHNICIAN_SUBMITTED',
-  'PROCESSING',
-  'REVIEW_REQUIRED',
-  'UNDER_REVIEW',
-  'TBD',
-  'FOLLOW_UP_REQUIRED',
-  'COMPLETED',
-];
-function reopensOnRequest(status: string) {
-  return REOPENABLE.includes(status);
+const reviewer: AuthenticatedUser = {
+  id: '20000000-0000-4000-8000-000000000005',
+  authUserId: 'auth-reviewer',
+  organizationId: ORG,
+  displayName: 'Ada Lane',
+  roles: [UserRole.PROPERTY_ADMIN],
+  permissions: ['inspections:manage'],
+  mustChangePassword: false,
+  principalType: 'USER',
+};
+
+/** The service over a job in `status`, with two technicians on it. */
+function harness(status: string) {
+  const tx = {
+    areaEvidenceRequest: {
+      create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => ({ id: 'request-1', ...data })),
+    },
+    inspection: { updateMany: jest.fn(), update: jest.fn() },
+    auditLog: { create: jest.fn().mockResolvedValue({}) },
+  };
+  const prisma = {
+    inspection: {
+      findFirst: jest.fn().mockResolvedValue({ id: JOB, status }),
+      updateMany: jest.fn(),
+      update: jest.fn(),
+    },
+    inspectionArea: { findFirst: jest.fn().mockResolvedValue({ id: AREA, propertyAreaId: 'catalog-area' }) },
+    areaChecklistItem: { count: jest.fn().mockResolvedValue(1) },
+    inspectionAssignment: {
+      findMany: jest.fn().mockResolvedValue([{ technicianId: 'tech-1' }, { technicianId: 'tech-2' }]),
+    },
+    $transaction: jest.fn(async (run: (client: typeof tx) => unknown) => run(tx)),
+  };
+  const events = { publish: jest.fn() };
+  const service = new AdminService(prisma as never, new PresenceService(), events as never);
+  return { tx, prisma, events, service };
 }
 
-describe('evidence request routing', () => {
-  it('returns a submitted inspection to the technician', () => {
-    // The whole point: before this, "Request more evidence" set UNDER_REVIEW,
-    // which is not in the technician's queue — so the office could label an
-    // inspection but nothing ever reached the field.
-    for (const status of ['TECHNICIAN_SUBMITTED', 'REVIEW_REQUIRED', 'UNDER_REVIEW'])
-      expect(reopensOnRequest(status)).toBe(true);
+/**
+ * Asking for more evidence never sends the job back (the office, 2026-12-12:
+ * ask "even if the ... inspection is completed").
+ *
+ * It used to reopen the inspection in the same transaction, which marks the
+ * Jobber visit incomplete and restarts the technician's paid time -- the
+ * reason the console stopped offering it on 2026-10-05. The request reaches
+ * the technician's phone on its own now, so the job stays where it stands.
+ */
+describe('asking for more evidence', () => {
+  const ask = (service: AdminService) =>
+    service.createEvidenceRequest(reviewer, JOB, {
+      inspectionAreaId: AREA,
+      checklistItemIds: [ITEM],
+      note: '  Need a close-up of the water stain above the window.  ',
+    });
+
+  it.each(['COMPLETED', 'TECHNICIAN_SUBMITTED', 'REVIEW_REQUIRED', 'UNDER_REVIEW', 'IN_PROGRESS', 'SCHEDULED'])(
+    'leaves a %s inspection in the state it was asked in',
+    async (status) => {
+      const { tx, prisma, service } = harness(status);
+
+      await ask(service);
+
+      for (const client of [tx.inspection, prisma.inspection]) {
+        expect(client.updateMany).not.toHaveBeenCalled();
+        expect(client.update).not.toHaveBeenCalled();
+      }
+      expect(tx.areaEvidenceRequest.create.mock.calls[0]![0].data).toMatchObject({
+        organizationId: ORG,
+        inspectionId: JOB,
+        inspectionAreaId: AREA,
+        checklistItemIds: [ITEM],
+        note: 'Need a close-up of the water stain above the window.',
+        requestedById: reviewer.id,
+      });
+    },
+  );
+
+  it('goes on the job’s history, saying the job was not reopened', async () => {
+    const { tx, service } = harness('COMPLETED');
+
+    await ask(service);
+
+    expect(tx.auditLog.create.mock.calls[0]![0].data).toMatchObject({
+      organizationId: ORG,
+      actorUserId: reviewer.id,
+      action: 'INSPECTION_EVIDENCE_REQUESTED',
+      entityId: JOB,
+      metadata: { requestId: 'request-1', inspectionAreaId: AREA, inspectionStatus: 'COMPLETED', reopened: false },
+    });
   });
 
-  it('reopens even a finalized inspection, because the request implies it', () => {
-    expect(reopensOnRequest('COMPLETED')).toBe(true);
+  it('tells everybody on the job, once it is written', async () => {
+    const { events, service } = harness('COMPLETED');
+
+    await ask(service);
+
+    expect(events.publish.mock.calls).toEqual([
+      ['tech-1', JOB, 'EVIDENCE_REQUESTED'],
+      ['tech-2', JOB, 'EVIDENCE_REQUESTED'],
+    ]);
   });
 
-  it('leaves an inspection already with the technician alone', () => {
-    // Nothing to reopen — it is in their queue. Forcing a status write would
-    // clear completionBlockedReason for no reason.
-    expect(reopensOnRequest('IN_PROGRESS')).toBe(false);
-    expect(reopensOnRequest('SCHEDULED')).toBe(false);
+  it('refuses a cancelled inspection, and one whose area or items are not its own', async () => {
+    const cancelled = harness('CANCELLED');
+    await expect(ask(cancelled.service)).rejects.toMatchObject({ code: 'INSPECTION_CANCELLED' });
+
+    const elsewhere = harness('COMPLETED');
+    elsewhere.prisma.inspectionArea.findFirst.mockResolvedValue(null);
+    await expect(ask(elsewhere.service)).rejects.toMatchObject({ code: 'INSPECTION_AREA_NOT_FOUND' });
+
+    const foreign = harness('COMPLETED');
+    foreign.prisma.areaChecklistItem.count.mockResolvedValue(0);
+    await expect(ask(foreign.service)).rejects.toMatchObject({ code: 'CHECKLIST_ITEM_NOT_IN_AREA' });
+    for (const { tx, events } of [cancelled, elsewhere, foreign]) {
+      expect(tx.areaEvidenceRequest.create).not.toHaveBeenCalled();
+      expect(events.publish).not.toHaveBeenCalled();
+    }
   });
 });
 

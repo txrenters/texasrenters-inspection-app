@@ -64,6 +64,7 @@ import { useDemoStore } from '@/src/stores/demo.store';
 import { SEND_UNSUBMITTED_AFTER_MS, waitingTakes } from '@/src/media/unsent-takes';
 import { useChecklistFromSummary } from '@/src/capture/useChecklistFromSummary';
 import { AreaCompletionChecklist } from '@/src/components/AreaCompletionChecklist';
+import { EvidenceRequestCard } from '@/src/components/EvidenceRequestCard';
 import { BottomSheet } from '@/src/components/BottomSheet';
 import { KeyboardAwareScrollView } from '@/src/components/KeyboardAwareScrollView';
 import {
@@ -73,6 +74,8 @@ import {
   useRoom,
   useRoomChecklist,
   useRoomMedia,
+  useEvidenceRequests,
+  useResolveEvidenceRequest,
   useRoomPhotos,
   useRoomSummaries,
   useUpdateArea,
@@ -131,6 +134,11 @@ export default function AreaDetailScreen() {
   const inspectionId = room.data?.inspectionId ?? '';
   const media = useRoomMedia(id);
   const photos = useRoomPhotos(id);
+  // Scoped to this area: a request about the kitchen is not this room's problem,
+  // and showing it here would send the technician to the wrong place.
+  const evidenceRequests = useEvidenceRequests(inspectionId);
+  const resolveRequest = useResolveEvidenceRequest(inspectionId);
+  const areaRequests = (evidenceRequests.data ?? []).filter((request) => request.roomId === id);
   const findings = useFindings(inspectionId);
   /**
    * Poll only while a summary is genuinely on its way.
@@ -608,6 +616,24 @@ export default function AreaDetailScreen() {
           />
         }
       >
+        {/* First thing in the area: an outstanding request is the reason the
+            technician is standing here again. Its camera opens on the area as
+            it is -- an extra clip's camera where there is a recording, which
+            takes photographs too -- and never through Change Evidence, which
+            a submitted job refuses. */}
+        <EvidenceRequestCard
+          onCapture={() =>
+            router.push(
+              hasRecording
+                ? `/camera/${inspectionId}/${id}?recordingType=ADDITIONAL_ISSUE`
+                : `/camera/${inspectionId}/${id}`,
+            )
+          }
+          onResolve={(requestId) => resolveRequest.mutate(requestId)}
+          requests={areaRequests}
+          resolving={resolveRequest.isPending}
+        />
+
         <View className="flex-row items-center gap-3 px-5 pb-3 pt-1">
           <View className="min-w-0 flex-1">
             <View className="flex-row items-center gap-2">

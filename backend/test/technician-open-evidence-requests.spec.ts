@@ -61,18 +61,17 @@ describe('open evidence requests', () => {
     });
   });
 
-  it('excludes requests against work that is already closed', async () => {
+  it('lists a request on a job already submitted or completed, and never one on a cancelled job', async () => {
     const { findMany, service } = build();
 
     await service.openEvidenceRequests(technician);
 
     const where = findMany.mock.calls[0][0].where;
     expect(where.status).toBe('OPEN');
-    // A request on a completed or cancelled inspection is not something to send
-    // anyone back for, and it would sit on the badge for ever.
-    expect(where.inspection.status.notIn).toEqual(
-      expect.arrayContaining(['COMPLETED', 'CANCELLED']),
-    );
+    // Asking no longer sends the job back (2026-12-12), so the job a request
+    // is about is usually done, and this list is the only place it is met.
+    // It used to leave completed jobs out. A cancelled job is nobody's to visit.
+    expect(where.inspection.status).toEqual({ not: 'CANCELLED' });
   });
 
   it('answers oldest first', async () => {
@@ -110,5 +109,63 @@ describe('open evidence requests', () => {
     // A missing name must not blank the row: the request still has to be
     // actionable, and the area name is the part that locates the work.
     expect(first).toMatchObject({ propertyName: 'Property', unitName: null });
+  });
+});
+
+describe('marking a request captured', () => {
+  function harness(found: { id: string; inspectionId: string } | null) {
+    const prisma = {
+      areaEvidenceRequest: {
+        findFirst: jest.fn().mockResolvedValue(found),
+        update: jest.fn().mockResolvedValue({}),
+      },
+      auditLog: { create: jest.fn().mockResolvedValue({}) },
+      inspection: { update: jest.fn(), updateMany: jest.fn() },
+    };
+    const service = new TechnicianService(prisma as never, {} as never, {} as never, {} as never);
+    return { prisma, service };
+  }
+
+  it('closes only their own open request, puts it on the job’s history, and leaves the job as it stands', async () => {
+    const { prisma, service } = harness({ id: 'request-1', inspectionId: 'job-1' });
+
+    await expect(service.resolveEvidenceRequest(technician, 'request-1')).resolves.toEqual({
+      id: 'request-1',
+      status: 'RESOLVED',
+    });
+
+    expect(prisma.areaEvidenceRequest.findFirst.mock.calls[0][0].where).toMatchObject({
+      id: 'request-1',
+      status: 'OPEN',
+      inspection: {
+        organizationId: technician.organizationId,
+        assignments: { some: { technicianId: technician.id, isCurrent: true } },
+      },
+    });
+    expect(prisma.areaEvidenceRequest.update.mock.calls[0][0].data).toMatchObject({
+      status: 'RESOLVED',
+      resolvedById: technician.id,
+    });
+    expect(prisma.auditLog.create.mock.calls[0][0].data).toMatchObject({
+      organizationId: technician.organizationId,
+      actorUserId: technician.id,
+      action: 'INSPECTION_EVIDENCE_REQUEST_RESOLVED',
+      entityType: 'Inspection',
+      entityId: 'job-1',
+      metadata: { requestId: 'request-1' },
+    });
+    // A job already submitted stays submitted: answering a request is not a resubmission.
+    expect(prisma.inspection.update).not.toHaveBeenCalled();
+    expect(prisma.inspection.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('refuses a request that is not theirs, or no longer open', async () => {
+    const { prisma, service } = harness(null);
+
+    await expect(service.resolveEvidenceRequest(technician, 'request-1')).rejects.toMatchObject({
+      code: 'EVIDENCE_REQUEST_NOT_FOUND',
+    });
+    expect(prisma.areaEvidenceRequest.update).not.toHaveBeenCalled();
+    expect(prisma.auditLog.create).not.toHaveBeenCalled();
   });
 });
