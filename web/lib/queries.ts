@@ -3004,7 +3004,7 @@ export function useAdminMutations() {
       },
     }),
     /**
-     * Ask the technician for more evidence in one area.
+     * Ask the technician for more evidence, in one area or several at once.
      *
      * The inspection is left as it stands -- asking no longer sends it back
      * (2026-12-12) -- so the request list is all there is to refresh. The
@@ -3016,11 +3016,12 @@ export function useAdminMutations() {
         ...input
       }: {
         id: string;
-        inspectionAreaId: string;
+        /** One request is made per area; they are written together or not at all. */
+        inspectionAreaIds: string[];
         checklistItemIds?: string[];
         note: string;
       }) =>
-        api<AdminEvidenceRequest>(`/api/v1/admin/inspections/${id}/evidence-requests`, {
+        api<AdminEvidenceRequest[]>(`/api/v1/admin/inspections/${id}/evidence-requests`, {
           method: 'POST',
           body: JSON.stringify(input),
         }),

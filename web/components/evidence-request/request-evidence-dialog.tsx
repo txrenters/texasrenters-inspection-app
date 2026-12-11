@@ -16,20 +16,13 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
 import { Textarea } from '@/components/ui/textarea';
 import { fetchAreaChecklist } from '@/lib/area-checklist';
 import { useAdminMutations, useAreaEvidenceSummary } from '@/lib/queries';
 
 /**
- * Ask the technician for more evidence in one specific area.
+ * Ask the technician for more evidence, in one area or several at once.
  *
  * Back on the inspection page (the office, 2026-12-12: "add back the option
  * where the office should be able to request again for additional evidences
@@ -42,6 +35,11 @@ import { useAdminMutations, useAreaEvidenceSummary } from '@/lib/queries';
  * inspection stays as it is, done, and the request reaches the technician's
  * phone on its own. The dialog says so, since that is what the office asked
  * about last time.
+ *
+ * Areas are tick boxes, not a one-choice list (the office, 2026-12-12, of that
+ * list: "this should be checkbox so we can request as many as we need"). Every
+ * ticked area gets its own request with the same words, so the technician can
+ * mark each room captured on its own, and they are sent as one.
  */
 export function RequestEvidenceDialog({
   inspectionId,
@@ -55,11 +53,13 @@ export function RequestEvidenceDialog({
 }) {
   const mutations = useAdminMutations();
   const areas = useAreaEvidenceSummary(inspectionId).data?.areas ?? [];
-  const [areaId, setAreaId] = useState('');
+  const [areaIds, setAreaIds] = useState<string[]>([]);
   const [itemIds, setItemIds] = useState<string[]>([]);
   const [note, setNote] = useState('');
 
-  const selected = areas.find((area) => area.id === areaId);
+  // Checklist items are one area's own, so they are offered only while exactly
+  // one area is ticked; several areas are each asked for as a whole.
+  const selected = areaIds.length === 1 ? areas.find((area) => area.id === areaIds[0]) : undefined;
   // Checklist items are per catalog area, not per inspection area — the request
   // stores inspection-area ids, but the items hang off the catalog.
   const checklist = useQuery({
@@ -71,14 +71,15 @@ export function RequestEvidenceDialog({
   const noteReady = note.trim().length >= 3;
 
   const submit = () => {
-    if (!areaId || !noteReady) return;
+    if (!areaIds.length || !noteReady) return;
     mutation.mutate(
       {
         id: inspectionId,
-        inspectionAreaId: areaId,
+        // In the order the areas are listed, whatever order they were ticked in.
+        inspectionAreaIds: areas.filter((area) => areaIds.includes(area.id)).map((area) => area.id),
         // Omitted rather than sent empty when nothing is picked — the server
         // reads an empty list as "the whole area", which is the same intent.
-        ...(itemIds.length ? { checklistItemIds: itemIds } : {}),
+        ...(selected && itemIds.length ? { checklistItemIds: itemIds } : {}),
         note: note.trim(),
       },
       { onSuccess: onClose },
@@ -91,7 +92,7 @@ export function RequestEvidenceDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>Request more evidence</AlertDialogTitle>
           <AlertDialogDescription>
-            Tells the technician what is missing in one area. The inspection stays done and its
+            Tells the technician what is missing, in one area or several. The inspection stays done and its
             Jobber visit stays complete; the technician adds the photos from their phone, and
             everything already recorded is kept.
           </AlertDialogDescription>
@@ -99,28 +100,39 @@ export function RequestEvidenceDialog({
 
         <div className="grid gap-4">
           <Field>
-            <FieldLabel htmlFor="evidence-area">Area</FieldLabel>
-            <Select
-              onValueChange={(value) => {
-                setAreaId(value);
-                // Items belong to the area that was open; keeping them would
-                // send ids the new area's checklist does not contain.
-                setItemIds([]);
-              }}
-              value={areaId}
-            >
-              <SelectTrigger className="w-full" id="evidence-area">
-                <SelectValue placeholder="Choose an area" />
-              </SelectTrigger>
-              <SelectContent>
-                {areas.map((area) => (
-                  <SelectItem key={area.id} value={area.id}>
-                    {area.name}
-                    {area.floorName ? ` · ${area.floorName}` : ''}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <FieldLabel asChild>
+              <span>Areas</span>
+            </FieldLabel>
+            <FieldDescription>
+              {areaIds.length
+                ? `${areaIds.length} area${areaIds.length === 1 ? '' : 's'} selected`
+                : 'Tick every area the technician should go back to.'}
+            </FieldDescription>
+            <ul aria-label="Areas" className="max-h-56 overflow-y-auto rounded-md border p-1">
+              {areas.map((area) => {
+                const checked = areaIds.includes(area.id);
+                return (
+                  <li key={area.id}>
+                    <label className="hover:bg-accent/50 flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm">
+                      <Checkbox
+                        checked={checked}
+                        onCheckedChange={() => {
+                          setAreaIds((current) =>
+                            checked ? current.filter((id) => id !== area.id) : [...current, area.id],
+                          );
+                          // Items belong to the area that was open; keeping
+                          // them would send ids another area's checklist does
+                          // not contain.
+                          setItemIds([]);
+                        }}
+                      />
+                      {area.name}
+                      {area.floorName ? ` · ${area.floorName}` : ''}
+                    </label>
+                  </li>
+                );
+              })}
+            </ul>
           </Field>
 
           {selected ? (
@@ -207,7 +219,7 @@ export function RequestEvidenceDialog({
         <AlertDialogFooter>
           <AlertDialogCancel onClick={onClose}>Cancel</AlertDialogCancel>
           <Button
-            disabled={!areaId || !noteReady || mutation.isPending}
+            disabled={!areaIds.length || !noteReady || mutation.isPending}
             onClick={submit}
             type="button"
           >

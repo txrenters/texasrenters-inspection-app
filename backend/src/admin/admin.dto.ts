@@ -395,19 +395,39 @@ export class InspectionFollowUpDto {
   @IsOptional() @IsString() @MaxLength(500) reason?: string;
 }
 
+/** The most areas one send may name; a house walks about thirty. */
+export const MAX_EVIDENCE_REQUEST_AREAS = 60;
+
 /**
- * Ask the technician for more evidence in one specific area.
+ * Ask the technician for more evidence in one area, or in several at once.
  *
  * The note is required: a request that does not say what is wrong sends the
  * technician back to a finished room with nothing to act on, which is the
  * failure this whole route exists to fix.
  *
+ * `inspectionAreaIds` names the areas (the office, 2026-12-12, of the one-area
+ * picker: "this should be checkbox so we can request as many as we need").
+ * `inspectionAreaId` is the one-area form the console sent before that, still
+ * read so a console tab opened before the release keeps working.
+ *
  * `checklistItemIds` is optional — omitted or empty means the whole area. When
  * given, the ids are checked against that area's own checklist, so a request
- * can never point at an item the technician's app will not show.
+ * can never point at an item the technician's app will not show. Items belong
+ * to one area, so they are refused when more than one area is named.
  */
 export class CreateEvidenceRequestDto {
-  @IsUUID() inspectionAreaId!: string;
+  @ValidateIf((body: CreateEvidenceRequestDto) => body.inspectionAreaIds === undefined)
+  @IsUUID()
+  inspectionAreaId?: string;
+  @ValidateIf(
+    (body: CreateEvidenceRequestDto) =>
+      body.inspectionAreaIds !== undefined || body.inspectionAreaId === undefined,
+  )
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(MAX_EVIDENCE_REQUEST_AREAS)
+  @IsUUID('4', { each: true })
+  inspectionAreaIds?: string[];
   @IsOptional()
   @IsArray()
   @ArrayMaxSize(50)

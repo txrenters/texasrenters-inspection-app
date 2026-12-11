@@ -3984,23 +3984,39 @@ export class AdminService {
         'A cancelled inspection cannot be sent back for more evidence.',
       );
 
-    const area = await this.prisma.inspectionArea.findFirst({
-      where: { id: input.inspectionAreaId, inspectionId },
+    const areaIds: string[] = [
+      ...new Set([
+        ...(input.inspectionAreaIds ?? []),
+        ...(input.inspectionAreaId ? [input.inspectionAreaId] : []),
+      ]),
+    ];
+    const areas = await this.prisma.inspectionArea.findMany({
+      where: { id: { in: areaIds }, inspectionId },
       select: { id: true, propertyAreaId: true },
     });
-    if (!area)
+    if (!areaIds.length || areas.length !== areaIds.length)
       throw new ApplicationError(
         404,
         'INSPECTION_AREA_NOT_FOUND',
-        'That area does not belong to this inspection.',
+        areaIds.length > 1
+          ? 'One or more of those areas do not belong to this inspection.'
+          : 'That area does not belong to this inspection.',
       );
 
     // Validated against the area's own checklist, so a request can never point
     // at an item the technician's app will not show them.
     const itemIds: string[] = [...new Set(input.checklistItemIds ?? [])];
     if (itemIds.length) {
+      // Items hang off one area's checklist; over several areas they would
+      // belong to at most one of them.
+      if (areas.length > 1)
+        throw new ApplicationError(
+          400,
+          'CHECKLIST_ITEMS_NEED_ONE_AREA',
+          'Checklist items can only be picked when one area is requested.',
+        );
       const found = await this.prisma.areaChecklistItem.count({
-        where: { id: { in: itemIds }, propertyAreaId: area.propertyAreaId, archivedAt: null },
+        where: { id: { in: itemIds }, propertyAreaId: areas[0]!.propertyAreaId, archivedAt: null },
       });
       if (found !== itemIds.length)
         throw new ApplicationError(
@@ -4010,26 +4026,32 @@ export class AdminService {
         );
     }
 
-    const request = await this.prisma.$transaction(async (tx) => {
-      const created = await tx.areaEvidenceRequest.create({
-        data: {
-          organizationId: user.organizationId,
-          inspectionId,
-          inspectionAreaId: area.id,
+    // One request per area, in the order the office named them, and all or
+    // none: half a send would leave the office guessing which rooms were asked.
+    const requests = await this.prisma.$transaction(async (tx) => {
+      const created = [];
+      for (const areaId of areaIds) {
+        const request = await tx.areaEvidenceRequest.create({
+          data: {
+            organizationId: user.organizationId,
+            inspectionId,
+            inspectionAreaId: areaId,
+            checklistItemIds: itemIds,
+            note: input.note.trim(),
+            requestedById: user.id,
+          },
+          select: EVIDENCE_REQUEST_SELECT,
+        });
+        await this.audit(tx, user, 'INSPECTION_EVIDENCE_REQUESTED', inspectionId, {
+          requestId: request.id,
+          inspectionAreaId: areaId,
           checklistItemIds: itemIds,
-          note: input.note.trim(),
-          requestedById: user.id,
-        },
-        select: EVIDENCE_REQUEST_SELECT,
-      });
-      await this.audit(tx, user, 'INSPECTION_EVIDENCE_REQUESTED', inspectionId, {
-        requestId: created.id,
-        inspectionAreaId: area.id,
-        checklistItemIds: itemIds,
-        // Where the job stood when it was asked, and that it was left there.
-        inspectionStatus: existing.status,
-        reopened: false,
-      });
+          // Where the job stood when it was asked, and that it was left there.
+          inspectionStatus: existing.status,
+          reopened: false,
+        });
+        created.push(request);
+      }
       return created;
     }, ADMIN_TRANSACTION_OPTIONS);
 
@@ -4047,13 +4069,14 @@ export class AdminService {
      * back sends a technician to an area with nothing waiting.
      */
     // Everybody on the job, as a reopen tells them: a job can have two technicians.
+    // Once each, however many areas were named: one send is one notification.
     const assignees = await this.prisma.inspectionAssignment.findMany({
       where: { inspectionId, isCurrent: true },
       select: { technicianId: true },
     });
     for (const assignee of assignees)
       this.technicianEvents?.publish(assignee.technicianId, inspectionId, 'EVIDENCE_REQUESTED');
-    return request;
+    return requests;
   }
 
   async evidenceRequests(user: AuthenticatedUser, inspectionId: string) {
