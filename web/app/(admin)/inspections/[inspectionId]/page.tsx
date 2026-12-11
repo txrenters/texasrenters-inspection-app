@@ -23,7 +23,7 @@ import { JobKeyFacts } from '@/components/job-key-facts';
 import { JobNotes } from '@/components/job-notes';
 import { EvidenceRequestsCard } from '@/components/evidence-request/evidence-requests-card';
 import { RequestEvidenceDialog } from '@/components/evidence-request/request-evidence-dialog';
-import { OpenReportButton } from '@/components/open-report-button';
+import { MoveInReportButtons, OpenReportButton } from '@/components/open-report-button';
 import { PageHeader } from '@/components/page-header';
 import { Pagination } from '@/components/pagination';
 import { Panel } from '@/components/panel';
@@ -334,7 +334,14 @@ function InspectionDetail() {
                 Share report
               </Button>
             ) : null}
-            {reviewing ? <OpenReportButton inspectionId={id} primary /> : null}
+            {/* A move-in has two: the owner's, and the office's (2026-12-12). */}
+            {reviewing ? (
+              item.inspectionType === 'MOVE_IN' ? (
+                <MoveInReportButtons inspectionId={id} />
+              ) : (
+                <OpenReportButton inspectionId={id} primary />
+              )
+            ) : null}
             {canUseMenu ? (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>

@@ -44,7 +44,7 @@ vi.mock('@/components/visit-card', () => ({ VisitCard: () => <div>the visit card
 vi.mock('@/components/job-notes', () => ({ JobNotes: () => null }));
 vi.mock('@/components/job-headline', () => ({ JobHeadline: () => null }));
 vi.mock('@/components/invoices/invoice-parts', () => ({ InvoicesCard: () => null }));
-vi.mock('@/components/open-report-button', () => ({ OpenReportButton: () => null }));
+vi.mock('@/components/open-report-button', () => ({ OpenReportButton: () => null, MoveInReportButtons: () => null }));
 vi.mock('@/components/evidence-request/evidence-requests-card', () => ({
   EvidenceRequestsCard: () => <div>requests to the technician</div>,
 }));

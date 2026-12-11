@@ -2439,6 +2439,10 @@ model FindingFrameSuggestion {
 enum ReportShareKind {
   INSPECTION
   COMPARISON
+  /// A move-in's Needs review report: what the walkthrough said is not in
+  /// good order, for the office. Only ever a preview link -- never listed,
+  /// never sent (`ReportShareService.openReport`).
+  NEEDS_REVIEW
 }
 
 model InspectionReportShare {

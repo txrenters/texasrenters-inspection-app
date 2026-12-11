@@ -439,16 +439,22 @@ export default function PublicReportPage() {
                 summary of findings that followed this header are gone with
                 the findings lists they counted (2026-10-07). */}
             <div className="space-y-0.5">
-              <dt className="text-muted-foreground text-[0.8em] font-medium">Rooms inspected</dt>
-              <dd className="text-[1em] font-medium tabular-nums">
-                {view.summary.roomsInspected} of {view.summary.roomsTotal}
-              </dd>
+              <dt className="text-muted-foreground text-[0.8em] font-medium">{view.roomsFact.label}</dt>
+              <dd className="text-[1em] font-medium tabular-nums">{view.roomsFact.value}</dd>
             </div>
           </dl>
+          {/* A move-in's Needs review report says whose it is before anything
+              else: it is the one report that is not an owner's to read. */}
+          {view.notice ? (
+            <p className="border-warning/40 bg-warning/10 rounded-lg border p-3 text-[0.9em] text-pretty" role="note">
+              {view.notice}
+            </p>
+          ) : null}
         </header>
 
         <section className="space-y-3">
           <h2 className="text-[1.3em] font-semibold tracking-tight">Room by room</h2>
+          {view.emptyNote ? <p className="bg-card rounded-xl border p-5 text-[1em] text-pretty">{view.emptyNote}</p> : null}
           <div className="grid gap-4">
             {roomsWithEvidence.map((room) => (
               <Room key={room.id} room={room} />

@@ -711,3 +711,57 @@ describe('a room whose video is away', () => {
     ]);
   });
 });
+
+describe("a move-in's Needs review report", () => {
+  const WALLS = { id: 'item-walls', label: 'Walls and ceilings', isClean: true, isUndamaged: false, isWorking: true, comment: 'Patch is visible' };
+  const needsReview = (rooms: PublicInspectionReport['rooms']) =>
+    buildReportView(
+      report({
+        variant: 'NEEDS_REVIEW',
+        roomsWalked: 22,
+        inspection: { ...report().inspection, type: 'MOVE_IN', templateLabel: 'Entry Inspection' },
+        rooms,
+      }),
+    );
+
+  it('says whose it is, names itself, and counts the areas to review', () => {
+    const view = needsReview([
+      {
+        ...ROOM,
+        checklist: [WALLS],
+        actions: [{ heading: 'Repairs / Maintenance', items: [{ text: 'Patch the wall again', details: [], itemId: 'item-walls' }] }],
+      },
+    ]);
+
+    expect(view.notice).toContain('For office review');
+    expect(view.notice).toContain('not for owners or tenants');
+    expect(view.templateLabel).toBe('Entry Inspection · Needs review');
+    expect(view.roomsFact).toEqual({ label: 'Areas to review', value: '1 of 22' });
+    expect(view.emptyNote).toBeNull();
+    // The row prints its N, its comment and what the inspector said it needs.
+    expect(view.rooms[0].checklist[0]).toMatchObject({
+      undamaged: 'N',
+      comment: 'Patch is visible',
+      actions: ['Patch the wall again'],
+    });
+    expect(view.disclaimer).toContain('For office review');
+    expect(view.disclaimer).toContain('not yet reviewed');
+    expect(view.disclaimer).toContain('does not by itself authorize charges');
+  });
+
+  it('says so when nothing was flagged, rather than printing an empty page', () => {
+    const view = needsReview([]);
+
+    expect(view.roomsFact.value).toBe('0 of 22');
+    expect(view.emptyNote).toContain('Nothing on this move-in was flagged for review');
+  });
+
+  it('leaves every other report as it was', () => {
+    const view = buildReportView(report({ rooms: [{ ...ROOM, checklist: [WALLS] }] }));
+
+    expect(view.notice).toBeNull();
+    expect(view.emptyNote).toBeNull();
+    expect(view.roomsFact).toEqual({ label: 'Rooms inspected', value: '1 of 1' });
+    expect(view.templateLabel).not.toContain('Needs review');
+  });
+});

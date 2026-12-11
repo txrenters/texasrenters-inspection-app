@@ -452,7 +452,25 @@ export interface ReportSeverityCount {
   tone: ReportTone;
 }
 
+/** What a move-in's two reports are called, on their buttons and their pages. */
+export const MOVE_IN_REPORT_NAME = { good: 'Good', needsReview: 'Needs review' } as const;
+
+/** Said at the top of a Needs review report, on the page and in the PDF. */
+export const NEEDS_REVIEW_NOTICE =
+  'For office review, not for owners or tenants. Only what the walkthrough said is not in good ' +
+  'order: rows scored N or commented on, what the inspector said each area needs, and the ' +
+  'photographs filed under what was found. The Good report shows the rest of the house.';
+
 export interface ReportView {
+  /**
+   * Set on a move-in's Needs review report and null on every other: a line
+   * printed above the rooms saying who the report is for and what it leaves out.
+   */
+  notice: string | null;
+  /** Printed in place of the rooms when a Needs review report has none. */
+  emptyNote: string | null;
+  /** The header's one count: "Rooms inspected · 20 of 22", or "Areas to review · 3 of 22". */
+  roomsFact: { label: string; value: string };
   brand: PublicInspectionReport['brand'];
   title: string;
   subtitle: string;
@@ -496,7 +514,20 @@ export interface ReportView {
  * left unscored may have been read from that recording by the narration
  * pre-fill (2026-10-07).
  */
-function disclaimer(observed: boolean, repaired = false, moveIn = false) {
+function disclaimer(observed: boolean, repaired = false, moveIn = false, needsReview = false) {
+  if (needsReview)
+    return (
+      'For office review. The condition rows are as the inspector scored them; rows left unscored on ' +
+      "site are read from the inspector's own words in the walkthrough recording. What each area needs " +
+      'is drawn automatically from a summary of that recording, and a photograph marked "not yet ' +
+      'reviewed" was filed automatically under something the recording appeared to show, which nobody ' +
+      'has confirmed. ' +
+      (repaired
+        ? 'Where a row says it was repaired after the walkthrough, the office recorded the repair on the date shown. '
+        : '') +
+      'This report is informational: it does not by itself authorize charges or determine ' +
+      'responsibility for any condition described.'
+    );
   return (
     'The condition table is as the inspector scored it; rows left unscored on site are read ' +
     "from the inspector's own words in the walkthrough recording. The comments beside the checklist" +
@@ -747,19 +778,29 @@ export function buildReportView(report: PublicInspectionReport): ReportView {
       `${roomsWithFindings} ${roomsWithFindings === 1 ? 'room' : 'rooms'}`
     : 'No findings were confirmed during review';
 
+  const needsReview = report.variant === 'NEEDS_REVIEW';
+  const formLabel =
+    report.inspection.templateLabel?.trim() || `${formatEnumLabel(report.inspection.type)} inspection`;
   const property = report.property;
   const unit = property.unitName ? `, Unit ${property.unitName}` : '';
   const completed = formatDay(report.inspection.completedAt, true);
   const scheduled = formatDay(report.inspection.scheduledAt);
 
   return {
+    notice: needsReview ? NEEDS_REVIEW_NOTICE : null,
+    emptyNote:
+      needsReview && rooms.length === 0
+        ? 'Nothing on this move-in was flagged for review: no row is scored N or commented on, the ' +
+          'walkthrough named nothing an area needs, and no photograph is filed under a finding.'
+        : null,
+    roomsFact: needsReview
+      ? { label: 'Areas to review', value: `${rooms.length} of ${report.roomsWalked ?? rooms.length}` }
+      : { label: 'Rooms inspected', value: `${roomsInspected} of ${rooms.length}` },
     brand: report.brand,
     title: `${property.addressLine1 || property.name}${unit}`,
     subtitle: [property.city, property.state, property.postalCode].filter(Boolean).join(', '),
     inspectionLabel: `${formatEnumLabel(report.inspection.type)} inspection`,
-    templateLabel:
-      report.inspection.templateLabel?.trim() ||
-      `${formatEnumLabel(report.inspection.type)} inspection`,
+    templateLabel: needsReview ? `${formLabel} · ${MOVE_IN_REPORT_NAME.needsReview}` : formLabel,
     inspectorLabel: report.inspection.inspector?.trim() ?? '',
     // Built here so the HTML page and the PDF print the same headings in the
     // same order as the office's own report.
@@ -792,6 +833,7 @@ export function buildReportView(report: PublicInspectionReport): ReportView {
       rooms.some((room) => room.checklist.some((row) => row.observations.length > 0)),
       rooms.some((room) => room.checklist.some((row) => row.repaired !== '')),
       report.inspection.type === 'MOVE_IN',
+      needsReview,
     ),
   };
 }

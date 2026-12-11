@@ -338,6 +338,28 @@ describe('inspection report PDF', () => {
   it('names the download the way Propertyware files it: address, then the inspection', () => {
     expect(reportFileName(REPORT)).toBe('318 Notional Harbor Ln_Occupied Inspection.pdf');
   });
+
+  it("gives a move-in's Needs review download its own name, so it never overwrites the Good one", () => {
+    const moveIn = { ...REPORT, inspection: { ...REPORT.inspection, type: 'MOVE_IN' } };
+    expect(reportFileName(moveIn)).toBe('318 Notional Harbor Ln_Move In Inspection.pdf');
+    expect(reportFileName({ ...moveIn, variant: 'NEEDS_REVIEW' })).toBe(
+      '318 Notional Harbor Ln_Move In Inspection - Needs Review.pdf',
+    );
+  });
+
+  it("prints who a Needs review report is for, on its first page", async () => {
+    mockPhotoFetch();
+    const pdf = await renderReportPdf(
+      { ...REPORT, variant: 'NEEDS_REVIEW', roomsWalked: 9, inspection: { ...REPORT.inspection, type: 'MOVE_IN' } },
+      { apiOrigin: 'http://api.test' },
+    );
+    const [first] = await pageTexts(pdf);
+    const text = first.join(' ');
+    // The cover's labels are letter-spaced, and read back a letter at a time.
+    expect(text.replace(/\s+/g, '')).toContain('AREASTOREVIEW');
+    expect(text).toContain('2 of 9');
+    expect(text).toMatch(/For office review/);
+  });
 });
 
 /** Every page's text, in order, as a reader of the PDF would see it. */

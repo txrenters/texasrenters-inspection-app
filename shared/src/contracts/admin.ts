@@ -1115,6 +1115,19 @@ export interface PublicReportChecklistItem {
 }
 
 export interface PublicInspectionReport {
+  /**
+   * A move-in's second report (the office, 2026-12-12). A move-in has two:
+   * Good -- the report it has always had, the house as the tenant receives it,
+   * which an owner is sent -- and Needs review, for the office: only the rooms
+   * where the walkthrough said something is not in good order, their rows
+   * scored N or commented on, what the inspector said each needs, and the
+   * photographs filed under what was found.
+   *
+   * Absent on every other report, the Good one included.
+   */
+  variant?: 'NEEDS_REVIEW';
+  /** With `variant`: how many rooms the inspection covers, of which `rooms` are the ones to review. */
+  roomsWalked?: number;
   brand: PublicReportBrand;
   property: {
     name: string;
