@@ -1,4 +1,5 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
+import { createHash, randomUUID } from 'node:crypto';
 import type { FindingRejectReason, FindingType, Severity } from '@prisma/client';
 import {
   ComparisonResult,
@@ -10,6 +11,8 @@ import {
   InspectionType,
   JobberConnectionStatus,
   JobberLinkStatus,
+  PhotoCaptureTimeSource,
+  PhotoCaptureType,
   JobberOutboundKind,
   JobberOutboundStatus,
   JobberRecordKind,
@@ -159,6 +162,7 @@ import type {
   CompleteInspectionDto,
   FinalizeInspectionDto,
   InspectionFollowUpDto,
+  OfficePhotoUploadDto,
   InspectionListQueryDto,
   InspectionTbdDto,
   InspectionUnderReviewDto,
@@ -320,6 +324,23 @@ const FROZEN_INSPECTION_STATUSES: InspectionStatus[] = [
  * without a second query, and the reviewer's list does not have to re-join
  * areas it already has.
  */
+/** What the console may upload as a photograph; HEIC is left to the phone, which converts it. */
+const OFFICE_PHOTO_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const OFFICE_PHOTO_EXTENSIONS: Record<string, string> = {
+  'image/jpeg': '.jpg',
+  'image/png': '.png',
+  'image/webp': '.webp',
+};
+/** `metadata.captureSource` on a photograph the office added from the console. */
+export const OFFICE_UPLOAD_SOURCE = 'OFFICE_UPLOAD';
+
+export interface UploadedOfficePhoto {
+  originalname: string;
+  mimetype: string;
+  size: number;
+  buffer: Buffer;
+}
+
 const EVIDENCE_REQUEST_SELECT = {
   id: true,
   inspectionId: true,
@@ -3984,23 +4005,39 @@ export class AdminService {
         'A cancelled inspection cannot be sent back for more evidence.',
       );
 
-    const area = await this.prisma.inspectionArea.findFirst({
-      where: { id: input.inspectionAreaId, inspectionId },
+    const areaIds: string[] = [
+      ...new Set([
+        ...(input.inspectionAreaIds ?? []),
+        ...(input.inspectionAreaId ? [input.inspectionAreaId] : []),
+      ]),
+    ];
+    const areas = await this.prisma.inspectionArea.findMany({
+      where: { id: { in: areaIds }, inspectionId },
       select: { id: true, propertyAreaId: true },
     });
-    if (!area)
+    if (!areaIds.length || areas.length !== areaIds.length)
       throw new ApplicationError(
         404,
         'INSPECTION_AREA_NOT_FOUND',
-        'That area does not belong to this inspection.',
+        areaIds.length > 1
+          ? 'One or more of those areas do not belong to this inspection.'
+          : 'That area does not belong to this inspection.',
       );
 
     // Validated against the area's own checklist, so a request can never point
     // at an item the technician's app will not show them.
     const itemIds: string[] = [...new Set(input.checklistItemIds ?? [])];
     if (itemIds.length) {
+      // Items hang off one area's checklist; over several areas they would
+      // belong to at most one of them.
+      if (areas.length > 1)
+        throw new ApplicationError(
+          400,
+          'CHECKLIST_ITEMS_NEED_ONE_AREA',
+          'Checklist items can only be picked when one area is requested.',
+        );
       const found = await this.prisma.areaChecklistItem.count({
-        where: { id: { in: itemIds }, propertyAreaId: area.propertyAreaId, archivedAt: null },
+        where: { id: { in: itemIds }, propertyAreaId: areas[0]!.propertyAreaId, archivedAt: null },
       });
       if (found !== itemIds.length)
         throw new ApplicationError(
@@ -4010,26 +4047,32 @@ export class AdminService {
         );
     }
 
-    const request = await this.prisma.$transaction(async (tx) => {
-      const created = await tx.areaEvidenceRequest.create({
-        data: {
-          organizationId: user.organizationId,
-          inspectionId,
-          inspectionAreaId: area.id,
+    // One request per area, in the order the office named them, and all or
+    // none: half a send would leave the office guessing which rooms were asked.
+    const requests = await this.prisma.$transaction(async (tx) => {
+      const created = [];
+      for (const areaId of areaIds) {
+        const request = await tx.areaEvidenceRequest.create({
+          data: {
+            organizationId: user.organizationId,
+            inspectionId,
+            inspectionAreaId: areaId,
+            checklistItemIds: itemIds,
+            note: input.note.trim(),
+            requestedById: user.id,
+          },
+          select: EVIDENCE_REQUEST_SELECT,
+        });
+        await this.audit(tx, user, 'INSPECTION_EVIDENCE_REQUESTED', inspectionId, {
+          requestId: request.id,
+          inspectionAreaId: areaId,
           checklistItemIds: itemIds,
-          note: input.note.trim(),
-          requestedById: user.id,
-        },
-        select: EVIDENCE_REQUEST_SELECT,
-      });
-      await this.audit(tx, user, 'INSPECTION_EVIDENCE_REQUESTED', inspectionId, {
-        requestId: created.id,
-        inspectionAreaId: area.id,
-        checklistItemIds: itemIds,
-        // Where the job stood when it was asked, and that it was left there.
-        inspectionStatus: existing.status,
-        reopened: false,
-      });
+          // Where the job stood when it was asked, and that it was left there.
+          inspectionStatus: existing.status,
+          reopened: false,
+        });
+        created.push(request);
+      }
       return created;
     }, ADMIN_TRANSACTION_OPTIONS);
 
@@ -4047,13 +4090,14 @@ export class AdminService {
      * back sends a technician to an area with nothing waiting.
      */
     // Everybody on the job, as a reopen tells them: a job can have two technicians.
+    // Once each, however many areas were named: one send is one notification.
     const assignees = await this.prisma.inspectionAssignment.findMany({
       where: { inspectionId, isCurrent: true },
       select: { technicianId: true },
     });
     for (const assignee of assignees)
       this.technicianEvents?.publish(assignee.technicianId, inspectionId, 'EVIDENCE_REQUESTED');
-    return request;
+    return requests;
   }
 
   async evidenceRequests(user: AuthenticatedUser, inspectionId: string) {
@@ -4095,6 +4139,146 @@ export class AdminService {
       where: { id: requestId },
       select: EVIDENCE_REQUEST_SELECT,
     });
+  }
+
+  /**
+   * A photograph the office adds to an area from the console (the office,
+   * 2026-12-12: "office should be able to upload evidence also").
+   *
+   * It is evidence like any other, with three things said about it for good:
+   * who added it (`capturedById` is the office user, and the audit line names
+   * them), that it did not come off the walk (`metadata.captureSource`), and
+   * that its time is when the server received it, never a claimed capture time
+   * -- a file picked from a computer carries none that can be trusted.
+   *
+   * A completed or finalized inspection takes it: adding is the purpose, and
+   * nothing recorded is changed or removed. A cancelled one does not.
+   *
+   * No provider is called beyond storing the file: no AI, no transcription.
+   */
+  async uploadOfficePhoto(
+    user: AuthenticatedUser,
+    inspectionId: string,
+    areaId: string,
+    input: OfficePhotoUploadDto,
+    file?: UploadedOfficePhoto,
+  ) {
+    if (!file?.buffer?.length)
+      throw new ApplicationError(400, 'PHOTO_FILE_REQUIRED', 'A photo file is required.');
+    if (!OFFICE_PHOTO_MIME_TYPES.has(file.mimetype))
+      throw new ApplicationError(
+        415,
+        'PHOTO_TYPE_UNSUPPORTED',
+        'Only JPEG, PNG or WebP photos can be uploaded here.',
+      );
+    if (!this.mediaStorage)
+      throw new ApplicationError(503, 'MEDIA_STORAGE_UNAVAILABLE', 'Photo storage is not configured.');
+    const inspection = await this.requireInspection(user.organizationId, inspectionId);
+    if (inspection.status === InspectionStatus.CANCELLED)
+      throw new ApplicationError(
+        409,
+        'INSPECTION_CANCELLED',
+        'A cancelled inspection cannot take more evidence.',
+      );
+    const area = await this.prisma.inspectionArea.findFirst({
+      where: { id: areaId, inspectionId },
+      select: { id: true, propertyAreaId: true },
+    });
+    if (!area)
+      throw new ApplicationError(
+        404,
+        'INSPECTION_AREA_NOT_FOUND',
+        'That area does not belong to this inspection.',
+      );
+    if (input.checklistItemId) {
+      // The area's own item, or one of the organization's area-less ones (HVAC,
+      // occupied) -- the rule the phone's upload follows.
+      const item = await this.prisma.areaChecklistItem.findFirst({
+        where: {
+          id: input.checklistItemId,
+          OR: [
+            { propertyAreaId: area.propertyAreaId },
+            { organizationId: user.organizationId, propertyAreaId: null },
+          ],
+        },
+        select: { id: true },
+      });
+      if (!item)
+        throw new ApplicationError(
+          404,
+          'CHECKLIST_ITEM_NOT_FOUND',
+          'That checklist item does not belong to this area.',
+        );
+    }
+
+    const select = { id: true, inspectionId: true, inspectionAreaId: true, label: true, capturedAt: true };
+    // A retried upload is the photograph already kept, never a second copy.
+    const kept = async () => {
+      const stored = await this.prisma.inspectionPhoto.findUnique({
+        where: { idempotencyKey: input.idempotencyKey },
+        select,
+      });
+      if (stored && (stored.inspectionId !== inspectionId || stored.inspectionAreaId !== area.id))
+        throw new ApplicationError(
+          409,
+          'PHOTO_KEY_IN_USE',
+          'That upload was already used for another photo.',
+        );
+      return stored;
+    };
+    const already = await kept();
+    if (already) return already;
+
+    const id = randomUUID();
+    const storageKey = `${user.organizationId}/${inspectionId}/${area.id}/photos/${id}${OFFICE_PHOTO_EXTENSIONS[file.mimetype] ?? '.jpg'}`;
+    // Fingerprinted as it arrived, as the phone's photographs are.
+    const sha256 = createHash('sha256').update(file.buffer).digest('hex');
+    await this.mediaStorage.putBytes(storageKey, file.buffer, file.mimetype);
+    try {
+      const photo = await this.prisma.$transaction(async (tx) => {
+        const created = await tx.inspectionPhoto.create({
+          data: {
+            id,
+            organizationId: user.organizationId,
+            inspectionId,
+            inspectionAreaId: area.id,
+            checklistItemId: input.checklistItemId ?? null,
+            capturedById: user.id,
+            provider: 'local',
+            storageKey,
+            captureType: PhotoCaptureType.SUPPORTING_EVIDENCE,
+            label: input.label?.trim() || null,
+            mimeType: file.mimetype,
+            sizeBytes: file.size,
+            idempotencyKey: input.idempotencyKey,
+            sha256,
+            captureTimeSource: PhotoCaptureTimeSource.SERVER_RECEIPT,
+            metadata: { captureSource: OFFICE_UPLOAD_SOURCE, originalName: file.originalname.slice(0, 200) },
+          },
+          select,
+        });
+        await this.audit(tx, user, 'INSPECTION_PHOTO_ADDED_BY_OFFICE', inspectionId, {
+          photoId: created.id,
+          inspectionAreaId: area.id,
+          checklistItemId: input.checklistItemId ?? null,
+          sha256,
+          sizeBytes: file.size,
+          inspectionStatus: inspection.status,
+        });
+        return created;
+      }, ADMIN_TRANSACTION_OPTIONS);
+      await this.cacheInvalidation?.publish({
+        type: 'inspection.changed',
+        organizationId: user.organizationId,
+      });
+      return photo;
+    } catch (error) {
+      await this.mediaStorage.delete(storageKey).catch(() => undefined);
+      // Two sends of one file that raced: the other one is the photograph.
+      const raced = await kept().catch(() => null);
+      if (raced) return raced;
+      throw error;
+    }
   }
 
   /** Inspection areas for the workflow merge UI: the ones it inspects (`inspectedAreaWhere`). */

@@ -5,13 +5,15 @@ import { validate } from 'class-validator';
 
 import { UserRole } from '@texasrenters/shared';
 
-import { CreateEvidenceRequestDto } from '../src/admin/admin.dto';
+import { CreateEvidenceRequestDto, MAX_EVIDENCE_REQUEST_AREAS } from '../src/admin/admin.dto';
 import { AdminService } from '../src/admin/admin.service';
 import type { AuthenticatedUser } from '../src/common/auth';
 import { PresenceService } from '../src/realtime/presence.service';
 
 const AREA = '20000000-0000-4000-8000-000000000001';
 const ITEM = '20000000-0000-4000-8000-000000000002';
+const OTHER_AREA = '20000000-0000-4000-8000-000000000005';
+const FOREIGN_AREA = '20000000-0000-4000-8000-000000000006';
 const ORG = '20000000-0000-4000-8000-000000000003';
 const JOB = '20000000-0000-4000-8000-000000000004';
 
@@ -41,7 +43,14 @@ function harness(status: string) {
       updateMany: jest.fn(),
       update: jest.fn(),
     },
-    inspectionArea: { findFirst: jest.fn().mockResolvedValue({ id: AREA, propertyAreaId: 'catalog-area' }) },
+    inspectionArea: {
+      // Only the areas that are this inspection's come back, as the query asks.
+      findMany: jest.fn(async ({ where }: { where: { id: { in: string[] } } }) =>
+        [AREA, OTHER_AREA]
+          .filter((id) => where.id.in.includes(id))
+          .map((id) => ({ id, propertyAreaId: `catalog-${id}` })),
+      ),
+    },
     areaChecklistItem: { count: jest.fn().mockResolvedValue(1) },
     inspectionAssignment: {
       findMany: jest.fn().mockResolvedValue([{ technicianId: 'tech-1' }, { technicianId: 'tech-2' }]),
@@ -122,7 +131,7 @@ describe('asking for more evidence', () => {
     await expect(ask(cancelled.service)).rejects.toMatchObject({ code: 'INSPECTION_CANCELLED' });
 
     const elsewhere = harness('COMPLETED');
-    elsewhere.prisma.inspectionArea.findFirst.mockResolvedValue(null);
+    elsewhere.prisma.inspectionArea.findMany.mockResolvedValue([]);
     await expect(ask(elsewhere.service)).rejects.toMatchObject({ code: 'INSPECTION_AREA_NOT_FOUND' });
 
     const foreign = harness('COMPLETED');
@@ -132,6 +141,73 @@ describe('asking for more evidence', () => {
       expect(tx.areaEvidenceRequest.create).not.toHaveBeenCalled();
       expect(events.publish).not.toHaveBeenCalled();
     }
+  });
+});
+
+/**
+ * Several areas in one send (the office, 2026-12-12, of the one-area picker:
+ * "this should be checkbox so we can request as many as we need").
+ */
+describe('asking for more evidence in several areas at once', () => {
+  const askMany = (service: AdminService, extra: Record<string, unknown> = {}) =>
+    service.createEvidenceRequest(reviewer, JOB, {
+      // Named twice, as a double click would.
+      inspectionAreaIds: [AREA, OTHER_AREA, AREA],
+      note: 'Wide shot of each wall.',
+      ...extra,
+    });
+
+  it('writes one request and one history line per area, together, with the same words', async () => {
+    const { tx, prisma, service } = harness('COMPLETED');
+
+    const made = await askMany(service);
+
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(tx.areaEvidenceRequest.create.mock.calls.map(([call]) => call.data)).toEqual(
+      [AREA, OTHER_AREA].map((inspectionAreaId) => ({
+        organizationId: ORG,
+        inspectionId: JOB,
+        inspectionAreaId,
+        checklistItemIds: [],
+        note: 'Wide shot of each wall.',
+        requestedById: reviewer.id,
+      })),
+    );
+    expect(tx.auditLog.create.mock.calls.map(([call]) => call.data.metadata.inspectionAreaId)).toEqual([
+      AREA,
+      OTHER_AREA,
+    ]);
+    expect(made).toHaveLength(2);
+  });
+
+  it('notifies each technician once, not once per area', async () => {
+    const { events, service } = harness('COMPLETED');
+
+    await askMany(service);
+
+    expect(events.publish.mock.calls).toEqual([
+      ['tech-1', JOB, 'EVIDENCE_REQUESTED'],
+      ['tech-2', JOB, 'EVIDENCE_REQUESTED'],
+    ]);
+  });
+
+  it('writes nothing when one of the areas is another inspection’s', async () => {
+    const { tx, events, service } = harness('COMPLETED');
+
+    await expect(
+      askMany(service, { inspectionAreaIds: [AREA, FOREIGN_AREA] }),
+    ).rejects.toMatchObject({ code: 'INSPECTION_AREA_NOT_FOUND' });
+    expect(tx.areaEvidenceRequest.create).not.toHaveBeenCalled();
+    expect(events.publish).not.toHaveBeenCalled();
+  });
+
+  it('refuses checklist items over more than one area, since items are one area’s own', async () => {
+    const { tx, service } = harness('COMPLETED');
+
+    await expect(askMany(service, { checklistItemIds: [ITEM] })).rejects.toMatchObject({
+      code: 'CHECKLIST_ITEMS_NEED_ONE_AREA',
+    });
+    expect(tx.areaEvidenceRequest.create).not.toHaveBeenCalled();
   });
 });
 
@@ -153,6 +229,18 @@ describe('evidence request payload', () => {
       note: 'The walkthrough skipped the far wall.',
     });
     expect(await validate(dto)).toHaveLength(0);
+  });
+
+  it('accepts several areas, and refuses none, too many, or a malformed one', async () => {
+    const dto = (inspectionAreaIds: unknown) =>
+      validate(plainToInstance(CreateEvidenceRequestDto, { inspectionAreaIds, note: 'Wide shot of each wall.' }));
+
+    expect(await dto([AREA, OTHER_AREA])).toHaveLength(0);
+    expect(await dto([])).not.toHaveLength(0);
+    expect(await dto(Array.from({ length: MAX_EVIDENCE_REQUEST_AREAS + 1 }, () => AREA))).not.toHaveLength(0);
+    expect(await dto([AREA, 'not-a-uuid'])).not.toHaveLength(0);
+    // Neither form named.
+    expect(await validate(plainToInstance(CreateEvidenceRequestDto, { note: 'Wide shot.' }))).not.toHaveLength(0);
   });
 
   it('requires a note', async () => {

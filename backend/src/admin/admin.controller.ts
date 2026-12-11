@@ -84,6 +84,7 @@ import {
   FindingRejectDto,
   FindingReviewDto,
   InspectionFollowUpDto,
+  OfficePhotoUploadDto,
   InspectionListQueryDto,
   InspectionTbdDto,
   InspectionUnderReviewDto,
@@ -122,7 +123,7 @@ import {
   RecordingActionRepairDto,
 } from './admin.dto';
 import { UpdateProfileDto } from './access.dto';
-import { AdminService } from './admin.service';
+import { AdminService, type UploadedOfficePhoto } from './admin.service';
 import { AiEvaluationService } from './ai-evaluation.service';
 import { AiGuidanceService } from './ai-guidance.service';
 import { AiProviderSettingsService } from './ai-provider-settings.service';
@@ -938,6 +939,24 @@ export class AdminController {
   @RequirePermissions('inspections:read')
   evidenceRequests(@Req() request: AuthenticatedRequest, @Param('inspectionId') id: string) {
     return this.service.evidenceRequests(request.user, id);
+  }
+  /**
+   * The office adds a photograph to an area itself, instead of asking the
+   * technician to go back for it. One file a call; held in memory, as the
+   * floor-plan upload is, and capped at the size the phone's photos are.
+   */
+  @Post('inspections/:inspectionId/areas/:areaId/photos')
+  @ApiTags(AREA_EVIDENCE_TAG)
+  @RequirePermissions('inspections:manage')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 30_000_000, files: 1 } }))
+  uploadOfficePhoto(
+    @Req() request: AuthenticatedRequest,
+    @Param('inspectionId') id: string,
+    @Param('areaId') areaId: string,
+    @Body() body: OfficePhotoUploadDto,
+    @UploadedFile() file?: UploadedOfficePhoto,
+  ) {
+    return this.service.uploadOfficePhoto(request.user, id, areaId, body, file);
   }
   @Delete('evidence-requests/:requestId')
   @ApiTags(AREA_EVIDENCE_TAG)
