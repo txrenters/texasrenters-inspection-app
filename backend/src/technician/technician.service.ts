@@ -2458,7 +2458,14 @@ export class TechnicianService {
         status: EvidenceRequestStatus.OPEN,
         inspection: {
           assignments: { some: { technicianId: user.id, isCurrent: true } },
-          status: { notIn: [InspectionStatus.COMPLETED, InspectionStatus.CANCELLED] },
+          /**
+           * Every job but a cancelled one, a completed job included (the
+           * office, 2026-12-12). A request no longer sends the job back, so
+           * the job it is about is usually submitted or completed, and this
+           * list is the only place the technician meets it. It used to leave
+           * completed jobs out, when asking reopened them.
+           */
+          status: visibleStatuses,
         },
       },
       // Oldest first: the one that has been waiting longest is the one to do.
@@ -2562,6 +2569,18 @@ export class TechnicianService {
         status: EvidenceRequestStatus.RESOLVED,
         resolvedById: user.id,
         resolvedAt: new Date(),
+      },
+    });
+    // On the job's history beside the office's asking: on a job already
+    // submitted, this is the only trace of when its late evidence was called done.
+    await this.prisma.auditLog.create({
+      data: {
+        organizationId: user.organizationId,
+        actorUserId: user.id,
+        action: 'INSPECTION_EVIDENCE_REQUEST_RESOLVED',
+        entityType: 'Inspection',
+        entityId: request.inspectionId,
+        metadata: { requestId },
       },
     });
     this.notifyInspectionChanged(user, request.inspectionId);

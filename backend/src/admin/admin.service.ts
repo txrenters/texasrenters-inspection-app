@@ -3959,10 +3959,17 @@ export class AdminService {
    * had to phone someone to find out why. A request names the area, optionally
    * the exact checklist items, and what is needed.
    *
-   * Reopening is *part of* creating the request, in the same transaction: a
-   * request the technician cannot reach is not a request, and the two must not
-   * be able to drift apart. When the inspection is already IN_PROGRESS there is
-   * nothing to reopen and the status is left alone.
+   * **The inspection's status is never touched** (the office, 2026-12-12:
+   * "request again for additional evidences even if the ... inspection is
+   * completed"). A request used to reopen the inspection in this transaction,
+   * because a submitted job was nowhere on the technician's phone. That is why
+   * the console stopped offering it on 2026-10-05: reopening marks the Jobber
+   * visit incomplete and restarts the technician's paid time. The request now
+   * reaches the phone on its own -- its Home screen lists every open request,
+   * whatever state the job is in -- and a photograph can be added to an area
+   * of a submitted job (`TechnicianService.uploadPhoto` has never refused
+   * one). So the job stays done, in Jobber as here, and only the request is
+   * open. `reopenInspection` is still the way to send a whole job back.
    */
   async createEvidenceRequest(
     user: AuthenticatedUser,
@@ -4003,7 +4010,6 @@ export class AdminService {
         );
     }
 
-    const reopenable = REOPENABLE_INSPECTION_STATUSES.includes(existing.status);
     const request = await this.prisma.$transaction(async (tx) => {
       const created = await tx.areaEvidenceRequest.create({
         data: {
@@ -4016,25 +4022,13 @@ export class AdminService {
         },
         select: EVIDENCE_REQUEST_SELECT,
       });
-      if (reopenable) {
-        // Same re-assertion as reopenInspection: the status was read outside
-        // this transaction, so a concurrent finalize could otherwise be
-        // silently reversed here.
-        const { count } = await tx.inspection.updateMany({
-          where: { id: inspectionId, status: { in: REOPENABLE_INSPECTION_STATUSES } },
-          data: { status: InspectionStatus.IN_PROGRESS, completionBlockedReason: null },
-        });
-        if (count === 0)
-          throw new ApplicationError(
-            409,
-            'INSPECTION_NOT_REOPENABLE',
-            'The inspection changed while evidence was being requested. Reload and try again.',
-          );
-      }
       await this.audit(tx, user, 'INSPECTION_EVIDENCE_REQUESTED', inspectionId, {
+        requestId: created.id,
         inspectionAreaId: area.id,
         checklistItemIds: itemIds,
-        reopenedFrom: reopenable ? existing.status : null,
+        // Where the job stood when it was asked, and that it was left there.
+        inspectionStatus: existing.status,
+        reopened: false,
       });
       return created;
     }, ADMIN_TRANSACTION_OPTIONS);
@@ -4052,11 +4046,12 @@ export class AdminService {
      * After the commit, never inside it: announcing a request that then rolled
      * back sends a technician to an area with nothing waiting.
      */
-    const assignee = await this.prisma.inspectionAssignment.findFirst({
+    // Everybody on the job, as a reopen tells them: a job can have two technicians.
+    const assignees = await this.prisma.inspectionAssignment.findMany({
       where: { inspectionId, isCurrent: true },
       select: { technicianId: true },
     });
-    if (assignee)
+    for (const assignee of assignees)
       this.technicianEvents?.publish(assignee.technicianId, inspectionId, 'EVIDENCE_REQUESTED');
     return request;
   }

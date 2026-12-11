@@ -50,7 +50,9 @@ const NONE = '__none__';
  * and review is the office's own work afterwards, so finalize, TBD, follow-up,
  * reopen and "request more evidence" went with the card -- the last two sent
  * the job back to the technician, which marks the Jobber visit incomplete and
- * restarts their paid time. This one stays because an inspection walked in
+ * restarts their paid time. (Asking for more evidence came back on 2026-12-12,
+ * in the page's More menu, once it stopped sending the job back; see
+ * `RequestEvidenceDialog`.) This one stays because an inspection walked in
  * another system and imported here would otherwise read "Scheduled" for ever.
  * It is offered from the page's More menu, before a submission only.
  *

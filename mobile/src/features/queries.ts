@@ -121,6 +121,10 @@ export const queryKeys = {
   roomPhotosRoot: ['roomPhotos'] as const,
   roomPhotos: (roomId: string) => ['roomPhotos', roomId] as const,
   roomChecklist: (roomId: string) => ['roomChecklist', roomId] as const,
+  /** What the office has asked this technician to go back for, on every job. */
+  openEvidenceRequests: ['evidenceRequests', 'open'] as const,
+  /** The same, for one job: read on its areas. */
+  evidenceRequests: (inspectionId: string) => ['evidenceRequests', inspectionId] as const,
   property: (id: string) => ['property', id] as const,
   floorPlan: (id: string) => ['floorPlan', id] as const,
   uploads: ['uploads'] as const,
@@ -815,6 +819,43 @@ export function useFinding(id: string, inspectionId?: string) {
     queryKey: queryKeys.findingForInspection(id, inspectionId),
     queryFn: () => repositories.findings.get(id, inspectionId),
     enabled: Boolean(id),
+  });
+}
+
+/**
+ * What the office is waiting on, across every job (2026-12-12).
+ *
+ * No timer behind either of these: a request is announced over the socket and
+ * by push (`TechnicianRealtimeProvider` re-reads both lists on any change to a
+ * job), and they are read again whenever a screen showing them opens. The
+ * Requests tab these replaced polled each minute for a list that was always
+ * empty.
+ */
+export function useOpenEvidenceRequests() {
+  return useQuery({
+    queryKey: queryKeys.openEvidenceRequests,
+    queryFn: () => repositories.inspections.openEvidenceRequests(),
+  });
+}
+
+export function useEvidenceRequests(inspectionId: string) {
+  return useQuery({
+    queryKey: queryKeys.evidenceRequests(inspectionId),
+    queryFn: () => repositories.inspections.evidenceRequests(inspectionId),
+    enabled: Boolean(inspectionId),
+  });
+}
+
+export function useResolveEvidenceRequest(inspectionId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (requestId: string) => repositories.inspections.resolveEvidenceRequest(requestId),
+    // Off the area and off Home together: one answered request is gone from both.
+    onSuccess: () =>
+      Promise.all([
+        client.invalidateQueries({ queryKey: queryKeys.evidenceRequests(inspectionId) }),
+        client.invalidateQueries({ queryKey: queryKeys.openEvidenceRequests }),
+      ]),
   });
 }
 
