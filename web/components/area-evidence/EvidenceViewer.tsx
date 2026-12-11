@@ -216,6 +216,7 @@ export function EvidenceViewer({
   place,
   turns,
   onTurn,
+  tools,
 }: {
   items: EvidenceViewerItem[];
   startIndex: number;
@@ -255,6 +256,11 @@ export function EvidenceViewer({
    */
   turns?: Record<string, number>;
   onTurn?: (id: string, turns: number) => void;
+  /**
+   * What the caller lets a person do to the photograph on screen, beside
+   * Download: the office's Replace and Remove, in `AreaPhotoViewer`.
+   */
+  tools?: readonly { label: string; onSelect: (item: EvidenceViewerItem) => void }[];
 }) {
   const [index, setIndex] = useState(startIndex);
   // Bumped when a photograph arrives. The bytes live in the photo cache, which
@@ -757,6 +763,18 @@ export function EvidenceViewer({
             <span className="max-sm:sr-only">Download</span>
           </button>
         )}
+        {item.kind === 'photo'
+          ? tools?.map((tool) => (
+              <button
+                className={cn(OUTLINED, 'h-11 shrink-0 max-sm:hidden')}
+                key={tool.label}
+                onClick={() => tool.onSelect(item)}
+                type="button"
+              >
+                {tool.label}
+              </button>
+            ))
+          : null}
         {aside ? (
           <button
             aria-pressed={aside.open}

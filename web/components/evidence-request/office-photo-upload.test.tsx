@@ -52,7 +52,7 @@ const open = (onClose: () => void = vi.fn()) =>
     </AlertDialog>,
   );
 const choose = (...files: File[]) =>
-  fireEvent.change(screen.getByLabelText('Photos'), { target: { files } });
+  fireEvent.change(screen.getByLabelText('Photos (one or many)'), { target: { files } });
 
 beforeEach(() => {
   upload.mutateAsync.mockReset();
@@ -106,6 +106,25 @@ describe('the office uploading photos to an area', () => {
     const calls = upload.mutateAsync.mock.calls.map(([call]) => call);
     expect(calls.map((call) => call.file)).toEqual([one, two, two]);
     expect(calls[2].idempotencyKey).toBe(calls[1].idempotencyKey);
+  });
+
+  it('adds to the list when photos are chosen again, lists each once, and lets one be taken out', async () => {
+    const onClose = vi.fn();
+    open(onClose);
+    fireEvent.click(screen.getByRole('button', { name: 'Kitchen · Ground Floor' }));
+    const [one, two, three] = [photo('one.jpg'), photo('two.jpg'), photo('three.jpg')];
+
+    choose(one, two);
+    // A second trip to the picker, with one already listed.
+    choose(two, three);
+    expect(screen.getByRole('list', { name: '3 photos chosen' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Upload 3 photos' })).toBeEnabled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Take out two.jpg' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Upload 2 photos' }));
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(upload.mutateAsync.mock.calls.map(([call]) => call.file)).toEqual([one, three]);
   });
 
   it('says why files cannot be sent, before sending any', () => {
