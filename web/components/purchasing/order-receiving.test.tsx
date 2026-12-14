@@ -241,7 +241,7 @@ describe('labelling what arrived', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Label what arrived on RCV-0008' }));
     const dialog = screen.getByRole('dialog', { name: 'Label what arrived' });
     fireEvent.change(within(dialog).getByLabelText('Labels of FLT-0003'), { target: { value: '0' } });
-    expect(within(dialog).getByText('Say how many labels of FLT-0003: 1 to 99.')).toBeTruthy();
+    expect(within(dialog).getByText('Say how many labels of FLT-0003: 1 to 600.')).toBeTruthy();
     expect((within(dialog).getByRole('button', { name: /^Print/ }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Labels for FLT-0003' }));
     expect(within(dialog).getByText('Tick at least one item code.')).toBeTruthy();

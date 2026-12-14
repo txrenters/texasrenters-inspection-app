@@ -125,10 +125,10 @@ export function ReceiptLabelsDialog({ receipt, units, onClose }: { receipt: Good
                       <TableCell className="text-right">
                         <Input
                           aria-label={`Labels of ${line.code}`}
-                          className="ml-auto h-8 w-16 text-right tabular-nums"
+                          className="ml-auto h-8 w-20 text-right tabular-nums"
                           disabled={!on}
                           inputMode="numeric"
-                          maxLength={2}
+                          maxLength={3}
                           onChange={(event) => setCopies((now) => ({ ...now, [line.code]: event.target.value }))}
                           value={on ? copies[line.code] : ''}
                         />

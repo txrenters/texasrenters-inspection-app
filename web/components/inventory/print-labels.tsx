@@ -12,9 +12,10 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { formatCount } from '@/lib/format';
 import { downloadLabels, printLabels } from '@/lib/item-labels/download-labels';
 import { qrPath, stripeRuns, QUIET_MODULES } from '@/lib/item-labels/label-codes';
-import { LABEL_PAPERS, MOST_COPIES, labelsProblem, labelsSummary, readCopies, type LabelPaper, type LabelPick } from '@/lib/item-labels/label-sheets';
+import { LABEL_PAPERS, MOST_COPIES, labelsForOnHand, labelsProblem, labelsSummary, readCopies, type LabelPaper, type LabelPick } from '@/lib/item-labels/label-sheets';
 
 /**
  * Printing item labels (2026-11-19): tick the item codes, say how many labels
@@ -29,6 +30,12 @@ import { LABEL_PAPERS, MOST_COPIES, labelsProblem, labelsSummary, readCopies, ty
  * Opened from the Stock tab too (2026-12-14), where the office looks for the
  * item to label -- from a row, with that item already ticked. Print opens the
  * computer's printers at once; the PDF is still there to download.
+ *
+ * One label for each piece on hand (2026-12-15): the office puts a label on
+ * every piece, and a row's printer gave one label for FLT-TEST1's 50 ("it
+ * can't print all the available qr of all the stock on that item ... there's
+ * no option saying all label"). From a row the count starts at what is on
+ * hand, and "Label every piece on hand" does the same for whatever is ticked.
  */
 
 /** Where the last paper chosen is kept, so the office's Avery sheet stays chosen. */
@@ -91,14 +98,16 @@ export function PrintLabels({
   items: readonly StockItemRow[];
   onBack: () => void;
   backLabel?: string;
-  /** Item ids ticked when the page opens, one label each: the row it was opened from. */
+  /** Item ids ticked when the page opens, a label for each piece on hand: the row it was opened from. */
   ticked?: readonly string[];
 }) {
   // Only codes in use get a label: one switched off is not put on a shelf.
   const rows = useMemo(() => items.filter((item) => item.active), [items]);
   /** The copies typed for each ticked item, by id; an item not here is not ticked. */
   const [copies, setCopies] = useState<Record<string, string>>(() =>
-    Object.fromEntries(tickedAtFirst.filter((id) => items.some((item) => item.id === id && item.active)).map((id) => [id, '1'])),
+    Object.fromEntries(
+      items.filter((item) => item.active && tickedAtFirst.includes(item.id)).map((item) => [item.id, String(labelsForOnHand(item.onHand))]),
+    ),
   );
   const [paper, setPaper] = useState<LabelPaper>(savedPaper);
   const [sent, setSent] = useState<string | null>(null);
@@ -118,6 +127,12 @@ export function PrintLabels({
       : labelsProblem(picks);
   const first = ticked[0] ?? rows[0];
 
+  /** Every piece on hand gets a label: the ticked items, or, with none ticked, every item that has stock. */
+  const everyPiece = () =>
+    setCopies((now) => {
+      const chosen = rows.filter((row) => (ticked.length ? row.id in now : row.onHand > 0));
+      return { ...now, ...Object.fromEntries(chosen.map((row) => [row.id, String(labelsForOnHand(row.onHand))])) };
+    });
   const tick = (row: StockItemRow, on: boolean) =>
     setCopies((now) => {
       const next = { ...now };
@@ -158,6 +173,9 @@ export function PrintLabels({
             <Button disabled={!rows.length} onClick={() => setCopies((now) => Object.fromEntries(rows.map((row) => [row.id, now[row.id] ?? '1'])))} size="sm" type="button" variant="outline">
               Tick all
             </Button>
+            <Button disabled={!rows.some((row) => row.onHand > 0)} onClick={everyPiece} size="sm" type="button" variant="outline">
+              Label every piece on hand
+            </Button>
             <Button onClick={onBack} size="sm" type="button" variant="outline">
               {backLabel}
             </Button>
@@ -174,6 +192,7 @@ export function PrintLabels({
                   <TableHead>Item code</TableHead>
                   <TableHead>Description</TableHead>
                   <TableHead>Unit</TableHead>
+                  <TableHead className="text-right">On hand</TableHead>
                   <TableHead className="text-right">Labels</TableHead>
                 </TableRow>
               </TableHeader>
@@ -188,13 +207,14 @@ export function PrintLabels({
                       <TableCell className="font-mono font-semibold whitespace-nowrap tabular-nums">{row.code}</TableCell>
                       <TableCell>{row.name}</TableCell>
                       <TableCell>{row.unit}</TableCell>
+                      <TableCell className="text-right tabular-nums">{formatCount(row.onHand)}</TableCell>
                       <TableCell className="text-right">
                         <Input
                           aria-label={`Labels for ${row.code}`}
-                          className="ml-auto h-8 w-16 text-right tabular-nums"
+                          className="ml-auto h-8 w-20 text-right tabular-nums"
                           disabled={!on}
                           inputMode="numeric"
-                          maxLength={2}
+                          maxLength={3}
                           onChange={(event) => setCopies((now) => ({ ...now, [row.id]: event.target.value }))}
                           value={on ? copies[row.id] : ''}
                         />
