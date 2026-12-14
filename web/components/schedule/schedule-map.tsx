@@ -66,6 +66,8 @@ export function dayRuns(
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
+const NO_PLACES: readonly string[] = [];
+
 /** The compass bearing from one place to the next, in degrees clockwise from north. */
 export function bearing([fromLatitude, fromLongitude]: Point, [toLatitude, toLongitude]: Point): number {
   const radians = (degrees: number) => (degrees * Math.PI) / 180;
@@ -140,6 +142,7 @@ export function ScheduleMap({
   focus = null,
   names,
   only = null,
+  unscheduled = NO_PLACES,
 }: {
   /**
    * A property the page is pointing to -- a suggestion picked on the AI
@@ -174,6 +177,15 @@ export function ScheduleMap({
    * way back. `key` is the column's: a technician's id, or Unassigned's.
    */
   only?: { key: string; name: string; onClear: () => void } | null;
+  /**
+   * The properties of the cards the Unscheduled panel is showing, while it is
+   * open (the office, 2026-12-15, with Jobber's map: "show the unscheduled card
+   * as red in map"): each is pinned red, as Jobber pins its Unscheduled. From
+   * the positions the map already has -- no provider is asked where anything
+   * is, so a card with no property linked here (a "House" card) has no pin. A
+   * property with a visit on the day shown keeps the day's pin.
+   */
+  unscheduled?: readonly string[];
 }) {
   const assignments = useMapAssignments(date);
   const locations = usePropertyLocations();
@@ -201,6 +213,7 @@ export function ScheduleMap({
   const { dayProperties, highlighted, visits, runs, unplaced, pins, pointed, pointedFrom, positions } = useMemo(() => {
     const positions = new Map<string, PropertyPosition>((locations.data ?? []).map((place) => [place.id, place]));
     const onDay = new Set(rows.flatMap((row) => (row.buildingId ? [row.buildingId] : [])));
+    const waiting = new Set(unscheduled.filter((id) => positions.has(id)));
     const pointed = focus?.buildingId ? (positions.get(focus.buildingId) ?? null) : null;
     // Where the suggested arrow starts: only with somewhere to point it.
     const pointedFrom = pointed && focus?.fromBuildingId ? (positions.get(focus.fromBuildingId) ?? null) : null;
@@ -209,11 +222,14 @@ export function ScheduleMap({
     if (pointed && !pins.has(pointed.id)) pins.set(pointed.id, 'unassigned');
     // The stop the arrow starts from, when it is on another day than the one shown: the technician's work, still to do.
     if (pointedFrom && !pins.has(pointedFrom.id)) pins.set(pointedFrom.id, 'todo');
+    // On no day yet: Jobber's red pin, unless the property has a visit on the day shown.
+    for (const id of waiting) if (!pins.has(id)) pins.set(id, 'unscheduled');
     return {
       dayProperties: (locations.data ?? []).filter(
-        (place) => onDay.has(place.id) || place.id === pointed?.id || place.id === pointedFrom?.id,
+        (place) => onDay.has(place.id) || waiting.has(place.id) || place.id === pointed?.id || place.id === pointedFrom?.id,
       ),
-      highlighted: onDay,
+      // Drawn in full, not dimmed: the day's, and the unscheduled ones the panel shows.
+      highlighted: waiting.size ? new Set([...onDay, ...waiting]) : onDay,
       pointed,
       pointedFrom,
       positions,
@@ -224,7 +240,7 @@ export function ScheduleMap({
       // On the calendar but with no place to pin: no building, or one not yet placed.
       unplaced: locations.data ? rows.filter((row) => !row.buildingId || !positions.has(row.buildingId)).length : 0,
     };
-  }, [focus?.buildingId, focus?.fromBuildingId, hiddenTechnicians, locations.data, names, rows, shown]);
+  }, [focus?.buildingId, focus?.fromBuildingId, hiddenTechnicians, locations.data, names, rows, shown, unscheduled]);
   // The suggested arrow: from the technician's stop it would go beside to the work order's property.
   const suggested = useMemo(
     () =>

@@ -281,6 +281,25 @@ describe('Jobber’s unscheduled visits in the panel', () => {
     expect(names()).toEqual([expect.stringContaining('34 Example Ave - Occupied'), expect.stringContaining('56 Invented Rd')]);
   });
 
+  // The office, 2026-12-15: "show the unscheduled card as red in map".
+  it('tells the map the properties of the cards shown, following the Team filter, and none once it is closed', () => {
+    const told: string[][] = [];
+    const onPlaces = (ids: string[]) => void told.push(ids);
+    // One of Jobber's at a property linked here, and a House card with no property here.
+    state.inJobber = [unscheduled({ buildingId: 'b-9' }), unscheduled({ jobberVisitId: 'v-house', title: 'Ada’s House', buildingId: null })];
+    const { rerender, unmount } = render(<UnassignedPanel onClose={() => {}} onPlaces={onPlaces} />);
+    expect(told.at(-1)).toEqual(['b-1', 'b-2', 'b-9']);
+    const times = told.length;
+    // Read again, the same cards: nothing is told twice.
+    rerender(<UnassignedPanel onClose={() => {}} onPlaces={onPlaces} />);
+    expect(told).toHaveLength(times);
+    // Ada unticked: her card's property leaves the map.
+    rerender(<UnassignedPanel hiddenTechnicians={new Set(['tech-a'])} onClose={() => {}} onPlaces={onPlaces} />);
+    expect(told.at(-1)).toEqual(['b-1', 'b-2']);
+    unmount();
+    expect(told.at(-1)).toEqual([]);
+  });
+
   it('says so when the people ticked have nothing unscheduled', () => {
     state.inJobber = [unscheduled({})];
     render(<UnassignedPanel hiddenTechnicians={new Set(['nobody', 'tech-a'])} onClose={() => {}} />);

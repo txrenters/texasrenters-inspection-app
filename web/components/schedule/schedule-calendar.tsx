@@ -138,6 +138,8 @@ export function ScheduleCalendar({
   const canSuggest = has('inspections:read');
   // The Unassigned panel, in the same column (2026-12-08): where Jobber has Unscheduled. One of the two at a time.
   const [unassigned, setUnassigned] = useState(false);
+  // The properties of the cards that panel shows, for the map beside it to pin red (2026-12-15). None while it is closed.
+  const [unscheduledPlaces, setUnscheduledPlaces] = useState<string[]>([]);
   // The suggestion the map is pointing to (2026-12-01): picked on the card, shown on the map beside it.
   const [picked, setPicked] = useState<WorkOrderSuggestion | null>(null);
   // The one person the map shows (2026-12-01): picked by a click on their column's name in the Day view.
@@ -447,7 +449,12 @@ export function ScheduleCalendar({
           // One cell that holds both side by side under the calendar, until the window has a column for each, when it steps aside.
           <div className="grid min-w-0 items-start gap-4 sm:grid-cols-2 lg:contents">
             {unassignedOn ? (
-              <UnassignedPanel beside hiddenTechnicians={hidden.technicians} onClose={() => setUnassigned(false)} />
+              <UnassignedPanel
+                beside
+                hiddenTechnicians={hidden.technicians}
+                onClose={() => setUnassigned(false)}
+                onPlaces={setUnscheduledPlaces}
+              />
             ) : (
               <AiSuggestionsCard beside onClose={closeCard} onPick={pick} pickedId={picked?.inspectionId ?? null} />
             )}
@@ -458,6 +465,7 @@ export function ScheduleCalendar({
               names={names}
               only={suggestedOnMap ?? onlyOnMap}
               rows={shownOn(mapDate).filter((row) => !row.item)}
+              unscheduled={unassignedOn ? unscheduledPlaces : undefined}
             />
           </div>
         ) : unassignedOn ? (

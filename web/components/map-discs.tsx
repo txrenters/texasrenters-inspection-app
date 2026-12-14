@@ -204,14 +204,16 @@ export function popupOffsets([x, y]: [number, number]) {
  * A visit's pin as Jobber's map draws one (the office, 2026-12-01: "also the
  * icons"): a pale green ring for a visit still to do, a dark green disc with a
  * tick once it is completed, and a red one, the calendar struck through, for a
- * visit nobody is on yet.
+ * visit nobody is on yet -- and for one on no day at all, which is Jobber's
+ * pin for its Unscheduled (the office, 2026-12-15).
  */
-export type VisitPinKind = 'todo' | 'done' | 'unassigned';
+export type VisitPinKind = 'todo' | 'done' | 'unassigned' | 'unscheduled';
 
 export const VISIT_PIN_WORDS: Record<VisitPinKind, string> = {
   todo: 'to do',
   done: 'completed',
   unassigned: 'nobody assigned',
+  unscheduled: 'unscheduled',
 };
 
 export const VisitPin = memo(function VisitPin({ kind }: { kind: VisitPinKind }) {

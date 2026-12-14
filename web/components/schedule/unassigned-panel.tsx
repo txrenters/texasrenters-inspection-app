@@ -3,7 +3,7 @@
 import type { AdminInspection, JobberUnscheduledVisit, WorkOrderSuggestion } from '@texasrenters/shared';
 import { ClockIcon, EllipsisIcon, GripIcon, PlusIcon, SparklesIcon, UserRoundXIcon, XIcon } from 'lucide-react';
 import Link from 'next/link';
-import { useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { toast } from 'sonner';
 
 import { AssignmentDialog } from '@/components/assignment-dialog';
@@ -174,11 +174,19 @@ export function UnassignedPanel({
   onClose,
   beside = false,
   hiddenTechnicians = NO_ONE_HIDDEN,
+  onPlaces,
 }: {
   onClose: () => void;
   beside?: boolean;
   /** What the calendar's Team filter has unticked: technician ids, and `NOBODY`. */
   hiddenTechnicians?: ReadonlySet<string>;
+  /**
+   * Told the properties of the cards shown, each time they change, and none as
+   * the panel closes: the map beside it pins them red (the office, 2026-12-15:
+   * "show the unscheduled card as red in map"). Must keep its identity between
+   * renders -- a state setter does.
+   */
+  onPlaces?: (buildingIds: string[]) => void;
 }) {
   const [order, setOrder] = useState<Order>('asc');
   const list = useInspections({ unassignedOnly: true, page: 1, pageSize: LISTED, scheduledOrder: order });
@@ -200,6 +208,17 @@ export function UnassignedPanel({
   const items = list.data?.items ?? [];
   const total = list.data?.total ?? null;
   const cards = cardsOf(items, inJobber, order).filter((card) => isTicked(card, hiddenTechnicians));
+  // The properties of the cards shown, as words: the same cards read again tell the map nothing.
+  const places = [
+    ...new Set(cards.flatMap((card) => card.inspection?.propertywareBuilding?.id ?? card.visit?.buildingId ?? [])),
+  ]
+    .sort()
+    .join('|');
+  useEffect(() => {
+    if (!onPlaces) return;
+    onPlaces(places ? places.split('|') : []);
+    return () => onPlaces([]);
+  }, [onPlaces, places]);
   // What is shown, and the waiting visits past the first page, which the Team filter has not been asked about.
   const count = total === null ? null : cards.length + Math.max(0, total - items.length);
   // Put the popup away, then open the window it asked for.

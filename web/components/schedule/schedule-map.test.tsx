@@ -19,6 +19,7 @@ const seen = vi.hoisted(() => ({
   portfolio: null as null | {
     properties: readonly { id: string }[];
     pins?: ReadonlyMap<string, string> | null;
+    highlighted?: ReadonlySet<string> | null;
     searched?: ReadonlySet<string> | null;
     selectedPropertyId?: string | null;
   },
@@ -115,6 +116,28 @@ describe('the Schedule map', () => {
     expect(screen.queryByText(/From the office/)).toBeNull();
     render(mapOf([visit('b-1'), visit('b-3', zoe)]));
     expect(screen.getByText('Ada Lane · Zoe Park')).toBeTruthy();
+  });
+
+  // The office, 2026-12-15, with Jobber's map: "show the unscheduled card as red in map".
+  it('pins the Unscheduled panel’s properties red, drawn in full, and keeps the day’s pin where a property has both', () => {
+    render(
+      <ScheduleMap
+        date="2026-11-02"
+        hiddenTechnicians={NOBODY_HIDDEN}
+        names={NAMES}
+        rows={shownAt('b-1')}
+        unscheduled={['b-1', 'b-far', 'not-placed']}
+      />,
+    );
+    expect(seen.portfolio?.properties.map((property) => property.id).sort()).toEqual(['b-1', 'b-far']);
+    expect([...(seen.portfolio?.pins ?? [])].sort()).toEqual([
+      ['b-1', 'todo'],
+      ['b-far', 'unscheduled'],
+    ]);
+    expect([...(seen.portfolio?.highlighted ?? [])].sort()).toEqual(['b-1', 'b-far']);
+    // Not part of anybody's day: no arrow goes to it.
+    expect(screen.getByText('Ada Lane')).toBeTruthy();
+    expect(seen.routesRead).toBe(0);
   });
 
   it("hands the map Jobber's pin for each property on the day", () => {
