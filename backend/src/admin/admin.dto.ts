@@ -461,6 +461,16 @@ export class RemovePhotoDto {
   @IsString() @MinLength(3) @MaxLength(500) reason!: string;
 }
 
+/**
+ * The title and date a report prints (2026-12-15). A field left out stays as
+ * it is; null or empty puts back the form's name or the day it was completed.
+ */
+export class InspectionReportDetailsDto {
+  @IsOptional() @IsString() @MaxLength(200) reportTitle?: string | null;
+  @IsOptional() @IsString() @Matches(/^(\d{4}-\d{2}-\d{2})?$/) reportDate?: string | null;
+  @IsString() @MinLength(3) @MaxLength(500) reason!: string;
+}
+
 /** The same, with the photograph that takes its place sent beside it. */
 export class ReplacePhotoDto extends RemovePhotoDto {
   @IsString() @Matches(/^[A-Za-z0-9_-]{8,128}$/) idempotencyKey!: string;

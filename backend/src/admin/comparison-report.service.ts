@@ -197,6 +197,9 @@ export class ComparisonReportService {
         status: true,
         scheduledAt: true,
         completedAt: true,
+        // The office's corrections to each side's report (2026-12-15).
+        reportTitle: true,
+        reportDate: true,
         // Current assignments only, and all of them: a job can carry more than
         // one technician, and a superseded assignment names whoever *used* to
         // hold it -- which would credit the wrong person on a charge document.
@@ -335,9 +338,10 @@ export class ComparisonReportService {
         status: inspection.status,
         scheduledAt: inspection.scheduledAt.toISOString(),
         completedAt: inspection.completedAt?.toISOString() ?? null,
+        reportDate: inspection.reportDate ? inspection.reportDate.toISOString().slice(0, 10) : null,
         inspector:
           inspection.assignments.map((a) => a.technician.displayName).join(', ') || null,
-        templateLabel: INSPECTION_TEMPLATE_LABEL[inspection.inspectionType] ?? null,
+        templateLabel: inspection.reportTitle ?? INSPECTION_TEMPLATE_LABEL[inspection.inspectionType] ?? null,
       },
       property: {
         name: building?.name ?? 'Property',

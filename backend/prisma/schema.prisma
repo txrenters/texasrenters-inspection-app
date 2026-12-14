@@ -1497,6 +1497,11 @@ model Inspection {
   /// and never on a shared report: they carry a tenant's number and a way in.
   jobberVisitTitle           String?
   jobberVisitDetails         String?
+  /// The office's own title and date for the report (2026-12-15), in place of
+  /// the form's name and the day it was completed. Never written by the Jobber
+  /// sync, so a correction outlives it; the visit keeps the day it was walked.
+  reportTitle                String?
+  reportDate                 DateTime?               @db.Date
   /// What the technician reported at submission about the services the Jobber
   /// visit booked: each done or not, why not, and whether to book it again
   /// (`VisitServicesReport` in shared). Null for a visit that booked none, or

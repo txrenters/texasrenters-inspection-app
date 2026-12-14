@@ -629,6 +629,10 @@ export class ReportShareService {
         status: true,
         scheduledAt: true,
         completedAt: true,
+        // The office's corrections, printed in place of the form's name and
+        // the day it was completed (2026-12-15).
+        reportTitle: true,
+        reportDate: true,
         nextInspectionAlert: true,
         maintenanceComments: true,
         generalComments: true,
@@ -913,6 +917,7 @@ export class ReportShareService {
         status: inspection.status,
         scheduledAt: inspection.scheduledAt,
         completedAt: inspection.completedAt,
+        reportDate: inspection.reportDate ? inspection.reportDate.toISOString().slice(0, 10) : null,
         // Null rather than a placeholder when nobody is assigned: the report
         // should not claim an inspector it does not have.
         /**
@@ -941,7 +946,7 @@ export class ReportShareService {
                 .filter((name): name is string => Boolean(name?.trim())),
             ),
           ].join(' / ') || null,
-        templateLabel: INSPECTION_TEMPLATE_LABEL[inspection.inspectionType] ?? null,
+        templateLabel: inspection.reportTitle ?? INSPECTION_TEMPLATE_LABEL[inspection.inspectionType] ?? null,
       },
       // The report's closing block. Nulls travel through as nulls so the
       // renderers can omit a heading rather than print one over nothing.
