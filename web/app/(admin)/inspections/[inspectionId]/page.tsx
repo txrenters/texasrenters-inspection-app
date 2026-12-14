@@ -8,6 +8,7 @@ import { Suspense, useState, type ReactNode } from 'react';
 
 import { AreaEvidenceWorkspace } from '@/components/area-evidence/AreaEvidenceWorkspace';
 import { InspectionJobTime } from '@/components/jobs/inspection-job-time';
+import { ReportDetailsCard } from '@/components/report-details-card';
 import { AssignmentDialog } from '@/components/assignment-dialog';
 import { useConsoleShell } from '@/components/console-shell-context';
 import { DataTable, DataTableSkeleton, type Column } from '@/components/data-table';
@@ -432,10 +433,14 @@ function InspectionDetail() {
       */}
       <RecordContent
         billing={
-          <InvoicesCard
-            createHref={isFinishedStatus(item.status) ? `/invoices/new?inspection=${encodeURIComponent(id)}` : undefined}
-            inspectionId={id}
-          />
+          // The report's title and date first (2026-12-15), then the invoices.
+          <div className="grid gap-4">
+            {workOrderVisit ? null : <ReportDetailsCard inspection={item} />}
+            <InvoicesCard
+              createHref={isFinishedStatus(item.status) ? `/invoices/new?inspection=${encodeURIComponent(id)}` : undefined}
+              inspectionId={id}
+            />
+          </div>
         }
         jobber={jobber}
         notes={<JobNotes className="" inspection={item} />}
