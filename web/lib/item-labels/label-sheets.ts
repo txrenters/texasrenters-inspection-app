@@ -14,12 +14,16 @@ export interface LabelPick {
   name: string;
   unit: string;
   copies: number;
+  /** Each label's own sticker code (2026-12-15), as many as `copies`: given when printing numbers them. */
+  pieces?: readonly string[];
 }
 
 export interface Label {
   code: string;
   name: string;
   unit: string;
+  /** The numbered sticker's code, "FLT-TEST1.0042": what its bar code and square hold, and what it says. Absent, the item code. */
+  piece?: string;
 }
 
 /** Points: 72 to the inch. */
@@ -48,7 +52,10 @@ export function readCopies(typed: string): number | null {
 export const labelsForOnHand = (onHand: number): number => Math.min(Math.max(1, Math.ceil(onHand)), MOST_COPIES);
 
 /** Every label to print, in the list's order, each item as many times as asked. */
-export const labelsOf = (picks: readonly LabelPick[]): Label[] => picks.flatMap((pick) => Array.from({ length: Math.max(0, pick.copies) }, () => ({ code: pick.code, name: pick.name, unit: pick.unit })));
+export const labelsOf = (picks: readonly LabelPick[]): Label[] =>
+  picks.flatMap((pick) =>
+    Array.from({ length: Math.max(0, pick.copies) }, (_, at) => ({ code: pick.code, name: pick.name, unit: pick.unit, ...(pick.pieces?.[at] ? { piece: pick.pieces[at] } : {}) })),
+  );
 
 /**
  * The pages, each a list of places on the paper: a label, or null for a place

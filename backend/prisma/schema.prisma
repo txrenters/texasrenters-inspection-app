@@ -431,6 +431,7 @@ model Organization {
   stockKeepLevels StockKeepLevel[]
   truckStockAsks TruckStockAsk[]
   truckStockAskLines TruckStockAskLine[]
+  stockPieces StockPiece[]
   jobs Job[]
   revenueTechnicianSettings RevenueTechnicianSetting[]
   revenueDayEntries RevenueDayEntry[]
@@ -6449,6 +6450,7 @@ model StockItem {
   countLines       StockCountLine[]
   keepLevels       StockKeepLevel[]
   truckAskLines    TruckStockAskLine[]
+  pieces           StockPiece[]
 
   @@unique([organizationId, codeKey])
   /// What a movement points at: an item of its own office.
@@ -7163,14 +7165,43 @@ model StockSlipLine {
   movementId     String  @unique @db.Uuid
   /// A move's second movement, into the place it went to.
   movementInId   String? @unique @db.Uuid
+  /// The numbered stickers scanned for this line (2026-12-15): which pieces went, or came back. Empty when typed.
+  pieces         Int[]   @default([])
 
   slip       StockSlip      @relation(fields: [organizationId, slipId], references: [organizationId, id], onDelete: Restrict)
   item       StockItem      @relation(fields: [organizationId, itemId], references: [organizationId, id], onDelete: Restrict)
   movement   StockMovement  @relation("StockSlipLineMovement", fields: [movementId], references: [id], onDelete: Restrict)
   movementIn StockMovement? @relation("StockSlipLineMovementIn", fields: [movementInId], references: [id], onDelete: Restrict)
+  takenPieces StockPiece[]
 
   @@unique([slipId, itemId])
   @@index([organizationId, itemId])
+}
+
+/// One sticker the office printed for one piece of an item (2026-12-15). Each piece of stock
+/// carries its own label -- "FLT-TEST1.0042" -- so a technician's scan takes out exactly that
+/// piece, once: a sticker already taken out is refused, where an item's one shared label counted
+/// again on every scan. A piece is not tied to a place; the stock levels stay the ledger's.
+model StockPiece {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @db.Uuid
+  itemId         String   @db.Uuid
+  /// The office's running number across every item, never reused: piece 42 is "<item code>.0042".
+  /// Across items, so a deleted item's code taken by a new one does not make its old stickers the new one's.
+  number         Int
+  /// The withdrawal line it left on; null while it is in stock (printed, or put back).
+  takenLineId    String?  @db.Uuid
+  createdById    String?  @db.Uuid
+  createdByName  String
+  createdAt      DateTime @default(now())
+
+  organization Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  item         StockItem      @relation(fields: [organizationId, itemId], references: [organizationId, id], onDelete: Cascade)
+  takenLine    StockSlipLine? @relation(fields: [takenLineId], references: [id], onDelete: SetNull)
+
+  @@unique([organizationId, number])
+  @@index([organizationId, itemId])
+  @@index([takenLineId])
 }
 
 /// Inventory counts (2026-11-19, phase 6).

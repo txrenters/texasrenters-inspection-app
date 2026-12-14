@@ -25,7 +25,8 @@ export const jobStockSchema = z.object({
       // 2026-11-24: the truck, so what was taken from one goes back only into it. A server older than this sends none.
       placeId: z.string().nullable().default(null),
       reversed: z.boolean(),
-      lines: z.array(itemSchema),
+      // 2026-12-15: the numbered stickers scanned for each line. None from an older server, or for a line typed.
+      lines: z.array(itemSchema.extend({ pieces: z.array(z.number()).default([]) })),
       // 2026-12-14: the phone's own key for a slip it recorded, so one the phone still holds is not counted twice. Null for the office's, and from an older server.
       clientRequestId: z.string().nullable().default(null),
     }),

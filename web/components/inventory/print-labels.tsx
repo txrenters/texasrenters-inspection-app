@@ -1,6 +1,6 @@
 'use client';
 
-import type { StockItemRow } from '@texasrenters/shared';
+import { pieceCode, type StockItemRow } from '@texasrenters/shared';
 import { PrinterIcon } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
@@ -229,8 +229,8 @@ export function PrintLabels({
           <p className="text-muted-foreground text-sm">There is no item code in use to print a label for.</p>
         )}
         <p className="text-muted-foreground text-xs">
-          The bar code is the item code itself, so a label stays right for as long as the code does. A code that has been requested, ordered or stocked cannot be changed. A code longer than about 14 characters
-          makes stripes too fine for some scanner devices; the square still reads.
+          Each label prints with a number of its own after the item code, so a technician&apos;s scan takes out that one piece, and a sticker already taken out is refused. Stick one on each piece. A code that has
+          been requested, ordered or stocked cannot be changed. A code longer than about 14 characters makes stripes too fine for some scanner devices; the square still reads.
         </p>
       </section>
 
@@ -285,8 +285,10 @@ export function PrintLabels({
         {first ? (
           <div className="bg-muted/40 grid gap-3 rounded-md border p-4">
             <h3 className="text-sm font-semibold">What one label looks like</h3>
-            <LabelPreview code={first.code} name={first.name} unit={first.unit} />
-            <p className="text-muted-foreground text-xs">Stripes for a scanner device, a square for a phone camera. Both hold {first.code}.</p>
+            <LabelPreview code={pieceCode(first.code, 1)} name={first.name} unit={first.unit} />
+            <p className="text-muted-foreground text-xs">
+              Stripes for a scanner device, a square for a phone camera. Both hold the piece&apos;s own number: {pieceCode(first.code, 1)}, {pieceCode(first.code, 2)} and on, given as it prints.
+            </p>
           </div>
         ) : null}
       </aside>

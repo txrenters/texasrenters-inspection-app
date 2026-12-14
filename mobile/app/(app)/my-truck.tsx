@@ -5,14 +5,16 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { runningLow, type MyTruckItem } from '@texasrenters/shared';
 
+import { BottomSheet } from '@/src/components/BottomSheet';
 import { HomeButton } from '@/src/components/HomeButton';
 import { ItemScanner } from '@/src/components/ItemScanner';
 import { KeyboardAwareScrollView } from '@/src/components/KeyboardAwareScrollView';
 import { Badge, Button, Card } from '@/src/components/ui';
 import { DetailSkeleton } from '@/src/components/ui/Skeleton';
-import { useMyTruckLocal, useMyTrucks, useJobStockActions, useTruckAskActions } from '@/src/features/queries';
+import { useActiveInspections, useMyTruckLocal, useMyTrucks, useJobStockActions, useTruckAskActions } from '@/src/features/queries';
 import { BelowHeader } from '@/src/lib/native-header';
-import { onTruckLess, slipSummary, unrecorded } from '@/src/utils/job-stock';
+import { texasToday } from '@/src/utils/job-day';
+import { jobsToScanFor, onTruckLess, slipSummary, unrecorded } from '@/src/utils/job-stock';
 import { findOnTruck, lowOn, scannedOnTruck } from '@/src/utils/truck-stock';
 
 /**
@@ -21,9 +23,15 @@ import { findOnTruck, lowOn, scannedOnTruck } from '@/src/utils/truck-stock';
  * office keeps on it, and their last slips across jobs. From here they ask
  * the office for more, and scan a label to find an item.
  *
- * It moves no stock: taking happens on a job's Materials, and the truck is
- * filled by the office from the Storeroom. One read, kept on the phone so the
- * truck shows with no signal once it has been read.
+ * It moves no stock itself: taking happens on a job's Materials, and the truck
+ * is filled by the office from the Storeroom. One read, kept on the phone so
+ * the truck shows with no signal once it has been read.
+ *
+ * Scan to take (the office, 2026-12-15: "when we scan from the truck that
+ * means we are taking out that item"): asks which of today's jobs it is for --
+ * the one started first -- and opens that job's Materials with the scanner
+ * open, where each numbered sticker comes off the truck as it is scanned.
+ * Scan to find stays, to look an item up.
  */
 
 const header = <Stack.Screen options={{ title: 'My truck', headerRight: () => <HomeButton /> }} />;
@@ -53,6 +61,9 @@ export default function MyTruckScreen() {
   const [chosen, setChosen] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [scanning, setScanning] = useState(false);
+  /** Choosing the job a Scan to take is for (2026-12-15). */
+  const [choosingJob, setChoosingJob] = useState(false);
+  const active = useActiveInspections();
   // The bar pinned at the foot clears the home indicator, measured (2026-11-24): BelowHeader pads only the top.
   const insets = useSafeAreaInsets();
   const [said, setSaid] = useState<{ words: string; bad: boolean } | null>(null);
@@ -245,10 +256,47 @@ export default function MyTruckScreen() {
         ) : null}
       </KeyboardAwareScrollView>
 
-      <View className="flex-row gap-3 border-t border-border bg-background px-5 pt-3" style={{ paddingBottom: Math.max(insets.bottom, 24) }}>
-        <Button className="flex-1" label="Scan to find" onPress={() => setScanning(true)} variant="secondary" />
-        <Button className="flex-1" label="Ask for more" onPress={ask} />
+      <View className="gap-3 border-t border-border bg-background px-5 pt-3" style={{ paddingBottom: Math.max(insets.bottom, 24) }}>
+        <Button label="Scan to take" onPress={() => setChoosingJob(true)} />
+        <View className="flex-row gap-3">
+          <Button className="flex-1" label="Scan to find" onPress={() => setScanning(true)} variant="secondary" />
+          <Button className="flex-1" label="Ask for more" onPress={ask} variant="secondary" />
+        </View>
       </View>
+
+      <BottomSheet className="max-h-[80%]" onClose={() => setChoosingJob(false)} visible={choosingJob}>
+        <View className="gap-3">
+          <Text accessibilityRole="header" className="text-lg font-semibold text-foreground">
+            Which job is it for?
+          </Text>
+          <Text className="text-sm text-muted-foreground">What you scan comes off the truck at once, for this job.</Text>
+          {(() => {
+            const jobs = jobsToScanFor(active.data ?? [], texasToday());
+            if (!active.data && active.isPending) return <Text className="text-sm text-muted-foreground">Finding today&apos;s jobs…</Text>;
+            if (!jobs.length)
+              return <Text className="text-sm text-foreground">You have no job today. What is taken from the truck is recorded against a job: ask the office to put you on one.</Text>;
+            return jobs.map((job) => (
+              <Pressable
+                accessibilityLabel={`Scan to take for ${job.address}`}
+                accessibilityRole="button"
+                className={`min-h-14 flex-row items-center gap-3 rounded-xl border px-4 py-3 ${job.started ? 'border-primary bg-primary/10' : 'border-border bg-card'}`}
+                key={job.id}
+                onPress={() => {
+                  setChoosingJob(false);
+                  router.push({ pathname: '/job-stock/[id]', params: { id: job.id, scan: '1' } });
+                }}
+              >
+                <View className="flex-1">
+                  <Text className="text-base font-semibold text-foreground">{job.address}</Text>
+                  {job.at ? <Text className="text-sm text-muted-foreground">{job.at}</Text> : null}
+                </View>
+                {job.started ? <Badge label="Started" /> : null}
+              </Pressable>
+            ));
+          })()}
+          <Button label="Cancel" onPress={() => setChoosingJob(false)} variant="secondary" />
+        </View>
+      </BottomSheet>
 
       {scanning ? (
         <ItemScanner

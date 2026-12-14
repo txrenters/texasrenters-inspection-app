@@ -1,8 +1,8 @@
 import { Body, Controller, Get, HttpCode, Inject, Param, ParseUUIDPipe, Post, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { MOST_ASK_LINES, MOST_SLIP_LINES, MOST_STOCK_QUANTITY, PHONE_SLIP_KINDS, UserRole, type AskForTruckStockInput, type PhoneSlipKind, type RecordJobStockInput } from '@texasrenters/shared';
+import { MOST_ASK_LINES, MOST_PIECES_AT_ONCE, MOST_SLIP_LINES, MOST_STOCK_QUANTITY, PHONE_SLIP_KINDS, UserRole, type AskForTruckStockInput, type PhoneSlipKind, type RecordJobStockInput } from '@texasrenters/shared';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsInt, IsString, IsUUID, Matches, Max, MaxLength, Min, ValidateIf, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, ValidateIf, ValidateNested } from 'class-validator';
 
 import { ApiAuthGuard, Roles, RolesGuard, type AuthenticatedRequest } from '../common/auth';
 import { TechnicianStockService } from './technician-stock.service';
@@ -10,6 +10,11 @@ import { TechnicianStockService } from './technician-stock.service';
 export class JobStockLineDto {
   @IsUUID() itemId!: string;
   @IsInt() @Min(1) @Max(MOST_STOCK_QUANTITY) quantity!: number;
+}
+
+/** A line of a slip, with the numbered stickers scanned for it (2026-12-15); an ask has none. */
+export class PhoneSlipLineDto extends JobStockLineDto {
+  @IsOptional() @IsArray() @ArrayMaxSize(MOST_PIECES_AT_ONCE) @IsInt({ each: true }) @Min(1, { each: true }) pieces?: number[];
 }
 
 /**
@@ -20,7 +25,7 @@ export class JobStockLineDto {
 export class RecordJobStockDto implements Required<RecordJobStockInput> {
   @IsIn(PHONE_SLIP_KINDS) kind!: PhoneSlipKind;
   @IsUUID() placeId!: string;
-  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(MOST_SLIP_LINES) @ValidateNested({ each: true }) @Type(() => JobStockLineDto) lines!: JobStockLineDto[];
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(MOST_SLIP_LINES) @ValidateNested({ each: true }) @Type(() => PhoneSlipLineDto) lines!: PhoneSlipLineDto[];
   /** The phone's own key for the slip: the same letters and length its other keys use. */
   @IsString() @Matches(/^[A-Za-z0-9_-]{8,128}$/u) clientRequestId!: string;
 }

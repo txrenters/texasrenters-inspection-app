@@ -100,8 +100,9 @@ describe('printing labels', () => {
     expect(make.disabled).toBe(true);
     expect(screen.getByText('Tick at least one item code.')).toBeTruthy();
     // The preview draws both bar codes of the first item.
-    expect(screen.getByRole('img', { name: 'Striped bar code for FLT-16251' })).toBeTruthy();
-    expect(screen.getByRole('img', { name: 'QR code for FLT-16251' })).toBeTruthy();
+    // The preview shows a numbered sticker: each label prints with a number of its own (2026-12-15).
+    expect(screen.getByRole('img', { name: 'Striped bar code for FLT-16251.0001' })).toBeTruthy();
+    expect(screen.getByRole('img', { name: 'QR code for FLT-16251.0001' })).toBeTruthy();
   });
 
   it('makes a sheet of what was ticked, as many of each as typed, from the label said', async () => {

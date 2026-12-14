@@ -1,4 +1,7 @@
+import type { MintedStockPieces } from '@texasrenters/shared';
 import { createElement } from 'react';
+
+import { api } from '@/lib/api';
 
 import type { LabelPaper, LabelPick } from './label-sheets';
 
@@ -15,10 +18,24 @@ export async function labelsPdf(picks: readonly LabelPick[], paper: LabelPaper, 
   return pdf(createElement(ItemLabelsDocument, { picks, paper, startAt }) as Parameters<typeof pdf>[0]).toBlob();
 }
 
+/**
+ * A number for every label (the office, 2026-12-15: "each of those filter has
+ * it's unique identification"): the server gives each one its own sticker
+ * code, "FLT-TEST1.0042", so a technician's scan takes out that one piece,
+ * once. Asked for on every print: a sheet printed again gets new numbers, and
+ * the old ones are simply never scanned.
+ */
+export async function numberLabels(picks: readonly LabelPick[]): Promise<LabelPick[]> {
+  const lines = picks.filter((pick) => pick.copies > 0).map((pick) => ({ code: pick.code, count: pick.copies }));
+  if (!lines.length) return [...picks];
+  const { pieces } = await api<MintedStockPieces>('/api/v1/admin/inventory/pieces', { method: 'POST', body: JSON.stringify({ lines }) });
+  return picks.map((pick) => ({ ...pick, pieces: pieces.filter((piece) => piece.code === pick.code).map((piece) => piece.label) }));
+}
+
 /** Saved under its file name. */
 export async function downloadLabels(picks: readonly LabelPick[], paper: LabelPaper, startAt: number) {
   const count = picks.reduce((sum, pick) => sum + pick.copies, 0);
-  const url = URL.createObjectURL(await labelsPdf(picks, paper, startAt));
+  const url = URL.createObjectURL(await labelsPdf(await numberLabels(picks), paper, startAt));
   try {
     const link = document.createElement('a');
     link.href = url;
@@ -47,7 +64,7 @@ let printFrame: { frame: HTMLIFrameElement; url: string } | null = null;
  * download. Returns how it went, so the page can say so.
  */
 export async function printLabels(picks: readonly LabelPick[], paper: LabelPaper, startAt: number): Promise<'printing' | 'opened' | 'blocked'> {
-  const url = URL.createObjectURL(await labelsPdf(picks, paper, startAt));
+  const url = URL.createObjectURL(await labelsPdf(await numberLabels(picks), paper, startAt));
   if (printFrame) {
     printFrame.frame.remove();
     URL.revokeObjectURL(printFrame.url);

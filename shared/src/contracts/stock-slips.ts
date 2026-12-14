@@ -48,7 +48,12 @@ export interface PostStockSlipInput {
   note: string | null;
   /** Made once by the page for this slip, so a second click or a retry posts nothing twice. */
   requestKey: string;
-  lines: { itemId: string; quantity: number }[];
+  /**
+   * `pieces`: the numbered stickers scanned for a line (2026-12-15), as many as
+   * its quantity. A withdrawal takes out only stickers still in stock; a return
+   * brings back only ones taken for that visit from that truck. A move has none.
+   */
+  lines: { itemId: string; quantity: number; pieces?: number[] }[];
   /** A move made from a truck's ask (2026-11-24): posting it marks the ask filled. */
   askId?: string | null;
 }
@@ -92,7 +97,8 @@ export interface StockSlipRow {
   /** The visit it was for: what kind, and where. */
   visit: { id: string; title: string; address: string | null } | null;
   note: string | null;
-  lines: { itemCode: string; itemName: string; quantity: number; unitCostCents: number }[];
+  /** `pieces`: the numbered stickers scanned for the line (2026-12-15); none when it was typed. */
+  lines: { itemCode: string; itemName: string; quantity: number; unitCostCents: number; pieces?: number[] }[];
   /** What it took out, or brought back, at cost. */
   costCents: number;
   by: string;
@@ -118,7 +124,8 @@ export interface RecordJobStockInput {
   kind: PhoneSlipKind;
   /** The truck it leaves, or goes back into. */
   placeId: string;
-  lines: { itemId: string; quantity: number }[];
+  /** `pieces`: the numbered stickers scanned (2026-12-15), as many as the quantity; left out when typed. */
+  lines: { itemId: string; quantity: number; pieces?: number[] }[];
   /** Made once by the phone for this slip, and kept with it until the server answers: sent again it records nothing twice. */
   clientRequestId: string;
 }
@@ -129,6 +136,8 @@ export interface JobStockItem {
   name: string;
   unit: string;
   quantity: number;
+  /** On a slip's line: the numbered stickers scanned for it (2026-12-15). Absent elsewhere, and from an older server. */
+  pieces?: number[];
 }
 
 export interface JobStockSlip {
@@ -208,7 +217,7 @@ export function jobStockTaken(slips: readonly (Pick<JobStockSlip, 'kind' | 'reve
     if (slip.reversed) continue;
     if (placeId !== undefined && slip.placeId && slip.placeId !== placeId) continue;
     for (const line of slip.lines) {
-      const kept = net.get(line.itemId) ?? { ...line, quantity: 0 };
+      const kept = net.get(line.itemId) ?? { itemId: line.itemId, code: line.code, name: line.name, unit: line.unit, quantity: 0 };
       kept.quantity += slip.kind === 'RETURN' ? -line.quantity : line.quantity;
       net.set(line.itemId, kept);
     }

@@ -1,6 +1,8 @@
 import { Body, Controller, Delete, Get, Inject, Param, ParseUUIDPipe, Patch, Post, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import {
+  MOST_PIECES_AT_ONCE,
+  type MintStockPiecesInput,
   MOST_ITEM_PRICE_CENTS,
   MOST_STOCK_QUANTITY,
   MOST_UNIT_COST_CENTS,
@@ -21,10 +23,12 @@ import {
   KEEPER_PERMISSIONS,
   type PermissionKey,
 } from '@texasrenters/shared';
-import { IsBoolean, IsEmail, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateIf } from 'class-validator';
+import { Type } from 'class-transformer';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsEmail, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateIf, ValidateNested } from 'class-validator';
 
 import { ApiAuthGuard, PermissionsGuard, RequireAnyPermission, RequirePermissions, type AuthenticatedRequest } from '../common/auth';
 import { InventoryService } from './inventory.service';
+import { StockPiecesService } from './stock-pieces.service';
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 /** Present and null clears the field; left out leaves it alone. */
@@ -54,6 +58,16 @@ export class SaveStockCategoryDto implements Required<SaveStockCategoryInput> {
   @IsOptional() @IsString() @MinLength(1) @MaxLength(60) name!: string;
   @IsOptional() @Matches(/^[A-Za-z][A-Za-z0-9]{1,5}$/) prefix!: string;
   @IsOptional() @IsBoolean() active!: boolean;
+}
+
+export class MintStockPiecesLineDto {
+  @IsString() @MinLength(1) @MaxLength(40) code!: string;
+  @IsInt() @Min(1) @Max(MOST_PIECES_AT_ONCE) count!: number;
+}
+
+/** Numbered stickers to print (2026-12-15): how many of each item. */
+export class MintStockPiecesDto implements Required<MintStockPiecesInput> {
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(MOST_PIECES_AT_ONCE) @ValidateNested({ each: true }) @Type(() => MintStockPiecesLineDto) lines!: MintStockPiecesLineDto[];
 }
 
 export class OpeningBalanceDto implements Required<OpeningBalanceInput> {
@@ -117,7 +131,20 @@ const KEEPER_ROUTE_PERMISSIONS = KEEPER_PERMISSIONS as PermissionKey[];
 @UseGuards(ApiAuthGuard, PermissionsGuard)
 @Controller('admin/inventory')
 export class InventoryController {
-  constructor(@Inject(InventoryService) private readonly inventory: InventoryService) {}
+  constructor(
+    @Inject(InventoryService) private readonly inventory: InventoryService,
+    @Inject(StockPiecesService) private readonly pieces: StockPiecesService,
+  ) {}
+
+  /**
+   * Numbered stickers for printing (2026-12-15): whoever keeps the stock, and
+   * whoever receives a delivery and labels what arrived.
+   */
+  @Post('pieces')
+  @RequireAnyPermission('inventory:manage', 'purchasing:receive')
+  mintPieces(@Req() request: AuthenticatedRequest, @Body() body: MintStockPiecesDto) {
+    return this.pieces.mint(request.user, body);
+  }
 
   @Get('items')
   @RequirePermissions('inventory:read')

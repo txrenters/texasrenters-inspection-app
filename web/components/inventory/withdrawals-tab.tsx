@@ -5,6 +5,7 @@ import {
   STOCK_SLIP_KINDS,
   STOCK_SLIP_KIND_LABEL,
   formatMoney,
+  pieceCode,
   stockSlipProblem,
   type StockSlipChoices,
   type StockSlipKind,
@@ -248,6 +249,8 @@ const SLIP_COLUMNS: Array<Column<StockSlipRow>> = [
         {row.lines.map((line) => (
           <span className="text-muted-foreground text-xs" key={line.itemCode}>
             {formatCount(line.quantity)} × {line.itemCode} {line.itemName}
+            {/* Which numbered stickers were scanned (2026-12-15): the pieces that went, or came back. */}
+            {line.pieces?.length ? <span className="font-mono"> · {line.pieces.map((piece) => pieceCode(line.itemCode, piece)).join(', ')}</span> : null}
           </span>
         ))}
         {row.note ? <span className="text-muted-foreground text-xs">{row.note}</span> : null}

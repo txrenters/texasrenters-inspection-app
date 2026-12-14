@@ -16,8 +16,8 @@ import { registerIcons } from '@/src/lib/icons';
 import { BelowHeader } from '@/src/lib/native-header';
 import { useThemeColors } from '@/src/lib/theme-colors';
 import { QueuedOfflineError } from '@/src/repositories/api/offline-writes';
-import { scanOntoSlip } from '@/src/utils/item-scan';
-import { newSlipKey, slipLines, slipSummary, stepped, takenFromTruck, truckStock, typedProblem, unrecorded, type PendingSlip } from '@/src/utils/job-stock';
+import { scanPiece } from '@/src/utils/item-scan';
+import { newSlipKey, piecesOutOfTruck, slipLines, slipSummary, stepped, takenFromTruck, truckStock, typedProblem, unrecorded, type PendingSlip } from '@/src/utils/job-stock';
 import { findOnTruck } from '@/src/utils/truck-stock';
 
 registerIcons(MinusIcon, PlusIcon);
@@ -38,6 +38,14 @@ registerIcons(MinusIcon, PlusIcon);
  * move between trucks). An item the office's stock shows none of in the truck cannot be taken
  * here: the technician tells the office from My truck. Moving stock into the
  * truck, and undoing a slip, are the office's.
+ *
+ * Scanning (the office, 2026-12-15): each piece carries its own numbered
+ * sticker, and a scan is recorded at once -- the piece leaves the truck, or
+ * goes back into it, on its own slip, and the scanner says how many are left.
+ * A sticker already out is refused; so is an item's own label, which has no
+ * number. My truck's "Scan to take" opens here, scanner open, for the job
+ * chosen. Typing a number with + and − and Record stays, for what has no
+ * sticker.
  */
 
 const header = <Stack.Screen options={{ title: 'Materials', headerRight: () => <HomeButton /> }} />;
@@ -52,7 +60,8 @@ const readTyped = (typed: string) => (/^\d{1,6}$/.test(typed.trim()) ? Number(ty
 const without = (all: Readonly<Record<string, string>>, itemId: string) => Object.fromEntries(Object.entries(all).filter(([key]) => key !== itemId));
 
 export default function JobStockScreen() {
-  const { id = '' } = useLocalSearchParams<{ id: string }>();
+  // `scan`: opened from My truck's Scan to take (2026-12-15), with the scanner open.
+  const { id = '', scan } = useLocalSearchParams<{ id: string; scan?: string }>();
   const stock = useJobStock(id);
   const local = useJobStockLocal(id);
   const actions = useJobStockActions(id);
@@ -66,8 +75,12 @@ export default function JobStockScreen() {
   const [sending, setSending] = useState<PendingSlip[]>([]);
   const [error, setError] = useState<string | null>(null);
   /** The camera is open, looking for a label; and what the last label did. */
-  const [scanning, setScanning] = useState(false);
+  const [scanning, setScanning] = useState(scan === '1');
   const [said, setSaid] = useState<{ words: string; bad: boolean } | null>(null);
+  /** The stickers this scanner has sent, newest first: shown under the camera. */
+  const [scannedNow, setScannedNow] = useState<{ code: string; kind: PhoneSlipKind; failed: boolean }[]>([]);
+  /** Sent from this scanner and not yet in what the screen has redrawn with: two quick scans of one sticker take it once. */
+  const sentPieces = useRef(new Map<number, PhoneSlipKind>());
   /** A tap on Record already on its way: a second tap before the screen has redrawn records nothing. */
   const recording = useRef(false);
   const theme = useThemeColors();
@@ -110,19 +123,51 @@ export default function JobStockScreen() {
 
   const change = (next: PhoneSlipKind) => {
     setMode(next);
+    setScannedNow([]);
     setQuantities({});
     setTyping({});
     setError(null);
     setSaid(null);
   };
-  /** A scanned label is one more of that item, exactly as a tap on + is. */
+  /**
+   * A scanned sticker is recorded at once (2026-12-15): that one piece out of
+   * the truck, or back into it, on a slip of its own, kept on the phone with no
+   * signal like any other.
+   */
   const scanned = (code: string) => {
-    // From the amounts as they are, not as the last drawing had them: two labels read in one burst both count.
-    setQuantities((all) => {
-      const next = scanOntoSlip(offered, all, code, mode, { catalog: data.catalog, placeName });
-      setSaid(next.said);
-      return next.quantities;
-    });
+    if (!placeId) return;
+    const out = piecesOutOfTruck(data.slips, waiting, placeId);
+    for (const [piece, kind] of sentPieces.current) {
+      if (kind === 'RETURN') out.delete(piece);
+      else out.add(piece);
+    }
+    const next = scanPiece(code, mode, offered, out, { catalog: data.catalog, placeName });
+    setSaid(next.said);
+    const take = next.take;
+    if (!take) return;
+    sentPieces.current.set(take.piece, mode);
+    const slip: PendingSlip = {
+      inspectionId: id,
+      kind: mode,
+      placeId,
+      lines: [{ itemId: take.item.itemId, quantity: 1, pieces: [take.piece] }],
+      clientRequestId: newSlipKey(),
+      named: [{ ...take.item, quantity: 1 }],
+      queuedAt: new Date().toISOString(),
+    };
+    setSending((all) => [...all, slip]);
+    setScannedNow((all) => [{ code: take.code, kind: mode, failed: false }, ...all].slice(0, 30));
+    // Each scan its own promise: a mutation's own callbacks answer only the latest of several at once.
+    actions.record
+      .mutateAsync(slip)
+      .catch((caught: unknown) => {
+        // Kept on the phone is not a failure: it goes when the signal is back.
+        if (caught instanceof QueuedOfflineError) return;
+        sentPieces.current.delete(take.piece);
+        setScannedNow((all) => all.map((one) => (one.code === take.code && one.kind === slip.kind ? { ...one, failed: true } : one)));
+        setSaid({ words: caught instanceof Error && caught.message ? caught.message : `${take.code} could not be recorded.`, bad: true });
+      })
+      .finally(() => setSending((all) => all.filter((one) => one.clientRequestId !== slip.clientRequestId)));
   };
   /** A number typed: kept to what there is. */
   const typed = (item: JobStockItem, text: string) => {
@@ -345,23 +390,24 @@ export default function JobStockScreen() {
 
       {scanning ? (
         <ItemScanner
-          hint="Hold a label inside the corners: it counts once. Move it away and back for one more."
-          onClose={() => setScanning(false)}
+          hint={mode === 'RETURN' ? 'Scan the label on each piece going back. Each one is recorded at once.' : "Scan the label on each piece you take. Each one comes off the truck at once."}
+          onClose={() => {
+            setScanning(false);
+            setScannedNow([]);
+          }}
           onCode={scanned}
           said={said}
-          title={mode === 'RETURN' ? 'Scan what goes back' : `Scan to take · ${placeName}`}
+          title={mode === 'RETURN' ? `Scan what goes back · ${placeName}` : `Scan to take · ${placeName}`}
           tray={
-            lines.length ? (
+            scannedNow.length ? (
               <View className="gap-2">
                 <Text className="text-sm font-semibold text-foreground">
-                  {mode === 'RETURN' ? 'Going back' : 'Taking for this job'} · {units} {units === 1 ? 'item' : 'items'}
+                  {mode === 'RETURN' ? 'Going back' : 'Taken for this job'} · {scannedNow.filter((one) => !one.failed).length}
                 </Text>
                 <View className="flex-row flex-wrap gap-2">
-                  {named.map((item) => (
-                    <View className="rounded-full bg-card px-3 py-1.5" key={item.itemId}>
-                      <Text className="text-sm text-foreground">
-                        <Text className="font-bold">{item.quantity}</Text> {item.name}
-                      </Text>
+                  {scannedNow.map((one) => (
+                    <View className={`rounded-full px-3 py-1.5 ${one.failed ? 'bg-destructive/15' : 'bg-card'}`} key={`${one.kind}:${one.code}`}>
+                      <Text className={`font-mono text-sm ${one.failed ? 'text-destructive line-through' : 'text-foreground'}`}>{one.code}</Text>
                     </View>
                   ))}
                 </View>

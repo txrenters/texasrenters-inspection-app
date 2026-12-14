@@ -2,6 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { InspectionStatus, Prisma, StockMovementKind, StockSlipKind, UserRole } from '@prisma/client';
 import {
   STOCK_SLIPS_SHOWN,
+  pieceCode,
   stockSlipProblem,
   stockSlipSeries,
   type PostStockSlipInput,
@@ -82,7 +83,7 @@ const SLIP = {
   fromPlace: { select: { id: true, name: true } },
   toPlace: { select: { id: true, name: true } },
   inspection: { select: VISIT },
-  lines: { select: { quantity: true, unitCostCents: true, item: { select: { code: true, name: true, deletedAt: true } } }, orderBy: { item: { codeKey: 'asc' } } },
+  lines: { select: { quantity: true, unitCostCents: true, pieces: true, item: { select: { code: true, name: true, deletedAt: true } } }, orderBy: { item: { codeKey: 'asc' } } },
 } satisfies Prisma.StockSlipSelect;
 type Slip = Prisma.StockSlipGetPayload<{ select: typeof SLIP }>;
 
@@ -97,7 +98,7 @@ function row(slip: Slip): StockSlipRow {
     to: slip.toPlace,
     visit: slip.inspection ? visitRow(slip.inspection) : null,
     note: slip.note,
-    lines: slip.lines.map((line) => ({ itemCode: line.item.code, itemName: shownItem(line.item).name, quantity: line.quantity, unitCostCents: line.unitCostCents })),
+    lines: slip.lines.map((line) => ({ itemCode: line.item.code, itemName: shownItem(line.item).name, quantity: line.quantity, unitCostCents: line.unitCostCents, pieces: line.pieces })),
     costCents: slip.lines.reduce((sum, line) => sum + line.quantity * line.unitCostCents, 0),
     by: slip.createdByName,
     at: slip.createdAt.toISOString(),
@@ -175,6 +176,13 @@ export class StockSlipsService {
     const inspectionId = move ? null : input.inspectionId;
     const itemIds = input.lines.map((line) => line.itemId);
     if (new Set(itemIds).size !== itemIds.length) throw new ApplicationError(400, 'STOCK_SLIP_ITEM_TWICE', 'An item is on the slip twice. Put it on one line.');
+    // Numbered stickers (2026-12-15): one a piece, each once, and never on a move -- a piece is not tied to a place.
+    for (const line of input.lines) {
+      const pieces = line.pieces ?? [];
+      if (!pieces.length) continue;
+      if (move) throw new ApplicationError(400, 'STOCK_PIECES_ON_A_MOVE', 'A move between places carries no stickers.');
+      if (pieces.length !== line.quantity || new Set(pieces).size !== pieces.length) throw new ApplicationError(400, 'STOCK_PIECES_DO_NOT_MATCH', 'Each sticker is one piece: scan each one once.');
+    }
 
     try {
       await this.prisma.$transaction(async (tx) => {
@@ -218,6 +226,12 @@ export class StockSlipsService {
           }
         }
 
+        // Numbered stickers are checked before anything is written (2026-12-15), and taken with the line.
+        const toPlaceName = places.find((place) => place.id === toPlaceId)?.name ?? 'the truck';
+        for (const line of input.lines)
+          if (line.pieces?.length)
+            await checkPieces(tx, organizationId, { kind, itemId: line.itemId, itemCode: itemOf.get(line.itemId)!.code, pieces: line.pieces, technicianId, inspectionId, placeId: toPlaceId, placeName: toPlaceName });
+
         const day = dateOf(businessDate());
         const number = await nextDocumentCode(tx, organizationId, stockSlipSeries(kind));
         const who = { createdById: user.principalType === 'API_KEY' ? null : user.id, createdByName: user.displayName };
@@ -232,9 +246,21 @@ export class StockSlipsService {
         for (const line of input.lines) {
           const out = fromPlaceId ? await movement(line.itemId, fromPlaceId, move ? StockMovementKind.TRANSFER : StockMovementKind.WITHDRAWAL, -line.quantity) : null;
           const back = toPlaceId ? await movement(line.itemId, toPlaceId, move ? StockMovementKind.TRANSFER : StockMovementKind.RETURN, line.quantity) : null;
-          await tx.stockSlipLine.create({
-            data: { organizationId, slipId: slip.id, itemId: line.itemId, quantity: line.quantity, unitCostCents: cost.get(line.itemId)!, movementId: (out ?? back)!.id, movementInId: out && back ? back.id : null },
+          const written = await tx.stockSlipLine.create({
+            data: {
+              organizationId,
+              slipId: slip.id,
+              itemId: line.itemId,
+              quantity: line.quantity,
+              unitCostCents: cost.get(line.itemId)!,
+              movementId: (out ?? back)!.id,
+              movementInId: out && back ? back.id : null,
+              pieces: line.pieces ?? [],
+            },
+            select: { id: true },
           });
+          if (line.pieces?.length)
+            await takePieces(tx, organizationId, { kind, lineId: written.id, itemId: line.itemId, pieces: line.pieces, technicianId, inspectionId, placeId: toPlaceId });
           costCents += line.quantity * cost.get(line.itemId)!;
         }
         await tx.auditLog.create({
@@ -284,8 +310,11 @@ export class StockSlipsService {
             inspectionId: true,
             fromPlaceId: true,
             createdAt: true,
+            toPlaceId: true,
             lines: {
               select: {
+                id: true,
+                pieces: true,
                 itemId: true,
                 item: { select: { code: true, deletedAt: true } },
                 movement: { select: { id: true, itemId: true, placeId: true, quantity: true, unitCostCents: true, place: { select: { name: true } } } },
@@ -334,6 +363,19 @@ export class StockSlipsService {
             });
           }
         }
+        // Its numbered stickers (2026-12-15): a withdrawal's are in stock again; a return's are out again
+        // on the withdrawal they came back from, unless taken out once more since.
+        if (slip.kind === StockSlipKind.WITHDRAWAL) await tx.stockPiece.updateMany({ where: { organizationId, takenLineId: { in: slip.lines.map((line) => line.id) } }, data: { takenLineId: null } });
+        if (slip.kind === StockSlipKind.RETURN)
+          for (const line of slip.lines)
+            for (const piece of line.pieces) {
+              const before = await tx.stockSlipLine.findFirst({
+                where: { organizationId, itemId: line.itemId, pieces: { has: piece }, slip: { kind: StockSlipKind.WITHDRAWAL, reversedAt: null, technicianId: slip.technicianId, inspectionId: slip.inspectionId, fromPlaceId: slip.toPlaceId } },
+                orderBy: { slip: { createdAt: 'desc' } },
+                select: { id: true },
+              });
+              if (before) await tx.stockPiece.updateMany({ where: { organizationId, itemId: line.itemId, number: piece, takenLineId: null }, data: { takenLineId: before.id } });
+            }
         const marked = await tx.stockSlip.updateMany({ where: { id: slipId, organizationId, reversedAt: null }, data: { reversedAt: new Date(), reversedById: who.createdById, reversedByName: user.displayName, reverseReason: reason } });
         if (marked.count !== 1) throw new ApplicationError(409, 'STOCK_SLIP_ALREADY_REVERSED', 'That slip has already been reversed.');
         await tx.auditLog.create({ data: { organizationId, ...auditActor(user), action: 'STOCK_SLIP_REVERSED', entityType: ENTITY, entityId: slipId, metadata: { number: slip.number, reason } } });
@@ -347,4 +389,58 @@ export class StockSlipsService {
     }
     return this.list(user);
   }
+}
+
+interface PieceLine {
+  kind: StockSlipKind;
+  itemId: string;
+  pieces: readonly number[];
+  technicianId: string | null;
+  inspectionId: string | null;
+  /** Where a return goes: the truck the stickers must have left. */
+  placeId: string | null;
+}
+
+/** The withdrawal a sticker brought back must have left on: this visit, this technician, the truck it goes back into. */
+const takenFor = (line: PieceLine) => ({ kind: StockSlipKind.WITHDRAWAL, reversedAt: null, technicianId: line.technicianId, inspectionId: line.inspectionId, fromPlaceId: line.placeId });
+
+/**
+ * Whether the numbered stickers on a line can move (2026-12-15), said before
+ * the slip is written. Taken out, each must be one the office printed for that
+ * item and still in stock. Brought back, each must have been taken out for
+ * that visit, by that technician, from that truck.
+ */
+async function checkPieces(tx: Prisma.TransactionClient, organizationId: string, line: PieceLine & { itemCode: string; placeName: string }): Promise<void> {
+  const found = await tx.stockPiece.findMany({
+    where: { organizationId, number: { in: [...line.pieces] } },
+    select: { number: true, itemId: true, takenLineId: true, item: { select: { code: true } }, takenLine: { select: { slip: { select: { kind: true, reversedAt: true, technicianId: true, inspectionId: true, fromPlaceId: true } } } } },
+  });
+  for (const piece of line.pieces) {
+    const one = found.find((row) => row.number === piece);
+    const named = pieceCode(line.itemCode, piece);
+    if (!one) throw new ApplicationError(409, 'STOCK_PIECE_NOT_FOUND', `${named} is not a sticker the office printed. Check the label.`);
+    if (one.itemId !== line.itemId) throw new ApplicationError(409, 'STOCK_PIECE_OTHER_ITEM', `That sticker is ${pieceCode(one.item.code, piece)}, not ${line.itemCode}.`);
+    if (line.kind === StockSlipKind.WITHDRAWAL && one.takenLineId) throw new ApplicationError(409, 'STOCK_PIECE_TAKEN', `${named} has already been taken out. Each sticker goes out once.`);
+    if (line.kind === StockSlipKind.RETURN) {
+      const slip = one.takenLine?.slip;
+      const rule = takenFor(line);
+      if (!slip || slip.kind !== rule.kind || slip.reversedAt || slip.technicianId !== rule.technicianId || slip.inspectionId !== rule.inspectionId || slip.fromPlaceId !== rule.fromPlaceId)
+        throw new ApplicationError(409, 'STOCK_PIECE_NOT_TAKEN', `${named} was not taken from ${line.placeName} for this visit, so it cannot go back into it.`);
+    }
+  }
+}
+
+/**
+ * Moves the stickers with the line just written. The update takes only those
+ * still as `checkPieces` found them, so two phones scanning one sticker in the
+ * same moment take it once: the second is refused and writes nothing.
+ */
+async function takePieces(tx: Prisma.TransactionClient, organizationId: string, line: PieceLine & { lineId: string }): Promise<void> {
+  const numbers = [...line.pieces];
+  const moved =
+    line.kind === StockSlipKind.WITHDRAWAL
+      ? await tx.stockPiece.updateMany({ where: { organizationId, itemId: line.itemId, number: { in: numbers }, takenLineId: null }, data: { takenLineId: line.lineId } })
+      : await tx.stockPiece.updateMany({ where: { organizationId, itemId: line.itemId, number: { in: numbers }, takenLine: { slip: takenFor(line) } }, data: { takenLineId: null } });
+  if (moved.count !== numbers.length)
+    throw new ApplicationError(409, line.kind === StockSlipKind.WITHDRAWAL ? 'STOCK_PIECE_TAKEN' : 'STOCK_PIECE_NOT_TAKEN', 'One of those stickers has just been moved by somebody else. Look again.');
 }
