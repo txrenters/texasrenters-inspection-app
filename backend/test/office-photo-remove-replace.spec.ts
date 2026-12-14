@@ -58,8 +58,12 @@ const stored = (areaName = 'Kitchen') => ({
 const BYTES = Buffer.from('a better photograph');
 const file = (mimetype = 'image/png') => ({ originalname: 'better.png', mimetype, size: BYTES.length, buffer: BYTES });
 
-function harness(photo: ReturnType<typeof stored> | null = stored()) {
+function harness(photo: ReturnType<typeof stored> | null = stored(), servicesReport: unknown = null) {
   const tx = {
+    inspection: {
+      findUnique: jest.fn().mockResolvedValue({ servicesReport }),
+      update: jest.fn().mockResolvedValue({}),
+    },
     inspectionPhoto: {
       delete: jest.fn().mockResolvedValue({}),
       create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => ({
@@ -143,7 +147,7 @@ describe('the office removing a photograph', () => {
     });
   });
 
-  it('refuses a photograph that is not this inspection’s, and one that answers a job’s service checklist', async () => {
+  it('refuses a photograph that is not this inspection’s, and the removal of one that answers a job’s service checklist', async () => {
     const missing = harness(null);
     await expect(missing.service.removePhoto(office, JOB, PHOTO, { reason: 'Blurred.' })).rejects.toMatchObject({
       code: 'PHOTO_NOT_FOUND',
@@ -153,9 +157,6 @@ describe('the office removing a photograph', () => {
     await expect(service.service.removePhoto(office, JOB, PHOTO, { reason: 'Blurred.' })).rejects.toMatchObject({
       code: 'SERVICE_PHOTO_NOT_REMOVABLE',
     });
-    await expect(
-      service.service.replacePhoto(office, JOB, PHOTO, { reason: 'Blurred.', idempotencyKey: KEY }, file()),
-    ).rejects.toMatchObject({ code: 'SERVICE_PHOTO_NOT_REMOVABLE' });
 
     for (const { tx, storage } of [missing, service]) {
       expect(tx.inspectionPhoto.delete).not.toHaveBeenCalled();
@@ -248,5 +249,48 @@ describe('remove and replace payloads', () => {
     expect(await replace({ reason: 'Blurred.', idempotencyKey: KEY })).toHaveLength(0);
     expect(await replace({ reason: 'Blurred.' })).not.toHaveLength(0);
     expect(await replace({ idempotencyKey: KEY })).not.toHaveLength(0);
+  });
+});
+
+describe('the office replacing a service checklist photograph', () => {
+  it('replaces it, and moves the answers that named it onto the new one in the same write (2026-12-15)', async () => {
+    const report = {
+      services: {
+        filterChange: { done: true, reason: null, reschedule: false },
+        pestControl: { done: true, reason: null, reschedule: false, photoKey: 'old-key-0001', photoId: PHOTO },
+      },
+      filters: [
+        { size: '20x25x1', location: 'Hallway', slot: 1, changed: true, reason: null, photoId: PHOTO, photoKey: 'old-key-0001', booked: true },
+        { size: '16x20x1', location: 'Bedroom', slot: 1, changed: true, reason: null, photoId: 'another-photo', photoKey: 'other-key', booked: true },
+      ],
+      filtersInstalled: [],
+      notes: null,
+    };
+    const { tx, prisma, service, audits } = harness({ ...stored('AC filters'), idempotencyKey: 'old-key-0001' } as never, report);
+
+    const created = await service.replacePhoto(office, JOB, PHOTO, { reason: 'Size not readable.', idempotencyKey: KEY }, file());
+
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(tx.inspectionPhoto.delete).toHaveBeenCalledWith({ where: { id: PHOTO } });
+    const written = tx.inspection.update.mock.calls[0]![0];
+    expect(written.where).toEqual({ id: JOB });
+    const next = written.data.servicesReport;
+    expect(next.filters[0]).toMatchObject({ photoId: created.id, photoKey: KEY });
+    // The other register keeps its own photograph.
+    expect(next.filters[1]).toMatchObject({ photoId: 'another-photo', photoKey: 'other-key' });
+    expect(next.services.pestControl).toMatchObject({ photoId: created.id, photoKey: KEY });
+    expect(next.services.filterChange).toEqual(report.services.filterChange);
+    expect(audits()[0]).toMatchObject({
+      action: 'INSPECTION_PHOTO_ADDED_BY_OFFICE',
+      metadata: { replacesPhotoId: PHOTO, serviceAnswersMoved: 2 },
+    });
+  });
+
+  it('writes nothing to the answers when none named it', async () => {
+    const { tx, service } = harness(stored('Pest control'), { services: {}, filters: [], filtersInstalled: [], notes: null });
+
+    await service.replacePhoto(office, JOB, PHOTO, { reason: 'Wrong house.', idempotencyKey: KEY }, file());
+
+    expect(tx.inspection.update).not.toHaveBeenCalled();
   });
 });

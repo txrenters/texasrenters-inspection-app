@@ -13,6 +13,10 @@ import { VisitWork, visitPhotos } from './visit-work';
  */
 
 vi.mock('@/lib/api', () => ({ apiBlob: vi.fn() }));
+const access = vi.hoisted(() => ({ permissions: [] as string[] }));
+vi.mock('@/lib/auth', () => ({ usePermissions: () => ({ has: (key: string) => access.permissions.includes(key) }) }));
+const replace = vi.hoisted(() => ({ mutate: vi.fn(), isPending: false, isError: false, error: null }));
+vi.mock('@/lib/queries', () => ({ useAdminMutations: () => ({ replacePhoto: replace, removePhoto: replace }) }));
 
 const report: VisitServicesReport = {
   services: {
@@ -45,6 +49,7 @@ const inspection = {
 } as unknown as AdminInspection;
 
 beforeEach(() => {
+  access.permissions = [];
   vi.mocked(apiBlob).mockReset().mockResolvedValue(new Blob(['jpeg'], { type: 'image/jpeg' }));
   vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:photo', revokeObjectURL: () => {} }));
 });
@@ -95,5 +100,43 @@ describe('the visit’s job photographs', () => {
     fireEvent.click(within(viewer).getByRole('button', { name: 'Previous evidence' }));
     expect(await within(viewer).findByText('AC filter change')).toBeTruthy();
     expect(within(viewer).getAllByText('20x25x1 · upstairs hallway, 16x25x1 · living room').length).toBeGreaterThan(0);
+  });
+
+  it('offer the office Replace, never Remove, and replace the one on screen (2026-12-15)', async () => {
+    access.permissions = ['inspections:manage'];
+    render(
+      <VisitWork
+        inspection={inspection}
+        report={report}
+        showInspection={false}
+        status={{ label: 'Complete', variant: 'success' }}
+        technicianName="D. Ramos"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Pest control$/ }));
+    const viewer = await screen.findByRole('dialog');
+    expect(within(viewer).queryByRole('button', { name: 'Remove' })).toBeNull();
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Replace' }));
+
+    const dialog = await screen.findByRole('alertdialog');
+    expect(within(dialog).getByText('Replace this photo')).toBeTruthy();
+    expect(within(dialog).getByText(/Pest control/)).toBeTruthy();
+  });
+
+  it('offer nothing to change without inspections:manage', async () => {
+    render(
+      <VisitWork
+        inspection={inspection}
+        report={report}
+        showInspection={false}
+        status={{ label: 'Complete', variant: 'success' }}
+        technicianName="D. Ramos"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Pest control$/ }));
+    const viewer = await screen.findByRole('dialog');
+    expect(within(viewer).queryByRole('button', { name: 'Replace' })).toBeNull();
   });
 });
