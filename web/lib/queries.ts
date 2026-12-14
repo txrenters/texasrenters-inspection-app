@@ -2152,6 +2152,15 @@ export function useOfficeNoteMutations(inspectionId: string) {
   };
 }
 
+/** Where the browser sends a replacement video: a Cloudflare tus link. */
+export interface OfficeVideoSession {
+  videoId: string;
+  streamUid: string | null;
+  uploadUrl: string | null;
+  uploaded: boolean;
+  expiresAt: string | null;
+}
+
 export function useAdminMutations() {
   const client = useQueryClient();
   const refreshInspection = (id?: string) => {
@@ -3114,6 +3123,43 @@ export function useAdminMutations() {
         void client.invalidateQueries({ queryKey: keys.areaEvidence(variables.id, variables.areaId) });
         void client.invalidateQueries({ queryKey: keys.areaEvidenceSummary(variables.id) });
       },
+    }),
+    /**
+     * Takes a room's video off the job, with the reason (2026-12-15). The video
+     * and its AI history are kept; the report and the console leave it out.
+     */
+    removeVideo: useMutation({
+      mutationFn: ({ id, videoId, reason }: { id: string; areaId: string; videoId: string; reason: string }) =>
+        api<{ removed: boolean; findingsRejected: number; stillsRemoved: number }>(
+          `/api/v1/admin/inspections/${id}/videos/${videoId}/remove`,
+          { method: 'POST', body: JSON.stringify({ reason }) },
+        ),
+      onSuccess: (_data, variables) => {
+        refreshWorkflow(variables.id);
+        void client.invalidateQueries({ queryKey: keys.areaEvidence(variables.id, variables.areaId) });
+        void client.invalidateQueries({ queryKey: keys.areaEvidenceSummary(variables.id) });
+      },
+    }),
+    /** A Cloudflare upload link for a video going in another's place; the browser sends the file. */
+    replaceVideoSession: useMutation({
+      mutationFn: ({
+        id,
+        videoId,
+        ...body
+      }: {
+        id: string;
+        videoId: string;
+        reason: string;
+        filename: string;
+        mimeType: string;
+        fileSize: number;
+        durationSeconds: number;
+        idempotencyKey: string;
+      }) =>
+        api<OfficeVideoSession>(`/api/v1/admin/inspections/${id}/videos/${videoId}/replace-session`, {
+          method: 'POST',
+          body: JSON.stringify(body),
+        }),
     }),
     cancelEvidenceRequest: useMutation({
       mutationFn: ({ requestId }: { requestId: string; inspectionId: string }) =>

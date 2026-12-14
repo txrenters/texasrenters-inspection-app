@@ -136,6 +136,7 @@ import {
   type VisitEditKind,
 } from '../integrations/jobber/jobber.outbound';
 import { businessDate, movedWindow } from '../common/business-day';
+import { LIVE_RECORDING } from '../media/retire-recording';
 import { PresenceService } from '../realtime/presence.service';
 import { MailService } from '../mail/mail.service';
 // A pure function, not the service: the panel needs Stream's definition of
@@ -3748,6 +3749,8 @@ export class AdminService {
       this.prisma.inspectionMedia.findMany({
         where: {
           inspectionId: id,
+          // One the office took off holds nothing up.
+          ...LIVE_RECORDING,
           processingStatus: {
             in: [MediaProcessingStatus.PENDING, MediaProcessingStatus.PROCESSING],
           },
@@ -4512,7 +4515,7 @@ export class AdminService {
             floor: { select: { name: true } },
           },
         },
-        _count: { select: { media: true, photos: true } },
+        _count: { select: { media: { where: LIVE_RECORDING }, photos: true } },
       },
     });
     return areas.map((area) => ({
@@ -4775,10 +4778,10 @@ export class AdminService {
       // at most one primary (partial unique index); keep it as the target's
       // primary only if the target has none, otherwise demote it to an extra.
       const targetPrimaries = await tx.inspectionMedia.count({
-        where: { inspectionAreaId: target.id, recordingType: VideoRecordingType.PRIMARY_AREA },
+        where: { inspectionAreaId: target.id, recordingType: VideoRecordingType.PRIMARY_AREA, ...LIVE_RECORDING },
       });
       const sourcePrimaries = await tx.inspectionMedia.findMany({
-        where: { inspectionAreaId: source.id, recordingType: VideoRecordingType.PRIMARY_AREA },
+        where: { inspectionAreaId: source.id, recordingType: VideoRecordingType.PRIMARY_AREA, ...LIVE_RECORDING },
         orderBy: { createdAt: 'desc' },
         select: { id: true },
       });
@@ -5942,7 +5945,7 @@ export class AdminService {
     await this.requireInspection(user.organizationId, inspectionId);
     const records = await this.prisma.inspectionMedia.findMany({
       relationLoadStrategy: 'join',
-      where: { inspectionId, organizationId: user.organizationId },
+      where: { inspectionId, organizationId: user.organizationId, ...LIVE_RECORDING },
       take: 100,
       // Primary walkthrough first, then additional labeled videos.
       orderBy: [{ inspectionAreaId: 'asc' }, { recordingType: 'asc' }, { createdAt: 'asc' }],
@@ -6370,7 +6373,7 @@ export class AdminService {
       if (!area)
         throw new ApplicationError(404, 'INSPECTION_AREA_NOT_FOUND', 'That area was not found.');
       const media = await tx.inspectionMedia.findFirst({
-        where: { id: input.recordingId, inspectionAreaId: area.id, organizationId: user.organizationId },
+        where: { id: input.recordingId, inspectionAreaId: area.id, organizationId: user.organizationId, ...LIVE_RECORDING },
         select: { id: true, durationSeconds: true },
       });
       if (!media)

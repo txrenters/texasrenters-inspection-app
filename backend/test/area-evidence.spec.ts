@@ -1008,7 +1008,8 @@ describe('single area evidence bundle', () => {
 
     // Media and photos are read by inspection area, never by inspection alone.
     expect(prisma.inspectionMedia.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { inspectionAreaId: 'a1' } }),
+      // And never a video the office took off (2026-12-15).
+      expect.objectContaining({ where: { inspectionAreaId: 'a1', removedAt: null } }),
     );
     expect(prisma.inspectionPhoto.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: { inspectionAreaId: 'a1' } }),

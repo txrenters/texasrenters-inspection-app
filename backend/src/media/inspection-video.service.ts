@@ -25,6 +25,7 @@ import type { RecordingCaptureDto } from './inspection-video.dto';
 import { enterTenant, withSystemTenant, withTenant } from '../database/tenant-context';
 import { CloudflareStreamService, saveFileName } from './cloudflare-stream.service';
 import { isAiFiled } from '../technician/ai-filed-frames';
+import { LIVE_RECORDING, retireRecording } from './retire-recording';
 import { InspectionMediaStorageService } from '../technician/inspection-media-storage.service';
 import { ROOM_SUMMARY_TITLE, ROOM_SUMMARY_WHERE } from '../technician/room-summary';
 import {
@@ -236,7 +237,8 @@ export class InspectionVideoService {
         'The analysis pipeline is not available on this server.',
       );
     const media = await this.prisma.inspectionMedia.findFirst({
-      where: { id: videoId, organizationId: user.organizationId },
+      // A recording the office took off is not analysed again.
+      where: { id: videoId, organizationId: user.organizationId, ...LIVE_RECORDING },
       select: {
         id: true,
         processingStatus: true,
@@ -315,7 +317,7 @@ export class InspectionVideoService {
         'The analysis pipeline is not available on this server.',
       );
     const media = await this.prisma.inspectionMedia.findFirst({
-      where: { id: videoId, organizationId: user.organizationId },
+      where: { id: videoId, organizationId: user.organizationId, ...LIVE_RECORDING },
       select: {
         id: true,
         inspectionId: true,
@@ -571,7 +573,8 @@ export class InspectionVideoService {
       );
 
     const media = await this.prisma.inspectionMedia.findFirst({
-      where: { id: videoId, organizationId: user.organizationId },
+      // No stills are cut from a recording the office took off.
+      where: { id: videoId, organizationId: user.organizationId, ...LIVE_RECORDING },
       select: {
         id: true,
         streamUid: true,
@@ -745,7 +748,15 @@ export class InspectionVideoService {
     // the database and not only by this read.
     const existing = await this.prisma.inspectionMedia.findUnique({
       where: { providerMediaId: input.idempotencyKey },
-      select: { id: true, streamUid: true, uploadStatus: true, inspectionAreaId: true, technicianId: true, failureCode: true },
+      select: {
+        id: true,
+        streamUid: true,
+        uploadStatus: true,
+        inspectionAreaId: true,
+        technicianId: true,
+        failureCode: true,
+        removedAt: true,
+      },
     });
     // Its own recording still reaches the technician who filmed it after the job
     // is handed to someone else (2026-11-14): the video is on their phone, and
@@ -823,6 +834,13 @@ export class InspectionVideoService {
     // The Cloudflare URL from the original session may well have expired, so
     // a fresh one is minted against the *same* video record. The device keeps
     // its queue item and the record its id; the upload behind it is new.
+    // Taken off by the office while the phone still held it: not sent again.
+    if (existing?.removedAt)
+      throw new ApplicationError(
+        409,
+        'VIDEO_REMOVED_BY_OFFICE',
+        'The office removed this video from the job, so it is not sent again.',
+      );
     if (existing) return this.renewSession(existing, area, user, input);
 
     const upload = await this.stream.createDirectUpload({
@@ -1250,6 +1268,11 @@ export class InspectionVideoService {
           // The area this recording belongs to, so its completion state can
           // move forward with the upload.
           inspectionAreaId: true,
+          // Taken off by the office; or an office upload in another's place.
+          removedAt: true,
+          replacesMediaId: true,
+          replaceReason: true,
+          technicianId: true,
         },
       }),
     );
@@ -1264,6 +1287,13 @@ export class InspectionVideoService {
     // now means the writes this handler makes are tenant-checked rather than
     // running with system access for the rest of the call.
     enterTenant(media.organizationId);
+
+    // A recording the office took off stays off: nothing here moves it on or
+    // queues it for analysis (2026-12-15).
+    if (media.removedAt) {
+      this.logger.log({ event: 'stream_webhook_removed_video', mediaId: media.id, streamUid });
+      return { accepted: false as const, reason: 'REMOVED_VIDEO' };
+    }
 
     const state = payload.status?.state ?? 'unknown';
     const processingStatus = STREAM_STATE_TO_PROCESSING[state];
@@ -1370,6 +1400,11 @@ export class InspectionVideoService {
         },
       });
 
+    // An office replacement is ready: the recording it replaces comes off now,
+    // before this one is analysed, so the room's summary and the comparison are
+    // drawn from this one alone. Until now both were on the job, so a failed
+    // upload never left the room without its video.
+    if (encoded && !media.readyAt && media.replacesMediaId) await this.retireReplaced(media);
     if (encoded && !media.readyAt) this.mediaProcessing?.queue(media.id, media.organizationId);
     // Cloudflare could not encode it, and nothing will try again: the inspection
     // no longer waits on it (2026-11-14). It used to stay submitted for good when
@@ -1432,6 +1467,7 @@ export class InspectionVideoService {
   async reconcileStuckVideos(limit = 25) {
     const stuck = await this.prisma.inspectionMedia.findMany({
       where: {
+        ...LIVE_RECORDING,
         provider: 'cloudflare_stream',
         streamUid: { not: null },
         processingStatus: { in: [MediaProcessingStatus.PENDING, MediaProcessingStatus.PROCESSING] },
@@ -1548,6 +1584,7 @@ export class InspectionVideoService {
     const failed = await withSystemTenant(() =>
       this.prisma.inspectionMedia.findMany({
         where: {
+          ...LIVE_RECORDING,
           provider: 'cloudflare_stream',
           processingStatus: MediaProcessingStatus.FAILED,
           readyAt: { not: null },
@@ -1663,6 +1700,40 @@ export class InspectionVideoService {
    * Null when the bytes are not all there -- including a video Cloudflare no
    * longer has -- which the caller answers with a new upload.
    */
+  /**
+   * Takes off the recording an office upload replaces, once the upload is
+   * ready. The reason is the one given when the replacement was asked for.
+   * A failure here is logged and leaves both on the job, never the room empty.
+   */
+  private async retireReplaced(media: {
+    id: string;
+    organizationId: string;
+    replacesMediaId: string | null;
+    replaceReason: string | null;
+    technicianId: string;
+  }) {
+    if (!media.replacesMediaId) return;
+    try {
+      await this.prisma.$transaction((tx) =>
+        retireRecording(tx, {
+          organizationId: media.organizationId,
+          mediaId: media.replacesMediaId!,
+          // The office user who uploaded the replacement.
+          actorUserId: media.technicianId,
+          reason: media.replaceReason?.trim() || 'Replaced by the office.',
+          replacedByMediaId: media.id,
+        }),
+      );
+    } catch (error) {
+      this.logger.error({
+        event: 'office_replacement_not_retired',
+        mediaId: media.id,
+        replacesMediaId: media.replacesMediaId,
+        reason: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
   private async deliveredSession(existing: {
     id: string;
     streamUid: string | null;

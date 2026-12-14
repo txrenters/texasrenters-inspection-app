@@ -856,9 +856,10 @@ describe('a comparison that keeps itself current', () => {
       inspectionArea: { inspectionId: 'move-out-1' },
       createdAt: since,
     });
+    // A video added since, or one the office took off since (2026-12-15).
     expect(prisma.inspectionMedia.findFirst.mock.calls[0][0].where).toEqual({
       inspectionId: 'move-out-1',
-      createdAt: since,
+      OR: [{ createdAt: since, removedAt: null }, { removedAt: since }],
     });
   });
 

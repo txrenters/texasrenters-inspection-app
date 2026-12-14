@@ -12,6 +12,7 @@ import type { AuthenticatedUser } from '../common/auth';
 import { ApplicationError } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
 import { ROOM_SUMMARY_WHERE } from '../technician/room-summary';
+import { LIVE_RECORDING } from '../media/retire-recording';
 
 /** As the database allows; the console says so before it is reached. */
 export const MAX_GUIDANCE_LENGTH = 8000;
@@ -233,8 +234,10 @@ export class AiGuidanceService {
           finding: {
             inspection: { organizationId },
             inspectionId: { not: excludeInspectionId },
-            // A reviewer withdrawing their own finding teaches the AI nothing.
+            // A reviewer withdrawing their own finding teaches the AI nothing,
+            // and nor does one rejected because its video was taken off.
             source: { not: FindingSource.REVIEWER },
+            inspectionMedia: LIVE_RECORDING,
             NOT: { ...ROOM_SUMMARY_WHERE },
           },
         },
@@ -279,6 +282,7 @@ export class AiGuidanceService {
     const media = await this.prisma.inspectionMedia.findMany({
       where: {
         organizationId,
+        ...LIVE_RECORDING,
         transcriptionJob: { is: { status: TranscriptionStatus.COMPLETED } },
         findings: {
           some: {
@@ -333,6 +337,8 @@ export class AiGuidanceService {
       where: {
         inspection: { organizationId },
         createdAt: { gte: since },
+        // Not a video the office took off: its rejections were not the AI's mistakes.
+        inspectionMedia: LIVE_RECORDING,
         NOT: { ...ROOM_SUMMARY_WHERE },
       },
       // The newest, should a period ever hold more than this.

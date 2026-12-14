@@ -17,6 +17,7 @@ import { ApplicationError } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
 import { withTenant } from '../database/tenant-context';
 import { askAi, jsonIn } from './ai-text';
+import { LIVE_RECORDING } from '../media/retire-recording';
 
 /**
  * The condition checklist, pre-filled from what the inspector said.
@@ -407,7 +408,7 @@ export class ChecklistPrefillService {
         },
         checklistResponses: { select: { checklistItemId: true, source: true } },
         media: {
-          where: { transcriptionJob: { status: TranscriptionStatus.COMPLETED } },
+          where: { transcriptionJob: { status: TranscriptionStatus.COMPLETED }, ...LIVE_RECORDING },
           orderBy: [{ recordingType: 'asc' }, { createdAt: 'asc' }],
           select: {
             recordingType: true,

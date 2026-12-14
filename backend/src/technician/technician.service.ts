@@ -125,6 +125,7 @@ import {
   technicianJobSearchWhere,
   type JobDayCount,
 } from './technician-job-list';
+import { LIVE_RECORDING } from '../media/retire-recording';
 
 
 /** One photograph a checklist points at: the handset's key for it, then the photograph once it lands. */
@@ -373,6 +374,8 @@ const technicianRoomSelect = {
    */
   _count: { select: { photos: true } },
   media: {
+    // Not one the office took off (2026-12-15).
+    where: LIVE_RECORDING,
     orderBy: { createdAt: 'desc' as const },
     take: 1,
     // `updatedAt` carries the stall bound for `analysisPending`: it is the last
@@ -466,6 +469,7 @@ const technicianInspectionSummarySelect = {
       propertyArea: { select: { isRequired: true, name: true, source: true } },
       // Needed to decide whether the type overrides that flag.
       media: {
+        where: LIVE_RECORDING,
         orderBy: { createdAt: 'desc' as const },
         take: 1,
         select: { uploadStatus: true },
@@ -653,6 +657,7 @@ export class TechnicianService {
         this.prisma.inspectionMedia.count({
           where: {
             technicianId: user.id,
+            ...LIVE_RECORDING,
             uploadStatus: { not: MediaUploadStatus.UPLOADED },
             inspectionArea: {
               inspection: {
@@ -2975,7 +2980,7 @@ export class TechnicianService {
    */
   private async confirmAreaRecording(areaId: string): Promise<boolean> {
     const recordings = await this.prisma.inspectionMedia.findMany({
-      where: { inspectionAreaId: areaId },
+      where: { inspectionAreaId: areaId, ...LIVE_RECORDING },
       orderBy: { createdAt: 'desc' },
       take: 5,
       select: { id: true, uploadStatus: true, streamUid: true },
@@ -3210,7 +3215,7 @@ export class TechnicianService {
   async media(user: AuthenticatedUser, roomId: string) {
     await this.assignedRoom(user, roomId);
     return this.prisma.inspectionMedia.findMany({
-      where: { inspectionAreaId: roomId, technicianId: user.id },
+      where: { inspectionAreaId: roomId, technicianId: user.id, ...LIVE_RECORDING },
       // Primary walkthrough first, then additional labeled clips.
       orderBy: [{ recordingType: 'asc' }, { createdAt: 'desc' }],
       take: 100,

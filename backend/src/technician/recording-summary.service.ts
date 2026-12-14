@@ -32,6 +32,7 @@ import {
   type SummaryRecording,
   withRepairMark,
 } from './recording-summary';
+import { LIVE_RECORDING } from '../media/retire-recording';
 
 /**
  * Writes each room's "Summary based on the recordings" for the report.
@@ -237,7 +238,7 @@ export class RecordingSummaryService {
         recordingSummary: true,
         recordingSummaryAt: true,
         media: {
-          where: { transcriptionJob: { status: TranscriptionStatus.COMPLETED } },
+          where: { transcriptionJob: { status: TranscriptionStatus.COMPLETED }, ...LIVE_RECORDING },
           select: {
             id: true,
             transcriptionJob: {
@@ -310,7 +311,7 @@ export class RecordingSummaryService {
         recordingSummaryAt: true,
         propertyArea: { select: { name: true, floor: { select: { name: true } } } },
         media: {
-          where: { transcriptionJob: { status: TranscriptionStatus.COMPLETED } },
+          where: { transcriptionJob: { status: TranscriptionStatus.COMPLETED }, ...LIVE_RECORDING },
           select: {
             id: true,
             transcriptionJob: {
@@ -429,7 +430,7 @@ export class RecordingSummaryService {
           },
         },
         media: {
-          where: { transcriptionJob: { status: TranscriptionStatus.COMPLETED } },
+          where: { transcriptionJob: { status: TranscriptionStatus.COMPLETED }, ...LIVE_RECORDING },
           orderBy: [{ recordingType: 'asc' }, { createdAt: 'asc' }],
           select: {
             id: true,

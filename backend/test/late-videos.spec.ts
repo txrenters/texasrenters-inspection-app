@@ -291,6 +291,7 @@ describe('the wait that ran out', () => {
     expect(prisma.inspectionMedia.updateMany).toHaveBeenCalledWith({
       where: {
         id: { in: ['media-1', 'media-2'] },
+        removedAt: null,
         uploadStatus: { not: 'UPLOADED' },
         readyAt: null,
         processingStatus: 'PENDING',

@@ -30,6 +30,7 @@ export function reportRoomStatus(
 
 /** What `reportRoomStatus` reads of a room's own recordings, for a report's area select. */
 export const PRIMARY_VIDEO_STATE = {
-  where: { recordingType: 'PRIMARY_AREA' as const },
+  // Not one the office took off (2026-12-15).
+  where: { recordingType: 'PRIMARY_AREA' as const, removedAt: null },
   select: { uploadStatus: true, readyAt: true, processingStatus: true, failureCode: true },
 };

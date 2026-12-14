@@ -1,6 +1,7 @@
 import { SERVICE_PHOTO_AREA } from '@texasrenters/shared';
 
 import type { PrismaService } from '../common/prisma.service';
+import { LIVE_RECORDING } from '../media/retire-recording';
 
 /**
  * How long the inspection itself took, apart from the job's other tasks.
@@ -78,7 +79,8 @@ export async function inspectionEvidenceTimes(
       select: { deviceCapturedAt: true, capturedAt: true },
     }),
     prisma.inspectionMedia.findMany({
-      where: { organizationId, inspectionId, ...inInspectionAreas },
+      // Not one the office took off, nor one it uploaded: neither was made on the visit.
+      where: { organizationId, inspectionId, ...inInspectionAreas, ...LIVE_RECORDING, replacesMediaId: null },
       select: { recordedAt: true, createdAt: true, durationSeconds: true },
     }),
   ]);
