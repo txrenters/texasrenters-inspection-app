@@ -37,6 +37,7 @@ import { NOBODY, technicianKey } from '@/lib/schedule-calendar';
 import { cn } from '@/lib/utils';
 
 import { dayWords, useWorkOrderSuggestions } from './ai-suggestions-card';
+import { JOBBER_WORK_CARD } from './calendar-visit';
 import { NOT_HERE_YET, useDragged } from './jobber-visit-popup';
 import { useHeightToScreenBottom } from './panel-height';
 import { PersonDisc } from './person-disc';
@@ -48,13 +49,18 @@ const LISTED = 50;
 type Order = 'asc' | 'desc';
 
 /**
- * The toolbar's way to the Unassigned panel, with how many are waiting. The
- * count is the sidebar's own query (one counted row), so the two cannot
- * disagree. Nothing for an account that may not read inspections.
+ * The toolbar's way to the Unscheduled panel, with how many it holds: the
+ * work waiting here -- the sidebar's own query (one counted row) -- and
+ * Jobber's unscheduled visits that are not one of those (2026-12-15), from
+ * the read the panel shares, of this app's own copies. Nothing for an account
+ * that may not read inspections.
  */
 export function UnassignedButton({ open, onToggle }: { open: boolean; onToggle: () => void }) {
   const allowed = usePermissions().has('inspections:read');
-  const count = useUnassignedCount(allowed).data;
+  const waiting = useUnassignedCount(allowed).data;
+  // One for a work order waiting here is already counted as that work order.
+  const inJobber = useJobberUnscheduled(allowed).data?.visits.filter((visit) => !visit.waitingHere).length ?? 0;
+  const count = (waiting ?? 0) + inJobber;
   if (!allowed) return null;
   return (
     <Button aria-pressed={open} onClick={onToggle} size="sm" variant={open ? 'default' : 'outline'}>
@@ -81,28 +87,36 @@ const NO_SUGGESTIONS: WorkOrderSuggestion[] = [];
 /** A suggestion somebody can act on: a technician was picked, and the work order is approved. */
 const isReady = (item: WorkOrderSuggestion) => item.kind === 'SUGGESTED' && Boolean(item.technician) && item.approved;
 
-/** A card: a visit waiting here, with Jobber's unscheduled visit of its job when there is one. */
-interface PanelCard {
-  inspection: AdminInspection;
-  visit: JobberUnscheduledVisit | null;
-}
+/** A card: a visit waiting here, with Jobber's unscheduled visit of its job when there is one, or Jobber's visit alone. */
+type PanelCard =
+  | { inspection: AdminInspection; visit: JobberUnscheduledVisit | null; at: string | null }
+  | { inspection: null; visit: JobberUnscheduledVisit; at: string | null };
 
 /**
- * The panel's cards: the visits waiting here, in the order they were read,
- * each with Jobber's unscheduled visit of its job -- by the work order the
- * server named, or by the Jobber job the two share. A visit only Jobber has
- * is not a card: Jobber keeps unscheduled visits of work long finished, and
- * they filled the panel (the office, 2026-12-10: "it fetch the old work
- * order, can we only use the data from the current work order we got in the
- * inspection app").
+ * The panel's cards, one a piece of work: the visits waiting here, then
+ * Jobber's unscheduled visits that are not one of them -- by the work order
+ * the server named, or by the Jobber job the two share. Jobber's alone are
+ * cards too (the office, 2026-12-15: "house card should also visible in
+ * inspection app ... show the jobs in unscheduled section, when tech is assign
+ * on that job, but no scheduled yet"): for five days they were not, and a work
+ * order the sync had put Jobber's technician on was in Jobber's panel and not
+ * in this one.
  */
-function cardsOf(items: readonly AdminInspection[], inJobber: readonly JobberUnscheduledVisit[]): PanelCard[] {
+function cardsOf(items: readonly AdminInspection[], inJobber: readonly JobberUnscheduledVisit[], order: Order): PanelCard[] {
   const ofJob = new Map(inJobber.flatMap((visit) => (visit.jobId ? [[visit.jobId, visit] as const] : [])));
   const ofWorkOrder = new Map(inJobber.flatMap((visit) => (visit.inspectionId ? [[visit.inspectionId, visit] as const] : [])));
-  return items.map((inspection) => ({
-    inspection,
-    visit: ofWorkOrder.get(inspection.id) ?? (inspection.jobberJobId ? ofJob.get(inspection.jobberJobId) : undefined) ?? null,
-  }));
+  const taken = new Set<string>();
+  const waiting: PanelCard[] = items.map((inspection) => {
+    const visit = ofWorkOrder.get(inspection.id) ?? (inspection.jobberJobId ? ofJob.get(inspection.jobberJobId) : undefined) ?? null;
+    if (visit) taken.add(visit.jobberVisitId);
+    return { inspection, visit, at: inspection.scheduledAt ?? null };
+  });
+  const jobbers: PanelCard[] = inJobber
+    .filter((visit) => !taken.has(visit.jobberVisitId))
+    .map((visit) => ({ inspection: null, visit, at: visit.createdAt }));
+  const way = order === 'asc' ? 1 : -1;
+  // One with no date goes last, either way round.
+  return [...waiting, ...jobbers].sort((x, y) => (x.at && y.at ? way * x.at.localeCompare(y.at) : x.at ? -1 : y.at ? 1 : 0));
 }
 
 /** Shown while anyone on it is ticked under Team; a card with nobody, while "Unassigned" is. */
@@ -144,15 +158,17 @@ const titleOf = (inspection: AdminInspection, workOrderNumber?: number | null) =
  * The list is read only while the panel is open: once as it opens, again when
  * the order changes or a visit is assigned. Nothing is polled.
  *
- * A card carries whoever Jobber has on the work's unscheduled visit (the
- * office, 2026-12-10, with Jobber's panel: "in jobber the unscheduled is
- * already assigned by technicians, so when select or filter by team the
- * unscheduled card also change"), from this app's own copies of Jobber's
- * visits -- read with the panel, and every two minutes while it is open,
- * never of Jobber. Only for the work waiting here: nothing is listed because
- * Jobber alone has it. The calendar's Team filter narrows the panel as it
- * does Jobber's: a card is shown while anyone on it is ticked, and a card
- * with nobody while "Unassigned" is.
+ * And it holds what Jobber's Unscheduled holds (the office, 2026-12-10, with
+ * Jobber's panel: "in jobber the unscheduled is already assigned by
+ * technicians, so when select or filter by team the unscheduled card also
+ * change"; 2026-12-15: "for now sync mirror what is in jobber"): Jobber's
+ * visits with no day that somebody is on, from this app's own copies of them
+ * -- the read the toolbar's button already makes, every two minutes, never of
+ * Jobber. A work order waiting here whose Jobber job has one is one card, the
+ * work order's, with Jobber's person on it; anything else of Jobber's is
+ * Jobber's green card, read-only. The calendar's Team filter narrows the
+ * panel as it does Jobber's: a card is shown while anyone on it is ticked,
+ * and a card with nobody while "Unassigned" is.
  */
 export function UnassignedPanel({
   onClose,
@@ -183,7 +199,7 @@ export function UnassignedPanel({
   const [completingId, setCompletingId] = useState<string | null>(null);
   const items = list.data?.items ?? [];
   const total = list.data?.total ?? null;
-  const cards = cardsOf(items, inJobber).filter((card) => isTicked(card, hiddenTechnicians));
+  const cards = cardsOf(items, inJobber, order).filter((card) => isTicked(card, hiddenTechnicians));
   // What is shown, and the waiting visits past the first page, which the Team filter has not been asked about.
   const count = total === null ? null : cards.length + Math.max(0, total - items.length);
   // Put the popup away, then open the window it asked for.
@@ -192,7 +208,7 @@ export function UnassignedPanel({
     open();
   };
   // The cards shown that have a suggestion somebody can act on.
-  const ready = cards.flatMap((card) => suggestionOf.get(card.inspection.id) ?? []);
+  const ready = cards.flatMap((card) => (card.inspection ? (suggestionOf.get(card.inspection.id) ?? []) : []));
   const assignAll = async () => {
     setBulk('running');
     setCardId(null);
@@ -292,13 +308,19 @@ export function UnassignedPanel({
           </div>
         ) : !cards.length ? (
           <p className="text-muted-foreground px-1 py-4 text-sm">
-            {items.length
+            {items.length || inJobber.length
               ? 'Nothing unscheduled for the people ticked under Team.'
               : 'Nothing is unscheduled: every upcoming inspection and work order has somebody on it.'}
           </p>
         ) : (
           <ul className="flex flex-col gap-1.5">
             {cards.map((entry) => {
+              if (!entry.inspection)
+                return (
+                  <li key={`jobber:${entry.visit.jobberVisitId}`}>
+                    <JobberUnscheduledCard visit={entry.visit} />
+                  </li>
+                );
               const inspection = entry.inspection;
               const team = entry.visit?.team ?? [];
               const tone = typeTone(inspection.inspectionType);
@@ -369,6 +391,138 @@ export function UnassignedPanel({
       {editingId ? <EditVisit inspectionId={editingId} onClose={() => setEditingId(null)} /> : null}
       {completingId ? <MarkCompleteDialog inspectionId={completingId} onClose={() => setCompletingId(null)} /> : null}
     </section>
+  );
+}
+
+/**
+ * One of Jobber's unscheduled visits that is not a visit waiting here
+ * (2026-12-10, and again 2026-12-15): Jobber's green card, as on the
+ * calendar, with who is on it, and a popup laid out as Jobber's. Read-only --
+ * it is given its day in Jobber.
+ */
+function JobberUnscheduledCard({ visit }: { visit: JobberUnscheduledVisit }) {
+  const [open, setOpen] = useState(false);
+  const dragged = useDragged();
+  const title = visit.title ?? visit.property;
+  const link = 'text-primary underline underline-offset-2';
+  return (
+    <Popover onOpenChange={setOpen} open={open}>
+      <PopoverTrigger asChild>
+        <button
+          className={cn(
+            'focus-visible:ring-ring/50 flex w-full min-w-0 items-start gap-1.5 rounded-md border-l-[3px] px-1.5 py-1 text-left text-xs leading-tight outline-none focus-visible:ring-[3px]',
+            JOBBER_WORK_CARD,
+            open && 'ring-ring/60 ring-2',
+          )}
+          title={`In Jobber, unscheduled${visit.team.length ? ` · ${visit.team.join(', ')}` : ''}`}
+          type="button"
+        >
+          <PersonDisc
+            className={cn(
+              'size-4 text-[8px]',
+              visit.team[0] ? 'bg-jobber-visit-foreground text-jobber-visit' : 'border-jobber-visit-foreground/70 text-jobber-visit-foreground',
+            )}
+            name={visit.team[0] ?? null}
+          />
+          <span className="text-jobber-visit-foreground min-w-0 font-medium wrap-anywhere">{title}</span>
+        </button>
+      </PopoverTrigger>
+      {open ? (
+        <PopoverContent
+          align="start"
+          className="relative flex max-h-(--radix-popover-content-available-height) w-[300px] max-w-[calc(100vw-2rem)] flex-col p-0"
+          collisionPadding={POPUP_EDGE_PX}
+          side="left"
+          style={{ left: dragged.offset.x, top: dragged.offset.y }}
+        >
+          <div className="flex min-h-0 flex-1 flex-col text-sm">
+            <div className="flex shrink-0 items-center justify-between px-3 pt-2">
+              <button
+                aria-label="Move"
+                className="text-muted-foreground hover:text-heading cursor-grab touch-none rounded p-1 active:cursor-grabbing"
+                onPointerDown={dragged.onPointerDown}
+                type="button"
+              >
+                <GripIcon className="size-3.5" />
+              </button>
+              <button
+                aria-label="Close"
+                className="text-muted-foreground hover:text-heading rounded p-1"
+                onClick={() => setOpen(false)}
+                type="button"
+              >
+                <XIcon className="size-4" />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 pb-3">
+              <div>
+                <p className="text-heading leading-snug font-semibold">{title}</p>
+                <p className="text-muted-foreground text-xs">Visit · in Jobber</p>
+              </div>
+              <section>
+                <h3 className="font-semibold">Details</h3>
+                <p className="mt-0.5">
+                  {visit.clientId ? (
+                    <Link className={link} href={jobberClientHref(visit.clientId)}>
+                      {visit.property}
+                    </Link>
+                  ) : (
+                    <span>{visit.property}</span>
+                  )}
+                  {visit.jobNumber ? (
+                    <>
+                      {' - '}
+                      {visit.jobId ? (
+                        <Link className={link} href={jobberJobHref(visit.jobId)}>
+                          Job #{visit.jobNumber}
+                        </Link>
+                      ) : (
+                        <span>Job #{visit.jobNumber}</span>
+                      )}
+                    </>
+                  ) : null}
+                </p>
+                {visit.details ? <p className="text-muted-foreground mt-1 line-clamp-3 whitespace-pre-line">{visit.details}</p> : null}
+              </section>
+              <section>
+                <h3 className="font-semibold">Team</h3>
+                <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                  {(visit.team.length ? visit.team : [null]).map((name) => (
+                    <span className="bg-muted flex min-w-0 items-center gap-1.5 rounded-full py-0.5 pr-2 pl-0.5" key={name ?? 'nobody'}>
+                      <PersonDisc name={name} />
+                      <span className="truncate">{name ?? 'Unassigned'}</span>
+                    </span>
+                  ))}
+                </div>
+              </section>
+              {visit.address ? (
+                <section>
+                  <h3 className="font-semibold">Location</h3>
+                  <p className="mt-0.5">{visit.address}</p>
+                </section>
+              ) : null}
+              <section>
+                <h3 className="font-semibold">Start</h3>
+                <p className="mt-0.5">Unscheduled</p>
+                <p className="text-muted-foreground text-xs">It is given its day in Jobber.</p>
+              </section>
+            </div>
+            <div className="flex shrink-0 items-center justify-end gap-1 px-3 pb-3">
+              {visit.inspectionId ? (
+                <Button asChild className="px-2.5" size="sm" variant="outline">
+                  <Link href={`/inspections/${visit.inspectionId}`}>Open the work order’s page</Link>
+                </Button>
+              ) : null}
+              {visit.jobId ? (
+                <Button asChild className="px-2.5" size="sm">
+                  <Link href={jobberJobHref(visit.jobId)}>Details</Link>
+                </Button>
+              ) : null}
+            </div>
+          </div>
+        </PopoverContent>
+      ) : null}
+    </Popover>
   );
 }
 

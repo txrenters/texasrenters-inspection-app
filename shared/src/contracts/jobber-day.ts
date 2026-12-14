@@ -227,6 +227,8 @@ export interface JobberUnscheduledVisit extends JobberVisitExtras {
   createdAt: string | null;
   /** The work order here whose Jobber job it is a visit of; null for anything else. */
   inspectionId: string | null;
+  /** That work order has nobody on it here: it is already one of the cards of work waiting here, and counted as one. */
+  waitingHere: boolean;
 }
 
 export interface JobberUnscheduled {

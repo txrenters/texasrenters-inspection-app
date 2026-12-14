@@ -39,8 +39,10 @@ const list = (copies: StoredVisitCopy[], over: Partial<Parameters<typeof unsched
     technicians: [ADA, BEN],
     buildingOfProperty: new Map([['prop-1', 'b-1']]),
     archivedJobs: new Set(),
-    // Every visit's job is a work order still to come here, unless a test says otherwise.
-    workOrders: new Map(copies.map((entry) => [`job-${entry.jobberVisitId}`, { inspectionId: `wo-${entry.jobberVisitId}`, done: false }])),
+    // Every visit's job is a work order still to come here that somebody is on, unless a test says otherwise.
+    workOrders: new Map(
+      copies.map((entry) => [`job-${entry.jobberVisitId}`, { inspectionId: `wo-${entry.jobberVisitId}`, done: false, waiting: false }]),
+    ),
     ...over,
   });
 
@@ -57,6 +59,7 @@ describe("Jobber's Unscheduled list", () => {
         technicianIds: ['tech-a'],
         createdAt: '2026-12-01T15:00:00Z',
         inspectionId: 'wo-1',
+        waitingHere: false,
         jobNumber: '21000',
         jobId: 'job-1',
         clientId: 'client-1',
@@ -104,26 +107,39 @@ describe("Jobber's Unscheduled list", () => {
     expect(visit!.technicianIds).toEqual(['tech-b']);
   });
 
-  it('has nobody on a visit Jobber has nobody on', () => {
-    const [visit] = list([copy('1', { assignedUsers: { nodes: [] } })]);
-    expect(visit).toMatchObject({ team: [], technicianIds: [] });
+  // The office, 2026-12-15: "show the jobs in unscheduled section, when tech is assign on that job, but no scheduled yet".
+  it('leaves out a visit nobody is on in Jobber, whatever it is a visit of', () => {
+    const visits = list([copy('1'), copy('2', { assignedUsers: { nodes: [] } }), copy('3', { assignedUsers: null })]);
+    expect(visits.map((visit) => visit.jobberVisitId)).toEqual(['1']);
   });
 
-  // The office, 2026-12-10: "it fetch the old work order, can we only use the data from the current work order we got in the inspection app".
-  it('is only the visits of work orders still to come here: one of any other job is left out', () => {
-    const visits = list([copy('1'), copy('old'), copy('nojob', { job: null })], {
-      workOrders: new Map([['job-1', { inspectionId: 'wo-1', done: false }]]),
+  // The office, 2026-12-15, with Jobber's panel of thirteen beside ours of none: "house card should also visible in
+  // inspection app ... for now sync mirror what is in jobber".
+  it('lists a visit somebody is on whatever it is a visit of: a work order here, another job, or no job at all', () => {
+    const visits = list([copy('1'), copy('2'), copy('other'), copy('house', { title: "Ada's House", job: null })], {
+      workOrders: new Map([
+        ['job-1', { inspectionId: 'wo-1', done: false, waiting: true }],
+        ['job-2', { inspectionId: 'wo-2', done: false, waiting: false }],
+      ]),
     });
-    expect(visits.map((visit) => visit.jobberVisitId)).toEqual(['1']);
+    expect(visits.map((visit) => [visit.jobberVisitId, visit.inspectionId, visit.waitingHere])).toEqual([
+      // Nobody is on it here yet: the card of the work waiting here.
+      ['1', 'wo-1', true],
+      // Somebody is on it here already, and Jobber has given it no day: listed all the same.
+      ['2', 'wo-2', false],
+      ['house', null, false],
+      ['other', null, false],
+    ]);
+    expect(visits[2]).toMatchObject({ title: "Ada's House", jobId: null, jobNumber: null, team: ['Ada Lane'] });
   });
 
   it('leaves out a visit of an archived job, and of a work order that is already done', () => {
     const visits = list([copy('1'), copy('2'), copy('3')], {
       archivedJobs: new Set(['job-1']),
       workOrders: new Map([
-        ['job-1', { inspectionId: 'wo-1', done: false }],
-        ['job-2', { inspectionId: 'wo-2', done: true }],
-        ['job-3', { inspectionId: 'wo-3', done: false }],
+        ['job-1', { inspectionId: 'wo-1', done: false, waiting: false }],
+        ['job-2', { inspectionId: 'wo-2', done: true, waiting: false }],
+        ['job-3', { inspectionId: 'wo-3', done: false, waiting: false }],
       ]),
     });
     expect(visits.map((visit) => [visit.jobberVisitId, visit.inspectionId])).toEqual([['3', 'wo-3']]);
@@ -164,62 +180,91 @@ describe('reading it', () => {
         findMany: jest.fn().mockResolvedValue([
           {
             id: 'wo-1',
+            status: 'SCHEDULED',
             jobberJobId: 'job-1',
+            assignments: [],
             workOrderImports: [{ payload: { work_order: { service_status: 'Assigned - Waiting on Scheduling' } } }],
           },
-          { id: 'wo-2', jobberJobId: 'job-2', workOrderImports: [] },
+          { id: 'wo-2', status: 'SCHEDULED', jobberJobId: 'job-2', assignments: [{ id: 'a-1' }], workOrderImports: [] },
         ]),
       },
     };
     return { prisma, service: new JobberUnscheduledService(prisma as never) };
   };
 
-  it("is this app's own tables, kept to the organization, and only the visits of work orders still to come", async () => {
+  it("is this app's own tables, kept to the organization, and only the visits somebody is on", async () => {
     const { prisma, service } = database(['1', '2']);
 
     const read = await service.list(ORG, NOW);
 
-    // Visit 2's job is archived.
-    expect(read.visits.map((visit) => [visit.jobberVisitId, visit.inspectionId, visit.technicianIds])).toEqual([['1', 'wo-1', ['tech-a']]]);
+    // Visit 2's job is archived. Nobody is on work order 1 here yet.
+    expect(read.visits.map((visit) => [visit.jobberVisitId, visit.inspectionId, visit.waitingHere, visit.technicianIds])).toEqual([
+      ['1', 'wo-1', true, ['tech-a']],
+    ]);
     expect(read).toMatchObject({ more: false, readAt: NOW.toISOString() });
     expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
     const sql = prisma.$queryRaw.mock.calls[0][0] as { sql: string; values: unknown[] };
     expect(sql.values).toContain(ORG);
-    // Asked only for the jobs of those work orders.
-    expect(sql.values).toContainEqual(['job-1', 'job-2']);
     expect(sql.sql).toContain('"JobberVisitImport"');
     expect(sql.sql).toContain('"JobberRecord"');
+    // Of either copy, only one with somebody on it.
+    expect(sql.sql.match(/->'assignedUsers'->'nodes'->0 IS NOT NULL/g)).toHaveLength(2);
     for (const table of [prisma.jobberVisitImport, prisma.userProfile, prisma.jobberPropertyLink, prisma.inspection])
       expect(JSON.stringify(table.findMany.mock.calls[0][0].where)).toContain(ORG);
-    const asked = prisma.inspection.findMany.mock.calls[0][0].where;
-    expect(asked).toMatchObject({ source: 'WORK_ORDER', jobberJobId: { not: null } });
-    expect(asked.status.in).toContain('SCHEDULED');
-    for (const over of ['CANCELLED', 'COMPLETED', 'TECHNICIAN_SUBMITTED']) expect(asked.status.in).not.toContain(over);
+    // The work orders of those visits' jobs, to come or not.
+    expect(prisma.inspection.findMany.mock.calls[0][0].where).toEqual({
+      organizationId: ORG,
+      source: 'WORK_ORDER',
+      jobberJobId: { in: ['job-1', 'job-2'] },
+    });
   });
 
-  it('leaves out a visit whose work order the maintenance app has as finished', async () => {
-    const { prisma, service } = database(['1']);
-    prisma.inspection.findMany.mockResolvedValue([
+  it('leaves out a visit whose work order is finished in the maintenance app, or no longer to come here', async () => {
+    const finished = database(['1']);
+    finished.prisma.inspection.findMany.mockResolvedValue([
       {
         id: 'wo-1',
+        status: 'SCHEDULED',
         jobberJobId: 'job-1',
+        assignments: [],
         workOrderImports: [{ payload: { work_order: { service_status: 'COMPLETED - VERIFIED - WAITING ON BILL' } } }],
       },
     ]);
-    prisma.jobberRecord.findMany.mockResolvedValue([]);
+    finished.prisma.jobberRecord.findMany.mockResolvedValue([]);
+    await expect(finished.service.list(ORG, NOW)).resolves.toMatchObject({ visits: [] });
 
-    await expect(service.list(ORG, NOW)).resolves.toMatchObject({ visits: [] });
+    const over = database(['1']);
+    over.prisma.inspection.findMany.mockResolvedValue([
+      { id: 'wo-1', status: 'COMPLETED', jobberJobId: 'job-1', assignments: [{ id: 'a-1' }], workOrderImports: [] },
+    ]);
+    over.prisma.jobberRecord.findMany.mockResolvedValue([]);
+    await expect(over.service.list(ORG, NOW)).resolves.toMatchObject({ visits: [] });
   });
 
-  it('reads no visit at all when no work order is still to come, and nothing more when theirs have none unscheduled', async () => {
-    const idle = database(['1']);
-    idle.prisma.inspection.findMany.mockResolvedValue([]);
-    await expect(idle.service.list(ORG, NOW)).resolves.toEqual({ visits: [], more: false, readAt: NOW.toISOString() });
-    expect(idle.prisma.$queryRaw).not.toHaveBeenCalled();
+  it('goes by the work order still to do where a job has two here', async () => {
+    const { prisma, service } = database(['1']);
+    prisma.inspection.findMany.mockResolvedValue([
+      { id: 'wo-old', status: 'CANCELLED', jobberJobId: 'job-1', assignments: [], workOrderImports: [] },
+      { id: 'wo-1', status: 'SCHEDULED', jobberJobId: 'job-1', assignments: [{ id: 'a-1' }], workOrderImports: [] },
+      { id: 'wo-older', status: 'COMPLETED', jobberJobId: 'job-1', assignments: [], workOrderImports: [] },
+    ]);
+    prisma.jobberRecord.findMany.mockResolvedValue([]);
+
+    const read = await service.list(ORG, NOW);
+    expect(read.visits.map((visit) => [visit.inspectionId, visit.waitingHere])).toEqual([['wo-1', false]]);
+  });
+
+  it('lists a visit of no work order here, and reads nothing more when no visit is unscheduled', async () => {
+    const jobbers = database(['1']);
+    jobbers.prisma.inspection.findMany.mockResolvedValue([]);
+    jobbers.prisma.jobberRecord.findMany.mockResolvedValue([]);
+    const read = await jobbers.service.list(ORG, NOW);
+    expect(read.visits.map((visit) => [visit.jobberVisitId, visit.inspectionId, visit.waitingHere])).toEqual([['1', null, false]]);
 
     const none = database([]);
     await expect(none.service.list(ORG, NOW)).resolves.toEqual({ visits: [], more: false, readAt: NOW.toISOString() });
     expect(none.prisma.jobberVisitImport.findMany).not.toHaveBeenCalled();
+    expect(none.prisma.inspection.findMany).not.toHaveBeenCalled();
   });
 
   it('says when there were more than it carries', async () => {

@@ -35,6 +35,7 @@ const unscheduled = (over: Partial<JobberUnscheduledVisit>): JobberUnscheduledVi
   technicianIds: ['tech-a'],
   createdAt: '2026-11-25T15:00:00Z',
   inspectionId: null,
+  waitingHere: false,
   jobNumber: '90300',
   jobId: 'job 9',
   clientId: 'client 9',
@@ -209,14 +210,48 @@ describe('the Unassigned panel', () => {
  * team the unscheduled card also change".
  */
 describe('Jobber’s unscheduled visits in the panel', () => {
-  const ofTheRepair = unscheduled({ jobberVisitId: 'v-repair', jobId: 'job 1', inspectionId: 'repair-1', team: ['Ben Sample'], technicianIds: ['tech-b'] });
+  const ofTheRepair = unscheduled({
+    jobberVisitId: 'v-repair',
+    jobId: 'job 1',
+    inspectionId: 'repair-1',
+    waitingHere: true,
+    team: ['Ben Sample'],
+    technicianIds: ['tech-b'],
+  });
 
-  // The office, 2026-12-10: "it fetch the old work order, can we only use the data from the current work order we got in the inspection app".
-  it('lists nothing because Jobber alone has it: only the work waiting here is a card', () => {
+  // The office, 2026-12-15, with Jobber's panel of thirteen beside ours of none: "house card should also visible in
+  // inspection app ... show the jobs in unscheduled section, when tech is assign on that job, but no scheduled yet".
+  it('lists what Jobber alone has as Jobber’s card: a house card, and a work order somebody is already on here', () => {
+    state.inJobber = [
+      unscheduled({ jobberVisitId: 'v-house', title: 'Ada’s House', property: 'Ada’s House', jobId: null, jobNumber: null, clientId: null }),
+      unscheduled({ jobberVisitId: 'v-on', inspectionId: 'elsewhere-1' }),
+    ];
+    mount();
+    expect(within(screen.getByRole('region', { name: 'Unscheduled' })).getByText('4')).toBeInTheDocument();
+    expect(card(/Ada’s House/)).toBeInTheDocument();
+
+    fireEvent.click(card(/56 Invented Rd - Winterization - #90002/));
+    const popup = within(screen.getByRole('dialog'));
+    expect(popup.getByText('Visit · in Jobber')).toBeInTheDocument();
+    expect(popup.getByText('Ada Lane')).toBeInTheDocument();
+    expect(popup.getByText('Unscheduled')).toBeInTheDocument();
+    expect(popup.getByText('Wrap the outside pipes.')).toBeInTheDocument();
+    expect(popup.getByRole('link', { name: 'Job #90300' })).toBeInTheDocument();
+    expect(popup.getByRole('link', { name: 'Open the work order’s page' })).toHaveAttribute('href', '/inspections/elsewhere-1');
+    // Read-only: it is given its day, and its people, in Jobber.
+    expect(popup.queryByRole('button', { name: 'Add a technician' })).toBeNull();
+    expect(popup.queryByRole('checkbox')).toBeNull();
+  });
+
+  it('puts Jobber’s cards among the waiting ones in the order chosen', () => {
     state.inJobber = [unscheduled({})];
     mount();
-    expect(within(screen.getByRole('region', { name: 'Unscheduled' })).getByText('2')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /56 Invented Rd/ })).toBeNull();
+    const names = () => screen.getAllByRole('button', { name: / - / }).map((button) => button.textContent ?? '');
+    // The waiting two are of Nov 20; Jobber made its visit on Nov 25.
+    expect(names().at(-1)).toContain('56 Invented Rd');
+    fireEvent.click(screen.getByRole('combobox', { name: 'Order' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Newest first' }));
+    expect(names()[0]).toContain('56 Invented Rd');
   });
 
   it('draws a work order here and Jobber’s visit of its job as one card, with Jobber’s person on it', () => {
@@ -235,26 +270,27 @@ describe('Jobber’s unscheduled visits in the panel', () => {
     state.inJobber = [unscheduled({}), ofTheRepair];
     const names = () => screen.getAllByRole('button', { name: / - / }).map((button) => button.textContent);
 
-    // Only Ben ticked: his work order, and nothing of nobody's.
+    // Only Ben ticked: his work order, and nothing of Ada's or of nobody's.
     const { unmount } = render(<UnassignedPanel hiddenTechnicians={new Set(['tech-a', 'nobody'])} onClose={() => {}} />);
     expect(names()).toEqual([expect.stringContaining('12 Sample St - Maintenance - #90001')]);
     expect(within(screen.getByRole('region', { name: 'Unscheduled' })).getByText('1')).toBeInTheDocument();
     unmount();
 
-    // Ben unticked: only the inspection nobody is on.
+    // Ben unticked: the inspection nobody is on, and Ada's visit in Jobber.
     render(<UnassignedPanel hiddenTechnicians={new Set(['tech-b'])} onClose={() => {}} />);
-    expect(names()).toEqual([expect.stringContaining('34 Example Ave - Occupied')]);
+    expect(names()).toEqual([expect.stringContaining('34 Example Ave - Occupied'), expect.stringContaining('56 Invented Rd')]);
   });
 
   it('says so when the people ticked have nothing unscheduled', () => {
-    render(<UnassignedPanel hiddenTechnicians={new Set(['nobody'])} onClose={() => {}} />);
+    state.inJobber = [unscheduled({})];
+    render(<UnassignedPanel hiddenTechnicians={new Set(['nobody', 'tech-a'])} onClose={() => {}} />);
     expect(screen.getByText('Nothing unscheduled for the people ticked under Team.')).toBeInTheDocument();
   });
 
-  it('counts on the toolbar what is waiting here, and nothing of Jobber’s own', () => {
+  it('counts on the toolbar what is waiting here and Jobber’s own, a work order waiting here once', () => {
     state.inJobber = [unscheduled({}), ofTheRepair];
     render(<UnassignedButton onToggle={() => {}} open={false} />);
-    expect(screen.getByRole('button', { name: /Unscheduled\s*2/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Unscheduled\s*3/ })).toBeInTheDocument();
   });
 });
 
