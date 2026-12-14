@@ -31,3 +31,46 @@ export async function downloadLabels(picks: readonly LabelPick[], paper: LabelPa
     setTimeout(() => URL.revokeObjectURL(url), 1_000);
   }
 }
+
+/** The frame the last print was sent from: kept until the next, since the print window still reads it. */
+let printFrame: { frame: HTMLIFrameElement; url: string } | null = null;
+
+/**
+ * Straight to the printer (2026-12-14): the office prints its labels on Avery
+ * 5160 sheets, and a PDF to save, find and open before every print was a step
+ * too many. The PDF is loaded into a hidden frame and the browser's print
+ * window opens on it, listing every printer this computer has. A web page
+ * cannot choose the printer itself; that window is where it is chosen.
+ *
+ * Where the browser will not print a PDF from a frame, the PDF opens in a new
+ * tab instead, to print from there; if that is blocked too, the page offers the
+ * download. Returns how it went, so the page can say so.
+ */
+export async function printLabels(picks: readonly LabelPick[], paper: LabelPaper, startAt: number): Promise<'printing' | 'opened' | 'blocked'> {
+  const url = URL.createObjectURL(await labelsPdf(picks, paper, startAt));
+  if (printFrame) {
+    printFrame.frame.remove();
+    URL.revokeObjectURL(printFrame.url);
+    printFrame = null;
+  }
+  const frame = document.createElement('iframe');
+  frame.setAttribute('aria-hidden', 'true');
+  frame.title = 'Labels to print';
+  // Off screen, not `display: none`: a frame that is not laid out is not printed.
+  Object.assign(frame.style, { position: 'fixed', right: '0', bottom: '0', width: '1px', height: '1px', border: '0', opacity: '0' });
+  printFrame = { frame, url };
+  const loaded = new Promise<void>((resolve) => frame.addEventListener('load', () => resolve(), { once: true }));
+  frame.src = url;
+  document.body.appendChild(frame);
+  await loaded;
+  try {
+    const view = frame.contentWindow;
+    if (!view) throw new Error('no frame');
+    view.focus();
+    view.print();
+    return 'printing';
+  } catch {
+    // A blocked pop-up returns null: the page then offers Download PDF.
+    return window.open(url, '_blank') ? 'opened' : 'blocked';
+  }
+}

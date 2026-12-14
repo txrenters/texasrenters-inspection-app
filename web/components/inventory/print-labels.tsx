@@ -1,6 +1,7 @@
 'use client';
 
 import type { StockItemRow } from '@texasrenters/shared';
+import { PrinterIcon } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -11,7 +12,7 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { downloadLabels } from '@/lib/item-labels/download-labels';
+import { downloadLabels, printLabels } from '@/lib/item-labels/download-labels';
 import { qrPath, stripeRuns, QUIET_MODULES } from '@/lib/item-labels/label-codes';
 import { LABEL_PAPERS, MOST_COPIES, labelsProblem, labelsSummary, readCopies, type LabelPaper, type LabelPick } from '@/lib/item-labels/label-sheets';
 
@@ -24,7 +25,31 @@ import { LABEL_PAPERS, MOST_COPIES, labelsProblem, labelsSummary, readCopies, ty
  * Made in the browser from the rows the tab already holds: nothing is asked
  * of the server and nothing billed is called. Anybody who can see the item
  * codes may print them; a label changes nothing.
+ *
+ * Opened from the Stock tab too (2026-12-14), where the office looks for the
+ * item to label -- from a row, with that item already ticked. Print opens the
+ * computer's printers at once; the PDF is still there to download.
  */
+
+/** Where the last paper chosen is kept, so the office's Avery sheet stays chosen. */
+export const LABEL_PAPER_KEY = 'inventory.labels.paper';
+
+function savedPaper(): LabelPaper {
+  try {
+    const saved = window.localStorage.getItem(LABEL_PAPER_KEY);
+    return saved === 'ROLL' ? 'ROLL' : 'SHEET';
+  } catch {
+    return 'SHEET';
+  }
+}
+
+function keepPaper(paper: LabelPaper) {
+  try {
+    window.localStorage.setItem(LABEL_PAPER_KEY, paper);
+  } catch {
+    // A browser that keeps nothing chooses the sheet next time.
+  }
+}
 
 /** One label on the screen, drawn from the same bars the PDF prints. */
 export function LabelPreview({ code, name, unit }: { code: string; name: string; unit: string }) {
@@ -57,12 +82,26 @@ export function LabelPreview({ code, name, unit }: { code: string; name: string;
   );
 }
 
-export function PrintLabels({ items, onBack }: { items: readonly StockItemRow[]; onBack: () => void }) {
+export function PrintLabels({
+  items,
+  onBack,
+  backLabel = 'Back to item codes',
+  ticked: tickedAtFirst = [],
+}: {
+  items: readonly StockItemRow[];
+  onBack: () => void;
+  backLabel?: string;
+  /** Item ids ticked when the page opens, one label each: the row it was opened from. */
+  ticked?: readonly string[];
+}) {
   // Only codes in use get a label: one switched off is not put on a shelf.
   const rows = useMemo(() => items.filter((item) => item.active), [items]);
   /** The copies typed for each ticked item, by id; an item not here is not ticked. */
-  const [copies, setCopies] = useState<Record<string, string>>({});
-  const [paper, setPaper] = useState<LabelPaper>('SHEET');
+  const [copies, setCopies] = useState<Record<string, string>>(() =>
+    Object.fromEntries(tickedAtFirst.filter((id) => items.some((item) => item.id === id && item.active)).map((id) => [id, '1'])),
+  );
+  const [paper, setPaper] = useState<LabelPaper>(savedPaper);
+  const [sent, setSent] = useState<string | null>(null);
   const [startAt, setStartAt] = useState('1');
   const [making, setMaking] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
@@ -87,12 +126,20 @@ export function PrintLabels({ items, onBack }: { items: readonly StockItemRow[];
       return next;
     });
 
-  async function make() {
+  async function make(how: 'print' | 'download') {
     if (problem || making) return;
     setMaking(true);
     setFailed(null);
+    setSent(null);
     try {
-      await downloadLabels(picks, paper, paper === 'SHEET' ? start : 1);
+      if (how === 'download') {
+        await downloadLabels(picks, paper, paper === 'SHEET' ? start : 1);
+      } else {
+        const went = await printLabels(picks, paper, paper === 'SHEET' ? start : 1);
+        if (went === 'opened') setSent('The labels opened in a new tab. Print them from there.');
+        else if (went === 'blocked') setFailed('This browser would not open the print window. Use Download PDF and print the file.');
+        else setSent('Choose the printer with the label sheets in it, and print at actual size (100%).');
+      }
     } catch {
       setFailed('The labels could not be made. Try again.');
     } finally {
@@ -112,7 +159,7 @@ export function PrintLabels({ items, onBack }: { items: readonly StockItemRow[];
               Tick all
             </Button>
             <Button onClick={onBack} size="sm" type="button" variant="outline">
-              Back to item codes
+              {backLabel}
             </Button>
           </div>
         </div>
@@ -172,7 +219,13 @@ export function PrintLabels({ items, onBack }: { items: readonly StockItemRow[];
           <h3 className="text-sm font-semibold">Paper</h3>
           <Field>
             <FieldLabel htmlFor="labels-paper">Print on</FieldLabel>
-            <Select onValueChange={(value) => setPaper(value as LabelPaper)} value={paper}>
+            <Select
+              onValueChange={(value) => {
+                setPaper(value as LabelPaper);
+                keepPaper(value as LabelPaper);
+              }}
+              value={paper}
+            >
               <SelectTrigger id="labels-paper">
                 <SelectValue />
               </SelectTrigger>
@@ -191,14 +244,17 @@ export function PrintLabels({ items, onBack }: { items: readonly StockItemRow[];
             </Field>
           ) : null}
           <div className="flex flex-wrap items-center gap-3">
-            <Button disabled={Boolean(problem) || making} onClick={() => void make()} type="button">
-              {making ? <Spinner /> : null}
-              Make the PDF
+            <Button disabled={Boolean(problem) || making} onClick={() => void make('print')} type="button">
+              {making ? <Spinner /> : <PrinterIcon aria-hidden="true" />}
+              Print
+            </Button>
+            <Button disabled={Boolean(problem) || making} onClick={() => void make('download')} type="button" variant="outline">
+              Download PDF
             </Button>
             <span className="text-muted-foreground text-sm">{labelsSummary(picks)}</span>
           </div>
           <p aria-live="polite" className="text-muted-foreground text-sm">
-            {problem ?? 'Print it at actual size, not “fit to page”, so the labels meet the cuts.'}
+            {problem ?? sent ?? 'Print opens this computer’s printers. Print at actual size, not “fit to page”, so the labels meet the cuts.'}
           </p>
           {failed ? (
             <Alert variant="destructive">
