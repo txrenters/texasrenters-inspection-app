@@ -1,4 +1,4 @@
-import { normalizeStockCode, type JobStockItem, type PhoneCatalogItem, type PhoneSlipKind } from '@texasrenters/shared';
+import { normalizeStockCode, pieceCode, readLabel, type JobStockItem, type PhoneCatalogItem, type PhoneSlipKind } from '@texasrenters/shared';
 
 /**
  * What a scanned label does on the phone (2026-11-19). Pure, so the rules are
@@ -71,4 +71,53 @@ export function scanOntoSlip(
     quantities: kept,
     said: { words: mode === 'RETURN' ? `${item.code} · ${item.name}: ${now + 1} going back.` : `${item.code} · ${item.name}: ${now + 1} taken. ${left} left. Move the label away and back for one more.`, bad: false },
   };
+}
+
+/**
+ * What one scanned sticker does (the office, 2026-12-15: "we scan to take
+ * out, it will show how many are remaining cause each that we take out will be
+ * scanned and automatically deducted"). Each piece carries its own numbered
+ * sticker, "FLT-TEST1.0042", and a scan of it is recorded at once: taking out,
+ * that piece leaves the truck; putting back, it goes back into it.
+ *
+ * Refused here, before anything is sent: an item's own label with no number
+ * (scanned again, it would count again), an item not in this truck, a sticker
+ * already out, and one brought back that was not taken for this job from this
+ * truck. The office's records have the last word; this is the phone saying so
+ * at once.
+ *
+ * `out` is the stickers already out for this job from this truck, the phone's
+ * unsent ones and this scanner's included.
+ */
+export function scanPiece(
+  scanned: string,
+  mode: PhoneSlipKind,
+  offered: readonly JobStockItem[],
+  out: ReadonlySet<number>,
+  known: { catalog: readonly PhoneCatalogItem[]; placeName: string },
+): { take: { item: JobStockItem; piece: number; code: string } | null; said: { words: string; bad: boolean } } {
+  const label = readLabel(scanned);
+  const shown = label.code.slice(0, 24);
+  const named = known.catalog.find((one) => one.code === label.code);
+  if (label.piece === null) {
+    if (!named) return { take: null, said: { words: `${shown} is not an item code. Check the label.`, bad: true } };
+    return {
+      take: null,
+      said: { words: `This is ${named.code}'s own label, with no piece number. Ask the office to print numbered labels for it, or use + below.`, bad: true },
+    };
+  }
+  const code = pieceCode(label.code, label.piece);
+  const item = offered.find((one) => one.code === label.code);
+  if (!item) {
+    if (!named) return { take: null, said: { words: `${code} is not a label of an item in use. Check the label.`, bad: true } };
+    return { take: null, said: { words: mode === 'RETURN' ? `${code} was not taken from ${known.placeName} for this job.` : `${named.code} is not in ${known.placeName}.`, bad: true } };
+  }
+  if (mode === 'RETURN') {
+    if (!out.has(label.piece)) return { take: null, said: { words: `${code} was not taken from ${known.placeName} for this job.`, bad: true } };
+    return { take: { item, piece: label.piece, code }, said: { words: `${code} · ${item.name}: going back into ${known.placeName}.`, bad: false } };
+  }
+  if (out.has(label.piece)) return { take: null, said: { words: `${code} has already been taken out. Each label goes out once.`, bad: true } };
+  if (item.quantity < 1) return { take: null, said: { words: `None of ${item.name} is left in ${known.placeName}.`, bad: true } };
+  const left = item.quantity - 1;
+  return { take: { item, piece: label.piece, code }, said: { words: `${code} · ${item.name}: taken. ${left} left in ${known.placeName}.`, bad: false } };
 }

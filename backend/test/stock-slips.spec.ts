@@ -96,6 +96,12 @@ function database() {
   const slips: Row[] = [];
   const slipLines: Row[] = [];
   const audits: Row[] = [];
+  // Three numbered stickers the office printed: two filters and a battery.
+  const pieces: Row[] = [
+    { id: id(501), organizationId: ORG, itemId: FILTER, number: 41, takenLineId: null },
+    { id: id(502), organizationId: ORG, itemId: FILTER, number: 42, takenLineId: null },
+    { id: id(503), organizationId: ORG, itemId: BATTERY, number: 43, takenLineId: null },
+  ];
   const series = new Map<string, number>();
   let clock = Date.parse('2026-11-19T15:00:00.000Z');
 
@@ -155,7 +161,41 @@ function database() {
         return { count: found.length };
       }),
     },
-    stockSlipLine: { create: jest.fn(async ({ data }: { data: Row }) => slipLines.push({ id: id(200 + slipLines.length), ...data })) },
+    stockSlipLine: {
+      create: jest.fn(async ({ data }: { data: Row }) => {
+        const row = { id: id(200 + slipLines.length), ...data };
+        slipLines.push(row);
+        return row;
+      }),
+      // The withdrawal a returned sticker went out on, newest first (2026-12-15).
+      findFirst: jest.fn(async ({ where }: { where: Where & { pieces: { has: number }; slip: Where } }) => {
+        const found = slipLines
+          .filter((line) => matches(line, { ...where, pieces: undefined, slip: undefined }) && (line.pieces as number[]).includes(where.pieces.has))
+          .filter((line) => matches(slips.find((one) => one.id === line.slipId)!, where.slip))
+          .at(-1);
+        return found ? { id: found.id } : null;
+      }),
+    },
+    // Numbered stickers (2026-12-15): a slip line takes one out, a return puts it back.
+    stockPiece: {
+      findMany: jest.fn(async ({ where }: { where: Where }) =>
+        pieces
+          .filter((row) => matches(row, where))
+          .map((row) => {
+            const line = slipLines.find((one) => one.id === row.takenLineId);
+            return { ...row, item: { code: items.find((one) => one.id === row.itemId)!.code }, takenLine: line ? { slip: slips.find((one) => one.id === line.slipId) } : null };
+          }),
+      ),
+      updateMany: jest.fn(async ({ where, data }: { where: Where & { takenLine?: { slip: Where } }; data: Row }) => {
+        const takenOn = (row: Row) => {
+          const line = slipLines.find((one) => one.id === row.takenLineId);
+          return Boolean(line) && matches(slips.find((one) => one.id === line!.slipId)!, where.takenLine!.slip);
+        };
+        const found = pieces.filter((row) => matches(row, { ...where, takenLine: undefined }) && (!where.takenLine || takenOn(row)));
+        for (const row of found) Object.assign(row, data);
+        return { count: found.length };
+      }),
+    },
     stockItem: { findMany: jest.fn(async ({ where }: { where: Where }) => items.filter((row) => matches(row, where))) },
     stockPlace: { findMany: jest.fn(async ({ where }: { where: Where }) => places.filter((row) => matches(row, where))) },
     stockLevel: {
@@ -202,7 +242,7 @@ function database() {
   };
   const transaction = { $transaction: jest.fn(async (work: (tx: unknown) => Promise<unknown>): Promise<unknown> => work(client)) };
   const client: unknown = Object.assign(db, transaction);
-  return { db, items, slips, slipLines, movements, audits, onHand, asks, service: new StockSlipsService(db as never, new TruckStockService(db as never)) };
+  return { db, items, slips, slipLines, movements, audits, onHand, asks, pieces, service: new StockSlipsService(db as never, new TruckStockService(db as never)) };
 }
 
 const slip = (over: Partial<PostStockSlipInput> = {}): PostStockSlipInput => ({
@@ -253,7 +293,8 @@ describe('a withdrawal', () => {
         to: null,
         visit: { id: VISIT, title: 'Hvac filter', address: '100 Sample St' },
         note: 'for the upstairs unit',
-        lines: [{ itemCode: 'FLT-0003', itemName: 'Filter 20x25x1', quantity: 4, unitCostCents: 400 }],
+        // Typed, not scanned: no stickers on it.
+        lines: [{ itemCode: 'FLT-0003', itemName: 'Filter 20x25x1', quantity: 4, unitCostCents: 400, pieces: [] }],
         costCents: 1600,
         by: 'Sample Stock Keeper',
         reversed: null,
@@ -428,6 +469,68 @@ describe('reversing a slip', () => {
     await expect(service.reverse(keeper, slips[0]!.id as string, { reason: 'oops' })).rejects.toMatchObject({ code: 'STOCK_SLIP_ITEM_DELETED' });
     expect(movements).toHaveLength(before);
     expect(slips[0]!.reversedAt).toBeNull();
+  });
+});
+
+// The office, 2026-12-15: "each of those filter has it's unique identification ... we scan to take out".
+describe('numbered stickers', () => {
+  const taken = (pieces: Row[], number: number) => pieces.find((one) => one.number === number)!.takenLineId;
+
+  it('takes out exactly the stickers scanned, and each one once', async () => {
+    const { service, pieces, slipLines, slips, onHand } = database();
+    await service.post(keeper, slip({ lines: [{ itemId: FILTER, quantity: 1, pieces: [42] }] }));
+    expect(taken(pieces, 42)).toBe(slipLines[0]!.id);
+    expect(taken(pieces, 41)).toBeNull();
+    expect(slipLines[0]!.pieces).toEqual([42]);
+
+    await expect(service.post(keeper, slip({ requestKey: key(7), lines: [{ itemId: FILTER, quantity: 1, pieces: [42] }] }))).rejects.toMatchObject({
+      code: 'STOCK_PIECE_TAKEN',
+      message: 'FLT-0003.0042 has already been taken out. Each sticker goes out once.',
+    });
+    expect(slips).toHaveLength(1);
+    expect(onHand(FILTER, STOCKROOM)).toBe(39);
+  });
+
+  it('refuses a sticker never printed, one of another item, a count that is not one a sticker, and stickers on a move', async () => {
+    const { service, slips } = database();
+    await expect(service.post(keeper, slip({ lines: [{ itemId: FILTER, quantity: 1, pieces: [77] }] }))).rejects.toMatchObject({
+      code: 'STOCK_PIECE_NOT_FOUND',
+      message: 'FLT-0003.0077 is not a sticker the office printed. Check the label.',
+    });
+    await expect(service.post(keeper, slip({ lines: [{ itemId: FILTER, quantity: 1, pieces: [43] }] }))).rejects.toMatchObject({ code: 'STOCK_PIECE_OTHER_ITEM', message: 'That sticker is PRT-0001.0043, not FLT-0003.' });
+    await expect(service.post(keeper, slip({ lines: [{ itemId: FILTER, quantity: 2, pieces: [41] }] }))).rejects.toMatchObject({ code: 'STOCK_PIECES_DO_NOT_MATCH' });
+    await expect(service.post(keeper, slip({ lines: [{ itemId: FILTER, quantity: 2, pieces: [41, 41] }] }))).rejects.toMatchObject({ code: 'STOCK_PIECES_DO_NOT_MATCH' });
+    await expect(service.post(keeper, move({ lines: [{ itemId: FILTER, quantity: 1, pieces: [41] }] }))).rejects.toMatchObject({ code: 'STOCK_PIECES_ON_A_MOVE' });
+    expect(slips).toHaveLength(0);
+  });
+
+  it('brings back only a sticker taken for that visit from that place, and it can go out again', async () => {
+    const { service, pieces } = database();
+    await service.post(keeper, slip({ lines: [{ itemId: FILTER, quantity: 1, pieces: [42] }] }));
+    await expect(service.post(keeper, bringBack({ lines: [{ itemId: FILTER, quantity: 1, pieces: [41] }] }))).rejects.toMatchObject({
+      code: 'STOCK_PIECE_NOT_TAKEN',
+      message: 'FLT-0003.0041 was not taken from Stockroom for this visit, so it cannot go back into it.',
+    });
+    await expect(service.post(keeper, bringBack({ inspectionId: OTHER_VISIT, technicianId: OTHER_TECH, lines: [{ itemId: FILTER, quantity: 1, pieces: [42] }] }))).rejects.toMatchObject({ code: 'STOCK_PIECE_NOT_TAKEN' });
+    await service.post(keeper, bringBack({ requestKey: key(8), lines: [{ itemId: FILTER, quantity: 1, pieces: [42] }] }));
+    expect(taken(pieces, 42)).toBeNull();
+    await expect(service.post(keeper, slip({ requestKey: key(9), lines: [{ itemId: FILTER, quantity: 1, pieces: [42] }] }))).resolves.toBeDefined();
+  });
+
+  it('puts a reversed withdrawal\'s stickers back in stock, and a reversed return\'s out again', async () => {
+    const { service, pieces, slips, slipLines } = database();
+    await service.post(keeper, slip({ lines: [{ itemId: FILTER, quantity: 2, pieces: [41, 42] }] }));
+    await service.post(keeper, bringBack({ lines: [{ itemId: FILTER, quantity: 1, pieces: [41] }] }));
+    await service.reverse(keeper, slips[1]!.id as string, { reason: 'never came back' });
+    expect(taken(pieces, 41)).toBe(slipLines[0]!.id);
+    await service.reverse(keeper, slips[0]!.id as string, { reason: 'wrong job' });
+    expect([taken(pieces, 41), taken(pieces, 42)]).toEqual([null, null]);
+  });
+
+  it('lists which stickers went on each line', async () => {
+    const { service } = database();
+    const list = await service.post(keeper, slip({ lines: [{ itemId: FILTER, quantity: 2, pieces: [41, 42] }] }));
+    expect(list.slips[0]!.lines[0]).toMatchObject({ itemCode: 'FLT-0003', quantity: 2, pieces: [41, 42] });
   });
 });
 

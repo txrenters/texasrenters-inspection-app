@@ -342,6 +342,12 @@ describe('what the API accepts', () => {
     for (const extra of [{ technicianId: ben.id }, { inspectionId: THEIR_JOB }, { unitCostCents: 1 }, { day: '2026-01-01' }, { fromPlaceId: STOCKROOM }]) await expect(check({ ...take(), ...extra })).rejects.toBeDefined();
   });
 
+  // Numbered stickers (2026-12-15): the scanned pieces ride on the line, and nothing else does.
+  it('takes the stickers scanned for a line, and refuses a sticker that is no number', async () => {
+    await expect(check(take({ lines: [{ itemId: FILTER, quantity: 1, pieces: [42] }] }))).resolves.toMatchObject({ lines: [{ itemId: FILTER, quantity: 1, pieces: [42] }] });
+    for (const pieces of [[0], ['42'], [1.5], 'x']) await expect(check(take({ lines: [{ itemId: FILTER, quantity: 1, pieces: pieces as never }] }))).rejects.toBeDefined();
+  });
+
   it('is for signed-in technicians, as every phone route is', () => {
     expect(Reflect.getMetadata('roles', TechnicianStockController)).toEqual([UserRole.INSPECTION_TECHNICIAN]);
   });

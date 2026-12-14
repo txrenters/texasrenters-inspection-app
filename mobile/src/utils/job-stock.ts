@@ -1,4 +1,7 @@
-import { jobStockTaken, type JobStock, type JobStockItem, type PhoneSlipKind, type RecordJobStockInput } from '@texasrenters/shared';
+import { jobStockTaken, piecesOut, type JobStock, type JobStockItem, type PhoneSlipKind, type RecordJobStockInput } from '@texasrenters/shared';
+
+import type { Inspection } from '../domain/models';
+import { jobDayOf } from './job-day';
 
 /**
  * A job's materials on the phone (2026-11-19, phase 7): what the screen makes
@@ -144,4 +147,39 @@ export function materialsLine(taken: readonly JobStockItem[], waiting: number): 
   const units = taken.reduce((sum, item) => sum + item.quantity, 0);
   const used = units ? `${units} ${units === 1 ? 'item' : 'items'} taken for this job` : 'Nothing taken for this job yet';
   return waiting ? `${used} · ${waiting} waiting to send` : used;
+}
+
+/**
+ * The numbered stickers out for this job from this truck (2026-12-15): the
+ * office's slips that stand, and the ones this phone holds unsent. A sticker
+ * out cannot be taken again; only one out can go back.
+ */
+export function piecesOutOfTruck(recorded: JobStock['slips'], waiting: readonly PendingSlip[], placeId: string): Set<number> {
+  return piecesOut([...recorded, ...waiting.map((slip) => ({ kind: slip.kind, reversed: false, placeId: slip.placeId, lines: slip.lines }))], placeId);
+}
+
+/** A job "Scan to take" on My truck can record against: today's, or one started and not yet submitted. */
+export interface ScanJob {
+  id: string;
+  address: string;
+  /** Started: the one they are at, offered first. */
+  started: boolean;
+  /** "10:30 AM", when the office booked a time. */
+  at: string | null;
+}
+
+/**
+ * The jobs to choose from when scanning on My truck (2026-12-15: taking out is
+ * recorded against a job, so its cost lands on the property's visit): today's
+ * that are not finished, and any started one; the started first, then by time.
+ */
+export function jobsToScanFor(
+  inspections: readonly Pick<Inspection, 'id' | 'status' | 'scheduledAt' | 'scheduledStartAt' | 'property'>[],
+  today: string,
+  time: (iso: string) => string = (iso) => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
+): ScanJob[] {
+  return inspections
+    .filter((job) => job.status === 'IN_PROGRESS' || (job.status === 'SCHEDULED' && jobDayOf(job.scheduledAt) === today))
+    .sort((left, right) => Number(right.status === 'IN_PROGRESS') - Number(left.status === 'IN_PROGRESS') || (left.scheduledStartAt ?? left.scheduledAt).localeCompare(right.scheduledStartAt ?? right.scheduledAt))
+    .map((job) => ({ id: job.id, address: job.property.address, started: job.status === 'IN_PROGRESS', at: job.scheduledStartAt ? time(job.scheduledStartAt) : null }));
 }

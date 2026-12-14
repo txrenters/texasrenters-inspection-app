@@ -103,7 +103,7 @@ export class TechnicianStockService {
           toPlaceId: true,
           fromPlace: { select: { name: true } },
           toPlace: { select: { name: true } },
-          lines: { select: { quantity: true, item: { select: { id: true, code: true, name: true, unit: true } } }, orderBy: { item: { codeKey: 'asc' } } },
+          lines: { select: { quantity: true, pieces: true, item: { select: { id: true, code: true, name: true, unit: true } } }, orderBy: { item: { codeKey: 'asc' } } },
         },
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         take: MOST_SLIPS,
@@ -118,7 +118,7 @@ export class TechnicianStockService {
       place: (slip.fromPlace ?? slip.toPlace)?.name ?? 'A truck',
       placeId: slip.fromPlaceId ?? slip.toPlaceId,
       reversed: slip.reversedAt !== null,
-      lines: slip.lines.map((line) => ({ itemId: line.item.id, code: line.item.code, name: line.item.name, unit: line.item.unit, quantity: line.quantity })),
+      lines: slip.lines.map((line) => ({ itemId: line.item.id, code: line.item.code, name: line.item.name, unit: line.item.unit, quantity: line.quantity, pieces: line.pieces })),
       clientRequestId: phoneRequestId(slip.requestKey, user.id),
     }));
     return {

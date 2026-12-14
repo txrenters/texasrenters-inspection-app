@@ -56,11 +56,11 @@ function OneLabel({ label, paper, left, top }: { label: Label; paper: LabelPaper
   return (
     <View style={[styles.label, { left, top, width, height }]} wrap={false}>
       <View style={styles.words}>
-        <Text style={styles.code}>{label.code}</Text>
+        <Text style={styles.code}>{label.piece ?? label.code}</Text>
         <Text style={styles.name}>{labelName(label)}</Text>
-        <Stripes code={label.code} height={paper === 'ROLL' ? 30 : 22} width={stripes} />
+        <Stripes code={label.piece ?? label.code} height={paper === 'ROLL' ? 30 : 22} width={stripes} />
       </View>
-      <Square code={label.code} side={square} />
+      <Square code={label.piece ?? label.code} side={square} />
     </View>
   );
 }

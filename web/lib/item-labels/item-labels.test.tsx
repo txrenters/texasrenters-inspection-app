@@ -62,6 +62,15 @@ describe('which label goes where', () => {
     expect(labelsSummary([{ ...PICKS[1]!, copies: 1 }])).toBe('1 item, 1 label');
   });
 
+  it('gives each label its own sticker code when printing has numbered them (2026-12-15)', () => {
+    const labels = labelsOf([{ ...PICKS[1]!, pieces: ['BAT-9V.0041', 'BAT-9V.0042'] }]);
+    expect(labels.map((label) => [label.code, label.piece])).toEqual([
+      ['BAT-9V', 'BAT-9V.0041'],
+      ['BAT-9V', 'BAT-9V.0042'],
+    ]);
+    expect(labelsOf([PICKS[1]!])[0]).not.toHaveProperty('piece');
+  });
+
   it('fills a sheet of thirty, then starts another', () => {
     const pages = labelPages([{ ...PICKS[0]!, copies: 31 }], 'SHEET');
     expect(pages.map((page) => page.length)).toEqual([30, 1]);
@@ -116,9 +125,13 @@ describe('the PDF', () => {
     expect((sheet.toString('latin1').match(/\/Type\s*\/Page\b/g) ?? []).length).toBe(1);
   });
 
-  it('renders the longest code an item may have', async () => {
+  it('renders the longest code an item may have, numbered as a sticker', async () => {
     const pdf = await renderToBuffer(<ItemLabelsDocument paper="SHEET" picks={[{ code: 'A23456789-123456789-1234', name: 'A long one', unit: 'box', copies: 1 }]} startAt={1} />);
     expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
+    const numbered = await renderToBuffer(
+      <ItemLabelsDocument paper="ROLL" picks={[{ code: 'A23456789-123456789-1234', name: 'A long one', unit: 'box', copies: 1, pieces: ['A23456789-123456789-1234.123456'] }]} startAt={1} />,
+    );
+    expect(numbered.subarray(0, 5).toString()).toBe('%PDF-');
   });
 
   it('keeps a long description to one line, and names the file by its paper', () => {

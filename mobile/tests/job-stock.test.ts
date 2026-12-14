@@ -184,7 +184,8 @@ describe('what the server answers', () => {
   const reply: JobStock = {
     places: [{ id: 'truck-1', name: 'Truck 1' }],
     stock: STOCK,
-    slips: [{ id: 'slip-1', number: 'WD-0031', kind: 'WITHDRAWAL', at: '2026-11-19T15:00:00.000Z', place: 'Truck 1', placeId: 'truck-1', reversed: false, lines: [filter(2)], clientRequestId: 'slip-key-0001' }],
+    // 2026-12-15: the numbered stickers scanned for the line are kept with it.
+    slips: [{ id: 'slip-1', number: 'WD-0031', kind: 'WITHDRAWAL', at: '2026-11-19T15:00:00.000Z', place: 'Truck 1', placeId: 'truck-1', reversed: false, lines: [{ ...filter(2), pieces: [41, 42] }], clientRequestId: 'slip-key-0001' }],
     taken: [filter(2)],
     catalog: [{ itemId: 'item-alarm', code: 'SMK-0010', name: 'Smoke alarm', unit: 'each' }],
   };
@@ -297,7 +298,10 @@ describe('a copy kept before every item in use came with it (2026-11-24)', () =>
 
   it('still reads a slip that does not name its truck, from a server older than that', () => {
     const slipWithoutTruck = { id: 'slip-1', number: 'WD-0031', kind: 'WITHDRAWAL', at: '2026-11-19T15:00:00.000Z', place: 'Truck 1', reversed: false, lines: [filter(2)] };
-    expect(jobStockSchema.parse({ places: [], stock: [], slips: [slipWithoutTruck], taken: [], catalog: [] }).slips).toEqual([{ ...slipWithoutTruck, placeId: null, clientRequestId: null }]);
+    // Nor its stickers (2026-12-15): read as none.
+    expect(jobStockSchema.parse({ places: [], stock: [], slips: [slipWithoutTruck], taken: [], catalog: [] }).slips).toEqual([
+      { ...slipWithoutTruck, lines: [{ ...filter(2), pieces: [] }], placeId: null, clientRequestId: null },
+    ]);
   });
 });
 

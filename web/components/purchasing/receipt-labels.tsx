@@ -1,6 +1,6 @@
 'use client';
 
-import type { GoodsReceiptRow } from '@texasrenters/shared';
+import { pieceCode, type GoodsReceiptRow } from '@texasrenters/shared';
 import { useState } from 'react';
 
 import { LabelPreview } from '@/components/inventory/print-labels';
@@ -161,7 +161,8 @@ export function ReceiptLabelsDialog({ receipt, units, onClose }: { receipt: Good
                 </Field>
               ) : null}
             </div>
-            {first ? <LabelPreview code={first.code} name={first.name} unit={first.unit} /> : null}
+            {/* Each label prints with a number of its own (2026-12-15): a scan takes out that one piece. */}
+            {first ? <LabelPreview code={pieceCode(first.code, 1)} name={first.name} unit={first.unit} /> : null}
           </div>
           <p aria-live="polite" className="text-muted-foreground text-sm">
             {problem ?? `${labelsSummary(picks)}. Print it at actual size, not “fit to page”, so the labels meet the cuts.`}

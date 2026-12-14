@@ -66,6 +66,7 @@ import { VendorBillsXeroController } from './vendor-bills-xero.controller';
 import { VendorBillsXeroService } from './vendor-bills-xero.service';
 import { StockCountsService } from './stock-counts.service';
 import { StockSlipsController } from './stock-slips.controller';
+import { StockPiecesService } from './stock-pieces.service';
 import { StockSlipsService } from './stock-slips.service';
 import { TruckStockController } from './truck-stock.controller';
 import { TruckStockService } from './truck-stock.service';
@@ -219,6 +220,7 @@ import { TechnicianSkillsService } from './technician-skills.service';
     ActualVsBudgetService,
     InventoryService,
     InventoryImportService,
+    StockPiecesService,
     StockSlipsService,
     TruckStockService,
     StockCountsService,

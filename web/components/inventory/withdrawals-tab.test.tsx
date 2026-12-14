@@ -249,6 +249,18 @@ describe('the latest slips', () => {
     expect(within(returned).queryByRole('button', { name: /Reverse/ })).toBeNull();
   });
 
+  // Numbered stickers (2026-12-15): which pieces a scan took out.
+  it('names the stickers scanned on a line, and nothing for one typed', () => {
+    hooks.useStockSlips.mockReturnValue({
+      isError: false,
+      data: { slips: [slip({ lines: [{ itemCode: 'FLT-0003', itemName: 'Filter 20x25x1', quantity: 2, unitCostCents: 400, pieces: [41, 42] }] }), slip({ id: 'slip-2', number: 'WD-0032' })] },
+    });
+    render(<WithdrawalsTab canWithdraw />);
+    const table = screen.getByRole('table', { name: 'Withdrawals, returns and moves' });
+    expect(within(table).getByRole('row', { name: /WD-0031/ }).textContent).toContain('2 × FLT-0003 Filter 20x25x1 · FLT-0003.0041, FLT-0003.0042');
+    expect(within(table).getByRole('row', { name: /WD-0032/ }).textContent).not.toContain('FLT-0003.00');
+  });
+
   it('reverses a slip with a reason', async () => {
     hooks.useStockSlips.mockReturnValue({ isError: false, data: { slips: SLIPS } });
     render(<WithdrawalsTab canWithdraw />);
