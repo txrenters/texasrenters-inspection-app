@@ -136,7 +136,7 @@ describe('printing labels', () => {
     const { make } = mount();
     fireEvent.click(screen.getByRole('checkbox', { name: 'Print FLT-16251' }));
     fireEvent.change(screen.getByLabelText('Labels for FLT-16251'), { target: { value: '0' } });
-    expect(screen.getByText('Say how many labels of FLT-16251: 1 to 99.')).toBeTruthy();
+    expect(screen.getByText('Say how many labels of FLT-16251: 1 to 600.')).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Labels for FLT-16251'), { target: { value: '2' } });
     fireEvent.change(screen.getByLabelText('Start at label'), { target: { value: '31' } });
     expect(screen.getByText('Start at a label from 1 to 30.')).toBeTruthy();
@@ -165,13 +165,41 @@ describe('printing labels', () => {
     expect(await screen.findByText('This browser would not open the print window. Use Download PDF and print the file.')).toBeTruthy();
   });
 
-  it('opens from a Stock row with that item ticked, never one switched off, and says where it goes back to', () => {
+  // The office, 2026-12-15: "it can't print all the available qr of all the stock on that item".
+  it('opens from a Stock row with that item ticked, a label for each piece on hand, never one switched off, and says where it goes back to', () => {
     const onBack = vi.fn();
     render(<PrintLabels backLabel="Back to stock" items={ITEMS} onBack={onBack} ticked={['item-battery', 'item-old']} />);
-    expect(screen.getByText('1 item, 1 label')).toBeTruthy();
+    expect(screen.getByText('1 item, 27 labels')).toBeTruthy();
+    expect((screen.getByLabelText('Labels for BAT-9V') as HTMLInputElement).value).toBe('27');
     expect((screen.getByRole('checkbox', { name: 'Print BAT-9V' }) as HTMLButtonElement).getAttribute('data-state')).toBe('checked');
     fireEvent.click(screen.getByRole('button', { name: 'Back to stock' }));
     expect(onBack).toHaveBeenCalled();
+  });
+
+  it('labels every piece on hand: what is ticked, or every item with stock when nothing is', async () => {
+    const items = [...ITEMS, item({ id: 'item-empty', code: 'EMP-1', name: 'Nothing left', onHand: 0 })];
+    const { unmount } = render(<PrintLabels items={items} onBack={() => undefined} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Label every piece on hand' }));
+    // FLT-16251 and BAT-9V hold 27 each; EMP-1 has none and is left alone.
+    expect(screen.getByText('2 items, 54 labels')).toBeTruthy();
+    expect(screen.getByRole('checkbox', { name: 'Print EMP-1' }).getAttribute('data-state')).toBe('unchecked');
+    fireEvent.click(screen.getByRole('button', { name: 'Print' }));
+    await waitFor(() =>
+      expect(download.printLabels).toHaveBeenCalledWith(
+        [
+          { code: 'FLT-16251', name: 'Filter 16x25x1', unit: 'pcs', copies: 27 },
+          { code: 'BAT-9V', name: 'Battery, 9 V', unit: 'pcs', copies: 27 },
+        ],
+        'SHEET',
+        1,
+      ),
+    );
+    unmount();
+
+    render(<PrintLabels items={items} onBack={() => undefined} />);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Print BAT-9V' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Label every piece on hand' }));
+    expect(screen.getByText('1 item, 27 labels')).toBeTruthy();
   });
 
   it('keeps the paper last chosen for the next print', () => {

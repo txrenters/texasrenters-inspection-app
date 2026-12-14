@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest';
 import { labelsFileName } from './download-labels';
 import { qrModules, qrPath, stripeModules, stripeRuns } from './label-codes';
 import { ItemLabelsDocument, labelName } from './label-document';
-import { MOST_LABELS, labelPages, labelsOf, labelsProblem, labelsSummary, readCopies, type LabelPick } from './label-sheets';
+import { MOST_LABELS, labelPages, labelsForOnHand, labelsOf, labelsProblem, labelsSummary, readCopies, type LabelPick } from './label-sheets';
 
 /** Item labels (2026-11-19). Every code and description invented. */
 
@@ -92,7 +92,16 @@ describe('which label goes where', () => {
   it('reads a typed number of copies, or refuses it', () => {
     expect(readCopies(' 6 ')).toBe(6);
     expect(readCopies('99')).toBe(99);
-    for (const typed of ['', 'six', '1.5', '-1', '100']) expect(readCopies(typed)).toBeNull();
+    // An item's whole stock in one go (2026-12-15): up to one print's worth.
+    expect(readCopies('600')).toBe(600);
+    for (const typed of ['', 'six', '1.5', '-1', '601', '1000']) expect(readCopies(typed)).toBeNull();
+  });
+
+  it('gives one label for each piece on hand, never none, never more than one print', () => {
+    expect(labelsForOnHand(50)).toBe(50);
+    expect(labelsForOnHand(0)).toBe(1);
+    expect(labelsForOnHand(2.5)).toBe(3);
+    expect(labelsForOnHand(1_200)).toBe(MOST_LABELS);
   });
 });
 

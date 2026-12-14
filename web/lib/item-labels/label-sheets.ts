@@ -28,15 +28,24 @@ export const LABEL_PAPERS = {
   ROLL: { name: 'Label printer roll, one label a page (2.25 × 1.25 in)', page: { width: 162, height: 90 }, label: { width: 162, height: 90 }, across: 1, down: 1, top: 0, left: 0, gapAcross: 0 },
 } as const;
 
-export const MOST_COPIES = 99;
 /** One PDF holds at most this many labels: twenty sheets. More is a second print. */
 export const MOST_LABELS = 600;
+/**
+ * As many of one item as one print holds (2026-12-15; 99 before): the office
+ * labels every piece on hand, and FLT-TEST1 alone had 50 -- an item with more
+ * than 99 could not be done in one go.
+ */
+export const MOST_COPIES = MOST_LABELS;
 
 /** A typed number of copies as a whole number from 0 to the most, or null when it is not one. */
 export function readCopies(typed: string): number | null {
-  if (!/^\d{1,2}$/.test(typed.trim())) return null;
-  return Number(typed.trim());
+  if (!/^\d{1,3}$/.test(typed.trim())) return null;
+  const copies = Number(typed.trim());
+  return copies > MOST_COPIES ? null : copies;
 }
+
+/** One label for each piece on hand, at least one and at most one print's worth; a part piece counts whole. */
+export const labelsForOnHand = (onHand: number): number => Math.min(Math.max(1, Math.ceil(onHand)), MOST_COPIES);
 
 /** Every label to print, in the list's order, each item as many times as asked. */
 export const labelsOf = (picks: readonly LabelPick[]): Label[] => picks.flatMap((pick) => Array.from({ length: Math.max(0, pick.copies) }, () => ({ code: pick.code, name: pick.name, unit: pick.unit })));
