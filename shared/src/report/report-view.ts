@@ -783,7 +783,10 @@ export function buildReportView(report: PublicInspectionReport): ReportView {
     report.inspection.templateLabel?.trim() || `${formatEnumLabel(report.inspection.type)} inspection`;
   const property = report.property;
   const unit = property.unitName ? `, Unit ${property.unitName}` : '';
-  const completed = formatDay(report.inspection.completedAt, true);
+  // The office's date for the report, when it set one (2026-12-15): a day, not a moment.
+  const completed = report.inspection.reportDate
+    ? formatDay(report.inspection.reportDate)
+    : formatDay(report.inspection.completedAt, true);
   const scheduled = formatDay(report.inspection.scheduledAt);
 
   return {

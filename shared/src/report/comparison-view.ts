@@ -610,7 +610,8 @@ function uncomparedView(area: ComparisonReportArea): ComparisonUncomparedRoomVie
 }
 
 function sideHeader(side: ComparisonReport['moveIn'], fallback: string) {
-  const completed = formatReportDay(side.completedAt, true);
+  // The office's date for the report, when it set one (2026-12-15): a day, not a moment.
+  const completed = side.reportDate ? formatReportDay(side.reportDate) : formatReportDay(side.completedAt, true);
   const scheduled = formatReportDay(side.scheduledAt);
   return {
     label: side.templateLabel?.trim() || fallback,

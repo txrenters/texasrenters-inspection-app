@@ -85,6 +85,7 @@ import {
   FindingReviewDto,
   InspectionFollowUpDto,
   OfficePhotoUploadDto,
+  InspectionReportDetailsDto,
   RemovePhotoDto,
   ReplacePhotoDto,
   InspectionListQueryDto,
@@ -959,6 +960,19 @@ export class AdminController {
     @UploadedFile() file?: UploadedOfficePhoto,
   ) {
     return this.service.uploadOfficePhoto(request.user, id, areaId, body, file);
+  }
+  /**
+   * The title and date the report prints, corrected by the office with a
+   * reason (2026-12-15). The visit and Jobber are not touched.
+   */
+  @Patch('inspections/:inspectionId/report-details')
+  @RequirePermissions('inspections:manage')
+  updateReportDetails(
+    @Req() request: AuthenticatedRequest,
+    @Param('inspectionId') id: string,
+    @Body() body: InspectionReportDetailsDto,
+  ) {
+    return this.service.updateReportDetails(request.user, id, body);
   }
   /**
    * Takes a photograph off an inspection, with the reason. The file is kept in

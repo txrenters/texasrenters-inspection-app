@@ -82,6 +82,10 @@ export function jobKeyFacts(input: {
       key: 'date',
       label: 'Date',
       value: `${weekdayOf(inspection.scheduledAt.slice(0, 10))}, ${formatScheduledDate(inspection.scheduledAt)}`,
+      // The office dated the report otherwise (2026-12-15); the visit keeps its day.
+      ...(inspection.reportDate && inspection.reportDate !== inspection.scheduledAt.slice(0, 10)
+        ? { detail: `Report dated ${formatScheduledDate(inspection.reportDate)}` }
+        : {}),
     },
     worked
       ? {

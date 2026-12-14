@@ -164,6 +164,7 @@ import type {
   FinalizeInspectionDto,
   InspectionFollowUpDto,
   OfficePhotoUploadDto,
+  InspectionReportDetailsDto,
   RemovePhotoDto,
   ReplacePhotoDto,
   InspectionListQueryDto,
@@ -2186,6 +2187,9 @@ export class AdminService {
         jobberVisitTitle: true,
         jobberJobNumber: true,
         jobberVisitDetails: true,
+        // The office's own title and date for the report (2026-12-15).
+        reportTitle: true,
+        reportDate: true,
         // The job it was booked in (2026-11-20): the header links to the job page.
         job: { select: { id: true, number: true, title: true } },
         // What the technician reported about those services at submission.
@@ -2362,6 +2366,8 @@ export class AdminService {
       occupancy: standing.occupancy,
       areaNotes: jobAreaNotes(roomsWrittenOn ?? []),
       officeNotes: (officeNotes ?? []).map(officeNoteView),
+      // The day alone, as the office picked it: a DATE serialises to midnight UTC.
+      reportDate: inspection.reportDate ? inspection.reportDate.toISOString().slice(0, 10) : null,
       scheduledInJobber: Boolean(jobberVisitId),
       jobberBooking: booking ? { status: booking.status, attempts: booking.attempts, lastError: booking.lastError, sentAt: booking.sentAt } : null,
       // Edits waiting for, or refused by, Jobber. A sent one is history.
@@ -4373,6 +4379,61 @@ export class AdminService {
         createdAt: photo.createdAt.toISOString(),
       },
     });
+  }
+
+  /**
+   * The office's title and date for the report (2026-12-15: "we should also be
+   * able to change the date, change the job title").
+   *
+   * The report's only (the user's decision, 2026-12-15): the Jobber visit, its
+   * title in Jobber, the day the console files the visit under and the
+   * timesheet all stay as they were, and nothing is sent to Jobber. The sync
+   * never writes these two, so a correction outlives it. Allowed at any stage,
+   * finished jobs included -- a finished job's report is what gets corrected --
+   * and every change is in the history with its reason and both values.
+   *
+   * A field left out stays as it is; null or empty puts back what the report
+   * printed before (the form's name, the day it was completed).
+   */
+  async updateReportDetails(user: AuthenticatedUser, inspectionId: string, input: InspectionReportDetailsDto) {
+    const existing = await this.prisma.inspection.findFirst({
+      where: { id: inspectionId, organizationId: user.organizationId },
+      select: { id: true, reportTitle: true, reportDate: true },
+    });
+    if (!existing) throw new ApplicationError(404, 'INSPECTION_NOT_FOUND', 'Inspection was not found.');
+    const dayOf = (value: Date | null) => (value ? value.toISOString().slice(0, 10) : null);
+    const before = { reportTitle: existing.reportTitle, reportDate: dayOf(existing.reportDate) };
+
+    const reportTitle =
+      input.reportTitle === undefined ? before.reportTitle : input.reportTitle?.trim().replace(/\s+/g, ' ') || null;
+    let reportDate = before.reportDate;
+    if (input.reportDate !== undefined) {
+      reportDate = input.reportDate || null;
+      if (reportDate) {
+        const parsed = new Date(`${reportDate}T00:00:00.000Z`);
+        // "2026-02-31" passes the pattern and rolls into March.
+        if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== reportDate)
+          throw new ApplicationError(400, 'REPORT_DATE_INVALID', 'That is not a day on the calendar.');
+        if (reportDate > businessDate())
+          throw new ApplicationError(400, 'REPORT_DATE_IN_FUTURE', 'A report cannot be dated after today.');
+      }
+    }
+    const after = { reportTitle, reportDate };
+    if (after.reportTitle === before.reportTitle && after.reportDate === before.reportDate) return after;
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.inspection.update({
+        where: { id: existing.id },
+        data: { reportTitle, reportDate: reportDate ? new Date(`${reportDate}T00:00:00.000Z`) : null },
+      });
+      await this.audit(tx, user, 'INSPECTION_REPORT_DETAILS_CHANGED', existing.id, {
+        reason: input.reason.trim(),
+        before,
+        after,
+      });
+    }, ADMIN_TRANSACTION_OPTIONS);
+    await this.cacheInvalidation?.publish({ type: 'inspection.changed', organizationId: user.organizationId });
+    return after;
   }
 
   /** The office removes a photograph from an inspection, saying why. */
