@@ -9,24 +9,28 @@ export const metadata: Metadata = {
 };
 
 /**
- * The privacy policy the App Store listing links to.
+ * The privacy policy the App Store and Google Play listings link to.
  *
  * Written from what the code does, not from what the permission prompts say.
- * In particular location: `mobile/src/location/ShiftAutoStart.tsx` records for
- * as long as a technician is signed in, in the background too, and only the
- * "Share my location" pause in Settings or signing out stops it. Change that
- * behaviour, a processor, or a retention period, and this page changes with it
- * -- along with the App Privacy answers in App Store Connect.
+ * In particular location: `mobile/src/location/shift-tracking.ts` records only
+ * during office hours (Monday to Friday, 7 AM to 6 PM Texas time, never on a
+ * weekend or a federal holiday) while a technician is signed in, in the
+ * background too -- on Android even after the app is swiped away -- and only
+ * the "Share my location" pause in Settings or signing out stops it. Change
+ * that behaviour, a processor, or a retention period, and this page changes
+ * with it -- along with the App Privacy answers in App Store Connect and the
+ * Data safety form in the Play Console.
  */
 export default function PrivacyPolicyPage() {
   return (
-    <PublicDocument title="Privacy Policy for the TexasRenters Inspection app" updated="October 22, 2026">
+    <PublicDocument title="Privacy Policy for the TexasRenters Inspection app" updated="December 15, 2026">
       <section>
         <p>
           TexasRenters Inspection is made by {CONTACT.company} (&ldquo;TexasRenters&rdquo;, &ldquo;we&rdquo;)
           for the technicians who inspect the rental homes we manage. This policy explains what the app
-          collects, why, who receives it, and how long we keep it. Accounts are created by our office; the
-          app has no public sign-up.
+          collects, why, who receives it, and how long we keep it. It applies to the app on iPhone (from
+          the App Store) and on Android (from Google Play). Accounts are created by our office; the app has
+          no public sign-up.
         </p>
       </section>
 
@@ -40,11 +44,16 @@ export default function PrivacyPolicyPage() {
             IP address it signed in from.
           </li>
           <li>
-            <strong>Location.</strong> While you are signed in, the app records your phone&rsquo;s precise
-            location, including when the app is in the background or the screen is locked. Each reading
-            includes the position and its accuracy, speed, direction, the time, and the phone&rsquo;s
-            battery level. Recording stops when you sign out, and while you turn off &ldquo;Share my
-            location&rdquo; in the app&rsquo;s Settings. The office can see when it is turned off.
+            <strong>Location.</strong> During office hours (Monday to Friday, 7 AM to 6 PM Texas time, never
+            on weekends or federal holidays), while you are signed in, the app records your phone&rsquo;s
+            precise location, including when the app is in the background or the screen is locked, and on
+            Android also after you swipe the app away. Nothing is recorded outside office hours. Each
+            reading includes the position and its accuracy, speed, direction, the time, and the
+            phone&rsquo;s battery level. Recording is always visible: Android shows a &ldquo;Recording your
+            location&rdquo; notification for as long as it runs, and an iPhone shows its location indicator
+            whenever the app is not on screen. Recording stops when you sign out, and while you turn off
+            &ldquo;Share my location&rdquo; in the app&rsquo;s Settings. The office can see when it is
+            turned off.
           </li>
           <li>
             <strong>Home address.</strong> If you enter one, it is kept on your profile. Since October 22,
@@ -154,12 +163,16 @@ export default function PrivacyPolicyPage() {
         <ul>
           <li>
             You can pause location recording with &ldquo;Share my location&rdquo; in the app&rsquo;s
-            Settings, or by signing out. You can also withdraw location permission in iOS Settings, but
-            routes and your timesheet will not work without it.
+            Settings, or by signing out. You can also withdraw location permission in your phone&rsquo;s
+            settings (on iPhone, Settings &rsaquo; TexasRenters Inspection; on Android, Settings &rsaquo;
+            Apps &rsaquo; TexasRenters Inspection &rsaquo; Permissions), but routes and your timesheet will
+            not work without it.
           </li>
           <li>
-            iOS asks before the app first uses the camera, microphone, photo library or notifications, and
-            you can change each of these in iOS Settings at any time.
+            Your phone asks before the app first uses location, the camera, the microphone or
+            notifications, and on iPhone your photo library. On Android you choose photos in the
+            system&rsquo;s photo picker, which gives the app only the photos you pick. You can change each
+            of these permissions in your phone&rsquo;s settings at any time.
           </li>
           <li>
             To see, correct or delete information we hold about you, contact us using the details below.
