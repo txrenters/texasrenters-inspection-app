@@ -44,6 +44,8 @@ import {
   type JobberBookingContext,
   type JobberBookingInput,
   type VisitServicesBooking,
+  type VisitServicesReport,
+  REPORTABLE_VISIT_SERVICES,
   isTbpVisit,
   jobAreaNotes,
   visitZone,
@@ -4310,27 +4312,70 @@ export class AdminService {
    * reason it may not.
    *
    * A job's service photographs (AC filters, pest control) are answers to that
-   * job's checklist, which points at them by key: taken away here, the answer
-   * would read "still uploading" for good (2026-10-06). They stay.
+   * job's checklist, which points at them by id and key: taken away here, the
+   * answer would read "still uploading" for good (2026-10-06). So one is never
+   * removed; it may be replaced (the user, 2026-12-15: "Allow replace, refuse
+   * remove"), and `repointServiceAnswers` moves the answer onto the new one in
+   * the same write. `service` carries what that needs: the old photograph's key.
    */
-  private async removablePhoto(user: AuthenticatedUser, inspectionId: string, photoId: string) {
+  private async removablePhoto(
+    user: AuthenticatedUser,
+    inspectionId: string,
+    photoId: string,
+    mode: 'remove' | 'replace' = 'remove',
+  ) {
     await this.requireInspection(user.organizationId, inspectionId);
     const photo = await this.prisma.inspectionPhoto.findFirst({
       where: { id: photoId, inspectionId, organizationId: user.organizationId },
       select: {
         ...REMOVED_PHOTO_SELECT,
+        idempotencyKey: true,
         inspectionArea: { select: { propertyArea: { select: { name: true } } } },
       },
     });
     if (!photo) throw new ApplicationError(404, 'PHOTO_NOT_FOUND', 'Photo was not found.');
-    const { inspectionArea, ...record } = photo;
-    if (SERVICE_PHOTO_AREA_NAMES.has(inspectionArea.propertyArea?.name ?? ''))
+    const { inspectionArea, idempotencyKey, ...record } = photo;
+    const answersService = SERVICE_PHOTO_AREA_NAMES.has(inspectionArea.propertyArea?.name ?? '');
+    if (answersService && mode === 'remove')
       throw new ApplicationError(
         409,
         'SERVICE_PHOTO_NOT_REMOVABLE',
-        'This photo answers a job’s service checklist and cannot be removed or replaced here.',
+        'This photo answers a job’s service checklist and cannot be removed. Replace it instead.',
       );
-    return record;
+    return { record, service: answersService ? { idempotencyKey: idempotencyKey ?? null } : null };
+  }
+
+  /**
+   * Points the job's service answers that named the old photograph -- a filter
+   * register, pest control, flea treatment -- at the one that replaces it, by
+   * id and by key, inside the replacement's transaction. Left alone, an answer
+   * would look for a photograph that is no longer there.
+   */
+  private async repointServiceAnswers(
+    tx: Prisma.TransactionClient,
+    inspectionId: string,
+    old: { id: string; idempotencyKey: string | null },
+    replacement: { id: string; idempotencyKey: string },
+  ) {
+    const inspection = await tx.inspection.findUnique({ where: { id: inspectionId }, select: { servicesReport: true } });
+    const report = inspection?.servicesReport as VisitServicesReport | null | undefined;
+    if (!report) return 0;
+    let moved = 0;
+    const repoint = <Entry extends { photoId?: string | null; photoKey?: string | null }>(entry: Entry): Entry => {
+      const named = entry.photoId === old.id || (old.idempotencyKey !== null && entry.photoKey === old.idempotencyKey);
+      if (!named) return entry;
+      moved += 1;
+      return { ...entry, photoId: replacement.id, photoKey: replacement.idempotencyKey };
+    };
+    const services = { ...report.services };
+    for (const service of REPORTABLE_VISIT_SERVICES) {
+      const outcome = services[service];
+      if (outcome) services[service] = repoint(outcome);
+    }
+    const next: VisitServicesReport = { ...report, services, ...(report.filters ? { filters: report.filters.map(repoint) } : {}) };
+    if (moved)
+      await tx.inspection.update({ where: { id: inspectionId }, data: { servicesReport: next as unknown as Prisma.InputJsonValue } });
+    return moved;
   }
 
   /**
@@ -4382,7 +4427,7 @@ export class AdminService {
     photoId: string,
     input: RemovePhotoDto,
   ) {
-    const photo = await this.removablePhoto(user, inspectionId, photoId);
+    const { record: photo } = await this.removablePhoto(user, inspectionId, photoId);
     await this.prisma.$transaction(
       (tx) => this.takePhotoOff(tx, user, inspectionId, photo, input.reason.trim(), null),
       ADMIN_TRANSACTION_OPTIONS,
@@ -4437,7 +4482,7 @@ export class AdminService {
       await this.requireInspection(user.organizationId, inspectionId);
       return already;
     }
-    const old = await this.removablePhoto(user, inspectionId, photoId);
+    const { record: old, service } = await this.removablePhoto(user, inspectionId, photoId, 'replace');
 
     const id = randomUUID();
     const storageKey = `${user.organizationId}/${inspectionId}/${old.inspectionAreaId}/photos/${id}${OFFICE_PHOTO_EXTENSIONS[file.mimetype] ?? '.jpg'}`;
@@ -4473,6 +4518,15 @@ export class AdminService {
           },
           select,
         });
+        // A service answer that named the old one names this one now.
+        const serviceAnswersMoved = service
+          ? await this.repointServiceAnswers(
+              tx,
+              inspectionId,
+              { id: old.id, idempotencyKey: service.idempotencyKey },
+              { id: created.id, idempotencyKey: input.idempotencyKey },
+            )
+          : null;
         await this.audit(tx, user, 'INSPECTION_PHOTO_ADDED_BY_OFFICE', inspectionId, {
           photoId: created.id,
           inspectionAreaId: old.inspectionAreaId,
@@ -4480,6 +4534,7 @@ export class AdminService {
           sha256,
           sizeBytes: file.size,
           replacesPhotoId: old.id,
+          ...(serviceAnswersMoved === null ? {} : { serviceAnswersMoved }),
         });
         await this.takePhotoOff(tx, user, inspectionId, old, reason, created.id);
         return created;

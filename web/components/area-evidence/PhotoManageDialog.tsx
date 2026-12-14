@@ -38,7 +38,8 @@ export function PhotoManageDialog({
   onDone,
 }: {
   inspectionId: string;
-  areaId: string;
+  /** The area it is in; absent for a job's service photograph, read through its visit. */
+  areaId?: string;
   photo: { id: string; title: string };
   mode: 'remove' | 'replace';
   onCancel: () => void;

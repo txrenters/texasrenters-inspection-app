@@ -4,6 +4,8 @@ import { createContext, useContext, useMemo, useState, type ReactNode } from 're
 
 import { EvidenceViewer, type EvidenceViewerItem } from '@/components/area-evidence/EvidenceViewer';
 import { LazyPhoto } from '@/components/area-evidence/LazyPhoto';
+import { PhotoManageDialog } from '@/components/area-evidence/PhotoManageDialog';
+import { usePermissions } from '@/lib/auth';
 
 /**
  * The photographs a technician took for the job's services, beside the answers.
@@ -68,9 +70,28 @@ const JobPhotos = createContext<{ open: (id: string) => void } | null>(null);
 export function JobPhotosViewer({
   photos,
   children,
+  inspectionId,
   ...context
-}: JobPhotoContext & { photos: ServicePhoto[]; children: ReactNode }) {
+}: JobPhotoContext & {
+  photos: ServicePhoto[];
+  children: ReactNode;
+  /**
+   * The inspection the photographs are of, for Replace in the viewer (the
+   * user, 2026-12-15: service photographs may be replaced, never removed --
+   * the job's checklist answer points at the one that takes its place).
+   */
+  inspectionId?: string;
+}) {
   const [openAt, setOpenAt] = useState<number | null>(null);
+  const [replacing, setReplacing] = useState<{ id: string; title: string } | null>(null);
+  const canManage = usePermissions().has('inspections:manage');
+  const tools = useMemo(
+    () =>
+      inspectionId && canManage
+        ? [{ label: 'Replace', onSelect: (item: EvidenceViewerItem) => setReplacing({ id: item.id, title: item.title }) }]
+        : undefined,
+    [canManage, inspectionId],
+  );
   const { caption, day, place } = context;
   const items = useMemo(
     () => photos.map((photo) => viewerItem(photo, { caption, day })),
@@ -88,8 +109,21 @@ export function JobPhotosViewer({
   return (
     <JobPhotos.Provider value={value}>
       {children}
-      {openAt !== null ? (
-        <EvidenceViewer items={items} onClose={() => setOpenAt(null)} place={place} startIndex={openAt} />
+      {replacing && inspectionId ? (
+        <PhotoManageDialog
+          inspectionId={inspectionId}
+          mode="replace"
+          // Back to the photograph it was opened from.
+          onCancel={() => setReplacing(null)}
+          // That photograph is another one now; the card shows it once the visit is read again.
+          onDone={() => {
+            setReplacing(null);
+            setOpenAt(null);
+          }}
+          photo={replacing}
+        />
+      ) : openAt !== null ? (
+        <EvidenceViewer items={items} onClose={() => setOpenAt(null)} place={place} startIndex={openAt} tools={tools} />
       ) : null}
     </JobPhotos.Provider>
   );

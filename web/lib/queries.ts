@@ -3073,14 +3073,15 @@ export function useAdminMutations() {
      * kept; the area's evidence and the history are what change.
      */
     removePhoto: useMutation({
-      mutationFn: ({ id, photoId, reason }: { id: string; areaId: string; photoId: string; reason: string }) =>
+      mutationFn: ({ id, photoId, reason }: { id: string; areaId?: string; photoId: string; reason: string }) =>
         api<{ removed: boolean }>(`/api/v1/admin/inspections/${id}/photos/${photoId}/remove`, {
           method: 'POST',
           body: JSON.stringify({ reason }),
         }),
       onSuccess: (_data, variables) => {
         refreshWorkflow(variables.id);
-        void client.invalidateQueries({ queryKey: keys.areaEvidence(variables.id, variables.areaId) });
+        if (variables.areaId)
+          void client.invalidateQueries({ queryKey: keys.areaEvidence(variables.id, variables.areaId) });
         void client.invalidateQueries({ queryKey: keys.areaEvidenceSummary(variables.id) });
       },
     }),
@@ -3094,7 +3095,8 @@ export function useAdminMutations() {
         idempotencyKey,
       }: {
         id: string;
-        areaId: string;
+        /** The area it is in, when the area's evidence is on screen to refresh. */
+        areaId?: string;
         photoId: string;
         reason: string;
         file: File;
@@ -3111,7 +3113,8 @@ export function useAdminMutations() {
       },
       onSuccess: (_data, variables) => {
         refreshWorkflow(variables.id);
-        void client.invalidateQueries({ queryKey: keys.areaEvidence(variables.id, variables.areaId) });
+        if (variables.areaId)
+          void client.invalidateQueries({ queryKey: keys.areaEvidence(variables.id, variables.areaId) });
         void client.invalidateQueries({ queryKey: keys.areaEvidenceSummary(variables.id) });
       },
     }),

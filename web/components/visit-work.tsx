@@ -312,6 +312,7 @@ export function VisitWork({
     <JobPhotosViewer
       caption={caption || null}
       day={businessDayOf(reportedAt ?? submittedAt)}
+      inspectionId={inspection.id}
       photos={photos}
       place={place}
     >
