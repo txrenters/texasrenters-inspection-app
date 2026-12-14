@@ -317,6 +317,18 @@ const config: ExpoConfig = {
       'android.permission.FOREGROUND_SERVICE_DATA_SYNC',
     ],
     /**
+     * Stripped from the merged manifest.
+     *
+     * `expo-sensors` declares ACTIVITY_RECOGNITION ("Physical activity") for its
+     * pedometer, which this app never uses. The 360° room guide reads device
+     * attitude, which needs no permission (see `use-guided-capture.ts`). Google
+     * Play treats the permission as a health feature and would not send the
+     * app for review until it was declared or removed (2026-12-15).
+     * `DeviceMotion.requestPermissionsAsync()` still resolves without it; it
+     * is asked for, never depended on.
+     */
+    blockedPermissions: ['android.permission.ACTIVITY_RECOGNITION'],
+    /**
      * Firebase, which `expo-notifications` requires on Android and nothing else
      * here needs.
      *
