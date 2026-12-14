@@ -108,4 +108,8 @@ export class ApiStockRepository implements StockRepository {
   refusedSlips(): Promise<RefusedSlip[]> {
     return readStockRefusals();
   }
+
+  pendingSlips(): Promise<PendingSlip[]> {
+    return savedJobStockSlips();
+  }
 }

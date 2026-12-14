@@ -39,11 +39,22 @@ export function newSlipKey(now: number = Date.now(), random: () => number = Math
   return `slip-${now.toString(36)}-${tail}`;
 }
 
+/**
+ * The slips this phone holds that the server does not have yet (2026-12-14).
+ * One the server recorded but whose answer never reached the phone is still
+ * held until the queue sends it again; the server's own copy names the phone's
+ * key, so it is counted once there and not taken off the truck a second time.
+ */
+export function unrecorded<Slip extends Pick<PendingSlip, 'clientRequestId'>>(pending: readonly Slip[], recorded: readonly Pick<JobStock['slips'][number], 'clientRequestId'>[]): Slip[] {
+  const onServer = new Set(recorded.flatMap((slip) => (slip.clientRequestId ? [slip.clientRequestId] : [])));
+  return pending.filter((slip) => !onServer.has(slip.clientRequestId));
+}
+
 /** What is in a truck, by item, less what this phone has taken and not yet sent, plus what it is putting back. */
-export function truckStock(stock: JobStock['stock'], placeId: string, pending: readonly PendingSlip[]): JobStockItem[] {
+export function truckStock(stock: JobStock['stock'], placeId: string, pending: readonly PendingSlip[], recorded: JobStock['slips'] = []): JobStockItem[] {
   const items = new Map<string, JobStockItem>();
   for (const row of stock) if (row.placeId === placeId) items.set(row.itemId, { itemId: row.itemId, code: row.code, name: row.name, unit: row.unit, quantity: row.quantity });
-  for (const slip of pending) {
+  for (const slip of unrecorded(pending, recorded)) {
     if (slip.placeId !== placeId) continue;
     for (const line of slip.named) {
       const kept = items.get(line.itemId) ?? { ...line, quantity: 0 };
@@ -55,9 +66,9 @@ export function truckStock(stock: JobStock['stock'], placeId: string, pending: r
 }
 
 /** What was taken for the job and can still go back, counting what this phone is holding. */
-export function takenForJob(taken: readonly JobStockItem[], pending: readonly PendingSlip[]): JobStockItem[] {
+export function takenForJob(taken: readonly JobStockItem[], pending: readonly PendingSlip[], recorded: JobStock['slips'] = []): JobStockItem[] {
   const items = new Map(taken.map((item) => [item.itemId, { ...item }]));
-  for (const slip of pending)
+  for (const slip of unrecorded(pending, recorded))
     for (const line of slip.named) {
       const kept = items.get(line.itemId) ?? { ...line, quantity: 0 };
       kept.quantity += slip.kind === 'RETURN' ? -line.quantity : line.quantity;
@@ -76,13 +87,43 @@ export function takenFromTruck(slips: JobStock['slips'], pending: readonly Pendi
   return takenForJob(
     jobStockTaken(slips, placeId),
     pending.filter((slip) => slip.placeId === placeId),
+    slips,
   );
+}
+
+/**
+ * What is on a truck on My truck, less what this phone has taken and not yet
+ * sent, plus what it is putting back (2026-12-14). My truck's slips do not
+ * carry the phone's key, so a slip the server has and the phone still holds is
+ * taken off here until the queue sends it again and lets it go.
+ */
+export function onTruckLess<Item extends { itemId: string; onHand: number }>(items: readonly Item[], truckId: string, pending: readonly PendingSlip[]): Item[] {
+  const by = new Map<string, number>();
+  for (const slip of pending) {
+    if (slip.placeId !== truckId) continue;
+    for (const line of slip.named) by.set(line.itemId, (by.get(line.itemId) ?? 0) + (slip.kind === 'RETURN' ? line.quantity : -line.quantity));
+  }
+  return by.size ? items.map((item) => (by.has(item.itemId) ? { ...item, onHand: Math.max(0, item.onHand + by.get(item.itemId)!) } : item)) : [...items];
 }
 
 /** The lines of a slip from what the steppers hold: only what was asked for, in the list's order. */
 export function slipLines(offered: readonly JobStockItem[], quantities: Readonly<Record<string, number>>): { lines: RecordJobStockInput['lines']; named: JobStockItem[] } {
   const named = offered.flatMap((item) => ((quantities[item.itemId] ?? 0) > 0 ? [{ ...item, quantity: quantities[item.itemId]! }] : []));
   return { lines: named.map((item) => ({ itemId: item.itemId, quantity: item.quantity })), named };
+}
+
+/**
+ * What is wrong with a number typed for an item, in a few words, or null
+ * (2026-12-14). The field kept the last good number, or what there is, and
+ * said nothing: "1.5" read as 1 and 12 as the truck's 4 without a word.
+ * Quantities are whole numbers: the office's are.
+ */
+export function typedProblem(typed: string, most: number, kind: PhoneSlipKind): string | null {
+  const text = typed.trim();
+  if (!text) return 'Type a whole number.';
+  if (!/^\d{1,6}$/.test(text)) return 'Whole numbers only.';
+  if (Number(text) > most) return kind === 'RETURN' ? `You took ${most}.` : `Only ${most} in the truck.`;
+  return null;
 }
 
 /** One more or one fewer, never below nothing or above what there is. */

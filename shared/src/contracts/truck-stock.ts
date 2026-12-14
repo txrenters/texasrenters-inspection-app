@@ -147,6 +147,8 @@ export interface MyTruckSlip {
   job: { id: string; address: string | null } | null;
   lines: { code: string; name: string; quantity: number }[];
   reversed: boolean;
+  /** The phone's own id for it when this technician's phone recorded it, as on a job's slips (2026-12-14); null for the office's. */
+  clientRequestId: string | null;
 }
 
 /** The phone's My truck: the trucks this technician may use, their own first, and their latest slips across jobs. */

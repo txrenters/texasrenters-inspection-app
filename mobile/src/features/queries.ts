@@ -16,7 +16,7 @@ import type {
 import { isDemoMode } from '../config/environment';
 import { roomRecordingStillUploading } from '../media/room-recording-upload';
 import { repositories } from '../repositories';
-import { QueuedOfflineError } from '../repositories/api/offline-writes';
+import { QueuedOfflineError, subscribeToStockQueue } from '../repositories/api/offline-writes';
 import { checklistAnswerOptions, withPendingAnswers } from './checklist-answers';
 import type { ClosingComments } from '../utils/closing-comments';
 import type { PendingSlip } from '../utils/job-stock';
@@ -1338,7 +1338,15 @@ export function useJobStockActions(inspectionId: string) {
      */
     record: useMutation({
       mutationFn: (slip: PendingSlip) => repositories.stock.record(slip),
-      onSuccess: (stock) => client.setQueryData(queryKeys.jobStock(inspectionId), stock),
+      onSuccess: (stock) => {
+        client.setQueryData(queryKeys.jobStock(inspectionId), stock);
+        // My truck and Home's truck card show the same truck (2026-12-14): read again, not left as they were.
+        void client.invalidateQueries({ queryKey: queryKeys.myTrucks });
+      },
+      // Refused -- not enough in the truck, say: the truck is read again, so the numbers and the + and − limits are the office's.
+      onError: (error) => {
+        if (!(error instanceof QueuedOfflineError)) void client.invalidateQueries({ queryKey: queryKeys.jobStock(inspectionId) });
+      },
       onSettled: () => void readLocal(),
     }),
     dismiss: useMutation({
@@ -1482,14 +1490,36 @@ export function useMyTrucks() {
   return useQuery({ queryKey: queryKeys.myTrucks, queryFn: () => repositories.stock.myTrucks() });
 }
 
-/** What this phone holds that the server does not: asks not yet sent, and asks and slips the server refused after the phone had kept them. */
+/** What this phone holds that the server does not: asks and slips not yet sent, and asks and slips the server refused after the phone had kept them. */
 export function useMyTruckLocal() {
   return useQuery({
     queryKey: queryKeys.myTruckLocal,
-    queryFn: async () => ({ pending: await repositories.stock.pendingAsks(), refused: await repositories.stock.refusedAsks(), refusedSlips: await repositories.stock.refusedSlips() }),
+    queryFn: async () => ({
+      pending: await repositories.stock.pendingAsks(),
+      refused: await repositories.stock.refusedAsks(),
+      refusedSlips: await repositories.stock.refusedSlips(),
+      pendingSlips: await repositories.stock.pendingSlips(),
+    }),
     staleTime: 0,
     gcTime: 0,
   });
+}
+
+/**
+ * Mounted once, with the queue's drain (2026-12-14): a slip or an ask the
+ * drain sent or let go of -- signal back, nobody watching -- reads the truck,
+ * every job's materials and the phone's own lists again, so what is on screen
+ * moves without a pull. Only queries on screen are fetched; nothing billed.
+ */
+export function useStockQueueRefresh() {
+  const client = useQueryClient();
+  useEffect(
+    () =>
+      subscribeToStockQueue(() => {
+        for (const queryKey of [['jobStock'], ['jobStockLocal'], queryKeys.myTrucks, queryKeys.myTruckLocal]) void client.invalidateQueries({ queryKey });
+      }),
+    [client],
+  );
 }
 
 export function useTruckAskActions() {

@@ -40,12 +40,21 @@ import { api } from './api';
 
 /**
  * Inventory (2026-11-19, phase 1): read when a page or a tab opens, kept a
- * minute, and read again after this page's own saves. Never polled: stock is
- * looked at and entered, not watched. Nothing it reads is billed.
+ * minute, and read again after this page's own saves. Nothing it reads is
+ * billed: every read is our own API.
+ *
+ * What is on hand is watched (2026-12-14): a technician takes stock from a
+ * truck on the phone, and the office sees it come off here without reloading.
+ * The Stock list, an item's page, the latest slips and the places' items held
+ * are read again every 15 seconds while the page is on screen, and when the
+ * window comes back into focus. Nothing else is polled: the forms' choices,
+ * the counts and Reorder and usage are read when opened, as before.
  */
 
 const BASE = '/api/v1/admin/inventory';
 const KEPT = { staleTime: 60_000, refetchOnWindowFocus: false } as const;
+/** Read again every 15 s while the page is on screen, never in a hidden tab, and on coming back to the window. */
+const WATCHED = { staleTime: 10_000, refetchInterval: 15_000, refetchIntervalInBackground: false, refetchOnWindowFocus: true } as const;
 
 export const inventoryKeys = {
   all: ['inventory'] as const,
@@ -100,7 +109,7 @@ export function useTruckKeepEdits() {
 }
 
 export function useStock() {
-  return useQuery({ queryKey: inventoryKeys.stock, queryFn: ({ signal }) => api<StockList>(`${BASE}/items`, { signal }), ...KEPT });
+  return useQuery({ queryKey: inventoryKeys.stock, queryFn: ({ signal }) => api<StockList>(`${BASE}/items`, { signal }), ...WATCHED });
 }
 
 /**
@@ -123,26 +132,26 @@ export function useStockItem(itemId: string) {
     queryKey: inventoryKeys.item(itemId),
     queryFn: ({ signal }) => api<StockItemDetail>(`${BASE}/items/${encodeURIComponent(itemId)}`, { signal }),
     enabled: Boolean(itemId),
-    ...KEPT,
+    ...WATCHED,
   });
 }
 
-/** Read only once its tab or its dialog is open. */
+/** Read only once its tab or its dialog is open; watched, for the items each place holds. */
 export function useStockPlaces(enabled: boolean) {
-  return useQuery({ queryKey: inventoryKeys.places, queryFn: ({ signal }) => api<StockPlaces>(`${BASE}/places`, { signal }), enabled, ...KEPT });
+  return useQuery({ queryKey: inventoryKeys.places, queryFn: ({ signal }) => api<StockPlaces>(`${BASE}/places`, { signal }), enabled, ...WATCHED });
 }
 
 export function useVendors(enabled: boolean) {
   return useQuery({ queryKey: inventoryKeys.vendors, queryFn: ({ signal }) => api<Vendors>(`${BASE}/vendors`, { signal }), enabled, ...KEPT });
 }
 
-/** The latest withdrawals, returns and moves: read when the Withdrawals tab opens. */
+/** The latest withdrawals, returns and moves: read when the Withdrawals tab opens, and watched, for the phone's own slips. */
 export function useStockSlips(enabled: boolean, technicianId?: string) {
   return useQuery({
     queryKey: technicianId ? inventoryKeys.slipsOf(technicianId) : inventoryKeys.slips,
     queryFn: ({ signal }) => api<StockSlipList>(`${BASE}/slips${technicianId ? `?technicianId=${encodeURIComponent(technicianId)}` : ''}`, { signal }),
     enabled,
-    ...KEPT,
+    ...WATCHED,
   });
 }
 

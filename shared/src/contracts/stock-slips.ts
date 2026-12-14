@@ -145,6 +145,13 @@ export interface JobStockSlip {
   /** The office reversed it: it no longer counts. */
   reversed: boolean;
   lines: JobStockItem[];
+  /**
+   * The phone's own id for it, when this technician's phone recorded it (2026-12-14):
+   * a slip the phone still holds as unsent but the server already has is counted
+   * once, not taken from the truck twice. Null for a slip the office posted, and
+   * from a server older than this.
+   */
+  clientRequestId: string | null;
 }
 
 /** A job's materials, as its technician sees them. */

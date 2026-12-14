@@ -10,9 +10,9 @@ import { ItemScanner } from '@/src/components/ItemScanner';
 import { KeyboardAwareScrollView } from '@/src/components/KeyboardAwareScrollView';
 import { Badge, Button, Card } from '@/src/components/ui';
 import { DetailSkeleton } from '@/src/components/ui/Skeleton';
-import { useMyTruckLocal, useMyTrucks, useJobStockActions } from '@/src/features/queries';
+import { useMyTruckLocal, useMyTrucks, useJobStockActions, useTruckAskActions } from '@/src/features/queries';
 import { BelowHeader } from '@/src/lib/native-header';
-import { slipSummary } from '@/src/utils/job-stock';
+import { onTruckLess, slipSummary, unrecorded } from '@/src/utils/job-stock';
 import { findOnTruck, lowOn, scannedOnTruck } from '@/src/utils/truck-stock';
 
 /**
@@ -49,6 +49,7 @@ export default function MyTruckScreen() {
   const trucks = useMyTrucks();
   const local = useMyTruckLocal();
   const slipActions = useJobStockActions('');
+  const askActions = useTruckAskActions();
   const [chosen, setChosen] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [scanning, setScanning] = useState(false);
@@ -75,7 +76,9 @@ export default function MyTruckScreen() {
     );
 
   const data = trucks.data;
-  const truck = data.trucks.find((one) => one.id === chosen) ?? data.trucks[0];
+  const chosenTruck = data.trucks.find((one) => one.id === chosen) ?? data.trucks[0];
+  // Less what this phone has taken and not yet sent, as a job's Materials shows it (2026-12-14).
+  const truck = chosenTruck && { ...chosenTruck, items: onTruckLess(chosenTruck.items, chosenTruck.id, unrecorded(local.data?.pendingSlips ?? [], data.slips)) };
   if (!truck)
     return (
       <BelowHeader className="bg-background">
@@ -190,6 +193,7 @@ export default function MyTruckScreen() {
                   Not sent: {refusal.named.map((line) => `${line.quantity} × ${line.name}`).join(', ')}
                 </Text>
                 <Text className="text-sm leading-relaxed text-foreground">{refusal.reason}</Text>
+                <Button label="OK, I have read this" onPress={() => askActions.dismiss.mutate(refusal.clientRequestId)} variant="secondary" />
               </View>
             ))}
             {pendingAsks.map((pending) => (

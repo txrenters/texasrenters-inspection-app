@@ -66,7 +66,7 @@ describe('asking for more', () => {
 describe('what the server answers for My truck', () => {
   const reply: MyTrucks = {
     trucks: [{ ...TRUCK, asks: [{ id: 'ask-1', place: { id: 'truck-1', name: 'Truck 1' }, askedBy: { id: 'tech-1', name: 'Kim Example' }, at: '2026-11-24T16:40:00.000Z', note: null, status: 'FILLED', lines: [{ itemId: 'item-BAT-9V', code: 'BAT-9V', name: 'Battery, 9 V', unit: 'each', quantity: 5 }], filled: { slipNumber: 'TR-0019', at: '2026-11-24T18:00:00.000Z', by: 'Office Coordinator' } }] }],
-    slips: [{ id: 'slip-1', number: 'WD-0041', kind: 'WITHDRAWAL', at: '2026-11-24T16:12:00.000Z', place: 'Truck 1', job: { id: 'job-1', address: '1309 Example St' }, lines: [{ code: 'FLT-16251', name: 'Filter 16x25x1', quantity: 2 }], reversed: false }],
+    slips: [{ id: 'slip-1', number: 'WD-0041', kind: 'WITHDRAWAL', at: '2026-11-24T16:12:00.000Z', place: 'Truck 1', job: { id: 'job-1', address: '1309 Example St' }, lines: [{ code: 'FLT-16251', name: 'Filter 16x25x1', quantity: 2 }], reversed: false, clientRequestId: 'phone-key-1' }],
     catalog: CATALOG,
   };
 
@@ -74,5 +74,9 @@ describe('what the server answers for My truck', () => {
     const parsed = myTrucksSchema.parse(reply);
     expect(parsed).toEqual(reply);
     expect(myTrucksSchema.parse(JSON.parse(JSON.stringify(parsed)))).toEqual(reply);
+  });
+  it("reads a server older than the slip's own id as an office slip: nothing held on the phone is matched to it", () => {
+    const { clientRequestId: _, ...older } = reply.slips[0]!;
+    expect(myTrucksSchema.parse({ ...reply, slips: [older] }).slips[0]!.clientRequestId).toBeNull();
   });
 });

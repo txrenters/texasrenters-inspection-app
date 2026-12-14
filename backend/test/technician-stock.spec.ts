@@ -4,7 +4,7 @@ import { UserRole, type PostStockSlipInput, type RecordJobStockInput } from '@te
 import type { AuthenticatedUser } from '../src/common/auth';
 import { ApplicationError } from '../src/common/errors';
 import { AskForTruckStockDto, RecordJobStockDto, TechnicianStockController } from '../src/technician/technician-stock.controller';
-import { TechnicianStockService } from '../src/technician/technician-stock.service';
+import { phoneRequestId, TechnicianStockService } from '../src/technician/technician-stock.service';
 
 /**
  * A job's materials on the phone, phase 7 (2026-11-19). Every id, name and
@@ -236,7 +236,7 @@ describe('taking stock for a job', () => {
     expect(posted).toHaveLength(1);
     expect(posted[0]!.user).toBe(ana);
     expect(posted[0]!.input).toEqual({ kind: 'WITHDRAWAL', technicianId: ana.id, fromPlaceId: MY_TRUCK, toPlaceId: null, inspectionId: JOB, note: null, requestKey: `phone:${ana.id}:phone-key-0001`, lines: [{ itemId: FILTER, quantity: 2 }], askId: null });
-    expect(stock.slips).toEqual([{ id: expect.any(String), number: 'WD-0001', kind: 'WITHDRAWAL', at: expect.any(String), place: 'Truck 1', placeId: MY_TRUCK, reversed: false, lines: [{ itemId: FILTER, code: 'FLT-0003', name: 'Filter 20x25x1', unit: 'each', quantity: 2 }] }]);
+    expect(stock.slips).toEqual([{ id: expect.any(String), number: 'WD-0001', kind: 'WITHDRAWAL', at: expect.any(String), place: 'Truck 1', placeId: MY_TRUCK, reversed: false, lines: [{ itemId: FILTER, code: 'FLT-0003', name: 'Filter 20x25x1', unit: 'each', quantity: 2 }], clientRequestId: 'phone-key-0001' }]);
     expect(stock.taken).toEqual([expect.objectContaining({ itemId: FILTER, quantity: 2 })]);
     expect(stock.stock.find((item) => item.itemId === FILTER)!.quantity).toBe(8);
   });
@@ -397,5 +397,14 @@ describe('my truck', () => {
     await expect(check(ask)).resolves.toMatchObject({ placeId: MY_TRUCK });
     for (const extra of [{ askedById: ben.id }, { status: 'FILLED' }]) await expect(check({ ...ask, ...extra })).rejects.toBeTruthy();
     await expect(check({ ...ask, lines: [] })).rejects.toBeTruthy();
+  });
+});
+
+// Review before the field test, 2026-12-14: a slip the server has but the phone still holds as unsent was taken from the truck twice on screen.
+describe("a slip's own id on the phone", () => {
+  it("is the phone's id for a slip this technician's phone recorded, and nothing for the office's or another phone's", () => {
+    expect(phoneRequestId('phone:tech-1:abc-123', 'tech-1')).toBe('abc-123');
+    expect(phoneRequestId('phone:tech-2:abc-123', 'tech-1')).toBeNull();
+    expect(phoneRequestId('a0000000-0000-4000-8000-000000000901', 'tech-1')).toBeNull();
   });
 });

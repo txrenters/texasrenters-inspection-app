@@ -3,12 +3,12 @@
 import { STOCK_REMOVAL_REASON_LABEL, formatMoney, type StockMovementRow } from '@texasrenters/shared';
 import { BoxIcon } from 'lucide-react';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import { useState } from 'react';
 
 import { DataTable, type Column } from '@/components/data-table';
 import { ItemDialog, OpeningBalanceDialog, ReverseMovementDialog } from '@/components/inventory/inventory-dialogs';
-import { RemoveStockDialog } from '@/components/inventory/remove-and-delete';
+import { DeleteItemDialog, RemoveStockDialog } from '@/components/inventory/remove-and-delete';
 import { StockStatusBadge } from '@/components/inventory/stock-status';
 import { PageHeader } from '@/components/page-header';
 import { AsideCard, FactTable } from '@/components/record/record-kit';
@@ -56,12 +56,14 @@ const MOVEMENT_COLUMNS: Array<Column<StockMovementRow>> = [
 
 export default function StockItemPage() {
   const { itemId } = useParams<{ itemId: string }>();
+  const router = useRouter();
   const canManage = usePermissions().has('inventory:manage');
   const detail = useStockItem(itemId);
   const [editing, setEditing] = useState(false);
   const [opening, setOpening] = useState(false);
   const [reversing, setReversing] = useState<StockMovementRow | null>(null);
   const [removing, setRemoving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   // The companies, vendors and places the forms choose from: the Stock tab's read, usually still in hand.
   const stock = useStock();
   const edits = useInventoryEdits();
@@ -73,6 +75,8 @@ export default function StockItemPage() {
   const choices = stock.data;
   // Items are kept by the role Purchasing Setup gives them (2026-11-21); stock moves with inventory:manage.
   const keepsItems = choices?.keeps?.items ?? canManage;
+  // Delete, as on Item codes and Stock (2026-12-14): who keeps the item codes and manages stock.
+  const canDelete = keepsItems && canManage;
 
   return (
     <>
@@ -93,6 +97,11 @@ export default function StockItemPage() {
               {canManage && item.onHand > 0 ? (
                 <Button className="border-destructive text-destructive hover:text-destructive" onClick={() => setRemoving(true)} variant="outline">
                   Remove stock
+                </Button>
+              ) : null}
+              {canDelete ? (
+                <Button className="border-destructive text-destructive hover:text-destructive" onClick={() => setDeleting(true)} variant="outline">
+                  Delete
                 </Button>
               ) : null}
             </>
@@ -213,6 +222,8 @@ export default function StockItemPage() {
         />
       ) : null}
       {removing ? <RemoveStockDialog itemId={itemId} onClose={() => setRemoving(false)} /> : null}
+      {/* Deleted, the item has no page: back to the list. */}
+      {deleting ? <DeleteItemDialog item={item} onClose={() => setDeleting(false)} onDeleted={() => router.replace('/inventory')} /> : null}
       {reversing ? (
         <ReverseMovementDialog
           error={edits.reverseMovement.error}

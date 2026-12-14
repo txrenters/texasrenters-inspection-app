@@ -53,6 +53,18 @@ describe('the Places tab', () => {
     expect(screen.getByText('How stock gets to a truck')).toBeTruthy();
   });
 
+  // Keep at least is saved with "Manage inventory" (2026-12-14): the keeper of the places alone is refused by the server.
+  it('offers Keep at least on a truck only to who may also manage stock', () => {
+    const { unmount } = render(<PlacesTab canKeep canManage enabled />);
+    expect(screen.getByRole('button', { name: 'Keep at least on Truck 1' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Keep at least on Storeroom' })).toBeNull();
+    unmount();
+
+    render(<PlacesTab canManage enabled />);
+    expect(screen.queryByRole('button', { name: /^Keep at least/ })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Edit Truck 1' })).toBeTruthy();
+  });
+
   it('adds a truck for one technician, or for anybody', async () => {
     render(<PlacesTab canManage enabled />);
     const form = screen.getByRole('form', { name: 'New place' });

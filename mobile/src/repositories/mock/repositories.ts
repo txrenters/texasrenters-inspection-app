@@ -763,7 +763,7 @@ export class MockStockRepository implements StockRepository {
           asks: this.asks,
         },
       ],
-      slips: [...this.slips.values()].flat().map((slip) => ({ id: slip.id, number: slip.number, kind: slip.kind, at: slip.at, place: slip.place, job: null, lines: slip.lines.map((line) => ({ code: line.code, name: line.name, quantity: line.quantity })), reversed: slip.reversed })),
+      slips: [...this.slips.values()].flat().map((slip) => ({ id: slip.id, number: slip.number, kind: slip.kind, at: slip.at, place: slip.place, job: null, lines: slip.lines.map((line) => ({ code: line.code, name: line.name, quantity: line.quantity })), reversed: slip.reversed, clientRequestId: slip.clientRequestId })),
       catalog: DEMO_CATALOG,
     };
   }
@@ -812,12 +812,16 @@ export class MockStockRepository implements StockRepository {
       const held = this.truck.find((item) => item.itemId === line.itemId);
       if (held) held.quantity += slip.kind === 'RETURN' ? line.quantity : -line.quantity;
     }
-    const made = { id: slip.clientRequestId, number: `${slip.kind === 'RETURN' ? 'RT' : 'WD'}-DEMO`, kind: slip.kind, at: new Date().toISOString(), place: 'Truck 1', placeId: slip.placeId, reversed: false, lines: slip.named };
+    const made = { id: slip.clientRequestId, number: `${slip.kind === 'RETURN' ? 'RT' : 'WD'}-DEMO`, kind: slip.kind, at: new Date().toISOString(), place: 'Truck 1', placeId: slip.placeId, reversed: false, lines: slip.named, clientRequestId: slip.clientRequestId };
     this.slips.set(slip.inspectionId, [made, ...now.slips]);
     return this.forJob(slip.inspectionId);
   }
 
   async pending(): Promise<PendingSlip[]> {
+    return [];
+  }
+
+  async pendingSlips(): Promise<PendingSlip[]> {
     return [];
   }
 

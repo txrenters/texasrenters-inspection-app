@@ -11,7 +11,7 @@ import { CategoryDialog, ItemDialog } from '@/components/inventory/inventory-dia
 import { StockImportDialog } from '@/components/inventory/stock-import';
 import { ItemCodesTab } from '@/components/inventory/item-codes-tab';
 import { PlacesTab } from '@/components/inventory/places-tab';
-import { RemoveStockDialog } from '@/components/inventory/remove-and-delete';
+import { DeleteItemDialog, RemoveStockDialog } from '@/components/inventory/remove-and-delete';
 import { InUseBadge, StockStatusBadge } from '@/components/inventory/stock-status';
 import { VendorsTab } from '@/components/inventory/vendors-tab';
 import { WithdrawalsTab } from '@/components/inventory/withdrawals-tab';
@@ -44,6 +44,8 @@ import { useUrlState } from '@/lib/url-state';
 
 const ALL = 'all';
 type Editing<Row> = { row?: Row } | null;
+/** The tabs, by their key in the address. Any other key, as /inventory?tab=item-codes, opens Stock. */
+const TABS = ['stock', 'codes', 'withdrawals', 'counts', 'reorder', 'categories', 'places', 'vendors'] as const;
 
 export default function InventoryPage() {
   const permissions = usePermissions();
@@ -52,6 +54,7 @@ export default function InventoryPage() {
   const canCount = permissions.has('inventory:count');
   const canRequest = permissions.has('purchasing:request');
   const [state, setState] = useUrlState({ tab: 'stock', company: ALL, show: 'in-use', q: '', period: '30d', technician: '' });
+  const tab: string = (TABS as readonly string[]).includes(state.tab) ? state.tab : 'stock';
   const [item, setItem] = useState(false);
   // The stock from a spreadsheet (2026-11-23): opening balances, as by hand, so "Manage inventory".
   const [importing, setImporting] = useState(false);
@@ -62,9 +65,9 @@ export default function InventoryPage() {
   const keeps = stock.data?.keeps ?? { items: canManage, categories: canManage, places: canManage, vendors: canManage };
 
   const add =
-    state.tab === 'categories' ? (
+    tab === 'categories' ? (
       <Button onClick={() => setCategory({})}>New category</Button>
-    ) : state.tab === 'stock' ? (
+    ) : tab === 'stock' ? (
       <Button onClick={() => setItem(true)}>New item</Button>
     ) : // Every other tab has its own form beside its list.
     undefined;
@@ -84,12 +87,12 @@ export default function InventoryPage() {
       <PageHeader
         actions={
           <>
-            {state.tab === 'stock' && canManage && stock.data ? (
+            {tab === 'stock' && canManage && stock.data ? (
               <Button onClick={() => setImporting(true)} variant="outline">
                 Import stock
               </Button>
             ) : null}
-            {(state.tab === 'categories' ? keeps.categories : keeps.items) ? add : null}
+            {(tab === 'categories' ? keeps.categories : keeps.items) ? add : null}
           </>
         }
         description="What the office stocks, where it is, and who it is bought from."
@@ -107,7 +110,7 @@ export default function InventoryPage() {
       />
 
       {/* Another tab is everybody's slips again: the technician is the Reorder tab's link, not a setting. */}
-      <Tabs onValueChange={(tab) => setState({ tab, technician: '' })} value={state.tab}>
+      <Tabs onValueChange={(next) => setState({ tab: next, technician: '' })} value={tab}>
         <TabsList>
           <TabsTrigger value="stock">Stock</TabsTrigger>
           <TabsTrigger value="codes">Item codes</TabsTrigger>
@@ -125,7 +128,16 @@ export default function InventoryPage() {
           ) : stock.isError || !stock.data ? (
             <ErrorState error={stock.error} retry={() => void stock.refetch()} />
           ) : (
-            <StockTab canManage={keeps.items} canRemove={canManage} items={stock.data.items} onAdd={() => setItem(true)} companies={stock.data.companies} setState={setState} state={state} />
+            <StockTab
+              canDelete={keeps.items && canManage}
+              canManage={keeps.items}
+              canRemove={canManage}
+              items={stock.data.items}
+              onAdd={() => setItem(true)}
+              companies={stock.data.companies}
+              setState={setState}
+              state={state}
+            />
           )}
         </TabsContent>
         <TabsContent value="codes">
@@ -146,7 +158,8 @@ export default function InventoryPage() {
           )}
         </TabsContent>
         <TabsContent value="withdrawals">
-          <WithdrawalsTab canKeep={keeps.places} canWithdraw={canWithdraw} technicianId={state.technician} />
+          {/* Keep at least is saved with "Manage inventory" on top of keeping the places. */}
+          <WithdrawalsTab canKeep={keeps.places && canManage} canWithdraw={canWithdraw} technicianId={state.technician} />
         </TabsContent>
         <TabsContent value="counts">
           <CountsTab canCount={canCount} />
@@ -176,10 +189,10 @@ export default function InventoryPage() {
           )}
         </TabsContent>
         <TabsContent value="places">
-          <PlacesTab canManage={keeps.places} enabled={state.tab === 'places'} />
+          <PlacesTab canKeep={canManage} canManage={keeps.places} enabled={tab === 'places'} />
         </TabsContent>
         <TabsContent value="vendors">
-          <VendorsTab canManage={keeps.vendors} enabled={state.tab === 'vendors'} />
+          <VendorsTab canManage={keeps.vendors} enabled={tab === 'vendors'} />
         </TabsContent>
       </Tabs>
       {importing && stock.data ? <StockImportDialog onClose={() => setImporting(false)} stock={stock.data} /> : null}
@@ -253,6 +266,7 @@ function StockTab({
   setState,
   canManage,
   canRemove,
+  canDelete,
   onAdd,
 }: {
   items: StockItemRow[];
@@ -262,9 +276,12 @@ function StockTab({
   canManage: boolean;
   /** "Manage inventory": stock comes off the books from here as on the item's page (2026-11-24). */
   canRemove: boolean;
+  /** Delete, as on Item codes (2026-12-14): who keeps the item codes and manages stock. */
+  canDelete: boolean;
   onAdd: () => void;
 }) {
   const [removing, setRemoving] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<StockItemRow | null>(null);
   if (!items.length)
     return (
       <EmptyState
@@ -337,13 +354,21 @@ function StockTab({
       {rows.length ? (
         <DataTable
           actions={
-            canRemove
-              ? (row) =>
-                  row.onHand > 0 ? (
-                    <Button aria-label={`Remove stock of ${row.code}`} onClick={() => setRemoving(row.id)} size="sm" variant="outline">
-                      Remove stock
-                    </Button>
-                  ) : null
+            canRemove || canDelete
+              ? (row) => (
+                  <>
+                    {canRemove && row.onHand > 0 ? (
+                      <Button aria-label={`Remove stock of ${row.code}`} onClick={() => setRemoving(row.id)} size="sm" variant="outline">
+                        Remove stock
+                      </Button>
+                    ) : null}
+                    {canDelete ? (
+                      <Button aria-label={`Delete ${row.code}`} className="border-destructive text-destructive hover:text-destructive" onClick={() => setDeleting(row)} size="sm" variant="outline">
+                        Delete
+                      </Button>
+                    ) : null}
+                  </>
+                )
               : undefined
           }
           columns={STOCK_COLUMNS}
@@ -359,6 +384,7 @@ function StockTab({
         On hand is added up from the movements and cannot be typed here. Open an item to enter its opening balance or reverse a movement. Remove stock takes it off the books with a reason.
       </p>
       {removing ? <RemoveStockDialog itemId={removing} onClose={() => setRemoving(null)} /> : null}
+      {deleting ? <DeleteItemDialog item={deleting} onClose={() => setDeleting(null)} /> : null}
     </div>
   );
 }

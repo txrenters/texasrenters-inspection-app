@@ -17,6 +17,7 @@ import {
   useCurrentUser,
   useDashboard,
   useDayRoute,
+  useMyTrucks,
   useOpenEvidenceRequests,
   useTechnicianTasks,
 } from '@/src/features/queries';
@@ -112,11 +113,14 @@ export default function HomeScreen() {
   // Bound to a user-initiated pull only. Wiring this to `isRefetching` made the
   // spinner appear on its own every 60s, when the assignment poll ran.
   const officeRequests = useOpenEvidenceRequests();
+  // The same read as the truck card below: one request, shared.
+  const trucks = useMyTrucks();
   const pull = usePullToRefresh([
     dashboard.refetch,
     dayRoute.refetch,
     () => tasks.refetch(),
     () => officeRequests.refetch(),
+    () => trucks.refetch(),
   ]);
   const user = useCurrentUser();
   const theme = useThemeColors();

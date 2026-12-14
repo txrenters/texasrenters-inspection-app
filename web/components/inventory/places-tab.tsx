@@ -26,8 +26,9 @@ import { useInventoryEdits, useStockPlaces } from '@/lib/inventory-queries';
  * may be used by any technician.
  *
  * A place keeps its kind once made, and cannot be switched off while it holds
- * stock: the server says both, and its sentence is shown. One read when the
- * tab opens; nothing here calls anything billed.
+ * stock: the server says both, and its sentence is shown. Read when the tab
+ * opens and again every 15 seconds while it is on screen, for the items each
+ * place holds; nothing here calls anything billed.
  */
 
 /** Radix's Select has no empty value: this stands for "none chosen". */
@@ -47,7 +48,16 @@ const COLUMNS: Array<Column<StockPlaceRow>> = [
   { key: 'status', header: 'Status', cell: (row) => <InUseBadge active={row.active} /> },
 ];
 
-export function PlacesTab({ enabled, canManage }: { enabled: boolean; canManage: boolean }) {
+export function PlacesTab({
+  enabled,
+  canManage,
+  canKeep = false,
+}: {
+  enabled: boolean;
+  canManage: boolean;
+  /** Keep at least is saved with "Manage inventory" (2026-12-14), not only by the keeper of the places. */
+  canKeep?: boolean;
+}) {
   const places = useStockPlaces(enabled);
   const { updatePlace } = useInventoryEdits();
   const [editing, setEditing] = useState<StockPlaceRow | null>(null);
@@ -70,7 +80,7 @@ export function PlacesTab({ enabled, canManage }: { enabled: boolean; canManage:
               canManage
                 ? (row) => (
                     <span className="flex flex-wrap justify-end gap-2">
-                      {row.kind === 'VAN' ? (
+                      {canKeep && row.kind === 'VAN' ? (
                         <Button aria-label={`Keep at least on ${row.name}`} onClick={() => setKeeping(row.id)} size="sm" variant="outline">
                           Keep at least
                         </Button>

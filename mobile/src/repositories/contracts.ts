@@ -457,6 +457,8 @@ export interface StockRepository {
   dismissAskRefusal(clientRequestId: string): Promise<void>;
   /** Every slip the server refused after the phone had kept it, across jobs. */
   refusedSlips(): Promise<RefusedSlip[]>;
+  /** Every slip this phone holds and has not sent, across jobs: My truck takes them off what is on the truck. */
+  pendingSlips(): Promise<PendingSlip[]>;
 }
 
 /**
