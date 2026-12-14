@@ -204,7 +204,7 @@ export async function sendSavedFirst<T>(
     await removeMutation(entry.id, queuedAt);
     return result;
   } catch (error) {
-    const held = classifyWriteFailure(error, useNetworkStore.getState().isOnline);
+    const held = keptOnFault(entry.kind, error) ? ({ hold: true, reason: 'server' } as const) : classifyWriteFailure(error, useNetworkStore.getState().isOnline);
     if (!held.hold) {
       await removeMutation(entry.id, queuedAt);
       throw error;
@@ -232,13 +232,14 @@ const isPendingSlip = (payload: Record<string, unknown>): payload is Record<stri
 
 /**
  * The stock slips recorded on this phone that the server has not confirmed,
- * for one job, oldest first. Read so the truck's numbers and the job's list
- * already count them, whether the signal went or the app was closed.
+ * for one job (every job's, for My truck), oldest first. Read so the truck's
+ * numbers and the job's list already count them, whether the signal went or
+ * the app was closed.
  */
-export async function savedJobStockSlips(inspectionId: string): Promise<PendingSlip[]> {
+export async function savedJobStockSlips(inspectionId?: string): Promise<PendingSlip[]> {
   const slips: PendingSlip[] = [];
   for (const entry of await readQueue()) {
-    if (entry.kind !== JOB_STOCK_KIND || !isPendingSlip(entry.payload) || entry.payload.inspectionId !== inspectionId) continue;
+    if (entry.kind !== JOB_STOCK_KIND || !isPendingSlip(entry.payload) || (inspectionId !== undefined && entry.payload.inspectionId !== inspectionId)) continue;
     const { inspectionId: job, kind, placeId, lines, clientRequestId, named } = entry.payload;
     slips.push({ inspectionId: job, kind, placeId, lines, clientRequestId, named, queuedAt: entry.queuedAt });
   }
@@ -248,6 +249,16 @@ export async function savedJobStockSlips(inspectionId: string): Promise<PendingS
 /** The kind an ask for more is queued under (2026-11-24). One an ask: an ask adds, it does not set. */
 export const TRUCK_ASK_KIND = 'truck-ask';
 export const truckAskEntryId = (clientRequestId: string) => `truck-ask:${clientRequestId}`;
+
+/**
+ * A stock slip or an ask answered with a 500 (2026-12-14) is kept and sent
+ * again, not refused. The server may have saved it before it failed, and the
+ * slip's own key makes a second send answer with what the first made -- so
+ * deleting it said "Not recorded" for stock that was off the truck. A 4xx is
+ * still a refusal; every other kind is as `classifyWriteFailure` says.
+ */
+const keptOnFault = (kind: string, error: unknown) =>
+  (kind === JOB_STOCK_KIND || kind === TRUCK_ASK_KIND) && error instanceof ApiConnectionError && error.reason === 'fault';
 
 const isPendingAsk = (payload: Record<string, unknown>): payload is Record<string, unknown> & PendingAsk =>
   typeof payload.placeId === 'string' && typeof payload.placeName === 'string' && typeof payload.clientRequestId === 'string' && Array.isArray(payload.lines) && Array.isArray(payload.named);
@@ -688,7 +699,11 @@ async function noteDroppedWrite(entry: QueuedMutation, error: unknown, because: 
     reason,
     ...(error instanceof ApiRefusalError ? { status: error.status, code: error.code } : {}),
   };
-  if (KEPT_ELSEWHERE.has(entry.kind)) return dropped;
+  if (KEPT_ELSEWHERE.has(entry.kind)) {
+    // Out of tries, a slip or an ask was dropped without a word (2026-12-14): said where its refusals are, until it is read.
+    if (gaveUp) await noteStockGaveUp(entry);
+    return dropped;
+  }
   try {
     await noteWriteRefusal({
       id: entry.id,
@@ -704,6 +719,38 @@ async function noteDroppedWrite(entry: QueuedMutation, error: unknown, because: 
     // Storage refused. The office's report still goes.
   }
   return dropped;
+}
+
+/** A slip or an ask the phone stopped trying to send: written where a refusal of it would be. */
+async function noteStockGaveUp(entry: QueuedMutation): Promise<void> {
+  const tries = entry.attempts + 1;
+  const at = new Date().toISOString();
+  try {
+    if (entry.kind === JOB_STOCK_KIND && isPendingSlip(entry.payload)) {
+      const { clientRequestId, inspectionId, kind, named } = entry.payload;
+      await noteStockRefusal({ clientRequestId, inspectionId, kind, named, reason: `The phone tried ${tries} times and could not send it. If it is not in the job's list, record it again.`, at });
+    } else if (entry.kind === TRUCK_ASK_KIND && isPendingAsk(entry.payload)) {
+      const { clientRequestId, placeName, named } = entry.payload;
+      await noteAskRefusal({ clientRequestId, placeName, named, reason: `The phone tried ${tries} times and could not send it. If it is not in My asks, ask again.`, at });
+    }
+  } catch {
+    // Storage refused. The office's report still goes.
+  }
+}
+
+/** Kinds whose screens show what is on a truck: a drain that sends or lets go of one tells them (2026-12-14). */
+const STOCK_KINDS = new Set([JOB_STOCK_KIND, TRUCK_ASK_KIND]);
+const stockListeners = new Set<() => void>();
+
+/**
+ * Told after a drain sent, or let go of, a stock slip or an ask. The drain
+ * runs with nobody watching -- the signal came back, an upload finished -- so
+ * the truck's numbers, the job's list and any refusal are read again then,
+ * not when the technician next pulls to refresh.
+ */
+export function subscribeToStockQueue(listener: () => void): () => void {
+  stockListeners.add(listener);
+  return () => stockListeners.delete(listener);
 }
 
 let draining: Promise<{ sent: number; remaining: number }> | null = null;
@@ -724,6 +771,7 @@ export function drainOfflineWrites(send: Sender) {
   draining ??= (async () => {
     const waitingRooms = new Set<string>();
     const dropped: DroppedWrite[] = [];
+    let stockMoved = false;
     try {
       return await drainQueue(
         async (entry: QueuedMutation) => {
@@ -736,6 +784,7 @@ export function drainOfflineWrites(send: Sender) {
           if (roomId && waitingRooms.has(roomId)) throw new RecordingStillUploadingError();
           try {
             await sender(entry.payload, send);
+            if (STOCK_KINDS.has(entry.kind)) stockMoved = true;
           } catch (error) {
             if (roomId && isWaiting(error)) waitingRooms.add(roomId);
             throw error;
@@ -744,12 +793,21 @@ export function drainOfflineWrites(send: Sender) {
         isWorthReplaying,
         isWaiting,
         async (entry, error, because) => {
+          if (STOCK_KINDS.has(entry.kind)) stockMoved = true;
           dropped.push(await noteDroppedWrite(entry, error, because));
         },
       );
     } finally {
       // Once, after the pass: a job Jobber closed is one report, not forty.
       reportDroppedWrites(dropped);
+      if (stockMoved)
+        stockListeners.forEach((listener) => {
+          try {
+            listener();
+          } catch {
+            // A screen's refresh is never the reason the drain fails.
+          }
+        });
     }
   })().finally(() => {
     draining = null;

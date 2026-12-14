@@ -1,7 +1,7 @@
 import { Stack, router, useLocalSearchParams } from 'expo-router';
 import { MinusIcon, PlusIcon } from 'lucide-react-native';
-import { useState } from 'react';
-import { Pressable, Text, TextInput, View } from 'react-native';
+import { useRef, useState } from 'react';
+import { Pressable, RefreshControl, Text, TextInput, View } from 'react-native';
 
 import { jobStockProblem, type JobStockItem, type PhoneSlipKind } from '@texasrenters/shared';
 
@@ -11,11 +11,13 @@ import { KeyboardAwareScrollView } from '@/src/components/KeyboardAwareScrollVie
 import { Badge, Button, Card, SegmentedControl } from '@/src/components/ui';
 import { DetailSkeleton } from '@/src/components/ui/Skeleton';
 import { useJobStock, useJobStockActions, useJobStockLocal } from '@/src/features/queries';
+import { usePullToRefresh } from '@/src/features/usePullToRefresh';
 import { registerIcons } from '@/src/lib/icons';
 import { BelowHeader } from '@/src/lib/native-header';
+import { useThemeColors } from '@/src/lib/theme-colors';
 import { QueuedOfflineError } from '@/src/repositories/api/offline-writes';
 import { scanOntoSlip } from '@/src/utils/item-scan';
-import { newSlipKey, slipLines, slipSummary, stepped, takenFromTruck, truckStock, type PendingSlip } from '@/src/utils/job-stock';
+import { newSlipKey, slipLines, slipSummary, stepped, takenFromTruck, truckStock, typedProblem, unrecorded, type PendingSlip } from '@/src/utils/job-stock';
 import { findOnTruck } from '@/src/utils/truck-stock';
 
 registerIcons(MinusIcon, PlusIcon);
@@ -66,6 +68,11 @@ export default function JobStockScreen() {
   /** The camera is open, looking for a label; and what the last label did. */
   const [scanning, setScanning] = useState(false);
   const [said, setSaid] = useState<{ words: string; bad: boolean } | null>(null);
+  /** A tap on Record already on its way: a second tap before the screen has redrawn records nothing. */
+  const recording = useRef(false);
+  const theme = useThemeColors();
+  // After "not enough in the truck", say: the truck as the office has it now, and what this phone holds.
+  const pull = usePullToRefresh([stock.refetch, local.refetch]);
 
   if (!stock.data) {
     return (
@@ -89,10 +96,11 @@ export default function JobStockScreen() {
   const placeId = chosenPlace && data.places.some((place) => place.id === chosenPlace) ? chosenPlace : (data.places[0]?.id ?? null);
   const placeName = data.places.find((place) => place.id === placeId)?.name ?? 'the truck';
   const held = local.data?.pending ?? [];
-  // What the phone is holding, and what this tap has just recorded: each once.
-  const waiting = [...held, ...sending.filter((slip) => !held.some((kept) => kept.clientRequestId === slip.clientRequestId))];
-  const refused = local.data?.refused ?? [];
-  const offered: JobStockItem[] = !placeId ? [] : mode === 'RETURN' ? takenFromTruck(data.slips, waiting, placeId) : truckStock(data.stock, placeId, waiting);
+  // What the phone is holding, and what this tap has just recorded: each once, and none the server already has (2026-12-14).
+  const waiting = unrecorded([...held, ...sending.filter((slip) => !held.some((kept) => kept.clientRequestId === slip.clientRequestId))], data.slips);
+  // One the phone gave up on that reached the server after all is not "not recorded".
+  const refused = unrecorded(local.data?.refused ?? [], data.slips);
+  const offered: JobStockItem[] = !placeId ? [] : mode === 'RETURN' ? takenFromTruck(data.slips, waiting, placeId) : truckStock(data.stock, placeId, waiting, data.slips);
   const { lines, named } = slipLines(offered, quantities);
   const problem = lines.length ? jobStockProblem(mode, lines, new Map(offered.map((item) => [item.itemId, item.quantity])), (itemId) => offered.find((item) => item.itemId === itemId)?.name ?? 'that item', placeName) : null;
   const shown = findOnTruck(offered, search);
@@ -109,9 +117,12 @@ export default function JobStockScreen() {
   };
   /** A scanned label is one more of that item, exactly as a tap on + is. */
   const scanned = (code: string) => {
-    const next = scanOntoSlip(offered, quantities, code, mode, { catalog: data.catalog, placeName });
-    setQuantities(next.quantities);
-    setSaid(next.said);
+    // From the amounts as they are, not as the last drawing had them: two labels read in one burst both count.
+    setQuantities((all) => {
+      const next = scanOntoSlip(offered, all, code, mode, { catalog: data.catalog, placeName });
+      setSaid(next.said);
+      return next.quantities;
+    });
   };
   /** A number typed: kept to what there is. */
   const typed = (item: JobStockItem, text: string) => {
@@ -121,7 +132,8 @@ export default function JobStockScreen() {
   };
 
   const record = () => {
-    if (!placeId || !lines.length || problem) return;
+    if (!placeId || !lines.length || problem || recording.current) return;
+    recording.current = true;
     const slip: PendingSlip = { inspectionId: id, kind: mode, placeId, lines, clientRequestId: newSlipKey(), named, queuedAt: new Date().toISOString() };
     // Answered on the tap: the steppers clear and the slip is listed before the server has said anything.
     setSending((all) => [...all, slip]);
@@ -135,7 +147,10 @@ export default function JobStockScreen() {
       onError: (caught) => {
         if (!(caught instanceof QueuedOfflineError)) setError(caught instanceof Error && caught.message ? caught.message : 'That could not be recorded.');
       },
-      onSettled: () => setSending((all) => all.filter((one) => one.clientRequestId !== slip.clientRequestId)),
+      onSettled: () => {
+        recording.current = false;
+        setSending((all) => all.filter((one) => one.clientRequestId !== slip.clientRequestId));
+      },
     });
   };
   const recordLabel = `${mode === 'RETURN' ? 'Record what is going back' : 'Record what I took'}${units ? ` · ${units} ${units === 1 ? 'item' : 'items'}` : ''}`;
@@ -148,6 +163,7 @@ export default function JobStockScreen() {
         contentContainerStyle={{ gap: 20, paddingBottom: 40, paddingTop: 8 }}
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
+        refreshControl={<RefreshControl onRefresh={pull.onRefresh} refreshing={pull.refreshing} tintColor={theme.primary} />}
       >
         {data.places.length ? (
           <>
@@ -205,48 +221,56 @@ export default function JobStockScreen() {
               {offered.length ? (
                 shown.map((item) => {
                   const count = quantities[item.itemId] ?? 0;
+                  const typedSaid = typing[item.itemId] === undefined ? null : typedProblem(typing[item.itemId]!, item.quantity, mode);
                   return (
-                    <View className="flex-row items-center gap-3" key={item.itemId}>
-                      <View className="flex-1 gap-0.5">
-                        <Text className="text-sm font-semibold text-foreground">{item.name}</Text>
-                        <Text className="text-xs text-muted-foreground">
-                          {item.code} · {item.quantity} {mode === 'RETURN' ? 'taken' : 'in the truck'}
-                        </Text>
+                    <View className="gap-1" key={item.itemId}>
+                      <View className="flex-row items-center gap-3">
+                        <View className="flex-1 gap-0.5">
+                          <Text className="text-sm font-semibold text-foreground">{item.name}</Text>
+                          <Text className="text-xs text-muted-foreground">
+                            {item.code} · {item.quantity} {mode === 'RETURN' ? 'taken' : 'in the truck'}
+                          </Text>
+                        </View>
+                        <Pressable
+                          accessibilityLabel={`One fewer ${item.name}`}
+                          accessibilityRole="button"
+                          className="h-11 w-11 items-center justify-center rounded-xl border border-border bg-card active:opacity-70"
+                          disabled={count <= 0}
+                          onPress={() => {
+                            setTyping((all) => without(all, item.itemId));
+                            setQuantities((all) => stepped(all, item.itemId, -1, item.quantity));
+                          }}
+                        >
+                          <MinusIcon className={count <= 0 ? 'text-muted-foreground' : 'text-foreground'} size={16} />
+                        </Pressable>
+                        <TextInput
+                          accessibilityLabel={`How many ${item.name}`}
+                          className="h-11 w-14 rounded-xl border border-input bg-card text-center text-base font-bold text-foreground"
+                          keyboardType="number-pad"
+                          maxLength={6}
+                          onBlur={() => setTyping((all) => without(all, item.itemId))}
+                          onChangeText={(text) => typed(item, text)}
+                          selectTextOnFocus
+                          value={typing[item.itemId] ?? String(count)}
+                        />
+                        <Pressable
+                          accessibilityLabel={`One more ${item.name}`}
+                          accessibilityRole="button"
+                          className="h-11 w-11 items-center justify-center rounded-xl border border-border bg-card active:opacity-70"
+                          disabled={count >= item.quantity}
+                          onPress={() => {
+                            setTyping((all) => without(all, item.itemId));
+                            setQuantities((all) => stepped(all, item.itemId, 1, item.quantity));
+                          }}
+                        >
+                          <PlusIcon className={count >= item.quantity ? 'text-muted-foreground' : 'text-foreground'} size={16} />
+                        </Pressable>
                       </View>
-                      <Pressable
-                        accessibilityLabel={`One fewer ${item.name}`}
-                        accessibilityRole="button"
-                        className="h-11 w-11 items-center justify-center rounded-xl border border-border bg-card active:opacity-70"
-                        disabled={count <= 0}
-                        onPress={() => {
-                          setTyping((all) => without(all, item.itemId));
-                          setQuantities((all) => stepped(all, item.itemId, -1, item.quantity));
-                        }}
-                      >
-                        <MinusIcon className={count <= 0 ? 'text-muted-foreground' : 'text-foreground'} size={16} />
-                      </Pressable>
-                      <TextInput
-                        accessibilityLabel={`How many ${item.name}`}
-                        className="h-11 w-14 rounded-xl border border-input bg-card text-center text-base font-bold text-foreground"
-                        keyboardType="number-pad"
-                        maxLength={6}
-                        onBlur={() => setTyping((all) => without(all, item.itemId))}
-                        onChangeText={(text) => typed(item, text)}
-                        selectTextOnFocus
-                        value={typing[item.itemId] ?? String(count)}
-                      />
-                      <Pressable
-                        accessibilityLabel={`One more ${item.name}`}
-                        accessibilityRole="button"
-                        className="h-11 w-11 items-center justify-center rounded-xl border border-border bg-card active:opacity-70"
-                        disabled={count >= item.quantity}
-                        onPress={() => {
-                          setTyping((all) => without(all, item.itemId));
-                          setQuantities((all) => stepped(all, item.itemId, 1, item.quantity));
-                        }}
-                      >
-                        <PlusIcon className={count >= item.quantity ? 'text-muted-foreground' : 'text-foreground'} size={16} />
-                      </Pressable>
+                      {typedSaid ? (
+                        <Text accessibilityRole="alert" className="text-right text-xs text-destructive">
+                          {typedSaid}
+                        </Text>
+                      ) : null}
                     </View>
                   );
                 })
@@ -272,7 +296,7 @@ export default function JobStockScreen() {
                   {problem ?? error}
                 </Text>
               ) : null}
-              <Button disabled={!lines.length || Boolean(problem)} label={recordLabel} onPress={record} />
+              <Button disabled={!lines.length || Boolean(problem) || actions.record.isPending} label={recordLabel} onPress={record} />
             </Card>
           </>
         ) : (

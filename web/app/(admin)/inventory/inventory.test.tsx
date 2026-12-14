@@ -25,13 +25,15 @@ const hooks = vi.hoisted(() => ({
   useStockCountChoices: vi.fn(),
   useStockCountEdits: vi.fn(),
   useInventoryMonitoring: vi.fn(),
+  useStockItemDeletion: vi.fn(),
 }));
 vi.mock('@/lib/inventory-queries', () => hooks);
 const url = vi.hoisted(() => ({ state: { tab: 'stock', company: 'all', show: 'in-use', q: '', period: '30d', technician: '' }, set: vi.fn() }));
 vi.mock('@/lib/url-state', () => ({ useUrlState: () => [url.state, url.set, vi.fn()] }));
 const account = vi.hoisted(() => ({ permissions: new Set<string>() }));
 vi.mock('@/lib/auth', () => ({ usePermissions: () => ({ has: (permission: string) => account.permissions.has(permission) }) }));
-vi.mock('next/navigation', () => ({ useParams: () => ({ itemId: 'item-filter' }) }));
+const router = vi.hoisted(() => ({ replace: vi.fn(), push: vi.fn() }));
+vi.mock('next/navigation', () => ({ useParams: () => ({ itemId: 'item-filter' }), useRouter: () => router }));
 
 const row = (over: Partial<StockItemRow> = {}): StockItemRow => ({
   id: 'item-filter',
@@ -99,6 +101,8 @@ const ITEMS = [
 beforeEach(() => {
   url.state = { tab: 'stock', company: 'all', show: 'in-use', q: '', period: '30d', technician: '' };
   url.set.mockReset();
+  router.replace.mockReset();
+  hooks.useStockItemDeletion.mockReturnValue({ isLoading: false, isError: false, data: { neverUsed: true, onHand: [], open: [], usedOn: [], usedOnMore: 0 } });
   account.permissions = new Set(['inventory:read', 'inventory:manage']);
   edits = Object.fromEntries(
     ['createItem', 'updateItem', 'createCategory', 'updateCategory', 'enterOpeningBalance', 'reverseMovement', 'removeStock', 'deleteItem', 'createPlace', 'updatePlace', 'createVendor', 'updateVendor'].map((name) => [
@@ -205,6 +209,69 @@ describe('removing stock and deleting an item code (2026-11-24)', () => {
     render(<InventoryPage />);
     expect(screen.getByRole('button', { name: 'Edit FLT-16251' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /^Delete/ })).toBeNull();
+  });
+});
+
+// The office, 2026-12-14: Delete on each Stock row, as on Item codes, also with nothing on hand.
+describe('deleting an item from the Stock tab and its page (2026-12-14)', () => {
+  it('offers Delete on every row, with Remove stock only where there is stock, and opens the same dialog', () => {
+    url.state = { ...url.state, show: 'off' };
+    const { unmount } = render(<InventoryPage />);
+    const table = screen.getByRole('table', { name: 'Stock on hand' });
+    expect(within(table).getByRole('button', { name: 'Delete OLD-1' })).toBeTruthy();
+    expect(within(table).queryByRole('button', { name: 'Remove stock of OLD-1' })).toBeNull();
+    fireEvent.click(within(table).getByRole('button', { name: 'Delete OLD-1' }));
+    expect(screen.getByRole('dialog', { name: 'Delete OLD-1 · Discontinued filter?' })).toBeTruthy();
+    expect(hooks.useStockItemDeletion).toHaveBeenCalledWith('item-old');
+    unmount();
+
+    url.state = { ...url.state, show: 'in-use' };
+    render(<InventoryPage />);
+    const inUse = screen.getByRole('table', { name: 'Stock on hand' });
+    expect(within(inUse).getByRole('button', { name: 'Delete FLT-16251' })).toBeTruthy();
+    expect(within(inUse).getByRole('button', { name: 'Remove stock of FLT-16251' })).toBeTruthy();
+  });
+
+  it('offers Delete only to whoever keeps the item codes and manages stock', () => {
+    account.permissions = new Set(['inventory:read', 'purchasing:codes']);
+    hooks.useStock.mockReturnValue({ isLoading: false, isError: false, data: { ...list(ITEMS), keeps: { items: true, categories: false, places: false, vendors: false } } });
+    const { unmount } = render(<InventoryPage />);
+    expect(screen.queryByRole('button', { name: /^Delete/ })).toBeNull();
+    unmount();
+
+    account.permissions = new Set(['inventory:read', 'inventory:manage']);
+    hooks.useStock.mockReturnValue({ isLoading: false, isError: false, data: { ...list(ITEMS), keeps: { items: false, categories: true, places: true, vendors: true } } });
+    render(<InventoryPage />);
+    expect(screen.queryByRole('button', { name: /^Delete/ })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Remove stock of FLT-16251' })).toBeTruthy();
+  });
+
+  it('deletes from the item\'s page and goes back to the list', async () => {
+    hooks.useStockItem.mockReturnValue({ isLoading: false, isError: false, data: { item: ITEMS[0], levels: [], averageCostCents: 342, movements: [], movementsTotal: 0 } });
+    render(<StockItemPage />);
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    fireEvent.change(screen.getByLabelText('Type FLT-16251 to confirm'), { target: { value: 'FLT-16251' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Delete FLT-16251' }));
+    await waitFor(() => expect(edits.deleteItem!.mutateAsync).toHaveBeenCalledWith({ itemId: 'item-filter', input: { reason: 'TESTING', note: null, confirmCode: 'FLT-16251' } }));
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith('/inventory'));
+  });
+
+  it('offers no Delete on the item\'s page to somebody who may only look', () => {
+    account.permissions = new Set(['inventory:read']);
+    hooks.useStockItem.mockReturnValue({ isLoading: false, isError: false, data: { item: ITEMS[0], levels: [], averageCostCents: 342, movements: [], movementsTotal: 0 } });
+    render(<StockItemPage />);
+    expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+  });
+});
+
+// /inventory?tab=item-codes showed a blank page (2026-12-14): the key is "codes".
+describe('a tab the address does not know', () => {
+  it('opens the Stock tab', () => {
+    url.state = { ...url.state, tab: 'item-codes' };
+    render(<InventoryPage />);
+    expect(screen.getByRole('table', { name: 'Stock on hand' })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Stock' }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('button', { name: 'New item' })).toBeTruthy();
   });
 });
 

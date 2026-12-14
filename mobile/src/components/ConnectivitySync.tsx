@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 
+import { useStockQueueRefresh } from '../features/queries';
 import { fetchConnectivity, subscribeToConnectivity } from '../lib/connectivity';
 import { reportError } from '../lib/error-log';
 import { drainOfflineWrites } from '../repositories/api/offline-writes';
@@ -16,6 +17,8 @@ import { useNetworkStore } from '../stores/network.store';
  * came back, and a second subscriber would race this one.
  */
 export function ConnectivitySync(): null {
+  // A slip or an ask sent from the queue, by any drain, moves the truck on screen.
+  useStockQueueRefresh();
   useEffect(() => {
     const setConnectivity = useNetworkStore.getState().setConnectivity;
     // Guards against two drains overlapping: a flapping connection emits

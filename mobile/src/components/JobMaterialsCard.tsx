@@ -4,7 +4,7 @@ import { Pressable, Text, View } from 'react-native';
 import { Card } from '@/src/components/ui';
 import { useJobStock, useJobStockLocal } from '@/src/features/queries';
 import { registerIcons } from '@/src/lib/icons';
-import { materialsLine, showsMaterials, takenForJob } from '@/src/utils/job-stock';
+import { materialsLine, showsMaterials, takenForJob, unrecorded } from '@/src/utils/job-stock';
 
 registerIcons(ChevronRightIcon);
 
@@ -21,7 +21,8 @@ registerIcons(ChevronRightIcon);
 export function JobMaterialsCard({ inspectionId, onOpen, className = '' }: { inspectionId: string; onOpen: () => void; className?: string }) {
   const stock = useJobStock(inspectionId);
   const local = useJobStockLocal(inspectionId);
-  const pending = local.data?.pending ?? [];
+  // A slip the server already has is counted there, not again as waiting.
+  const pending = unrecorded(local.data?.pending ?? [], stock.data?.slips ?? []);
   const refused = local.data?.refused ?? [];
   if (!showsMaterials(stock.data, pending, refused)) return null;
 

@@ -242,7 +242,16 @@ function Documents({ documents }: { documents: readonly StockItemDocument[] }) {
   );
 }
 
-export function DeleteItemDialog({ item, onClose }: { item: StockItemRow; onClose: () => void }) {
+export function DeleteItemDialog({
+  item,
+  onClose,
+  onDeleted,
+}: {
+  item: StockItemRow;
+  onClose: () => void;
+  /** After it is deleted, before the dialog closes: the item's own page goes back to the list. */
+  onDeleted?: () => void;
+}) {
   // Read as the dialog opens, never kept: what names the item can change any minute.
   const deletion = useStockItemDeletion(item.id);
   const { deleteItem } = useInventoryEdits();
@@ -261,6 +270,7 @@ export function DeleteItemDialog({ item, onClose }: { item: StockItemRow; onClos
     if (invalid || deleteItem.isPending) return;
     try {
       await deleteItem.mutateAsync({ itemId: item.id, input: { reason, note: note.trim() || null, confirmCode: typed } });
+      onDeleted?.();
       onClose();
     } catch {
       // The mutation holds the API's message; it is shown below.

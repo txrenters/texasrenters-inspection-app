@@ -49,6 +49,13 @@ const dayOf = (date: Date) => date.toISOString().slice(0, 10);
 const taken = (error: unknown) => error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
 /** The ledger's own refusal of a level below nothing: two slips reached for the same stock at once. */
 const outOfStock = (error: unknown) => String((error as { message?: unknown } | null)?.message ?? error).includes('StockLevel_never_below_nothing');
+/**
+ * The ledger's own refusal while a yearly count is open (2026-12-14): a count opened
+ * between the check and the write. Said as the check says it, never a 500 the phone
+ * would keep sending.
+ */
+const frozen = (error: unknown) => String((error as { message?: unknown } | null)?.message ?? error).includes('StockCount_stock_is_frozen');
+const FROZEN = () => new ApplicationError(409, 'STOCK_FROZEN', 'A yearly count has just been opened, so stock cannot move until it is posted or cancelled.');
 /** "MOVE_OUT" as "Move out": a visit's kind, when Jobber gave it no title. */
 const humanize = (value: string) => value.charAt(0) + value.slice(1).toLowerCase().replace(/_/g, ' ');
 
@@ -241,8 +248,13 @@ export class StockSlipsService {
       });
     } catch (error) {
       if (outOfStock(error)) throw new ApplicationError(409, 'STOCK_NOT_ENOUGH', 'Somebody has just taken some of that stock. Open the tab again to see what is there.');
-      // The same slip, sent at the same moment by a retry: the other one posted it.
+      if (frozen(error)) throw FROZEN();
       if (!taken(error)) throw error;
+      // The same slip, sent at the same moment by a retry: the other one posted it. Any
+      // other key that clashed (its number) posted nothing, and is never answered as
+      // recorded (2026-12-14).
+      if (await this.prisma.stockSlip.findFirst({ where: { organizationId, requestKey: input.requestKey }, select: { id: true } })) return;
+      throw new ApplicationError(409, 'STOCK_SLIP_NUMBER_TAKEN', 'That slip number is already used. Check the next number for slips in Purchasing settings, then post it again.');
     }
   }
 
@@ -250,6 +262,11 @@ export class StockSlipsService {
    * Puts a wrong slip right: each of its movements is reversed, at the same
    * cost. What it brought in can be taken back out only while it is still
    * there. The slip stays, marked reversed.
+   *
+   * Refused (2026-12-14) for an item since deleted, whose stock would come back
+   * where nobody can see or remove it; and for a withdrawal some of which has
+   * already come back on a return that still stands, which would put those
+   * back twice: the return is reversed first.
    */
   async reverse(user: AuthenticatedUser, slipId: string, input: ReverseStockSlipInput): Promise<StockSlipList> {
     const organizationId = user.organizationId;
@@ -261,10 +278,16 @@ export class StockSlipsService {
           where: { id: slipId, organizationId },
           select: {
             number: true,
+            kind: true,
             reversedAt: true,
+            technicianId: true,
+            inspectionId: true,
+            fromPlaceId: true,
+            createdAt: true,
             lines: {
               select: {
-                item: { select: { code: true } },
+                itemId: true,
+                item: { select: { code: true, deletedAt: true } },
                 movement: { select: { id: true, itemId: true, placeId: true, quantity: true, unitCostCents: true, place: { select: { name: true } } } },
                 movementIn: { select: { id: true, itemId: true, placeId: true, quantity: true, unitCostCents: true, place: { select: { name: true } } } },
               },
@@ -274,6 +297,25 @@ export class StockSlipsService {
         if (!slip) throw new ApplicationError(404, 'STOCK_SLIP_NOT_FOUND', 'That slip is not on the list.');
         if (slip.reversedAt) throw new ApplicationError(409, 'STOCK_SLIP_ALREADY_REVERSED', 'That slip has already been reversed.');
         await assertStockNotFrozen(tx, organizationId);
+        const gone = slip.lines.find((line) => line.item.deletedAt);
+        if (gone) throw new ApplicationError(409, 'STOCK_SLIP_ITEM_DELETED', `${gone.item.code} has been deleted, so ${slip.number} cannot be reversed: its stock would come back where nobody can see it.`);
+        if (slip.kind === StockSlipKind.WITHDRAWAL && slip.technicianId) {
+          const back = await tx.stockSlip.findFirst({
+            where: {
+              organizationId,
+              kind: StockSlipKind.RETURN,
+              reversedAt: null,
+              technicianId: slip.technicianId,
+              inspectionId: slip.inspectionId,
+              toPlaceId: slip.fromPlaceId,
+              createdAt: { gte: slip.createdAt },
+              lines: { some: { itemId: { in: slip.lines.map((line) => line.itemId) } } },
+            },
+            orderBy: { createdAt: 'desc' },
+            select: { number: true },
+          });
+          if (back) throw new ApplicationError(409, 'STOCK_SLIP_RETURNED_SINCE', `Some of ${slip.number} has already come back on ${back.number}. Reverse ${back.number} first, then ${slip.number}.`);
+        }
 
         const who = { createdById: user.principalType === 'API_KEY' ? null : user.id, createdByName: user.displayName };
         const day = dateOf(businessDate());
@@ -300,6 +342,7 @@ export class StockSlipsService {
       // Two reversals at once: the ledger lets a movement be reversed once.
       if (taken(error)) throw new ApplicationError(409, 'STOCK_SLIP_ALREADY_REVERSED', 'That slip has already been reversed.');
       if (outOfStock(error)) throw new ApplicationError(409, 'STOCK_NOT_ENOUGH', 'That stock has just been taken, so the slip cannot be reversed.');
+      if (frozen(error)) throw FROZEN();
       throw error;
     }
     return this.list(user);

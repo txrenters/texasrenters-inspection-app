@@ -1,8 +1,8 @@
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { StatusBar } from 'expo-status-bar';
 import { FlashlightIcon, FlashlightOffIcon } from 'lucide-react-native';
-import { useRef, useState, type ReactNode } from 'react';
-import { KeyboardAvoidingView, Linking, Modal, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { AppState, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Button } from '@/src/components/ui';
@@ -54,7 +54,17 @@ export function ItemScanner({
   /** What has been scanned so far, under the camera. */
   tray?: ReactNode;
 }) {
-  const [permission, request] = useCameraPermissions();
+  const [permission, request, check] = useCameraPermissions();
+  // Allowed in Settings and back (2026-12-14): asked again on the way back, so the camera opens without closing the scanner.
+  // Held in a ref: the hook hands back a new function every drawing.
+  const checkAgain = useRef(check);
+  checkAgain.current = check;
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void checkAgain.current();
+    });
+    return () => subscription.remove();
+  }, []);
   const seen = useRef<SeenLabels>(new Map());
   const [light, setLight] = useState(false);
   const [typing, setTyping] = useState(false);

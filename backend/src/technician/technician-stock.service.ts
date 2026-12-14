@@ -54,6 +54,12 @@ import { phoneCatalog } from './phone-catalog';
 
 /** A job's slips never come near this; it bounds the read. */
 const MOST_SLIPS = 60;
+
+/** The phone's own id for a slip this technician's phone recorded (`phone:<technician>:<id>`); null for one the office posted. */
+export function phoneRequestId(requestKey: string, technicianId: string): string | null {
+  const prefix = `phone:${technicianId}:`;
+  return requestKey.startsWith(prefix) ? requestKey.slice(prefix.length) : null;
+}
 /** The filled asks My truck still lists: a month's. */
 const FILLED_ASKS_DAYS = 30;
 const dayOf = (date: Date) => date.toISOString().slice(0, 10);
@@ -92,6 +98,7 @@ export class TechnicianStockService {
           kind: true,
           createdAt: true,
           reversedAt: true,
+          requestKey: true,
           fromPlaceId: true,
           toPlaceId: true,
           fromPlace: { select: { name: true } },
@@ -112,6 +119,7 @@ export class TechnicianStockService {
       placeId: slip.fromPlaceId ?? slip.toPlaceId,
       reversed: slip.reversedAt !== null,
       lines: slip.lines.map((line) => ({ itemId: line.item.id, code: line.item.code, name: line.item.name, unit: line.item.unit, quantity: line.quantity })),
+      clientRequestId: phoneRequestId(slip.requestKey, user.id),
     }));
     return {
       places,
@@ -157,6 +165,7 @@ export class TechnicianStockService {
           kind: true,
           createdAt: true,
           reversedAt: true,
+          requestKey: true,
           fromPlace: { select: { name: true } },
           toPlace: { select: { name: true } },
           inspection: { select: { id: true, propertywareBuilding: { select: { addressLine1: true } }, property: { select: { addressLine1: true } } } },
@@ -200,6 +209,7 @@ export class TechnicianStockService {
         job: slip.inspection ? { id: slip.inspection.id, address: slip.inspection.propertywareBuilding?.addressLine1 ?? slip.inspection.property?.addressLine1 ?? null } : null,
         lines: slip.lines.map((line) => ({ code: line.item.code, name: line.item.name, quantity: line.quantity })),
         reversed: slip.reversedAt !== null,
+        clientRequestId: phoneRequestId(slip.requestKey, user.id),
       })),
       catalog,
     };

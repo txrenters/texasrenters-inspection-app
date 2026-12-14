@@ -1,5 +1,5 @@
 import { ValidationPipe } from '@nestjs/common';
-import { UserRole } from '@prisma/client';
+import { Prisma, UserRole } from '@prisma/client';
 import { MACHINE_FORBIDDEN_PERMISSIONS, type PostStockSlipInput } from '@texasrenters/shared';
 
 import { PERMISSIONS_METADATA_KEY } from '../src/common/auth';
@@ -47,8 +47,9 @@ function matches(row: Row, where: Where): boolean {
   return Object.entries(where).every(([field, value]) => {
     if (value === undefined) return true;
     if (value !== null && typeof value === 'object' && !(value instanceof Date)) {
-      const rule = value as { in?: unknown[]; not?: unknown; gt?: number };
+      const rule = value as { in?: unknown[]; not?: unknown; gt?: number; gte?: Date };
       if (rule.in) return rule.in.includes(row[field]);
+      if (rule.gte instanceof Date) return (row[field] as Date).getTime() >= rule.gte.getTime();
       if (rule.not !== undefined) return row[field] !== rule.not;
       if (rule.gt !== undefined) return (row[field] as number) > rule.gt;
       return true;
@@ -397,6 +398,51 @@ describe('reversing a slip', () => {
     await expect(service.reverse(keeper, slips[0]!.id as string, { reason: 'never came back' })).rejects.toMatchObject({ code: 'STOCK_NOT_ENOUGH', message: 'Only 1 of PRT-0001 is still in Van 1, so 2 cannot be taken back out.' });
     expect(movements).toHaveLength(before);
     expect(slips[0]!.reversedAt).toBeNull();
+  });
+  // Review before the field test, 2026-12-14: take 4, put 1 back, reverse the withdrawal, and the stockroom held one more than it ever had.
+  it('refuses a withdrawal some of which has since come back, until that return is reversed', async () => {
+    const { service, slips, onHand } = database();
+    await service.post(keeper, slip());
+    await service.post(keeper, bringBack());
+    const [withdrawal, back] = [slips[0]!.id as string, slips[1]!.id as string];
+    await expect(service.reverse(keeper, withdrawal, { reason: 'wrong job' })).rejects.toMatchObject({ code: 'STOCK_SLIP_RETURNED_SINCE', message: 'Some of WD-0001 has already come back on RT-0001. Reverse RT-0001 first, then WD-0001.' });
+    expect(onHand(FILTER, STOCKROOM)).toBe(37);
+    await service.reverse(keeper, back, { reason: 'wrong job' });
+    await service.reverse(keeper, withdrawal, { reason: 'wrong job' });
+    expect(onHand(FILTER, STOCKROOM)).toBe(40);
+  });
+
+  it('lets a withdrawal be reversed when what came back was from an earlier one, or for another job', async () => {
+    const { service, slips } = database();
+    await service.post(keeper, bringBack({ lines: [{ itemId: FILTER, quantity: 1 }] }));
+    await service.post(keeper, slip());
+    await service.post(keeper, bringBack({ requestKey: key(5), inspectionId: null }));
+    await expect(service.reverse(keeper, slips[1]!.id as string, { reason: 'wrong job' })).resolves.toBeDefined();
+  });
+
+  it('refuses a slip whose item has since been deleted: its stock would come back where nobody can see it', async () => {
+    const { service, slips, items, movements } = database();
+    await service.post(keeper, slip());
+    items.find((one) => one.id === FILTER)!.deletedAt = new Date();
+    const before = movements.length;
+    await expect(service.reverse(keeper, slips[0]!.id as string, { reason: 'oops' })).rejects.toMatchObject({ code: 'STOCK_SLIP_ITEM_DELETED' });
+    expect(movements).toHaveLength(before);
+    expect(slips[0]!.reversedAt).toBeNull();
+  });
+});
+
+describe('what the ledger refuses on its own', () => {
+  it('says a yearly count opened in the same moment, never a server fault', async () => {
+    const { service, db } = database();
+    db.stockMovement.create.mockRejectedValueOnce(new Error('StockCount_stock_is_frozen: a yearly count is open, so stock cannot move.'));
+    await expect(service.post(keeper, slip())).rejects.toMatchObject({ status: 409, code: 'STOCK_FROZEN' });
+  });
+
+  it('answers a clash on the slip number as a refusal, never as recorded', async () => {
+    const { service, db, slips } = database();
+    db.stockSlip.create.mockRejectedValueOnce(new Prisma.PrismaClientKnownRequestError('Unique constraint failed on the fields: (`organizationId`,`number`)', { code: 'P2002', clientVersion: 'test' }));
+    await expect(service.write(keeper, slip())).rejects.toMatchObject({ status: 409, code: 'STOCK_SLIP_NUMBER_TAKEN' });
+    expect(slips).toHaveLength(0);
   });
 });
 

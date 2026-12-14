@@ -41,6 +41,8 @@ export const myTrucksSchema = z.object({
       job: z.object({ id: z.string(), address: z.string().nullable() }).nullable(),
       lines: z.array(z.object({ code: z.string(), name: z.string(), quantity: z.number() })),
       reversed: z.boolean(),
+      // A server older than 2026-12-14 sends none: then a held slip cannot be matched, and counts as before.
+      clientRequestId: z.string().nullable().default(null),
     }),
   ),
   catalog: phoneCatalogSchema,

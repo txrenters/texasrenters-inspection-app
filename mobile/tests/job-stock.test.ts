@@ -1,13 +1,14 @@
 import type { JobStock, JobStockItem } from '@texasrenters/shared';
 
 import { jobStockSchema } from '../src/repositories/api/job-stock-schema';
-import { JOB_STOCK_KIND, QueuedOfflineError, drainOfflineWrites, jobStockEntryId, savedJobStockSlips, sendSavedFirst } from '../src/repositories/api/offline-writes';
-import { readQueue } from '../src/storage/mutation-queue';
+import { JOB_STOCK_KIND, QueuedOfflineError, TRUCK_ASK_KIND, drainOfflineWrites, jobStockEntryId, savedJobStockSlips, sendSavedFirst, subscribeToStockQueue, truckAskEntryId } from '../src/repositories/api/offline-writes';
+import { QUEUE_ENTRY_MAX_ATTEMPTS, enqueueMutation, readQueue } from '../src/storage/mutation-queue';
 import { ApiConnectionError, ApiRefusalError } from '../src/storage/offline-record-cache';
 import { dismissStockRefusal, readStockRefusals } from '../src/storage/stock-refusals';
+import { readAskRefusals } from '../src/storage/truck-ask-refusals';
 import { useNetworkStore } from '../src/stores/network.store';
 import { SAME_LABEL_PAUSE_MS, acceptScan, scanOntoSlip } from '../src/utils/item-scan';
-import { materialsLine, newSlipKey, showsMaterials, slipLines, slipSummary, stepped, takenForJob, takenFromTruck, truckStock, type PendingSlip } from '../src/utils/job-stock';
+import { materialsLine, newSlipKey, onTruckLess, showsMaterials, slipLines, slipSummary, stepped, takenForJob, takenFromTruck, truckStock, typedProblem, unrecorded, type PendingSlip } from '../src/utils/job-stock';
 
 /**
  * A job's materials on the phone (2026-11-19, phase 7). Every item, truck and
@@ -183,7 +184,7 @@ describe('what the server answers', () => {
   const reply: JobStock = {
     places: [{ id: 'truck-1', name: 'Truck 1' }],
     stock: STOCK,
-    slips: [{ id: 'slip-1', number: 'WD-0031', kind: 'WITHDRAWAL', at: '2026-11-19T15:00:00.000Z', place: 'Truck 1', placeId: 'truck-1', reversed: false, lines: [filter(2)] }],
+    slips: [{ id: 'slip-1', number: 'WD-0031', kind: 'WITHDRAWAL', at: '2026-11-19T15:00:00.000Z', place: 'Truck 1', placeId: 'truck-1', reversed: false, lines: [filter(2)], clientRequestId: 'slip-key-0001' }],
     taken: [filter(2)],
     catalog: [{ itemId: 'item-alarm', code: 'SMK-0010', name: 'Smoke alarm', unit: 'each' }],
   };
@@ -296,7 +297,7 @@ describe('a copy kept before every item in use came with it (2026-11-24)', () =>
 
   it('still reads a slip that does not name its truck, from a server older than that', () => {
     const slipWithoutTruck = { id: 'slip-1', number: 'WD-0031', kind: 'WITHDRAWAL', at: '2026-11-19T15:00:00.000Z', place: 'Truck 1', reversed: false, lines: [filter(2)] };
-    expect(jobStockSchema.parse({ places: [], stock: [], slips: [slipWithoutTruck], taken: [], catalog: [] }).slips).toEqual([{ ...slipWithoutTruck, placeId: null }]);
+    expect(jobStockSchema.parse({ places: [], stock: [], slips: [slipWithoutTruck], taken: [], catalog: [] }).slips).toEqual([{ ...slipWithoutTruck, placeId: null, clientRequestId: null }]);
   });
 });
 
@@ -306,7 +307,7 @@ describe('a copy kept before every item in use came with it (2026-11-24)', () =>
  * technician's own -- a move between trucks from the phone.
  */
 describe('what can go back into a truck', () => {
-  const recorded = (placeId: string | null, kind: 'WITHDRAWAL' | 'RETURN', lines: JobStockItem[]) => ({ id: `slip-${placeId}-${kind}`, number: 'WD-0001', kind, at: '2026-11-19T15:00:00.000Z', place: 'Truck', placeId, reversed: false, lines });
+  const recorded = (placeId: string | null, kind: 'WITHDRAWAL' | 'RETURN', lines: JobStockItem[], clientRequestId: string | null = null) => ({ id: `slip-${placeId}-${kind}`, number: 'WD-0001', kind, at: '2026-11-19T15:00:00.000Z', place: 'Truck', placeId, reversed: false, lines, clientRequestId });
 
   it('is only what was taken from that truck for the job', () => {
     const slips = [recorded('truck-2', 'WITHDRAWAL', [battery(2)]), recorded('truck-1', 'WITHDRAWAL', [filter(3)])];
@@ -319,5 +320,165 @@ describe('what can go back into a truck', () => {
     const held = [slip({ kind: 'RETURN', named: [filter(1)] }), slip({ placeId: 'truck-2', named: [battery(1)], clientRequestId: 'slip-key-0002' })];
     expect(takenFromTruck(slips, held, 'truck-1')).toEqual([filter(2)]);
     expect(takenFromTruck(slips, held, 'truck-2')).toEqual([battery(1)]);
+  });
+
+  it('counts a slip the server already has once, though the phone still holds it because the answer was lost (2026-12-14)', () => {
+    const slips = [recorded('truck-1', 'WITHDRAWAL', [filter(3)], 'slip-key-0001')];
+    // The server's 3 already include the held slip's 2: nothing more can go back than 3.
+    expect(takenFromTruck(slips, [slip({ named: [filter(2)] })], 'truck-1')).toEqual([filter(3)]);
+    // One it does not have yet still counts.
+    expect(takenFromTruck(slips, [slip({ named: [filter(2)], clientRequestId: 'slip-key-0002' })], 'truck-1')).toEqual([filter(5)]);
+  });
+});
+
+/**
+ * Found before the field test (2026-12-14): what the phone shows once the
+ * queue has sent a slip, or the server has one the phone did not hear back
+ * about, or a send keeps failing.
+ */
+describe('a slip the server has but the phone did not hear back about', () => {
+  const onServer = [{ clientRequestId: 'slip-key-0001' }, { clientRequestId: null }];
+  const serverSlip: JobStock['slips'][number] = { id: 'slip-1', number: 'WD-0031', kind: 'WITHDRAWAL', at: '2026-12-14T15:00:00.000Z', place: 'Truck 1', placeId: 'truck-1', reversed: false, lines: [filter(2)], clientRequestId: 'slip-key-0001' };
+
+  it('is not taken off the truck a second time', () => {
+    // The server's 10 is already less the 2; the phone's copy of the same slip is not taken again.
+    expect(truckStock(STOCK, 'truck-1', [slip()], [serverSlip])).toEqual([filter(10), battery(6)]);
+    expect(truckStock(STOCK, 'truck-1', [slip()], [{ ...serverSlip, clientRequestId: null }])).toEqual([filter(8), battery(6)]);
+  });
+
+  it('is left out of what is waiting, and an office slip with no key matches nothing', () => {
+    const held = [slip(), slip({ clientRequestId: 'slip-key-0002' })];
+    expect(unrecorded(held, onServer).map((one) => one.clientRequestId)).toEqual(['slip-key-0002']);
+    expect(unrecorded(held, [{ clientRequestId: null }])).toEqual(held);
+  });
+
+  it('counts in what the job has used once', () => {
+    expect(takenForJob([filter(2)], [slip()], [serverSlip])).toEqual([filter(2)]);
+  });
+});
+
+describe('My truck, with slips this phone has not sent', () => {
+  const items = [
+    { itemId: 'item-filter', code: 'FLT-0003', name: 'Filter 20x25x1', unit: 'each', onHand: 10, keepAtLeast: 4 },
+    { itemId: 'item-battery', code: 'PRT-0001', name: 'Battery, 9 V', unit: 'each', onHand: 6, keepAtLeast: null },
+  ];
+
+  it('takes them off that truck only, as the job\'s Materials does', () => {
+    const held = [slip(), slip({ kind: 'RETURN', named: [battery(1)], clientRequestId: 'slip-key-0002' }), slip({ placeId: 'truck-2', clientRequestId: 'slip-key-0003' })];
+    expect(onTruckLess(items, 'truck-1', held).map((item) => item.onHand)).toEqual([8, 7]);
+    expect(onTruckLess(items, 'truck-2', [])).toEqual(items);
+  });
+
+  it('reads every job\'s held slips', async () => {
+    const offline = async () => {
+      throw new ApiConnectionError('cannot connect', 'transport');
+    };
+    await expect(sendSavedFirst(entryFor(slip()), offline)).rejects.toBeInstanceOf(QueuedOfflineError);
+    await expect(sendSavedFirst(entryFor(slip({ inspectionId: 'job-2', clientRequestId: 'slip-key-0002' })), offline)).rejects.toBeInstanceOf(QueuedOfflineError);
+    expect((await savedJobStockSlips()).map((one) => one.clientRequestId)).toEqual(['slip-key-0001', 'slip-key-0002']);
+  });
+});
+
+describe('a number typed for an item', () => {
+  it('says what is wrong instead of keeping the old number without a word', () => {
+    expect(typedProblem('1.5', 10, 'WITHDRAWAL')).toBe('Whole numbers only.');
+    expect(typedProblem('1,5', 10, 'WITHDRAWAL')).toBe('Whole numbers only.');
+    expect(typedProblem(' ', 10, 'WITHDRAWAL')).toBe('Type a whole number.');
+    expect(typedProblem('12', 10, 'WITHDRAWAL')).toBe('Only 10 in the truck.');
+    expect(typedProblem('4', 3, 'RETURN')).toBe('You took 3.');
+    expect(typedProblem('3', 3, 'RETURN')).toBeNull();
+  });
+});
+
+describe('a slip or an ask answered with a 500 (2026-12-14)', () => {
+  const fault = () => new ApiConnectionError('Internal server error', 'fault');
+
+  it('is kept and sent again, not said to be not recorded: the server may have saved it', async () => {
+    await expect(
+      sendSavedFirst(entryFor(slip()), async () => {
+        throw fault();
+      }),
+    ).rejects.toMatchObject({ name: 'QueuedOfflineError', reason: 'server' });
+    expect((await savedJobStockSlips('job-1')).map((one) => one.clientRequestId)).toEqual(['slip-key-0001']);
+
+    const ask = { placeId: 'truck-1', placeName: 'Truck 1', lines: [{ itemId: 'item-filter', quantity: 4 }], note: null, clientRequestId: 'ask-key-0001', named: [{ itemId: 'item-filter', code: 'FLT-0003', name: 'Filter 20x25x1', quantity: 4 }], queuedAt: '2026-12-14T15:00:00.000Z' };
+    await expect(
+      sendSavedFirst({ id: truckAskEntryId(ask.clientRequestId), kind: TRUCK_ASK_KIND, payload: { ...ask } }, async () => {
+        throw fault();
+      }),
+    ).rejects.toBeInstanceOf(QueuedOfflineError);
+    expect((await readQueue()).map((entry) => entry.id)).toEqual([jobStockEntryId('slip-key-0001'), truckAskEntryId('ask-key-0001')]);
+  });
+
+  it('is still refused on a 4xx', async () => {
+    await expect(
+      sendSavedFirst(entryFor(slip()), async () => {
+        throw new ApiRefusalError('Only 1 of FLT-0003 is there.', 409, 'STOCK_NOT_ENOUGH');
+      }),
+    ).rejects.toBeInstanceOf(ApiRefusalError);
+    expect(await readQueue()).toEqual([]);
+  });
+
+  it('changes nothing for any other write: a 500 there is still surfaced and not kept', async () => {
+    await expect(
+      sendSavedFirst({ id: 'start:job-1', kind: 'job-start', payload: { inspectionId: 'job-1', startedAt: '2026-12-14T15:00:00.000Z' } }, async () => {
+        throw fault();
+      }),
+    ).rejects.toMatchObject({ reason: 'fault' });
+    expect(await readQueue()).toEqual([]);
+  });
+});
+
+describe('a slip or an ask the phone gave up on (2026-12-14)', () => {
+  const failing = async () => {
+    throw new ApiConnectionError('The server is temporarily unavailable.', 'unavailable');
+  };
+
+  it('is said where its refusals are, not dropped without a word', async () => {
+    await enqueueMutation(entryFor(slip()));
+    const ask = { placeId: 'truck-1', placeName: 'Truck 1', lines: [{ itemId: 'item-filter', quantity: 4 }], note: null, clientRequestId: 'ask-key-0001', named: [{ itemId: 'item-filter', code: 'FLT-0003', name: 'Filter 20x25x1', quantity: 4 }] };
+    await enqueueMutation({ id: truckAskEntryId(ask.clientRequestId), kind: TRUCK_ASK_KIND, payload: { ...ask } });
+    // The drain stops at the first failure, so each entry runs out of tries in turn.
+    for (let attempt = 0; attempt < QUEUE_ENTRY_MAX_ATTEMPTS * 2; attempt += 1) await drainOfflineWrites(failing);
+
+    expect(await readQueue()).toEqual([]);
+    expect(await readStockRefusals()).toEqual([
+      { clientRequestId: 'slip-key-0001', inspectionId: 'job-1', kind: 'WITHDRAWAL', named: [filter(2)], reason: `The phone tried ${QUEUE_ENTRY_MAX_ATTEMPTS} times and could not send it. If it is not in the job's list, record it again.`, at: expect.any(String) },
+    ]);
+    expect(await readAskRefusals()).toEqual([
+      { clientRequestId: 'ask-key-0001', placeName: 'Truck 1', named: ask.named, reason: `The phone tried ${QUEUE_ENTRY_MAX_ATTEMPTS} times and could not send it. If it is not in My asks, ask again.`, at: expect.any(String) },
+    ]);
+  });
+
+  it('writes nothing while it still has tries left', async () => {
+    await enqueueMutation(entryFor(slip()));
+    await drainOfflineWrites(failing);
+    expect(await readStockRefusals()).toEqual([]);
+    expect(await savedJobStockSlips('job-1')).toHaveLength(1);
+  });
+});
+
+describe('the screens, when the queue sends a slip with nobody watching (2026-12-14)', () => {
+  it('are told once the drain has sent or let go of a slip or an ask, and not for other writes', async () => {
+    const told = jest.fn();
+    const stop = subscribeToStockQueue(told);
+    try {
+      await enqueueMutation({ id: 'start:job-1', kind: 'job-start', payload: { inspectionId: 'job-1', startedAt: '2026-12-14T15:00:00.000Z' } });
+      await drainOfflineWrites(async () => ({}));
+      expect(told).not.toHaveBeenCalled();
+
+      await enqueueMutation(entryFor(slip()));
+      await drainOfflineWrites(async () => ({}));
+      expect(told).toHaveBeenCalledTimes(1);
+
+      // Refused later: the screen reads the refusal at once.
+      await enqueueMutation(entryFor(slip({ clientRequestId: 'slip-key-0002' })));
+      await drainOfflineWrites(async () => {
+        throw new ApiRefusalError('Only 1 of FLT-0003 is there.', 409, 'STOCK_NOT_ENOUGH');
+      });
+      expect(told).toHaveBeenCalledTimes(2);
+    } finally {
+      stop();
+    }
   });
 });

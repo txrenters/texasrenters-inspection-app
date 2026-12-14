@@ -26,6 +26,8 @@ export const jobStockSchema = z.object({
       placeId: z.string().nullable().default(null),
       reversed: z.boolean(),
       lines: z.array(itemSchema),
+      // 2026-12-14: the phone's own key for a slip it recorded, so one the phone still holds is not counted twice. Null for the office's, and from an older server.
+      clientRequestId: z.string().nullable().default(null),
     }),
   ),
   taken: z.array(itemSchema),

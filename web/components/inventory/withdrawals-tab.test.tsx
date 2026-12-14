@@ -148,6 +148,25 @@ describe('recording a withdrawal', () => {
   });
 });
 
+// A USB scanner types its code and then Enter (2026-12-14): in the Note that posted the slip.
+describe('Enter in the note', () => {
+  it('never posts the slip: posting is the button\'s', () => {
+    render(<WithdrawalsTab canWithdraw />);
+    pick('Who is taking it', 'Ana Sample');
+    pick('Taken from', 'Stockroom');
+    pick('Item 1', /FLT-0003/);
+    fireEvent.change(screen.getByLabelText('Quantity of Filter 20x25x1'), { target: { value: '2' } });
+    expect(postButton('Post withdrawal').disabled).toBe(false);
+
+    const note = screen.getByLabelText('Note');
+    fireEvent.change(note, { target: { value: 'FLT-0003' } });
+    // fireEvent answers false when the key's default -- the form's submit -- was stopped.
+    expect(fireEvent.keyDown(note, { key: 'Enter' })).toBe(false);
+    expect(fireEvent.keyDown(note, { key: 'a' })).toBe(true);
+    expect(post.mutateAsync).not.toHaveBeenCalled();
+  });
+});
+
 describe('scanning onto a slip (2026-11-19)', () => {
   const scan = (code: string) => {
     const field = screen.getByLabelText('Scan or type an item code');
@@ -260,6 +279,26 @@ describe('the latest slips', () => {
   it('says so when there are none yet', () => {
     render(<WithdrawalsTab canWithdraw={false} />);
     expect(screen.getByText('No slips yet')).toBeTruthy();
+  });
+
+  // One technician's slips (2026-12-14): the name came from their first slip, so one with none was "this technician".
+  it('names the technician from the office\'s technicians, even with no slips yet', () => {
+    render(<WithdrawalsTab canWithdraw technicianId="tech-ben" />);
+    expect(hooks.useStockSlips).toHaveBeenLastCalledWith(true, 'tech-ben');
+    expect(screen.getByRole('heading', { name: 'Latest slips of Ben Sample' })).toBeTruthy();
+    expect(screen.getByText('No slips yet')).toBeTruthy();
+  });
+
+  it('names the technician from a slip for somebody whose choices are not read', () => {
+    hooks.useStockSlipChoices.mockReturnValue({ isError: false, data: undefined });
+    hooks.useStockSlips.mockReturnValue({ isError: false, data: { slips: SLIPS } });
+    const { unmount } = render(<WithdrawalsTab canWithdraw={false} technicianId="tech-ana" />);
+    expect(screen.getByRole('heading', { name: 'Latest slips of Ana Sample' })).toBeTruthy();
+    unmount();
+
+    hooks.useStockSlips.mockReturnValue({ isError: false, data: { slips: [] } });
+    render(<WithdrawalsTab canWithdraw={false} technicianId="tech-ben" />);
+    expect(screen.getByRole('heading', { name: 'Latest slips of this technician' })).toBeTruthy();
   });
 });
 

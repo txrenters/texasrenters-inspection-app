@@ -40,9 +40,10 @@ import { useStockSlipChoices, useStockSlipEdits, useStockSlips, useTruckAsks } f
  * reversed, with a reason.
  *
  * The form says why a slip cannot be posted with the server's own sentence
- * (`stockSlipProblem`), from what is on hand in the place it leaves. It reads
- * when the tab opens and when the technician changes, and nothing here calls
- * anything billed.
+ * (`stockSlipProblem`), from what is on hand in the place it leaves. The form
+ * reads when the tab opens and when the technician changes; the latest slips
+ * are read again every 15 seconds while the tab is on screen, so a slip posted
+ * on the phone shows up. Nothing here calls anything billed.
  */
 
 /** Radix's Select has no empty value: this stands for "none chosen". */
@@ -75,11 +76,16 @@ export function WithdrawalsTab({
   /** Only this technician's slips: opened from "Materials used, by technician". */ technicianId?: string;
 }) {
   const slips = useStockSlips(true, technicianId || undefined);
-  const only = technicianId ? (slips.data?.slips.find((slip) => slip.technician?.id === technicianId)?.technician?.name ?? 'this technician') : null;
   const [reversing, setReversing] = useState<StockSlipRow | null>(null);
   // Asks from the trucks (2026-11-24): filling one starts the move form from it.
   const asks = useTruckAsks(true);
   const moveChoices = useStockSlipChoices(canWithdraw, null);
+  // The technician's name from the office's technicians, so one with no slips yet is still named (2026-12-14); a slip's name for who may not record.
+  const only = technicianId
+    ? (moveChoices.data?.technicians.find((technician) => technician.id === technicianId)?.name ??
+      slips.data?.slips.find((slip) => slip.technician?.id === technicianId)?.technician?.name ??
+      'this technician')
+    : null;
   const [start, setStart] = useState<SlipStart | null>(null);
   const [formKey, setFormKey] = useState(0);
   const [keeping, setKeeping] = useState<string | null>(null);
@@ -541,7 +547,18 @@ function SlipForm({ start, onPosted, onStop }: { start?: SlipStart | null; onPos
           <FieldLabel className="sr-only" htmlFor="slip-note">
             Note
           </FieldLabel>
-          <Input autoComplete="off" id="slip-note" maxLength={500} onChange={(event) => setNote(event.target.value)} placeholder="Note (optional)" value={note} />
+          <Input
+            autoComplete="off"
+            id="slip-note"
+            maxLength={500}
+            onChange={(event) => setNote(event.target.value)}
+            // A scanner types its code and then Enter (2026-12-14): Enter here never posts the slip. Posting is the button's.
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') event.preventDefault();
+            }}
+            placeholder="Note (optional)"
+            value={note}
+          />
         </Field>
       </div>
 

@@ -74,4 +74,13 @@ describe('a slip refused while the technician watches', () => {
     expect(await readStockRefusals()).toEqual([]);
     expect(await savedJobStockSlips('job-1')).toEqual([expect.objectContaining({ clientRequestId: 'slip-key-0001' })]);
   });
+
+  it('is not written down, and is kept to send again, when the server answers with a 500: it may have saved it (2026-12-14)', async () => {
+    mockRequestJson.mockRejectedValue(new ApiConnectionError('Internal server error', 'fault'));
+
+    await expect(new ApiStockRepository().record(slip)).rejects.toBeInstanceOf(QueuedOfflineError);
+
+    expect(await readStockRefusals()).toEqual([]);
+    expect(await savedJobStockSlips('job-1')).toEqual([expect.objectContaining({ clientRequestId: 'slip-key-0001' })]);
+  });
 });
