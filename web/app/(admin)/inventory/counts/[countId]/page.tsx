@@ -357,7 +357,8 @@ function Review({ count, everywhere }: { count: StockCountDetail; everywhere: bo
       {shown.length ? (
         <div className="overflow-x-auto rounded-xl border">
           <Table aria-label="Differences">
-            <TableHeader>
+            {/* `lg:static`, as on Reorder: a sticky header in this sideways scroll box lies over the first row. */}
+            <TableHeader className="lg:static">
               <TableRow>
                 <TableHead>Item</TableHead>
                 <TableHead className="text-right">Expected</TableHead>

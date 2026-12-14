@@ -69,13 +69,14 @@ export function PlacesTab({
   const { places: rows, technicians } = places.data;
 
   return (
-    <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
+    <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_20rem]">
       <section aria-labelledby="places-heading" className="grid gap-3">
         <h2 className="text-base font-semibold" id="places-heading">
           Places
         </h2>
         {rows.length ? (
           <DataTable
+            scrollSideways
             actions={
               canManage
                 ? (row) => (

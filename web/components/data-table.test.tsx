@@ -102,3 +102,41 @@ describe('a sortable column header', () => {
     expect(header()).toHaveAttribute('aria-sort', 'descending');
   });
 });
+
+/**
+ * A wide list beside a form ran under it, and at a 1024px window a wide list
+ * pushed the whole Inventory page sideways (2026-12-14). The list's own box
+ * scrolls instead -- and where it scrolls, the header must not be sticky: in a
+ * scroll box a sticky header is pushed down by the app bar's height and lies
+ * over the first row.
+ */
+describe('a list that scrolls sideways', () => {
+  const box = () => screen.getByRole('table').closest('[data-slot="table-container"]')!.parentElement!;
+  const head = () => screen.getByRole('table').querySelector('thead')!;
+
+  it('shrinks with its column below lg, and keeps the sticky header, by default', () => {
+    render(table());
+
+    expect(box().className).toContain('max-lg:min-w-0');
+    expect(box().className).toContain('overflow-clip');
+    expect(head().className).toContain('lg:sticky');
+  });
+
+  it('scrolls in its own box at every width, with a header that stays put', () => {
+    render(table({ scrollSideways: true }));
+
+    expect(box().className).toContain('min-w-0 overflow-x-auto');
+    expect(box().className).not.toContain('overflow-clip');
+    expect(head().className).toContain('lg:static');
+    expect(head().className).not.toContain('lg:sticky');
+  });
+
+  it('scrolls only up to xl, and pins its header from xl', () => {
+    render(table({ scrollSideways: 'below-xl' }));
+
+    expect(box().className).toContain('max-xl:overflow-x-auto');
+    expect(box().className).toContain('xl:overflow-clip');
+    expect(head().className).toContain('lg:static');
+    expect(head().className).toContain('xl:sticky');
+  });
+});

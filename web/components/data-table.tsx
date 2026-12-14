@@ -169,6 +169,7 @@ export function DataTable<Row>({
   selection,
   sort,
   className,
+  scrollSideways = false,
 }: {
   columns: Array<Column<Row>>;
   rows: Row[];
@@ -203,15 +204,39 @@ export function DataTable<Row>({
   /** Trailing per-row controls, rendered in a final unlabelled column. */
   actions?: (row: Row) => ReactNode;
   className?: string;
+  /**
+   * Scrolls sideways inside its own box (2026-12-14). `true`: at every width,
+   * for a list that sits beside a form -- wider than its column, it ran under
+   * the form, its last buttons out of reach. `'below-xl'`: up to 1279px, for a
+   * long list whose columns outgrow a 1024px window; its header still pins
+   * from `xl`. A scroll box keeps a sticky header from pinning (see `Table`),
+   * so the header does not stick where the box scrolls.
+   */
+  scrollSideways?: boolean | 'below-xl';
 }) {
   const pageIds = selection ? rows.map(rowKey) : [];
   const selectedOnPage = pageIds.filter((id) => selection?.selected.has(id)).length;
   const allSelected = pageIds.length > 0 && selectedOnPage === pageIds.length;
 
   return (
-    <div className={cn('bg-card overflow-clip rounded-xl border', className)}>
+    <div
+      className={cn(
+        'bg-card rounded-xl border',
+        // `max-lg:min-w-0`: below `lg` the table scrolls inside `Table`'s own
+        // box, but this one, in a grid or flex parent, kept its automatic
+        // minimum width -- the table's -- so a wide table pushed its whole
+        // page sideways instead, cards and filters with it (Inventory at
+        // 768-1000px, 2026-12-14).
+        scrollSideways === true
+          ? 'min-w-0 overflow-x-auto'
+          : scrollSideways === 'below-xl'
+            ? 'max-xl:min-w-0 max-xl:overflow-x-auto xl:overflow-clip'
+            : 'overflow-clip max-lg:min-w-0',
+        className,
+      )}
+    >
       <Table aria-label={label}>
-        <TableHeader>
+        <TableHeader className={scrollSideways === true ? 'lg:static' : scrollSideways === 'below-xl' ? 'lg:static xl:sticky' : undefined}>
           <TableRow className="hover:bg-transparent">
             {selection ? (
               <TableHead className="w-0 pr-0">

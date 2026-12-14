@@ -126,7 +126,10 @@ function ReorderList({ rows, words, canRequest }: { rows: ReorderRow[]; words: s
         <>
           <div className="overflow-x-auto rounded-xl border">
             <Table aria-label="Items to reorder">
-              <TableHeader>
+              {/* `lg:static`: in a box that scrolls sideways a sticky header is pushed
+                  down by the app bar's height and lies over the first row -- "1 item"
+                  to reorder showed no row on production (2026-12-14). See `Table`. */}
+              <TableHeader className="lg:static">
                 <TableRow>
                   {canRequest ? (
                     <TableHead className="w-10">

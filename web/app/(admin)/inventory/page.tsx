@@ -244,7 +244,8 @@ const STOCK_COLUMNS: Array<Column<StockItemRow>> = [
       </span>
     ),
   },
-  { key: 'company', header: 'Company', hideBelow: 'lg', cell: (row) => row.company?.name ?? EMPTY },
+  // `xl`, not `lg`: at a 1024px window the company's name pushed the page sideways (2026-12-14).
+  { key: 'company', header: 'Company', hideBelow: 'xl', cell: (row) => row.company?.name ?? EMPTY },
   { key: 'stockrooms', header: 'Storeroom', numeric: true, hideBelow: 'md', cell: (row) => formatCount(row.inStockrooms) },
   { key: 'vans', header: 'In trucks', numeric: true, hideBelow: 'md', cell: (row) => formatCount(row.inVans) },
   { key: 'onHand', header: 'On hand', numeric: true, cell: (row) => <span className="font-semibold">{formatCount(row.onHand)}</span> },
@@ -353,6 +354,8 @@ function StockTab({
 
       {rows.length ? (
         <DataTable
+          // Remove stock and Delete outgrow a 1024px window: the list scrolls in its own box until xl.
+          scrollSideways="below-xl"
           actions={
             canRemove || canDelete
               ? (row) => (

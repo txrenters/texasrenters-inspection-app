@@ -51,7 +51,7 @@ export function VendorsTab({ enabled, canManage }: { enabled: boolean; canManage
   const rows = all.filter((row) => !sought || `${row.name} ${row.contactName ?? ''} ${row.email ?? ''}`.toLowerCase().includes(sought));
 
   return (
-    <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
+    <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_20rem]">
       <section aria-labelledby="vendors-heading" className="grid gap-3">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <h2 className="text-base font-semibold" id="vendors-heading">
@@ -64,6 +64,7 @@ export function VendorsTab({ enabled, canManage }: { enabled: boolean; canManage
         </div>
         {rows.length ? (
           <DataTable
+            scrollSideways
             actions={
               canManage
                 ? (row) => (
