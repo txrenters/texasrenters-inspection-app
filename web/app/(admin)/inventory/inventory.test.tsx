@@ -563,3 +563,33 @@ describe('one item', () => {
     expect(screen.queryByRole('button', { name: /^Reverse/ })).toBeNull();
   });
 });
+
+// The office, 2026-12-14: "the printable qr should be put to the inventory stocks cause what we have to scan is those inventory stock".
+describe('printing labels from the Stock tab (2026-12-14)', () => {
+  it('opens the label page from a row with that item ticked, for anybody who sees the stock, and comes back', () => {
+    account.permissions = new Set(['inventory:read']);
+    render(<InventoryPage />);
+    const table = screen.getByRole('table', { name: 'Stock on hand' });
+    fireEvent.click(within(table).getByRole('button', { name: 'Print a label for BAT-9V' }));
+
+    expect(screen.getByRole('heading', { name: 'Print labels' })).toBeTruthy();
+    expect(screen.getByRole('checkbox', { name: 'Print BAT-9V' }).getAttribute('data-state')).toBe('checked');
+    expect(screen.getByRole('checkbox', { name: 'Print FLT-16251' }).getAttribute('data-state')).toBe('unchecked');
+    expect(screen.getByRole('button', { name: 'Print' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back to stock' }));
+    expect(screen.getByRole('table', { name: 'Stock on hand' })).toBeTruthy();
+  });
+
+  it('opens it with nothing ticked from the button above the list, and offers no label for an item switched off', () => {
+    url.state = { ...url.state, show: 'off' };
+    const { unmount } = render(<InventoryPage />);
+    expect(screen.queryByRole('button', { name: 'Print a label for OLD-1' })).toBeNull();
+    unmount();
+
+    url.state = { ...url.state, show: 'in-use' };
+    render(<InventoryPage />);
+    fireEvent.click(screen.getByRole('button', { name: 'Print labels' }));
+    expect(screen.getByText('Tick at least one item code.')).toBeTruthy();
+  });
+});

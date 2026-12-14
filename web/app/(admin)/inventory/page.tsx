@@ -1,7 +1,7 @@
 'use client';
 
 import { formatMoney, stockSummary, type StockCategoryRow, type StockItemRow } from '@texasrenters/shared';
-import { BoxesIcon, PencilIcon, TagsIcon } from 'lucide-react';
+import { BoxesIcon, PencilIcon, PrinterIcon, TagsIcon } from 'lucide-react';
 import { useState } from 'react';
 
 import { DataTable, DataTableSkeleton, type Column } from '@/components/data-table';
@@ -11,6 +11,7 @@ import { CategoryDialog, ItemDialog } from '@/components/inventory/inventory-dia
 import { StockImportDialog } from '@/components/inventory/stock-import';
 import { ItemCodesTab } from '@/components/inventory/item-codes-tab';
 import { PlacesTab } from '@/components/inventory/places-tab';
+import { PrintLabels } from '@/components/inventory/print-labels';
 import { DeleteItemDialog, RemoveStockDialog } from '@/components/inventory/remove-and-delete';
 import { InUseBadge, StockStatusBadge } from '@/components/inventory/stock-status';
 import { VendorsTab } from '@/components/inventory/vendors-tab';
@@ -283,6 +284,13 @@ function StockTab({
 }) {
   const [removing, setRemoving] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<StockItemRow | null>(null);
+  /**
+   * Labels are printed from here (2026-12-14): the stock is what gets a label
+   * and what the technician scans, and the office looked for printing on this
+   * tab. The ids ticked when the label page opens; null while it is closed.
+   */
+  const [printing, setPrinting] = useState<readonly string[] | null>(null);
+  if (printing) return <PrintLabels backLabel="Back to stock" items={items} onBack={() => setPrinting(null)} ticked={printing} />;
   if (!items.length)
     return (
       <EmptyState
@@ -350,30 +358,36 @@ function StockTab({
           <Label htmlFor="stock-search">Search items</Label>
           <Input id="stock-search" onChange={(event) => setState({ q: event.target.value })} placeholder="Code, name or category" type="search" value={state.q} />
         </div>
+        <Button disabled={!items.some((item) => item.active)} onClick={() => setPrinting([])} type="button" variant="outline">
+          <PrinterIcon aria-hidden="true" />
+          Print labels
+        </Button>
       </div>
 
       {rows.length ? (
         <DataTable
           // Remove stock and Delete outgrow a 1024px window: the list scrolls in its own box until xl.
           scrollSideways="below-xl"
-          actions={
-            canRemove || canDelete
-              ? (row) => (
-                  <>
-                    {canRemove && row.onHand > 0 ? (
-                      <Button aria-label={`Remove stock of ${row.code}`} onClick={() => setRemoving(row.id)} size="sm" variant="outline">
-                        Remove stock
-                      </Button>
-                    ) : null}
-                    {canDelete ? (
-                      <Button aria-label={`Delete ${row.code}`} className="border-destructive text-destructive hover:text-destructive" onClick={() => setDeleting(row)} size="sm" variant="outline">
-                        Delete
-                      </Button>
-                    ) : null}
-                  </>
-                )
-              : undefined
-          }
+          actions={(row) => (
+            <>
+              {/* Anybody who sees the stock may print its label: a label changes nothing. */}
+              {row.active ? (
+                <Button aria-label={`Print a label for ${row.code}`} onClick={() => setPrinting([row.id])} size="icon-sm" title="Print a label" variant="ghost">
+                  <PrinterIcon />
+                </Button>
+              ) : null}
+              {canRemove && row.onHand > 0 ? (
+                <Button aria-label={`Remove stock of ${row.code}`} onClick={() => setRemoving(row.id)} size="sm" variant="outline">
+                  Remove stock
+                </Button>
+              ) : null}
+              {canDelete ? (
+                <Button aria-label={`Delete ${row.code}`} className="border-destructive text-destructive hover:text-destructive" onClick={() => setDeleting(row)} size="sm" variant="outline">
+                  Delete
+                </Button>
+              ) : null}
+            </>
+          )}
           columns={STOCK_COLUMNS}
           label="Stock on hand"
           rowHref={(row) => `/inventory/items/${row.id}`}
@@ -384,7 +398,8 @@ function StockTab({
         <EmptyState description="No item matches what is chosen above." icon={BoxesIcon} title="Nothing to show" />
       )}
       <p className="text-muted-foreground text-xs">
-        On hand is added up from the movements and cannot be typed here. Open an item to enter its opening balance or reverse a movement. Remove stock takes it off the books with a reason.
+        On hand is added up from the movements and cannot be typed here. Open an item to enter its opening balance or reverse a movement. Remove stock takes it off the books with a reason. The printer
+        prints the item&apos;s label, the one a technician scans.
       </p>
       {removing ? <RemoveStockDialog itemId={removing} onClose={() => setRemoving(null)} /> : null}
       {deleting ? <DeleteItemDialog item={deleting} onClose={() => setDeleting(null)} /> : null}

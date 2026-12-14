@@ -2,12 +2,15 @@ import type { StockItemRow } from '@texasrenters/shared';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { PrintLabels } from './print-labels';
+import { LABEL_PAPER_KEY, PrintLabels } from './print-labels';
 import { ScanField, scannedItem } from './scan-field';
 
 /** Bar codes in the console (2026-11-19). Every item invented. */
 
-const download = vi.hoisted(() => ({ downloadLabels: vi.fn(async () => undefined) }));
+const download = vi.hoisted(() => ({
+  downloadLabels: vi.fn(async () => undefined),
+  printLabels: vi.fn(async (): Promise<'printing' | 'opened' | 'blocked'> => 'printing'),
+}));
 vi.mock('@/lib/item-labels/download-labels', () => download);
 
 const item = (over: Partial<StockItemRow> = {}): StockItemRow => ({
@@ -32,7 +35,11 @@ const item = (over: Partial<StockItemRow> = {}): StockItemRow => ({
 });
 const ITEMS = [item(), item({ id: 'item-battery', code: 'BAT-9V', name: 'Battery, 9 V' }), item({ id: 'item-old', code: 'OLD-0003', name: 'Discontinued filter', active: false })];
 
-beforeEach(() => download.downloadLabels.mockClear());
+beforeEach(() => {
+  download.downloadLabels.mockClear();
+  download.printLabels.mockClear();
+  window.localStorage.removeItem(LABEL_PAPER_KEY);
+});
 
 describe('a scan', () => {
   it('names an item by its whole code, forgiving capitals and spaces', () => {
@@ -83,7 +90,7 @@ describe('printing labels', () => {
   const mount = () => {
     const onBack = vi.fn();
     render(<PrintLabels items={ITEMS} onBack={onBack} />);
-    return { onBack, make: screen.getByRole('button', { name: 'Make the PDF' }) as HTMLButtonElement };
+    return { onBack, make: screen.getByRole('button', { name: 'Download PDF' }) as HTMLButtonElement };
   };
 
   it('offers the codes in use, and prints nothing until one is ticked', () => {
@@ -135,6 +142,43 @@ describe('printing labels', () => {
     expect(screen.getByText('Start at a label from 1 to 30.')).toBeTruthy();
     expect(make.disabled).toBe(true);
     expect(download.downloadLabels).not.toHaveBeenCalled();
+  });
+
+  /**
+   * Straight to the printer (the office, 2026-12-14: "connect it to printers
+   * avalable so they can print those QR from the office ... on sticker paper").
+   */
+  it('prints what was ticked straight away, and says to print at actual size', async () => {
+    mount();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Print BAT-9V' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Print' }));
+    await waitFor(() => expect(download.printLabels).toHaveBeenCalledWith([{ code: 'BAT-9V', name: 'Battery, 9 V', unit: 'pcs', copies: 1 }], 'SHEET', 1));
+    expect(download.downloadLabels).not.toHaveBeenCalled();
+    expect(await screen.findByText('Choose the printer with the label sheets in it, and print at actual size (100%).')).toBeTruthy();
+  });
+
+  it('offers the download when the browser will not open the print window', async () => {
+    download.printLabels.mockResolvedValueOnce('blocked');
+    mount();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Print BAT-9V' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Print' }));
+    expect(await screen.findByText('This browser would not open the print window. Use Download PDF and print the file.')).toBeTruthy();
+  });
+
+  it('opens from a Stock row with that item ticked, never one switched off, and says where it goes back to', () => {
+    const onBack = vi.fn();
+    render(<PrintLabels backLabel="Back to stock" items={ITEMS} onBack={onBack} ticked={['item-battery', 'item-old']} />);
+    expect(screen.getByText('1 item, 1 label')).toBeTruthy();
+    expect((screen.getByRole('checkbox', { name: 'Print BAT-9V' }) as HTMLButtonElement).getAttribute('data-state')).toBe('checked');
+    fireEvent.click(screen.getByRole('button', { name: 'Back to stock' }));
+    expect(onBack).toHaveBeenCalled();
+  });
+
+  it('keeps the paper last chosen for the next print', () => {
+    window.localStorage.setItem(LABEL_PAPER_KEY, 'ROLL');
+    mount();
+    expect(screen.queryByLabelText('Start at label')).toBeNull();
+    expect(screen.getByText('Label printer roll, one label a page (2.25 × 1.25 in)')).toBeTruthy();
   });
 
   it('says so when the PDF could not be made', async () => {
