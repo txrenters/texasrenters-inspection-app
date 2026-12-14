@@ -1,6 +1,6 @@
 'use client';
 
-import { JOBBER_JOB_STANDING_LABEL, type JobCosts, type JobberJobDetails } from '@texasrenters/shared';
+import { JOBBER_JOB_STANDING_LABEL, type JobberJobDetails } from '@texasrenters/shared';
 import { ExternalLinkIcon } from 'lucide-react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
@@ -8,7 +8,7 @@ import { Suspense, type ReactNode } from 'react';
 
 import { AddJobVisits } from '@/components/jobs/job-add-visits';
 import { JobExpenses } from '@/components/jobs/job-expenses';
-import { JobTimeEntries } from '@/components/jobs/job-time-entries';
+import { AppCosts, JobLabor } from '@/components/jobs/job-labor';
 import { BillingInvoices } from '@/components/jobs/jobber-billing';
 import { JobberNotes } from '@/components/jobs/jobber-notes';
 import { PageHeader } from '@/components/page-header';
@@ -20,7 +20,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { formatCurrency, formatDateTime, formatDay } from '@/lib/format';
 import { businessToday } from '@/lib/clock';
 import { useJobCosts } from '@/lib/job-cost-queries';
-import { STANDING_BADGE, jobTypeLabel, jobberClientHref, laborDuration, useJobberJob } from '@/lib/jobber-jobs';
+import { STANDING_BADGE, jobTypeLabel, jobberClientHref, useJobberJob } from '@/lib/jobber-jobs';
 
 /**
  * One Jobber job, laid out as Jobber's own job page (the office, 2026-12-02,
@@ -170,51 +170,7 @@ function JobView({ job }: { job: JobberJobDetails }) {
               <CardTitle>Labor</CardTitle>
             </CardHeader>
             <CardContent className="text-sm">
-              {!job.labor ? (
-                <p className="text-muted-foreground" role="status">
-                  The time tracked to this job could not be read from Jobber. {inJobber('See it in Jobber')}
-                </p>
-              ) : job.labor.length ? (
-                <div className="overflow-x-auto">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>Team</TableHead>
-                        <TableHead>Notes</TableHead>
-                        <TableHead>Date</TableHead>
-                        <TableHead className="text-right">Duration</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {job.labor.map((entry, index) => (
-                        <TableRow key={`${entry.startAt}-${index}`}>
-                          <TableCell className="font-medium">{entry.person ?? 'Somebody'}</TableCell>
-                          <TableCell className="max-w-64 whitespace-pre-line">{entry.note ?? ''}</TableCell>
-                          <TableCell className="whitespace-nowrap">
-                            {entry.date ? formatDay(entry.date, 'long') : '—'}
-                            {entry.startAt ? (
-                              <p className="text-muted-foreground">
-                                {entry.endAt ? `${formatDateTime(entry.startAt)} – ${formatDateTime(entry.endAt)}` : `Clocked in ${formatDateTime(entry.startAt)}`}
-                              </p>
-                            ) : null}
-                          </TableCell>
-                          <TableCell className="text-right tabular-nums">
-                            {entry.endAt || entry.seconds !== null ? laborDuration(entry.seconds) : 'On the clock'}
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </div>
-              ) : costs.data?.timeEntries.length ? null : (
-                <p className="text-muted-foreground">No time tracked to this job.</p>
-              )}
-              {/* Time added in this app (2026-12-10): kept here, never sent to Jobber. */}
-              <AppCosts costs={costs}>
-                {(data) => (
-                  <JobTimeEntries entries={data.timeEntries} jobberJobId={job.jobberJobId} people={data.people} visits={job.visits ?? []} />
-                )}
-              </AppCosts>
+              <JobLabor costs={costs} inJobber={inJobber} job={job} />
             </CardContent>
           </Card>
 
@@ -389,19 +345,6 @@ function JobView({ job }: { job: JobberJobDetails }) {
   );
 }
 
-/** This app's own entries for the job, once read; a line saying so when they could not be. */
-function AppCosts({ costs, children }: { costs: ReturnType<typeof useJobCosts>; children: (data: JobCosts) => ReactNode }) {
-  if (costs.isError)
-    return (
-      <p className="text-muted-foreground mt-2 text-xs" role="status">
-        What was added in this app could not be read.{' '}
-        <Button className="h-auto p-0 text-xs" onClick={() => void costs.refetch()} variant="link">
-          Try again
-        </Button>
-      </p>
-    );
-  return costs.data ? <div className="mt-3">{children(costs.data)}</div> : null;
-}
 
 function Sum({ label, children }: { label: string; children: ReactNode }) {
   return (

@@ -2186,6 +2186,9 @@ export class AdminService {
         jobberVisitTitle: true,
         jobberJobNumber: true,
         jobberVisitDetails: true,
+        // Its Jobber job (2026-12-15): the side panel reads that job's notes and
+        // time from Jobber, as the job's own page does.
+        jobberJobId: true,
         // The job it was booked in (2026-11-20): the header links to the job page.
         job: { select: { id: true, number: true, title: true } },
         // What the technician reported about those services at submission.
