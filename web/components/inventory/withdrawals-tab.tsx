@@ -453,7 +453,10 @@ function SlipForm({ start, onPosted, onStop }: { start?: SlipStart | null; onPos
           <Field>
             <FieldLabel htmlFor="slip-visit">For the visit</FieldLabel>
             <Select disabled={technicianId === NONE} onValueChange={setInspectionId} value={inspectionId}>
-              <SelectTrigger id="slip-visit">
+              {/* Fills its column and ends a long visit with "…": `w-fit` and no
+                  wrapping pushed the page sideways at a 1024px window, and a chosen
+                  visit's title and address is longer still (2026-12-14). */}
+              <SelectTrigger className="w-full min-w-0 *:data-[slot=select-value]:block *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:truncate" id="slip-visit">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>

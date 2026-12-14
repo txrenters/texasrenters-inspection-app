@@ -48,7 +48,7 @@ const firstType = (types: readonly LineType[]) => (types.find((type) => type.act
 const COLUMNS: Array<Column<StockItemRow>> = [
   { key: 'code', header: 'Item code', className: 'whitespace-nowrap', cell: (row) => <span className="font-mono font-semibold tabular-nums">{row.code}</span> },
   { key: 'name', header: 'Description', primary: true, cell: (row) => row.name },
-  { key: 'unit', header: 'Unit of measure', hideBelow: 'sm', cell: (row) => row.unit },
+  { key: 'unit', header: 'Unit of measure', hideBelow: 'sm', className: 'whitespace-normal', cell: (row) => row.unit },
   { key: 'type', header: 'Type', hideBelow: 'md', cell: (row) => row.lineType?.name ?? EMPTY },
   { key: 'price', header: 'Price', numeric: true, cell: (row) => (row.priceCents === null ? <span className="text-muted-foreground text-xs">No price</span> : formatMoney(row.priceCents)) },
   { key: 'category', header: 'Category', hideBelow: 'md', cell: (row) => row.category?.name ?? EMPTY },
@@ -222,7 +222,7 @@ export function ItemCodesTab({
   if (printing) return <PrintLabels items={items} onBack={() => setPrinting(false)} />;
 
   return (
-    <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
+    <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_20rem]">
       <section aria-labelledby="item-codes-heading" className="grid gap-3">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <h2 className="text-base font-semibold" id="item-codes-heading">
@@ -241,6 +241,7 @@ export function ItemCodesTab({
         </div>
         {rows.length ? (
           <DataTable
+            scrollSideways
             actions={
               canManage || canDelete
                 ? (row) => (

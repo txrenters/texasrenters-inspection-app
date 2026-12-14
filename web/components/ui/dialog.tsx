@@ -94,7 +94,9 @@ function DialogTitle({ className, ...props }: ComponentProps<typeof DialogPrimit
   return (
     <DialogPrimitive.Title
       data-slot="dialog-title"
-      className={cn('text-lg leading-none font-semibold', className)}
+      // `pr-6` keeps the title clear of the close cross, which sits in the top
+      // right corner over the header: a long title ran under it (2026-12-14).
+      className={cn('pr-6 text-lg leading-none font-semibold', className)}
       {...props}
     />
   );
