@@ -3078,18 +3078,39 @@ export function useAdminMutations() {
       },
     }),
     /**
+     * The title and date the report prints, corrected by the office with a
+     * reason (2026-12-15). Only the report changes: the visit and Jobber keep theirs.
+     */
+    updateReportDetails: useMutation({
+      mutationFn: ({
+        id,
+        ...input
+      }: {
+        id: string;
+        reportTitle?: string | null;
+        reportDate?: string | null;
+        reason: string;
+      }) =>
+        api<{ reportTitle: string | null; reportDate: string | null }>(
+          `/api/v1/admin/inspections/${id}/report-details`,
+          { method: 'PATCH', body: JSON.stringify(input) },
+        ),
+      onSuccess: (_data, variables) => refreshWorkflow(variables.id),
+    }),
+    /**
      * The office takes a photograph off an inspection, saying why. The file is
      * kept; the area's evidence and the history are what change.
      */
     removePhoto: useMutation({
-      mutationFn: ({ id, photoId, reason }: { id: string; areaId: string; photoId: string; reason: string }) =>
+      mutationFn: ({ id, photoId, reason }: { id: string; areaId?: string; photoId: string; reason: string }) =>
         api<{ removed: boolean }>(`/api/v1/admin/inspections/${id}/photos/${photoId}/remove`, {
           method: 'POST',
           body: JSON.stringify({ reason }),
         }),
       onSuccess: (_data, variables) => {
         refreshWorkflow(variables.id);
-        void client.invalidateQueries({ queryKey: keys.areaEvidence(variables.id, variables.areaId) });
+        if (variables.areaId)
+          void client.invalidateQueries({ queryKey: keys.areaEvidence(variables.id, variables.areaId) });
         void client.invalidateQueries({ queryKey: keys.areaEvidenceSummary(variables.id) });
       },
     }),
@@ -3103,7 +3124,8 @@ export function useAdminMutations() {
         idempotencyKey,
       }: {
         id: string;
-        areaId: string;
+        /** The area it is in, when the area's evidence is on screen to refresh. */
+        areaId?: string;
         photoId: string;
         reason: string;
         file: File;
@@ -3120,7 +3142,8 @@ export function useAdminMutations() {
       },
       onSuccess: (_data, variables) => {
         refreshWorkflow(variables.id);
-        void client.invalidateQueries({ queryKey: keys.areaEvidence(variables.id, variables.areaId) });
+        if (variables.areaId)
+          void client.invalidateQueries({ queryKey: keys.areaEvidence(variables.id, variables.areaId) });
         void client.invalidateQueries({ queryKey: keys.areaEvidenceSummary(variables.id) });
       },
     }),

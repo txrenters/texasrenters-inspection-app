@@ -44,6 +44,8 @@ import {
   type JobberBookingContext,
   type JobberBookingInput,
   type VisitServicesBooking,
+  type VisitServicesReport,
+  REPORTABLE_VISIT_SERVICES,
   isTbpVisit,
   jobAreaNotes,
   visitZone,
@@ -165,6 +167,7 @@ import type {
   FinalizeInspectionDto,
   InspectionFollowUpDto,
   OfficePhotoUploadDto,
+  InspectionReportDetailsDto,
   RemovePhotoDto,
   ReplacePhotoDto,
   InspectionListQueryDto,
@@ -2187,6 +2190,9 @@ export class AdminService {
         jobberVisitTitle: true,
         jobberJobNumber: true,
         jobberVisitDetails: true,
+        // The office's own title and date for the report (2026-12-15).
+        reportTitle: true,
+        reportDate: true,
         // The job it was booked in (2026-11-20): the header links to the job page.
         job: { select: { id: true, number: true, title: true } },
         // What the technician reported about those services at submission.
@@ -2363,6 +2369,8 @@ export class AdminService {
       occupancy: standing.occupancy,
       areaNotes: jobAreaNotes(roomsWrittenOn ?? []),
       officeNotes: (officeNotes ?? []).map(officeNoteView),
+      // The day alone, as the office picked it: a DATE serialises to midnight UTC.
+      reportDate: inspection.reportDate ? inspection.reportDate.toISOString().slice(0, 10) : null,
       scheduledInJobber: Boolean(jobberVisitId),
       jobberBooking: booking ? { status: booking.status, attempts: booking.attempts, lastError: booking.lastError, sentAt: booking.sentAt } : null,
       // Edits waiting for, or refused by, Jobber. A sent one is history.
@@ -4313,27 +4321,70 @@ export class AdminService {
    * reason it may not.
    *
    * A job's service photographs (AC filters, pest control) are answers to that
-   * job's checklist, which points at them by key: taken away here, the answer
-   * would read "still uploading" for good (2026-10-06). They stay.
+   * job's checklist, which points at them by id and key: taken away here, the
+   * answer would read "still uploading" for good (2026-10-06). So one is never
+   * removed; it may be replaced (the user, 2026-12-15: "Allow replace, refuse
+   * remove"), and `repointServiceAnswers` moves the answer onto the new one in
+   * the same write. `service` carries what that needs: the old photograph's key.
    */
-  private async removablePhoto(user: AuthenticatedUser, inspectionId: string, photoId: string) {
+  private async removablePhoto(
+    user: AuthenticatedUser,
+    inspectionId: string,
+    photoId: string,
+    mode: 'remove' | 'replace' = 'remove',
+  ) {
     await this.requireInspection(user.organizationId, inspectionId);
     const photo = await this.prisma.inspectionPhoto.findFirst({
       where: { id: photoId, inspectionId, organizationId: user.organizationId },
       select: {
         ...REMOVED_PHOTO_SELECT,
+        idempotencyKey: true,
         inspectionArea: { select: { propertyArea: { select: { name: true } } } },
       },
     });
     if (!photo) throw new ApplicationError(404, 'PHOTO_NOT_FOUND', 'Photo was not found.');
-    const { inspectionArea, ...record } = photo;
-    if (SERVICE_PHOTO_AREA_NAMES.has(inspectionArea.propertyArea?.name ?? ''))
+    const { inspectionArea, idempotencyKey, ...record } = photo;
+    const answersService = SERVICE_PHOTO_AREA_NAMES.has(inspectionArea.propertyArea?.name ?? '');
+    if (answersService && mode === 'remove')
       throw new ApplicationError(
         409,
         'SERVICE_PHOTO_NOT_REMOVABLE',
-        'This photo answers a job’s service checklist and cannot be removed or replaced here.',
+        'This photo answers a job’s service checklist and cannot be removed. Replace it instead.',
       );
-    return record;
+    return { record, service: answersService ? { idempotencyKey: idempotencyKey ?? null } : null };
+  }
+
+  /**
+   * Points the job's service answers that named the old photograph -- a filter
+   * register, pest control, flea treatment -- at the one that replaces it, by
+   * id and by key, inside the replacement's transaction. Left alone, an answer
+   * would look for a photograph that is no longer there.
+   */
+  private async repointServiceAnswers(
+    tx: Prisma.TransactionClient,
+    inspectionId: string,
+    old: { id: string; idempotencyKey: string | null },
+    replacement: { id: string; idempotencyKey: string },
+  ) {
+    const inspection = await tx.inspection.findUnique({ where: { id: inspectionId }, select: { servicesReport: true } });
+    const report = inspection?.servicesReport as VisitServicesReport | null | undefined;
+    if (!report) return 0;
+    let moved = 0;
+    const repoint = <Entry extends { photoId?: string | null; photoKey?: string | null }>(entry: Entry): Entry => {
+      const named = entry.photoId === old.id || (old.idempotencyKey !== null && entry.photoKey === old.idempotencyKey);
+      if (!named) return entry;
+      moved += 1;
+      return { ...entry, photoId: replacement.id, photoKey: replacement.idempotencyKey };
+    };
+    const services = { ...report.services };
+    for (const service of REPORTABLE_VISIT_SERVICES) {
+      const outcome = services[service];
+      if (outcome) services[service] = repoint(outcome);
+    }
+    const next: VisitServicesReport = { ...report, services, ...(report.filters ? { filters: report.filters.map(repoint) } : {}) };
+    if (moved)
+      await tx.inspection.update({ where: { id: inspectionId }, data: { servicesReport: next as unknown as Prisma.InputJsonValue } });
+    return moved;
   }
 
   /**
@@ -4378,6 +4429,61 @@ export class AdminService {
     });
   }
 
+  /**
+   * The office's title and date for the report (2026-12-15: "we should also be
+   * able to change the date, change the job title").
+   *
+   * The report's only (the user's decision, 2026-12-15): the Jobber visit, its
+   * title in Jobber, the day the console files the visit under and the
+   * timesheet all stay as they were, and nothing is sent to Jobber. The sync
+   * never writes these two, so a correction outlives it. Allowed at any stage,
+   * finished jobs included -- a finished job's report is what gets corrected --
+   * and every change is in the history with its reason and both values.
+   *
+   * A field left out stays as it is; null or empty puts back what the report
+   * printed before (the form's name, the day it was completed).
+   */
+  async updateReportDetails(user: AuthenticatedUser, inspectionId: string, input: InspectionReportDetailsDto) {
+    const existing = await this.prisma.inspection.findFirst({
+      where: { id: inspectionId, organizationId: user.organizationId },
+      select: { id: true, reportTitle: true, reportDate: true },
+    });
+    if (!existing) throw new ApplicationError(404, 'INSPECTION_NOT_FOUND', 'Inspection was not found.');
+    const dayOf = (value: Date | null) => (value ? value.toISOString().slice(0, 10) : null);
+    const before = { reportTitle: existing.reportTitle, reportDate: dayOf(existing.reportDate) };
+
+    const reportTitle =
+      input.reportTitle === undefined ? before.reportTitle : input.reportTitle?.trim().replace(/\s+/g, ' ') || null;
+    let reportDate = before.reportDate;
+    if (input.reportDate !== undefined) {
+      reportDate = input.reportDate || null;
+      if (reportDate) {
+        const parsed = new Date(`${reportDate}T00:00:00.000Z`);
+        // "2026-02-31" passes the pattern and rolls into March.
+        if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== reportDate)
+          throw new ApplicationError(400, 'REPORT_DATE_INVALID', 'That is not a day on the calendar.');
+        if (reportDate > businessDate())
+          throw new ApplicationError(400, 'REPORT_DATE_IN_FUTURE', 'A report cannot be dated after today.');
+      }
+    }
+    const after = { reportTitle, reportDate };
+    if (after.reportTitle === before.reportTitle && after.reportDate === before.reportDate) return after;
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.inspection.update({
+        where: { id: existing.id },
+        data: { reportTitle, reportDate: reportDate ? new Date(`${reportDate}T00:00:00.000Z`) : null },
+      });
+      await this.audit(tx, user, 'INSPECTION_REPORT_DETAILS_CHANGED', existing.id, {
+        reason: input.reason.trim(),
+        before,
+        after,
+      });
+    }, ADMIN_TRANSACTION_OPTIONS);
+    await this.cacheInvalidation?.publish({ type: 'inspection.changed', organizationId: user.organizationId });
+    return after;
+  }
+
   /** The office removes a photograph from an inspection, saying why. */
   async removePhoto(
     user: AuthenticatedUser,
@@ -4385,7 +4491,7 @@ export class AdminService {
     photoId: string,
     input: RemovePhotoDto,
   ) {
-    const photo = await this.removablePhoto(user, inspectionId, photoId);
+    const { record: photo } = await this.removablePhoto(user, inspectionId, photoId);
     await this.prisma.$transaction(
       (tx) => this.takePhotoOff(tx, user, inspectionId, photo, input.reason.trim(), null),
       ADMIN_TRANSACTION_OPTIONS,
@@ -4440,7 +4546,7 @@ export class AdminService {
       await this.requireInspection(user.organizationId, inspectionId);
       return already;
     }
-    const old = await this.removablePhoto(user, inspectionId, photoId);
+    const { record: old, service } = await this.removablePhoto(user, inspectionId, photoId, 'replace');
 
     const id = randomUUID();
     const storageKey = `${user.organizationId}/${inspectionId}/${old.inspectionAreaId}/photos/${id}${OFFICE_PHOTO_EXTENSIONS[file.mimetype] ?? '.jpg'}`;
@@ -4476,6 +4582,15 @@ export class AdminService {
           },
           select,
         });
+        // A service answer that named the old one names this one now.
+        const serviceAnswersMoved = service
+          ? await this.repointServiceAnswers(
+              tx,
+              inspectionId,
+              { id: old.id, idempotencyKey: service.idempotencyKey },
+              { id: created.id, idempotencyKey: input.idempotencyKey },
+            )
+          : null;
         await this.audit(tx, user, 'INSPECTION_PHOTO_ADDED_BY_OFFICE', inspectionId, {
           photoId: created.id,
           inspectionAreaId: old.inspectionAreaId,
@@ -4483,6 +4598,7 @@ export class AdminService {
           sha256,
           sizeBytes: file.size,
           replacesPhotoId: old.id,
+          ...(serviceAnswersMoved === null ? {} : { serviceAnswersMoved }),
         });
         await this.takePhotoOff(tx, user, inspectionId, old, reason, created.id);
         return created;

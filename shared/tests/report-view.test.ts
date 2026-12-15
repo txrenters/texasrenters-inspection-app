@@ -145,6 +145,25 @@ describe('inspection report view model', () => {
     expect(view.generatedLabel).toBe('July 23, 2026');
   });
 
+  it("prints the office's date and title for the report in place of the completion day and the form's name", () => {
+    // Completed the evening of the 15th; the office dates the report the 12th (2026-12-15).
+    const view = buildReportView(
+      report({
+        inspection: {
+          type: 'MOVE_OUT',
+          status: 'COMPLETED',
+          scheduledAt: '2026-12-15T00:00:00.000Z',
+          completedAt: '2026-12-16T01:30:00.000Z',
+          reportDate: '2026-12-12',
+          templateLabel: 'Move-out re-walk',
+        },
+      }),
+    );
+
+    expect(view.dateLabel).toBe('Completed December 12, 2026');
+    expect(view.templateLabel).toBe('Move-out re-walk');
+  });
+
   it('words comparison verdicts for a homeowner instead of echoing the enum', () => {
     const view = buildReportView(report({ rooms: [ROOM], findings: [FINDING] }));
 

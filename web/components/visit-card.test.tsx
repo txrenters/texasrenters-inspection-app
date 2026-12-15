@@ -1,8 +1,11 @@
 import type { AdminInspection } from '@texasrenters/shared';
 import { render, screen, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { VisitCard } from './visit-card';
+
+// The job photographs' viewer offers Replace by permission (2026-12-15); none here.
+vi.mock('@/lib/auth', () => ({ usePermissions: () => ({ has: () => false }) }));
 
 /**
  * The visit, on an inspection's page: when, who, how long, what it was for and

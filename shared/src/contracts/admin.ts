@@ -615,6 +615,13 @@ export interface AdminInspection {
    */
   jobberVisitTitle?: string | null;
   jobberVisitDetails?: string | null;
+  /**
+   * The office's own title and date for the report (2026-12-15), in place of
+   * the form's name and the day it was completed; null where it set none. The
+   * visit, Jobber and the timesheet keep theirs. `reportDate` is a day, "2026-12-15".
+   */
+  reportTitle?: string | null;
+  reportDate?: string | null;
   /** Jobber's number for the visit's job, "20625" (2026-11-06); null for one Jobber has not numbered or the sync has not seen. */
   jobberJobNumber?: string | null;
   /** Jobber's id for that job, on the lists: with it the number opens the job's page here. */
@@ -1153,9 +1160,15 @@ export interface PublicInspectionReport {
     /**
      * The name of the form the inspector worked from — "Exit Inspection" — as
      * distinct from the enum. Deployment-overridable, because this is the
-     * organisation's vocabulary.
+     * organisation's vocabulary. The office's own title for the report when
+     * it set one (2026-12-15).
      */
     templateLabel?: string | null;
+    /**
+     * The office's date for the report, "2026-12-15" (2026-12-15), printed in
+     * place of the day it was completed. Null where it set none.
+     */
+    reportDate?: string | null;
   };
   rooms: Array<{
     id: string;
@@ -1268,6 +1281,8 @@ export interface ComparisonReportSide {
   status: string;
   scheduledAt: string;
   completedAt?: string | null;
+  /** The office's date for this side's report, "2026-12-15"; printed in place of `completedAt`. */
+  reportDate?: string | null;
   inspector?: string | null;
   templateLabel?: string | null;
 }
