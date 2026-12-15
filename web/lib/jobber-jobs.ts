@@ -1,6 +1,12 @@
 'use client';
 
-import type { JobberClientDetails, JobberJobDetails, JobberJobList, JobberJobStanding } from '@texasrenters/shared';
+import type {
+  JobberClientDetails,
+  JobberJobDetails,
+  JobberJobList,
+  JobberJobStanding,
+  JobberPropertyClient,
+} from '@texasrenters/shared';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 
 import { api, queryString } from './api';
@@ -26,6 +32,22 @@ export const jobberClientHref = (jobberClientId: string) => `/jobs/jobber/client
  * One client's page: one request to this app an open, which reads Jobber at
  * most once in five minutes for that client. Kept as long here; not polled.
  */
+/**
+ * The Jobber clients linked to one property here, for its own page
+ * (2026-12-16). One request when the property's Jobs & billing tab is opened;
+ * the server reads this app's links only. Kept five minutes; not polled.
+ */
+export const usePropertyJobberClients = (propertyId: string) =>
+  useQuery({
+    queryKey: ['admin', 'jobber', 'property-clients', propertyId] as const,
+    queryFn: ({ signal }) =>
+      api<JobberPropertyClient[]>(`${JOBBER}/clients/for-property/${encodeURIComponent(propertyId)}`, { signal }),
+    enabled: Boolean(propertyId),
+    staleTime: 5 * 60_000,
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
+
 export const useJobberClient = (jobberClientId: string) =>
   useQuery({
     queryKey: ['admin', 'jobber', 'client', jobberClientId] as const,

@@ -1,6 +1,6 @@
 import type { JobberClientDetails } from '@texasrenters/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -19,7 +19,11 @@ const server = vi.hoisted(() => ({
   /** One visit as Jobber has it, for the Visit details window. Invented. */
   details: null as unknown,
 }));
-vi.mock('next/navigation', () => ({ useSearchParams: () => ({ get: (key: string) => (key === 'id' ? state.id : null) }) }));
+const router = vi.hoisted(() => ({ replace: vi.fn() }));
+vi.mock('next/navigation', () => ({
+  useSearchParams: () => ({ get: (key: string) => (key === 'id' ? state.id : null) }),
+  useRouter: () => router,
+}));
 vi.mock('@/lib/api', async (original) => ({
   ...(await original<Record<string, unknown>>()),
   api: async (path: string, init: { method?: string } = {}) => {
@@ -54,6 +58,8 @@ const client = (over: Partial<JobberClientDetails> = {}): JobberClientDetails =>
   properties: [
     { jobberPropertyId: 'property-1', address: '12 Sample St, Testville, TX 00000', buildingId: 'building-1' },
     { jobberPropertyId: 'property-2', address: '14 Sample St', buildingId: null },
+    // A second linked one: a client that is one property here goes to that property's page instead.
+    { jobberPropertyId: 'property-3', address: '16 Sample St', buildingId: 'building-3' },
   ],
   work: [
     { kind: 'JOB', jobberId: 'job/2==', number: '20992', title: 'Zone 2 - Move in inspection', status: null, standing: 'TODAY', date: '2026-12-04' },
@@ -87,6 +93,7 @@ beforeEach(() => {
   server.calls = [];
   server.client = client();
   server.refuse = null;
+  router.replace.mockClear();
   server.details = {
     jobberVisitId: 'v-1',
     title: '12 Sample St - Zone 2 - Move in inspection',
@@ -219,6 +226,27 @@ describe("one Jobber client's page", () => {
     expect(screen.getByText('No visit for this client is here yet.')).toBeTruthy();
     expect(screen.getByText('No notes on this client.')).toBeTruthy();
     expect(screen.getByRole('status').textContent).toContain('could not be read from Jobber');
+  });
+
+  /** The office, 2026-12-16: "why there are two propert detail? ... can we integrate together?" */
+  it("goes to the property's own page, on its Jobs & billing tab, for a client linked to one property here", async () => {
+    server.client = {
+      ...(server.client as JobberClientDetails),
+      properties: [
+        { jobberPropertyId: 'property-1', address: '12 Sample St, Testville, TX 00000', buildingId: 'building-1' },
+        { jobberPropertyId: 'property-2', address: '14 Sample St', buildingId: null },
+      ],
+    };
+    mount();
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith('/properties/building-1?tab=jobs'));
+    // The client's own page is not drawn on the way.
+    expect(screen.queryByRole('heading', { name: '12 Sample St' })).toBeNull();
+  });
+
+  it('stays on the client page for a client linked to no property, or to several', async () => {
+    mount();
+    expect(await screen.findByRole('heading', { name: '12 Sample St' })).toBeTruthy();
+    expect(router.replace).not.toHaveBeenCalled();
   });
 
   it('says so when no client is named, and asks the server nothing', () => {

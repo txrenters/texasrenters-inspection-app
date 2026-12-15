@@ -12,6 +12,7 @@ import {
   type DeletableDemoProperty,
 } from '@/components/demo-property-delete-dialog';
 import { FloorPlanManager } from '@/components/floor-plan-manager';
+import { PropertyJobberClient } from '@/components/jobs/property-jobber-client';
 import { PageHeader } from '@/components/page-header';
 import { Panel, SECTION_LABEL } from '@/components/panel';
 import { PropertyDetailsPanel } from '@/components/property-details-panel';
@@ -374,6 +375,7 @@ export default function PropertyDetailPage() {
         <TabsList>
           <TabsTrigger value="details">Details</TabsTrigger>
           <TabsTrigger value="floor-plan">Floor plan & areas</TabsTrigger>
+          <TabsTrigger value="jobs">Jobs & billing</TabsTrigger>
         </TabsList>
 
         <TabsContent className="mt-2" value="details">
@@ -446,6 +448,14 @@ export default function PropertyDetailPage() {
             canManage={permissions.has('properties:manage')}
             propertyId={item.id}
           />
+        </TabsContent>
+
+        {/*
+          The property's Jobber client, as the Jobber client page shows it
+          (2026-12-16: "can we integrate together?"). Read only when opened.
+        */}
+        <TabsContent className="mt-2" value="jobs">
+          <PropertyJobberClient propertyId={item.id} />
         </TabsContent>
       </Tabs>
       </RecordContent>

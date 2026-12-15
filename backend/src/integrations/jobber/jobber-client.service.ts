@@ -8,6 +8,7 @@ import {
   type JobberClientVisit,
   type JobberClientWork,
   type JobberNoteFile,
+  type JobberPropertyClient,
 } from '@texasrenters/shared';
 
 import { businessDate } from '../../common/business-day';
@@ -187,6 +188,32 @@ export class JobberClientService {
     if (this.remembered.size >= REMEMBERED) this.remembered.delete(this.remembered.keys().next().value!);
     this.remembered.set(key, { at: now.getTime(), details });
     return details;
+  }
+
+  /**
+   * The Jobber clients the office linked to one property here, for that
+   * property's own page (2026-12-16). One read of this app's links; nothing is
+   * asked of Jobber. A landlord's client named twice is listed once.
+   */
+  async forProperty(organizationId: string, buildingId: string): Promise<JobberPropertyClient[]> {
+    const links = await withTenant(organizationId, () =>
+      this.prisma.jobberPropertyLink.findMany({
+        where: {
+          organizationId,
+          propertywareBuildingId: buildingId,
+          status: JobberLinkStatus.LINKED,
+          jobberClientId: { not: null },
+        },
+        orderBy: { jobberClientName: 'asc' },
+        take: 20,
+        select: { jobberClientId: true, jobberClientName: true },
+      }),
+    );
+    const clients = new Map<string, JobberPropertyClient>();
+    for (const link of links)
+      if (link.jobberClientId && !clients.has(link.jobberClientId))
+        clients.set(link.jobberClientId, { jobberClientId: link.jobberClientId, name: link.jobberClientName?.trim() || null });
+    return [...clients.values()];
   }
 
   /** Everything this app holds for the client. Seven reads of its own database; nothing is asked of Jobber. */

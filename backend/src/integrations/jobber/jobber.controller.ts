@@ -178,6 +178,13 @@ export class JobberIntegrationController {
     return this.clients.details(request.user.organizationId, id);
   }
 
+  /** The clients linked to one property here, for its own page (2026-12-16). Reads this app only. */
+  @Get('clients/for-property/:buildingId')
+  @RequirePermissions('inspections:read')
+  clientsForProperty(@Req() request: AuthenticatedRequest, @Param('buildingId', ParseUUIDPipe) buildingId: string) {
+    return this.clients.forProperty(request.user.organizationId, buildingId);
+  }
+
   /*
    * The Schedule's visit windows (2026-12-01): the team, the schedule, the
    * title and instructions, done, deleted. Each is the whole new value for one

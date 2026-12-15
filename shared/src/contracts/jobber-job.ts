@@ -288,3 +288,14 @@ export interface JobberClientDetails {
   balance: number;
   readAt: string;
 }
+
+/**
+ * A Jobber client the office linked to one property here, for that property's
+ * own page (the office, 2026-12-16, with the client page beside the property
+ * page: "can we integrate together? because we are removing jobber as we
+ * speak"). Read from this app's links; nothing is asked of Jobber.
+ */
+export interface JobberPropertyClient {
+  jobberClientId: string;
+  name: string | null;
+}

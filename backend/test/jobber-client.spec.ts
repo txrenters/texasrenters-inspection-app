@@ -214,3 +214,34 @@ describe("one client's page", () => {
     expect(bare).toMatchObject({ name: null, phones: [], emails: [], notes: [], properties: [], work: [], visits: [], invoices: [], payments: [], lifetimeValue: 0, balance: 0 });
   });
 });
+
+/** The office, 2026-12-16: "can we integrate together? because we are removing jobber as we speak". */
+describe("a property's clients, for its own page", () => {
+  const BUILDING = '20000000-0000-4000-8000-000000000001';
+
+  it('lists each linked client once, from this app alone', async () => {
+    const { service, prisma, client } = setup();
+    prisma.jobberPropertyLink.findMany.mockResolvedValueOnce([
+      { jobberClientId: 'client-1', jobberClientName: ' 12 Sample St ' },
+      { jobberClientId: 'client-1', jobberClientName: '12 Sample St' },
+      { jobberClientId: 'client-2', jobberClientName: null },
+    ]);
+    await expect(service.forProperty(ORG, BUILDING)).resolves.toEqual([
+      { jobberClientId: 'client-1', name: '12 Sample St' },
+      { jobberClientId: 'client-2', name: null },
+    ]);
+    expect(prisma.jobberPropertyLink.findMany.mock.calls[0]![0].where).toEqual({
+      organizationId: ORG,
+      propertywareBuildingId: BUILDING,
+      status: 'LINKED',
+      jobberClientId: { not: null },
+    });
+    expect(client.request).not.toHaveBeenCalled();
+  });
+
+  it('is an empty list for a property nobody has linked', async () => {
+    const { service, prisma } = setup();
+    prisma.jobberPropertyLink.findMany.mockResolvedValueOnce([]);
+    await expect(service.forProperty(ORG, BUILDING)).resolves.toEqual([]);
+  });
+});
