@@ -68,6 +68,12 @@ describe('what is worth telling the office', () => {
     ).toMatchObject({ tone: 'advice', message: expect.stringMatching(/all the time/) });
   });
 
+  it('does not ask an Android phone for "all the time", which its build has no longer', () => {
+    expect(
+      trackingProblem({ ...healthy, platform: 'android', backgroundPermission: 'UNKNOWN' }),
+    ).toBeNull();
+  });
+
   it('says so when positions are piling up on the phone', () => {
     expect(trackingProblem({ ...healthy, queuedFixes: 57 })?.message).toMatch(/57 positions/);
   });

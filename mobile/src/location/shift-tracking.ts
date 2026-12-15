@@ -464,11 +464,17 @@ async function beginShiftTracking(): Promise<ShiftStartResult> {
    * updates started on screen with background updates allowed, with its blue
    * indicator showing. Both are exactly how this task runs.
    *
-   * It is still worth having, and still asked for: with it, iOS relaunches a
-   * recording the system ended, and Android can restart the service after the
-   * system kills it. The app says so in Settings when it is missing.
+   * On iPhone it is still worth having, and still asked for: with it, iOS
+   * relaunches a recording the system ended. The app says so in Settings when
+   * it is missing.
+   *
+   * Not on Android, where the build no longer declares it (2026-12-16). It
+   * never restarted anything there: expo-location starts the service only with
+   * the app on screen, whatever was granted. Declaring it cost a Google Play
+   * review of background location for nothing, and asking for a permission
+   * the manifest does not have throws.
    */
-  await Location.requestBackgroundPermissionsAsync().catch(() => undefined);
+  if (Platform.OS === 'ios') await Location.requestBackgroundPermissionsAsync().catch(() => undefined);
 
   if (await startBackgroundUpdates()) return { started: true, mode: 'BACKGROUND' };
 

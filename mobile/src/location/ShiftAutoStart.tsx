@@ -1,9 +1,12 @@
-import { useEffect } from 'react';
+import * as Location from 'expo-location';
+import { useEffect, useState } from 'react';
 import { AppState } from 'react-native';
 
 import { renewSessionAhead } from '../auth/session';
+import { LocationNoticeSheet } from '../components/LocationNoticeSheet';
 import { useCurrentUser } from '../features/queries';
 import { usePreferencesStore } from '../stores/preferences.store';
+import { needsLocationNotice } from './location-consent';
 import { reportTracking } from './location-status';
 import { ensureShiftTracking, startShiftTracking, stopShiftTracking } from './shift-tracking';
 
@@ -45,16 +48,43 @@ const RECHECK_INTERVAL_MS = 2 * 60_000;
 export function ShiftAutoStart() {
   const user = useCurrentUser();
   const paused = usePreferencesStore((state) => state.locationPaused);
+  const noticeSeen = usePreferencesStore((state) => state.locationNoticeSeen);
+  const setNoticeSeen = usePreferencesStore((state) => state.setLocationNoticeSeen);
+  const setPaused = usePreferencesStore((state) => state.setLocationPaused);
+
+  // Whether location is already allowed, read once: `null` until it is known.
+  // A phone that has allowed it is never shown the notice (there is no prompt
+  // for it to come before), so the technicians already recording carry on.
+  const [allowed, setAllowed] = useState<boolean | null>(null);
+  // The back button puts the notice off until the app is next opened.
+  const [putOff, setPutOff] = useState(false);
+  useEffect(() => {
+    let current = true;
+    void Location.getForegroundPermissionsAsync()
+      .then((permission) => permission.granted)
+      .catch(() => false)
+      .then((granted) => {
+        if (current) setAllowed(granted);
+      });
+    return () => {
+      current = false;
+    };
+  }, []);
 
   // A session is enough. The repository refuses anyone who is not a technician
   // and signs them straight back out, so there is no second role check to make
   // here — and writing one anyway would imply this file is the thing keeping
   // administrators from being tracked, which it is not.
   const signedIn = Boolean(user.data);
-  const shouldTrack = signedIn && !paused;
+  // Nothing asks for location before the notice has been read: Google Play
+  // requires the app to say what it records first (2026-12-16). Recording waits
+  // until the permission has been read, and then for the notice when it is due.
+  const noticeDue = allowed !== null && needsLocationNotice(noticeSeen, allowed);
+  const ready = allowed !== null && !noticeDue;
+  const shouldTrack = signedIn && !paused && ready;
 
   useEffect(() => {
-    if (!shouldTrack) {
+    if (!signedIn || paused) {
       // Covers pausing, and signing out. Safe when nothing was ever started.
       void stopShiftTracking().then(() => {
         // Said when it is the technician's own pause, so the office reads a
@@ -64,6 +94,10 @@ export function ShiftAutoStart() {
       });
       return;
     }
+    // Waiting for the permission to be read, or for the notice to be answered.
+    // Nothing is stopped meanwhile: a recording that survived the app being
+    // swiped away keeps going while this settles.
+    if (!ready) return;
 
     // Failures are already reasons rather than throws, and there is nobody to
     // tell at startup: the technician did not ask for this and has no dialogue
@@ -76,7 +110,7 @@ export function ShiftAutoStart() {
       // service running for somebody who is no longer using the app.
       void stopShiftTracking();
     };
-  }, [shouldTrack, signedIn]);
+  }, [ready, paused, signedIn]);
 
   /**
    * Keep the recording alive, and the session with enough life to send from a
@@ -116,5 +150,17 @@ export function ShiftAutoStart() {
     };
   }, [shouldTrack]);
 
-  return null;
+  return (
+    <LocationNoticeSheet
+      visible={signedIn && !paused && noticeDue && !putOff}
+      onContinue={() => setNoticeSeen(true)}
+      onNotNow={() => {
+        // A real answer: recording is paused, which the office sees, and the
+        // switch in Settings turns it back on (asking for location then).
+        setPaused(true);
+        setNoticeSeen(true);
+      }}
+      onPutOff={() => setPutOff(true)}
+    />
+  );
 }

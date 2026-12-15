@@ -74,6 +74,8 @@ jest.mock('expo-task-manager', () => ({
 // A getter, not the object itself: the factory runs when the module under test
 // is imported, before `mockAppState` has been initialised.
 jest.mock('react-native', () => ({
+  // An object the tests change, made here because the factory runs before
+  // anything declared above it has been initialised.
   Platform: { OS: 'android' },
   AppState: {
     get currentState() {
@@ -218,16 +220,34 @@ describe('starting a shift', () => {
     expect(mockWatchPosition).not.toHaveBeenCalled();
   });
 
-  it('still asks for "all the time", which lets the phone restart a recording it closed', async () => {
-    await startShiftTracking();
+  describe('on iPhone', () => {
+    const mockPlatform = (jest.requireMock('react-native') as { Platform: { OS: string } }).Platform;
+    beforeEach(() => {
+      mockPlatform.OS = 'ios';
+    });
+    afterEach(() => {
+      mockPlatform.OS = 'android';
+    });
 
-    expect(mockRequestBackground).toHaveBeenCalled();
+    it('still asks for "all the time", which lets iOS relaunch a recording it ended', async () => {
+      await startShiftTracking();
+
+      expect(mockRequestBackground).toHaveBeenCalled();
+    });
+
+    it('does not let a failing "all the time" request stop the shift', async () => {
+      mockRequestBackground.mockRejectedValue(new Error('activity result lost'));
+
+      await expect(startShiftTracking()).resolves.toEqual({ started: true, mode: 'BACKGROUND' });
+    });
   });
 
-  it('does not let a failing "all the time" request stop the shift', async () => {
-    mockRequestBackground.mockRejectedValue(new Error('activity result lost'));
-
+  it('never asks Android for "all the time", which its build no longer declares', async () => {
+    // Asked for, the manifest-less permission throws; and Google Play would
+    // review background location for a permission that restarted nothing.
     await expect(startShiftTracking()).resolves.toEqual({ started: true, mode: 'BACKGROUND' });
+
+    expect(mockRequestBackground).not.toHaveBeenCalled();
   });
 
   it('watches in the foreground only when the task cannot start at all', async () => {
