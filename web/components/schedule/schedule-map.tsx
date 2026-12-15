@@ -13,10 +13,12 @@ import { visitsByProperty } from '@/lib/day-visits';
 import { formatScheduledDate } from '@/lib/format';
 import { useMapAssignments, usePropertyLocations } from '@/lib/queries';
 import { dayOfMonth, peopleOf, sortVisits, statusGroup, technicianKey, visitName, weekdayOf } from '@/lib/schedule-calendar';
+import { draftClock, useScheduleDraft } from '@/lib/schedule-draft';
 import { useHoveredVisit } from '@/lib/schedule-hover';
 import { cn } from '@/lib/utils';
 
 import { useHeightToScreenBottom } from './panel-height';
+import { PersonDisc } from './person-disc';
 
 type Point = [number, number];
 type Path = Point[];
@@ -250,8 +252,18 @@ export function ScheduleMap({
     [pointed, pointedFrom],
   );
   const ringed = useMemo(() => (pointed ? new Set([pointed.id]) : null), [pointed]);
+  // The work being typed into the small window (2026-12-15): where it would be, whatever day is shown.
+  const draft = useScheduleDraft();
+  const draftPlace = draft ? (positions.get(draft.buildingId) ?? null) : null;
   // Everything pinned is framed, not only what an arrow reaches: a visit nobody is on is on the day too.
-  const framed = useMemo(() => dayProperties.map((place): Point => [place.latitude, place.longitude]), [dayProperties]);
+  // The draft with them, so the address is seen against the day's routes.
+  const framed = useMemo(
+    () => [
+      ...dayProperties.map((place): Point => [place.latitude, place.longitude]),
+      ...(draftPlace ? [[draftPlace.latitude, draftPlace.longitude] as Point] : []),
+    ],
+    [dayProperties, draftPlace],
+  );
   // As tall as the room under it: its foot was off the bottom of the screen until the page was scrolled.
   // The map is told of each new height as it is set: it redraws to its box only when asked.
   const fit = useRef<(() => void) | null>(null);
@@ -268,6 +280,8 @@ export function ScheduleMap({
         // Always a column of its own beside the calendar, down to the bottom of the screen -- never under the AI suggestions card.
         'lg:sticky lg:top-[calc(var(--app-header-height)+1rem)] lg:h-[var(--panel-height,calc(100svh-var(--app-header-height)-2rem))]',
       )}
+      // A click on the map leaves the small window open: the map is what its address is being looked at on.
+      data-keeps-new-work=""
       ref={panel}
     >
       {/* The day and whose arrows are drawn, above the map: below it, the
@@ -307,6 +321,15 @@ export function ScheduleMap({
                 : `Finding ${focus.label}…`}
           </span>
         ) : null}
+        {draft ? (
+          <span className={draftPlace ? 'text-heading font-medium' : 'text-warning'} data-testid="draft-on-map" role="status">
+            {draftPlace
+              ? `New work at ${draft.label} · ${draftLabel(draft)}${draft.person ? ` · ${draft.person}` : ''}`
+              : locations.data
+                ? `${draft.label} has no place on the map yet`
+                : `Finding ${draft.label}…`}
+          </span>
+        ) : null}
         {unplaced ? (
           <span className="text-muted-foreground">
             {unplaced} on the calendar {unplaced === 1 ? 'is' : 'are'} not on the map: no place for {unplaced === 1 ? 'it' : 'them'} yet
@@ -322,6 +345,9 @@ export function ScheduleMap({
         >
           <ArrowsLayer runs={runs} suggested={suggested} />
           <PointTo place={pointed} points={framed} />
+          {/* After the suggestion's, so an address just chosen is brought into view with the day. */}
+          <PointTo place={draftPlace} points={framed} />
+          {draft && draftPlace ? <DraftMark label={draftLabel(draft)} person={draft.person} place={draftPlace} /> : null}
           {hovered && hoveredPlace ? (
             <HoverMark
               done={hovered.done}
@@ -444,6 +470,49 @@ export function HoverMark({ place, label, done }: { place: PropertyPosition; lab
           }
         >
           {done ? <CheckIcon aria-hidden className="size-3" /> : null}
+          {label}
+        </span>
+      </span>
+    </Marker>
+  );
+}
+
+/** "Tue 15 6:45 AM", "Wed 16 Anytime": the draft's own day and time, as Jobber labels its pin. */
+const draftLabel = (draft: { date: string; startTime: string | null }) =>
+  `${weekdayOf(draft.date)} ${dayOfMonth(draft.date)} ${draftClock(draft.startTime)}`;
+
+/**
+ * Jobber's pin for the work being typed into its small window (the office,
+ * 2026-12-15, with Jobber's map: "it shows the icon in map ... when i change
+ * the date the icon stays"): the person's initials on a disc where the address
+ * is, and a label over it with the form's day and time. Not one of the day's
+ * pins -- nothing is saved yet -- so it is drawn over them, takes no click,
+ * and has no arrow: it is beside the routes, to be compared with them.
+ */
+export function DraftMark({ place, label, person }: { place: PropertyPosition; label: string; person: string | null }) {
+  const { current: map } = useMap();
+  const { under, side } = hoverLabelPlace(
+    map ? map.project([place.longitude, place.latitude]) : null,
+    map ? map.getContainer().clientWidth : 0,
+  );
+  return (
+    <Marker anchor="center" latitude={place.latitude} longitude={place.longitude} style={{ zIndex: 130, pointerEvents: 'none' }}>
+      <span className="pointer-events-none relative block size-8" data-draft-mark={place.id}>
+        {/* The pin's own colours, not the theme's, as the hover mark's are. */}
+        <span
+          className="absolute inset-0 flex items-center justify-center rounded-full"
+          style={{ background: '#d9f5cf', border: '2px solid #3f6f3c', boxShadow: '0 0 0 2px rgba(0,0,0,0.35)' }}
+        >
+          <PersonDisc className="size-6 text-[10px]" name={person} />
+        </span>
+        <span
+          className={cn(
+            'absolute rounded-sm px-1.5 py-0.5 text-[11px] leading-4 font-medium whitespace-nowrap shadow-md',
+            under ? 'top-full mt-1' : 'bottom-full mb-1',
+            side === 'left' ? 'left-0' : side === 'right' ? 'right-0' : 'left-1/2 -translate-x-1/2',
+          )}
+          style={{ border: '1px solid #3f6f3c', background: '#d9f5cf', color: '#234a21' }}
+        >
           {label}
         </span>
       </span>

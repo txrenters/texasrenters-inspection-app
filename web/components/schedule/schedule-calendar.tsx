@@ -35,6 +35,7 @@ import {
   useScheduleEdits,
 } from '@/lib/jobber-visit-changes';
 import { droppedClock, reorderedVisits } from '@/lib/schedule-drag';
+import { createDraftStore, ScheduleDraftContext } from '@/lib/schedule-draft';
 import { createHoverStore, ScheduleHoverContext } from '@/lib/schedule-hover';
 import { jobberDayQuery } from '@/lib/queries';
 import {
@@ -69,7 +70,7 @@ import { cn } from '@/lib/utils';
 
 import { AiSuggestionsButton, AiSuggestionsCard } from './ai-suggestions-card';
 import { CalendarVisit, PersonDisc, personOf } from './calendar-visit';
-import { NewWorkGround } from './new-work-popover';
+import { NewWorkGround, NewWorkHost } from './new-work-popover';
 import { ScheduleMap } from './schedule-map';
 import { UnassignedButton, UnassignedPanel } from './unassigned-panel';
 
@@ -224,6 +225,8 @@ export function ScheduleCalendar({
   const mapOn = map && canMap;
   // Which card the pointer is on, for the map to mark. Its own store, so a hover draws the mark and not the calendar.
   const [hoverStore] = useState(createHoverStore);
+  // The work being typed into the small window, for the map (2026-12-15). Only the map reads it.
+  const [draftStore] = useState(createDraftStore);
   const suggestionsOn = suggestions && canSuggest && !unassigned;
   const unassignedOn = unassigned && canSuggest;
   const cardOn = suggestionsOn || unassignedOn;
@@ -287,9 +290,13 @@ export function ScheduleCalendar({
     <ScheduleEditsContext.Provider value={scheduleEdits}>
       {/* Only while the map is on: with nothing to mark, a card writes nowhere. */}
       <ScheduleHoverContext.Provider value={mapOn ? hoverStore : null}>
+      <ScheduleDraftContext.Provider value={draftStore}>
+      {/* The small window is held here, above the days, so it stays while another day is shown (2026-12-15). */}
+      <NewWorkHost>
       <h1 className="sr-only">Schedule</h1>
       <div className="flex flex-col gap-3 pb-4">
-        <div className="flex flex-wrap items-center gap-2">
+        {/* Going to another day, or changing a filter, leaves the small window open. */}
+        <div className="flex flex-wrap items-center gap-2" data-keeps-new-work="">
           <MonthTitlePicker anchor={anchor} onPick={(date) => onChange({ anchor: date })} />
           <div className="flex items-center gap-1">
             <Button
@@ -483,6 +490,8 @@ export function ScheduleCalendar({
           />
         ) : null}
       </div>
+      </NewWorkHost>
+      </ScheduleDraftContext.Provider>
       </ScheduleHoverContext.Provider>
     </ScheduleEditsContext.Provider>
   );

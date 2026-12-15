@@ -13,7 +13,19 @@ import {
 } from '@texasrenters/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { CheckIcon, DownloadIcon, GripHorizontalIcon, PlusIcon, XIcon } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type ComponentProps, type MouseEvent, type PointerEvent } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+  type MouseEvent,
+  type PointerEvent,
+  type ReactNode,
+} from 'react';
 import { toast } from 'sonner';
 
 import type { NewJobPrefill } from '@/components/jobs/new-job-context';
@@ -33,6 +45,7 @@ import { useScheduleEdits } from '@/lib/jobber-visit-changes';
 import { propertyOptionLabel } from '@/lib/property-label';
 import { api } from '@/lib/api';
 import { keys, usePropertyOptions, useUnits, useWorkOrderOptions } from '@/lib/queries';
+import { useDraftPlace } from '@/lib/schedule-draft';
 import { useCreateScheduleItem, useScheduleAssignees } from '@/lib/schedule-items';
 import {
   inspectionTypesOfLines,
@@ -46,12 +59,100 @@ import { useDebouncedValue } from '@/lib/use-debounced-value';
 import { cn } from '@/lib/utils';
 
 import { COMING_NEXT } from './edit-visit-dialog';
-import { POPUP_EDGE_PX, SCROLLED_AWAY, keptOnScreen, popupSide, useScrolledAway } from './popup-placement';
+import { POPUP_EDGE_PX, keptOnScreen, popupSide } from './popup-placement';
 import { PersonDisc } from './person-disc';
 
 interface Person {
   id: string;
   name: string;
+}
+
+/** What a click on a ground asks the Schedule's one window for. */
+interface NewWorkRequest {
+  date: string;
+  person: Person | null;
+  /** Where on the screen the click was: the window opens beside that point. */
+  at: Offset;
+  onNewJob: (date: string, technicianId?: string | null, more?: NewJobPrefill) => void;
+}
+
+/** Opens the Schedule's small window. Null where no Schedule holds one: a ground is then a plain cell. */
+const NewWorkHostContext = createContext<((request: NewWorkRequest) => void) | null>(null);
+
+/**
+ * Where a click outside the small window leaves it open: the map, the
+ * Schedule's own toolbar, and any list or window opened from them. The window
+ * is for comparing an address against a day's routes, so moving the map or
+ * going to another day must not throw away what was typed.
+ */
+const KEEPS_NEW_WORK = '[data-keeps-new-work], [data-slot="popover-content"], [role="menu"], [role="listbox"], [role="dialog"]';
+
+/**
+ * The Schedule's one small window (the office, 2026-12-15, with Jobber's
+ * beside it: "when i change the date the icon stays"). It was a part of the
+ * column that was clicked, so it went when the column did -- which is each
+ * time another day is shown. Held here, above the days, it stays open while
+ * the office goes from day to day and looks at the map, with everything typed
+ * in it and the form's own day unchanged, as Jobber's does.
+ *
+ * It opens at the click, is never taller than the screen has room for
+ * (2026-12-07), and closes on Save, its Close, Escape, or a click elsewhere on
+ * the calendar.
+ */
+export function NewWorkHost({ children }: { children: ReactNode }) {
+  const [request, setRequest] = useState<NewWorkRequest | null>(null);
+  const [open, setOpen] = useState(false);
+  // How far the window has been dragged from where it opened.
+  const [moved, setMoved] = useState<Offset>(NOT_MOVED);
+  // Which side of the click the window is on: settled as it opens, and kept while it closes.
+  const [side, setSide] = useState<'right' | 'bottom'>('bottom');
+  // Each opening is a new form: what was typed in the last one is not carried into it.
+  const [opening, setOpening] = useState(0);
+  const openAt = useCallback((next: NewWorkRequest) => {
+    setRequest(next);
+    setMoved(NOT_MOVED);
+    setSide(popupSide());
+    setOpening((count) => count + 1);
+    setOpen(true);
+  }, []);
+
+  return (
+    <NewWorkHostContext.Provider value={openAt}>
+      {children}
+      <Popover onOpenChange={setOpen} open={open}>
+        <PopoverAnchor asChild>
+          {/* The place that was clicked, on the screen: the days under it come and go. */}
+          <span aria-hidden className="pointer-events-none fixed size-0" style={{ left: request?.at.x ?? 0, top: request?.at.y ?? 0 }} />
+        </PopoverAnchor>
+        <PopoverContent
+          align="start"
+          aria-label="New work"
+          className="relative flex max-h-(--radix-popover-content-available-height) w-[19rem] flex-col p-3"
+          collisionPadding={POPUP_EDGE_PX}
+          onInteractOutside={(event) => {
+            if ((event.target as HTMLElement | null)?.closest?.(KEEPS_NEW_WORK)) event.preventDefault();
+          }}
+          side={side}
+          sideOffset={8}
+          style={{ left: moved.x, top: moved.y }}
+        >
+          <MoveHandle moved={moved} onMove={setMoved} />
+          {open && request ? (
+            <NewWorkForm
+              date={request.date}
+              key={opening}
+              onDone={() => setOpen(false)}
+              onNewJob={(more) => {
+                setOpen(false);
+                request.onNewJob(more.date ?? request.date, more.technicianId ?? null, more);
+              }}
+              person={request.person}
+            />
+          ) : null}
+        </PopoverContent>
+      </Popover>
+    </NewWorkHostContext.Provider>
+  );
 }
 
 /**
@@ -63,10 +164,8 @@ interface Person {
  * for somebody who may make work; otherwise it is the plain cell it was, and a
  * click on the ground does nothing, as before.
  *
- * The window opens at the click (2026-12-07), not at the column's corner, and
- * is never taller than the screen has room for: it stood under the whole
- * column, so low on the screen it opened upwards with its tabs, Close and
- * handle off the top.
+ * The window itself is the Schedule's (`NewWorkHost`), not this cell's: the
+ * ground only says where it was clicked, for which day and whom.
  */
 export function NewWorkGround({
   date,
@@ -87,75 +186,32 @@ export function NewWorkGround({
   onNewJob: (date: string, technicianId?: string | null, more?: NewJobPrefill) => void;
 }) {
   const mode = useScheduleEdits();
-  const [open, setOpen] = useState(false);
-  // How far the window has been dragged from where it opened.
-  const [moved, setMoved] = useState<Offset>(NOT_MOVED);
-  // Where on the ground the click was: the window opens beside that point.
-  const [at, setAt] = useState<Offset>(NOT_MOVED);
-  const point = useRef<HTMLSpanElement>(null);
-  const away = useScrolledAway(point, open);
-  // Which side of the click the window is on: settled as it opens, and kept while it closes.
-  const [side, setSide] = useState<'right' | 'bottom'>('bottom');
-  if (mode === 'off' || !enabled)
+  const openAt = useContext(NewWorkHostContext);
+  if (mode === 'off' || !enabled || !openAt)
     return (
       <div className={className} onClick={onClick} {...props}>
         {children}
       </div>
     );
 
+  const person = technician?.id ? { id: technician.id, name: technician.name } : null;
   const onGround = (event: MouseEvent<HTMLDivElement>) => {
     onClick?.(event);
     // A visit, a button, or anything inside a window that opened from one is not the ground.
     if ((event.target as HTMLElement).closest('button, a, input, textarea, [role="button"], [role="dialog"], [role="alertdialog"]'))
       return;
-    // Each opening starts at the place that was clicked.
-    const ground = event.currentTarget.getBoundingClientRect();
-    setAt({ x: event.clientX - ground.left, y: event.clientY - ground.top });
-    setMoved(NOT_MOVED);
-    setSide(popupSide());
-    setOpen(true);
+    openAt({ date, person, at: { x: event.clientX, y: event.clientY }, onNewJob });
   };
-  const person = technician?.id ? { id: technician.id, name: technician.name } : null;
 
   return (
-    <Popover onOpenChange={setOpen} open={open}>
-      <div
-        aria-label={`${person ? person.name : 'Unassigned'}, ${formatScheduledDate(date)}: click empty space to add work`}
-        className={cn(className, 'relative min-h-16 cursor-cell pb-8')}
-        onClick={onGround}
-        {...props}
-      >
-        {children}
-        <PopoverAnchor asChild>
-          <span aria-hidden className="pointer-events-none absolute size-0" ref={point} style={{ left: at.x, top: at.y }} />
-        </PopoverAnchor>
-      </div>
-      <PopoverContent
-        align="start"
-        aria-label="New work"
-        className={cn(
-          'relative flex max-h-(--radix-popover-content-available-height) w-[19rem] flex-col p-3',
-          away && SCROLLED_AWAY,
-        )}
-        collisionPadding={POPUP_EDGE_PX}
-        side={side}
-        sideOffset={8}
-        style={{ left: moved.x, top: moved.y }}
-      >
-        <MoveHandle moved={moved} onMove={setMoved} />
-        {open ? (
-          <NewWorkForm
-            date={date}
-            onDone={() => setOpen(false)}
-            onNewJob={(more) => {
-              setOpen(false);
-              onNewJob(more.date ?? date, more.technicianId ?? null, more);
-            }}
-            person={person}
-          />
-        ) : null}
-      </PopoverContent>
-    </Popover>
+    <div
+      aria-label={`${person ? person.name : 'Unassigned'}, ${formatScheduledDate(date)}: click empty space to add work`}
+      className={cn(className, 'relative min-h-16 cursor-cell pb-8')}
+      onClick={onGround}
+      {...props}
+    >
+      {children}
+    </div>
   );
 }
 
@@ -398,6 +454,15 @@ function JobForm({
     if (!pending.order || taken.current === pending.order.id) return;
     taken.current = pending.order.id;
     void importWorkOrder(pending.order);
+  });
+
+  // Where it would be, for the map beside the calendar (2026-12-15).
+  useDraftPlace({
+    buildingId: propertyId || null,
+    label: selectedProperty?.addressLine1 ?? selectedProperty?.name ?? null,
+    date: day,
+    startTime,
+    person: technician?.name ?? null,
   });
 
   const units = useUnits(propertyId);
@@ -729,6 +794,14 @@ function RequestForm({ date, person, onDone }: { date: string; person: Person | 
   const [pressed, setPressed] = useState(false);
 
   const propertyId = property?.id ?? '';
+  // Where it would be, for the map beside the calendar (2026-12-15).
+  useDraftPlace({
+    buildingId: propertyId || null,
+    label: property?.addressLine1 ?? property?.name ?? null,
+    date: day,
+    startTime,
+    person: technician?.name ?? null,
+  });
   const units = useUnits(propertyId);
   const activeUnits = units.data?.items?.filter((unit) => unit.isActive) ?? [];
   // The one unit is the unit, and none is the whole property; of several, the one chosen here.
@@ -1169,6 +1242,14 @@ function ItemForm({
   const [problem, setProblem] = useState<string | null>(null);
   const task = kind === 'TASK';
   const words = task ? 'Instructions' : 'Details';
+  // A task with an address is somewhere on the map too (2026-12-15); an event has none.
+  useDraftPlace({
+    buildingId: task ? (place?.id ?? null) : null,
+    label: place?.addressLine1 ?? place?.name ?? null,
+    date: day,
+    startTime,
+    person: team.length === 1 ? team[0]!.name : null,
+  });
 
   const save = () => {
     setProblem(null);

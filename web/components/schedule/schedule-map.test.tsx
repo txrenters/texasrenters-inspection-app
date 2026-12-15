@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { createDraftStore, ScheduleDraftContext } from '@/lib/schedule-draft';
 import { createHoverStore, ScheduleHoverContext } from '@/lib/schedule-hover';
 
 import { bearing, dayRuns, hoverLabelPlace, joinedOutOfView, pinsOf, runArrows, ScheduleMap } from './schedule-map';
@@ -470,5 +471,40 @@ describe("Jobber's pins", () => {
   it('leaves out a cancelled visit and one with no place', () => {
     const pins = pinsOf([visit('b-1', { status: 'CANCELLED' }), visit(null)]);
     expect(pins.size).toBe(0);
+  });
+});
+
+/** The office, 2026-12-15, with Jobber's map: "it shows the icon in map ... when i change the date the icon stays". */
+describe('the work being typed into the small window (2026-12-15)', () => {
+  const draft = { buildingId: 'b-far', label: '9 Far Rd', date: '2026-12-15', startTime: '06:45', person: 'Ada Lane' };
+
+  it("pins the address with the form's own day, time and person, on whatever day the map shows, and lets go when the window does", () => {
+    const store = createDraftStore();
+    const { container } = render(<ScheduleDraftContext.Provider value={store}>{mapOf()}</ScheduleDraftContext.Provider>);
+    expect(container.querySelector('[data-draft-mark]')).toBeNull();
+
+    act(() => store.set(draft));
+    expect(container.querySelector('[data-draft-mark]')?.getAttribute('data-draft-mark')).toBe('b-far');
+    expect(screen.getByText('Tue 15 6:45 AM')).toBeTruthy();
+    expect(screen.getByTestId('draft-on-map').textContent).toBe('New work at 9 Far Rd · Tue 15 6:45 AM · Ada Lane');
+    // Beside the day's routes, not one of its pins: nothing is saved yet.
+    expect(seen.portfolio?.properties.map((property) => property.id)).not.toContain('b-far');
+
+    // The form's day changes: the label follows it, the map's own day does not.
+    act(() => store.set({ ...draft, date: '2026-12-16', startTime: null, person: null }));
+    expect(screen.getByText('Wed 16 Anytime')).toBeTruthy();
+
+    act(() => store.set(null));
+    expect(container.querySelector('[data-draft-mark]')).toBeNull();
+    expect(screen.queryByTestId('draft-on-map')).toBeNull();
+  });
+
+  it('says so for an address with no place on the map, and asks no provider where it is', () => {
+    const store = createDraftStore();
+    const { container } = render(<ScheduleDraftContext.Provider value={store}>{mapOf()}</ScheduleDraftContext.Provider>);
+    act(() => store.set({ ...draft, buildingId: 'b-unknown' }));
+    expect(container.querySelector('[data-draft-mark]')).toBeNull();
+    expect(screen.getByTestId('draft-on-map').textContent).toBe('9 Far Rd has no place on the map yet');
+    expect(seen.routesRead).toBe(0);
   });
 });

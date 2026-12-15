@@ -10,10 +10,11 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ScheduleEditsContext } from '@/lib/jobber-visit-changes';
+import { ScheduleDraftContext, createDraftStore } from '@/lib/schedule-draft';
 import { PendingWorkOrderProvider } from '@/lib/pending-work-order';
 import { ITEM_TYPE, calendarRows, dayColumns, statusGroup, typeKeyOf } from '@/lib/schedule-calendar';
 
-import { NewWorkGround } from './new-work-popover';
+import { NewWorkGround, NewWorkHost } from './new-work-popover';
 import { forgetPhotos } from '@/components/area-evidence/photo-cache';
 
 import { ScheduleItemPopup, durationWords, trackedTimeWords } from './schedule-item-popup';
@@ -109,25 +110,55 @@ URL.revokeObjectURL = vi.fn();
 /** The work order the Schedule is holding for "Create job", if any, and its letting go. */
 const holding = { order: null as unknown, clear: vi.fn() };
 
+/** What the open form is telling the map, as the map would read it. */
+let drafts = createDraftStore();
+
+/** The ground under the Schedule's one window, as the calendar holds them; `shown` false is another day's columns. */
+function Ground({ mode, enabled, shown = true }: { mode: JobberScheduleEdits; enabled: boolean; shown?: boolean }) {
+  return (
+    <PendingWorkOrderProvider value={holding as never}>
+      <ScheduleEditsContext.Provider value={mode}>
+        <ScheduleDraftContext.Provider value={drafts}>
+          <NewWorkHost>
+            <div data-keeps-new-work="">
+              <button type="button">Next day</button>
+            </div>
+            {shown ? (
+              <NewWorkGround
+                data-testid="ground"
+                date="2026-12-01"
+                enabled={enabled}
+                onNewJob={newJob}
+                technician={{ id: ADA, name: 'Ada Lane' }}
+              >
+                <button type="button">A visit card</button>
+              </NewWorkGround>
+            ) : null}
+          </NewWorkHost>
+        </ScheduleDraftContext.Provider>
+      </ScheduleEditsContext.Provider>
+    </PendingWorkOrderProvider>
+  );
+}
+
 function mountGround(mode: JobberScheduleEdits, enabled = true) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  return render(
+  drafts = createDraftStore();
+  const view = render(
     <QueryClientProvider client={client}>
-      <PendingWorkOrderProvider value={holding as never}>
-      <ScheduleEditsContext.Provider value={mode}>
-        <NewWorkGround
-          data-testid="ground"
-          date="2026-12-01"
-          enabled={enabled}
-          onNewJob={newJob}
-          technician={{ id: ADA, name: 'Ada Lane' }}
-        >
-          <button type="button">A visit card</button>
-        </NewWorkGround>
-      </ScheduleEditsContext.Provider>
-      </PendingWorkOrderProvider>
+      <Ground enabled={enabled} mode={mode} />
     </QueryClientProvider>,
   );
+  return {
+    ...view,
+    /** Another day is shown: the columns that were clicked are gone. */
+    showAnotherDay: () =>
+      view.rerender(
+        <QueryClientProvider client={client}>
+          <Ground enabled={enabled} mode={mode} shown={false} />
+        </QueryClientProvider>,
+      ),
+  };
 }
 
 const openOn = async (tab: 'Job' | 'Request' | 'Task' | 'Event') => {
@@ -393,6 +424,42 @@ describe('the ground of a column', () => {
     fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(within(window_).getByRole('alert').textContent).toMatch(/switched off on this server/));
     expect(writes()).toEqual([]);
+  });
+
+  /** The office, 2026-12-15, with Jobber's map: "it shows the icon in map ... when i change the date the icon stays". */
+  it("tells the map where the address chosen is, with the form's own day, time and person, and nothing once it is closed", async () => {
+    mountGround('live');
+    const window_ = await openOn('Job');
+    expect(drafts.get()).toBeNull();
+    await pickProperty(window_);
+    await waitFor(() =>
+      expect(drafts.get()).toEqual({ buildingId: 'p1', label: '12 Sample St', date: '2026-12-01', startTime: null, person: 'Ada Lane' }),
+    );
+    // The label follows the form, not the day the calendar shows.
+    fireEvent.click(within(window_).getByRole('checkbox', { name: 'Anytime' }));
+    fireEvent.change(within(window_).getByLabelText('Start time'), { target: { value: '06:45' } });
+    await waitFor(() => expect(drafts.get()).toMatchObject({ startTime: '06:45' }));
+    // No request was made for any of it: the map already knows where the property is.
+    expect(writes()).toEqual([]);
+
+    fireEvent.click(within(window_).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(drafts.get()).toBeNull());
+  });
+
+  it('stays open, with what was typed, while another day is shown and the toolbar is used', async () => {
+    const view = mountGround('live');
+    const window_ = await openOn('Job');
+    await pickProperty(window_);
+    fireEvent.change(within(window_).getByPlaceholderText('Title'), { target: { value: 'Fix the gate latch' } });
+
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Next day' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next day' }));
+    view.showAnotherDay();
+    expect(screen.queryByTestId('ground')).toBeNull();
+
+    const still = screen.getByRole('dialog', { name: 'New work' });
+    expect((within(still).getByPlaceholderText('Title') as HTMLInputElement).value).toBe('Fix the gate latch');
+    expect(drafts.get()).toMatchObject({ buildingId: 'p1', date: '2026-12-01' });
   });
 
   /** The office, 2026-12-16: "i dont want to synch jobber with this test ... i wanna just this modal". */
