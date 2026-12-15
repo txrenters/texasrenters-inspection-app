@@ -28,9 +28,19 @@ import { useAdminMutations } from '@/lib/queries';
 export function PropertyGeofenceCard({
   propertyId,
   geofence,
+  demo = false,
 }: {
   propertyId: string;
   geofence: AdminPropertyGeofence;
+  /**
+   * A demo property (the office, 2026-12-15, testing the timesheet from
+   * outside Texas: "can i use my current location? ... i just want to check
+   * the time if it is legit counting"). It has no real address to be at, so it
+   * can be put where whoever is testing is now -- the browser's own position,
+   * asked for once on the click -- and their phone is then "at the property".
+   * Never offered on a real property: its place decides what somebody is paid.
+   */
+  demo?: boolean;
 }) {
   const { has } = usePermissions();
   const canChange = has('properties:manage');
@@ -53,6 +63,42 @@ export function PropertyGeofenceCard({
   const unchanged =
     numbers.enter === geofence.enterRadiusMeters && numbers.exit === geofence.exitRadiusMeters;
   const busy = setPropertyGeofence.isPending || clearPropertyGeofence.isPending;
+  const [locating, setLocating] = useState(false);
+  /** The browser is asked where it is, once; that becomes the demo property's place for time. */
+  const putHere = () => {
+    setFailed(null);
+    setSaved(null);
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setFailed('This browser cannot say where it is.');
+      return;
+    }
+    setLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        setLocating(false);
+        const latitude = Number(position.coords.latitude.toFixed(6));
+        const longitude = Number(position.coords.longitude.toFixed(6));
+        const within = Math.round(position.coords.accuracy);
+        setPropertyGeofence.mutate(
+          { propertyId, enterRadiusMeters: numbers.enter, exitRadiusMeters: numbers.exit, latitude, longitude },
+          {
+            onSuccess: () =>
+              setSaved(
+                `This demo property is now where you are (the browser was sure to within ${within}m). ${
+                  within > numbers.enter ? 'That is wider than the arrival distance: raise it, or the phone may read as outside. ' : ''
+                }A phone here with its shift on counts as on site.`,
+              ),
+            onError: (error) => setFailed(error instanceof Error ? error.message : 'It did not save.'),
+          },
+        );
+      },
+      (error) => {
+        setLocating(false);
+        setFailed(error.code === error.PERMISSION_DENIED ? 'The browser was not allowed to say where it is.' : 'The browser could not say where it is.');
+      },
+      { enableHighAccuracy: true, timeout: 20_000, maximumAge: 0 },
+    );
+  };
 
   // No margin of its own: the page spaces its sections, and a card that also
   // pushed itself down left a double gap above it (console-development).
@@ -184,6 +230,13 @@ export function PropertyGeofenceCard({
           ) : null}
         </div>
 
+        {demo && canChange ? (
+          <div>
+            <Button disabled={Boolean(problem) || busy || locating} onClick={putHere} size="sm" variant="outline">
+              {locating ? 'Finding where you are…' : 'Put this demo property where I am now'}
+            </Button>
+          </div>
+        ) : null}
         {problem && canChange ? <p className="text-warning text-xs">{problem}</p> : null}
         {failed ? <p className="text-destructive text-xs">{failed}</p> : null}
         {!problem && saved ? <p className="text-muted-foreground text-xs">{saved}</p> : null}

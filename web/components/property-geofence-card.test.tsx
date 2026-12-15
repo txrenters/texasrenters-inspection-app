@@ -126,3 +126,51 @@ describe('who may change it', () => {
     expect(screen.queryByRole('button', { name: /Save/ })).not.toBeInTheDocument();
   });
 });
+
+/** The office, 2026-12-15, testing from outside Texas: "can i use my current location?" */
+describe('a demo property, put where whoever is testing is', () => {
+  const here = (accuracy: number) =>
+    vi.stubGlobal('navigator', {
+      ...navigator,
+      geolocation: {
+        getCurrentPosition: (done: (position: unknown) => void) =>
+          done({ coords: { latitude: 14.5995123456, longitude: 120.9842123456, accuracy } }),
+      },
+    });
+
+  it('is never offered on a real property', () => {
+    mount();
+    expect(screen.queryByRole('button', { name: /where I am now/ })).not.toBeInTheDocument();
+  });
+
+  it("asks the browser once and saves that place with the property's distances", () => {
+    here(18);
+    render(<PropertyGeofenceCard demo geofence={ON_DEFAULTS} propertyId="prop-1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Put this demo property where I am now' }));
+
+    expect(mutations.setPropertyGeofence.mutate).toHaveBeenCalledTimes(1);
+    expect(mutations.setPropertyGeofence.mutate.mock.calls[0]![0]).toEqual({
+      propertyId: 'prop-1',
+      enterRadiusMeters: 40,
+      exitRadiusMeters: 60,
+      latitude: 14.599512,
+      longitude: 120.984212,
+    });
+    vi.unstubAllGlobals();
+  });
+
+  it('says so when the browser will not say where it is, and saves nothing', () => {
+    vi.stubGlobal('navigator', {
+      ...navigator,
+      geolocation: {
+        getCurrentPosition: (_done: unknown, failed: (error: unknown) => void) => failed({ code: 1, PERMISSION_DENIED: 1 }),
+      },
+    });
+    render(<PropertyGeofenceCard demo geofence={ON_DEFAULTS} propertyId="prop-1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Put this demo property where I am now' }));
+
+    expect(screen.getByText('The browser was not allowed to say where it is.')).toBeInTheDocument();
+    expect(mutations.setPropertyGeofence.mutate).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+});

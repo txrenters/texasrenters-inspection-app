@@ -401,7 +401,7 @@ export default function PropertyDetailPage() {
           */}
           {item.geofence ? (
             <div className="mt-4">
-              <PropertyGeofenceCard geofence={item.geofence} propertyId={item.id} />
+              <PropertyGeofenceCard demo={isDemoProperty(item)} geofence={item.geofence} propertyId={item.id} />
             </div>
           ) : null}
 
