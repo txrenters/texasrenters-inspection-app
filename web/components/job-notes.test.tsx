@@ -20,6 +20,8 @@ vi.mock('@/lib/auth', () => ({
   }),
 }));
 vi.mock('@/lib/queries', () => ({ useOfficeNoteMutations: () => mutations }));
+const jobber = vi.hoisted(() => ({ read: vi.fn() }));
+vi.mock('@/lib/jobber-jobs', () => ({ useJobberJob: (id: string) => jobber.read(id) }));
 
 const report: VisitServicesReport = {
   services: {
@@ -63,6 +65,8 @@ beforeEach(() => {
   mutations.add.mutate.mockReset();
   mutations.edit.mutate.mockReset();
   mutations.remove.mutate.mockReset();
+  jobber.read.mockReset();
+  jobber.read.mockReturnValue({ isLoading: false, isError: false, data: undefined, error: null, refetch: vi.fn() });
 });
 
 describe('the Notes section', () => {
@@ -224,5 +228,49 @@ describe('office notes', () => {
     fireEvent.click(dialog.getByRole('button', { name: 'Delete note' }));
 
     expect(mutations.remove.mutate.mock.calls[0]?.[0]).toBe('n-1');
+  });
+});
+
+describe('the notes written in Jobber', () => {
+  it('reads nothing from Jobber for a job that has no Jobber job', () => {
+    show();
+    expect(jobber.read).not.toHaveBeenCalled();
+    expect(screen.queryByRole('region', { name: 'Written in Jobber' })).toBeNull();
+  });
+
+  it('shows each note on the Jobber job with who wrote it', () => {
+    jobber.read.mockReturnValue({
+      isLoading: false,
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+      data: {
+        url: 'https://jobber.example/jobs/1',
+        notes: [{ message: 'Gate code changed, tenant let me in.', createdAt: '2026-12-14T16:00:00.000Z', author: 'Sam Field', files: [] }],
+        notesTotal: 1,
+        noteFiles: [],
+      },
+    });
+    show({ jobberJobId: 'job-1' });
+    expect(jobber.read).toHaveBeenCalledWith('job-1');
+    const written = group('Written in Jobber');
+    expect(within(written).getByText('Gate code changed, tenant let me in.')).toBeTruthy();
+    expect(within(written).getByText('Sam Field')).toBeTruthy();
+  });
+
+  it('says why when Jobber could not be read, with a way to try again', () => {
+    const refetch = vi.fn();
+    jobber.read.mockReturnValue({
+      isLoading: false,
+      isError: true,
+      data: undefined,
+      error: new Error('Job pages from Jobber are paused until tomorrow. Open the job in Jobber.'),
+      refetch,
+    });
+    show({ jobberJobId: 'job-1' });
+    const written = group('Written in Jobber');
+    expect(within(written).getByText(/paused until tomorrow/)).toBeTruthy();
+    fireEvent.click(within(written).getByRole('button', { name: 'Try again' }));
+    expect(refetch).toHaveBeenCalled();
   });
 });

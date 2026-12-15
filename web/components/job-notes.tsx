@@ -26,10 +26,13 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
+import { JobberRead, jobberLink } from '@/components/jobs/inspection-job-time';
+import { JobberNotes } from '@/components/jobs/jobber-notes';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { useAuth, usePermissions } from '@/lib/auth';
 import { formatDateTime } from '@/lib/format';
+import { useJobberJob } from '@/lib/jobber-jobs';
 import { useOfficeNoteMutations } from '@/lib/queries';
 
 /**
@@ -174,6 +177,31 @@ function OfficeNoteRow({
   );
 }
 
+/**
+ * The notes on the visit's Jobber job, as Jobber's job page shows them, with
+ * who wrote each one and its pictures (the office, 2026-12-15: "the notes that
+ * the technician added from the jobber too should go here in the notes"). Read
+ * from Jobber with the job's own page's read; nothing is copied here.
+ */
+function JobberJobNotes({ jobberJobId }: { jobberJobId: string }) {
+  const read = useJobberJob(jobberJobId);
+  return (
+    <NoteGroup title="Written in Jobber">
+      <JobberRead read={read}>
+        {(job) => (
+          <JobberNotes
+            empty="No notes on this job in Jobber."
+            filesUnread={job.noteFiles === null}
+            inJobber={jobberLink(job)}
+            notes={job.notes}
+            total={job.notesTotal}
+          />
+        )}
+      </JobberRead>
+    </NoteGroup>
+  );
+}
+
 function OfficeNotes({ inspection }: { inspection: AdminInspection }) {
   const { hasAny } = usePermissions();
   const { profile } = useAuth();
@@ -308,6 +336,7 @@ export function JobNotes({
             <p className="text-muted-foreground text-sm">No notes from the technician.</p>
           )}
         </NoteGroup>
+        {inspection.jobberJobId ? <JobberJobNotes jobberJobId={inspection.jobberJobId} /> : null}
         {onTheReport.length ? (
           <NoteGroup title="Printed on the report">
             <NoteList notes={onTheReport} />

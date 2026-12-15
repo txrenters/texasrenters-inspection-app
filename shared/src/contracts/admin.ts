@@ -624,7 +624,7 @@ export interface AdminInspection {
   reportDate?: string | null;
   /** Jobber's number for the visit's job, "20625" (2026-11-06); null for one Jobber has not numbered or the sync has not seen. */
   jobberJobNumber?: string | null;
-  /** Jobber's id for that job, on the lists: with it the number opens the job's page here. */
+  /** Jobber's id for that job: with it the number opens the job's page here, and the detail's side panel reads its notes and time. */
   jobberJobId?: string | null;
   /**
    * A work order whose notes or messages say the work was done, as the AI

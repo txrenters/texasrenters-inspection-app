@@ -7,6 +7,7 @@ import { useParams } from 'next/navigation';
 import { Suspense, useState, type ReactNode } from 'react';
 
 import { AreaEvidenceWorkspace } from '@/components/area-evidence/AreaEvidenceWorkspace';
+import { InspectionJobTime } from '@/components/jobs/inspection-job-time';
 import { ReportDetailsCard } from '@/components/report-details-card';
 import { AssignmentDialog } from '@/components/assignment-dialog';
 import { useConsoleShell } from '@/components/console-shell-context';
@@ -443,6 +444,10 @@ function InspectionDetail() {
         }
         jobber={jobber}
         notes={<JobNotes className="" inspection={item} />}
+        time={
+          // The Jobber job's timesheet (2026-12-15), where there is a job to read.
+          item.jobberJobId ? <InspectionJobTime jobNumber={item.jobberJobNumber} jobberJobId={item.jobberJobId} /> : null
+        }
       >
         <JobKeyFacts
           actions={
@@ -702,6 +707,7 @@ function RecordContent({
   children,
   jobber,
   notes,
+  time,
 }: {
   /** The visit's invoices: in the side panel, or under the page in the classic console. */
   billing: ReactNode;
@@ -709,12 +715,17 @@ function RecordContent({
   jobber: boolean;
   /** The job's notes, for the side panel. The classic console has them in the page. */
   notes: ReactNode;
+  /** The Jobber job's timesheet: in the side panel, or under the page beside the invoices. */
+  time: ReactNode;
 }) {
   if (!jobber)
     return (
       <>
         {children}
-        <div className="mt-6 max-w-xl">{billing}</div>
+        <div className="mt-6 grid max-w-xl gap-4">
+          {billing}
+          {time}
+        </div>
       </>
     );
   return (
@@ -724,12 +735,13 @@ function RecordContent({
         // out of view.
         <>
           {billing}
+          {time}
           {notes}
         </>
       }
       asideLabel="About this inspection"
       from="2xl"
-      panelLabel="Invoices and notes"
+      panelLabel="Invoices, time and notes"
     >
       {children}
     </RecordLayout>

@@ -2189,6 +2189,9 @@ export class AdminService {
         jobberVisitTitle: true,
         jobberJobNumber: true,
         jobberVisitDetails: true,
+        // Its Jobber job (2026-12-15): the side panel reads that job's notes and
+        // time from Jobber, as the job's own page does.
+        jobberJobId: true,
         // The office's own title and date for the report (2026-12-15).
         reportTitle: true,
         reportDate: true,
