@@ -1,6 +1,7 @@
 import {
   addressKeyCandidates,
   buildBuildingIndex,
+  clientNameAsAddress,
   looseAddressKey,
   matchBuildingByAddressOrName,
   matchBuildingWithFallback,
@@ -178,5 +179,92 @@ describe('the whole queue', () => {
       ['5150 Fauxbird Lane', { outcome: 'MATCHED', buildingId: 'bird' }],
       ['3307 Pretend Ridge', { outcome: 'MATCHED', buildingId: 'ridge' }],
     ]);
+  });
+});
+
+/**
+ * A home whose unit is only in the Jobber client's name (2026-12-16).
+ *
+ * The office named the client after the home, unit and all, and gave the
+ * Jobber property the building's street alone. Propertyware holds the unit,
+ * in its postal form and in the office's name for it, so the street alone
+ * matched nothing and a finished move-in had no inspection to invoice.
+ * Streets, numbers and ZIPs invented.
+ */
+describe('the unit only in the Jobber client name', () => {
+  const units: NamedAddressCandidate[] = [
+    { id: 'unit-43', name: '808 Mockery Boulevard #43', addressLine1: '808 Mockery Blvd Apt 43', postalCode: '77020-1234' },
+    { id: 'unit-44', name: '808 Mockery Boulevard #44', addressLine1: '808 Mockery Blvd Apt 44', postalCode: '77020-1234' },
+  ];
+
+  const service = (candidates: NamedAddressCandidate[]) => {
+    const db = {
+      propertywareBuilding: { findMany: jest.fn().mockResolvedValue(candidates) },
+      jobberPropertyLink: {
+        findUnique: jest.fn().mockResolvedValue(null),
+        upsert: jest.fn(async ({ create }: { create: Record<string, unknown> }) => ({ id: 'link-1', ...create })),
+      },
+      propertywareUnit: { count: jest.fn().mockResolvedValue(0) },
+      invoice: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    };
+    return new JobberMappingService(db as never);
+  };
+  const resolve = async (
+    property: { addressLine1: string; addressLine2?: string | null; jobberClientName: string | null; postalCode: string },
+    candidates = units,
+  ) => {
+    const mapping = service(candidates);
+    return mapping.resolveProperty(ORG, { jobberPropertyId: 'p-2', ...property }, await mapping.buildingIndex(ORG));
+  };
+
+  it('links the unit the client name says, on the address Jobber holds', async () => {
+    await expect(
+      resolve({ addressLine1: '808 Mockery Boulevard', jobberClientName: '808 Mockery Boulevard #43', postalCode: '77020' }),
+    ).resolves.toMatchObject({ status: 'LINKED', propertywareBuildingId: 'unit-43' });
+  });
+
+  it('reads the name only as the same street with a unit after it', () => {
+    expect(clientNameAsAddress('808 Mockery Boulevard', null, '808 Mockery Blvd #43')).toBe('808 Mockery Blvd #43');
+    // Another house number: which house it is stays Jobber's address.
+    expect(clientNameAsAddress('808 Mockery Boulevard', null, '809 Mockery Boulevard #43')).toBeNull();
+    // A person's name, or the bare street: nothing to add.
+    expect(clientNameAsAddress('808 Mockery Boulevard', null, 'Pat Example')).toBeNull();
+    expect(clientNameAsAddress('808 Mockery Boulevard', null, '808 Mockery Blvd')).toBeNull();
+    // Jobber's address names a unit already: the name never overrules it.
+    expect(clientNameAsAddress('808 Mockery Boulevard', 'Apt 44', '808 Mockery Boulevard #43')).toBeNull();
+    expect(clientNameAsAddress(null, null, '808 Mockery Boulevard #43')).toBeNull();
+  });
+
+  it('never links another house when the name carries another number', async () => {
+    await expect(
+      resolve({ addressLine1: '808 Mockery Boulevard', jobberClientName: '809 Mockery Boulevard #43', postalCode: '77020' }),
+    ).resolves.toMatchObject({ status: 'UNMATCHED', propertywareBuildingId: null });
+  });
+
+  it('never overrules a unit on Jobber line 2', async () => {
+    await expect(
+      resolve({
+        addressLine1: '808 Mockery Boulevard',
+        addressLine2: '#44',
+        jobberClientName: '808 Mockery Boulevard #43',
+        postalCode: '77020',
+      }),
+    ).resolves.toMatchObject({ status: 'LINKED', propertywareBuildingId: 'unit-44' });
+  });
+
+  it('never overrules a building the address matches on its own', async () => {
+    const building: NamedAddressCandidate[] = [
+      ...units,
+      { id: 'whole', name: 'Mockery block', addressLine1: '808 Mockery Blvd', postalCode: '77020' },
+    ];
+    await expect(
+      resolve({ addressLine1: '808 Mockery Boulevard', jobberClientName: '808 Mockery Boulevard #43', postalCode: '77020' }, building),
+    ).resolves.toMatchObject({ status: 'LINKED', propertywareBuildingId: 'whole' });
+  });
+
+  it('does not cross a ZIP boundary', async () => {
+    await expect(
+      resolve({ addressLine1: '808 Mockery Boulevard', jobberClientName: '808 Mockery Boulevard #43', postalCode: '77021' }),
+    ).resolves.toMatchObject({ status: 'UNMATCHED' });
   });
 });
