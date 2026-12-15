@@ -31,6 +31,7 @@ import { readCompanies, shownInvoices, shownPayments } from './shown-invoices';
 export const SEARCH_PERMISSIONS: Record<SearchKind, string> = {
   inspection: 'inspections:read',
   job: 'inspections:read',
+  jobberJob: 'inspections:read',
   property: 'properties:read',
   tenant: 'properties:read',
   invoice: 'invoices:read',
@@ -93,6 +94,7 @@ export class SearchService {
     const finders: Record<SearchKind, () => Promise<SearchHit[]>> = {
       inspection: () => this.inspections(user, raw),
       job: () => this.jobs(user, terms, typed),
+      jobberJob: () => this.jobberJobs(user, terms, typed),
       property: () => this.properties(user, terms),
       tenant: () => this.tenants(user, terms),
       invoice: async () => this.invoices(user, terms, typed, await companies()),
@@ -152,6 +154,65 @@ export class SearchService {
     });
     return byNumber(rows, typed, (row) => [row.number]).map((row) =>
       hit(row.id, joined(row.number, row.title), joined(row.propertywareBuilding.name, row.propertywareUnit?.name)),
+    );
+  }
+
+  /**
+   * Jobber's jobs, from the visits the sync stored -- the Jobs pages' own rows
+   * (the office, 2026-12-15, on the page of job 21294: "why cant be found?").
+   * The search read this app's jobs ("J-00042") and an inspection's Jobber job
+   * number, so a Jobber job with no inspection here was found by nothing.
+   *
+   * By Jobber's number typed whole, or a word of the visit's title, the
+   * client's name or the street. One read of this app's copy; Jobber is not
+   * asked. A job with several visits is listed once.
+   */
+  private async jobberJobs(user: AuthenticatedUser, terms: string[][], typed: string): Promise<SearchHit[]> {
+    const at = (path: string[], word: string) => ({ payload: { path, string_contains: word, mode: 'insensitive' as const } });
+    const rows = await this.prisma.jobberVisitImport.findMany({
+      where: {
+        organizationId: user.organizationId,
+        AND: everyWord<Prisma.JobberVisitImportWhereInput>(terms, (word) => {
+          // Whole, not a part: "2129" is not job 21294. Jobber sends the number as a number or as text.
+          const number = /^#?(\d{1,9})$/.exec(word)?.[1];
+          return [
+            ...(number
+              ? [
+                  { payload: { path: ['job', 'jobNumber'], equals: number } },
+                  { payload: { path: ['job', 'jobNumber'], equals: Number(number) } },
+                ]
+              : []),
+            at(['title'], word),
+            at(['client', 'name'], word),
+            at(['property', 'address', 'street1'], word),
+          ];
+        }),
+      },
+      select: { jobberJobId: true, payload: true },
+      orderBy: [{ lastAttemptAt: 'desc' }, { id: 'desc' }],
+      take: RANKED,
+    });
+    const jobs = new Map<string, { id: string; number: string | null; title: string | null; client: string | null; street: string | null }>();
+    for (const row of rows) {
+      const payload = (row.payload ?? {}) as {
+        title?: string | null;
+        job?: { id?: string | null; jobNumber?: string | number | null } | null;
+        client?: { name?: string | null } | null;
+        property?: { address?: { street1?: string | null } | null } | null;
+      };
+      const id = row.jobberJobId ?? payload.job?.id ?? null;
+      if (!id || jobs.has(id)) continue;
+      const number = payload.job?.jobNumber;
+      jobs.set(id, {
+        id,
+        number: number === null || number === undefined || number === '' ? null : String(number),
+        title: payload.title?.trim() || null,
+        client: payload.client?.name?.trim() || null,
+        street: payload.property?.address?.street1?.trim() || null,
+      });
+    }
+    return byNumber([...jobs.values()], typed, (job) => [job.number]).map((job) =>
+      hit(job.id, joined(job.number ? `Job #${job.number}` : 'Job', job.title), joined(job.client, job.street)),
     );
   }
 

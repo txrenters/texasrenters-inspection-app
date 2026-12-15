@@ -35,6 +35,7 @@ const account = (permissions: string[], over: Partial<AuthenticatedUser> = {}): 
 const TABLES = {
   inspection: 'inspection',
   job: 'job',
+  jobberJob: 'jobberVisitImport',
   property: 'propertywareBuilding',
   tenant: 'propertywareTenant',
   invoice: 'invoice',
@@ -54,6 +55,7 @@ function database() {
     xeroSettings: table(),
     inspection: table(),
     job: table(),
+    jobberVisitImport: table(),
     propertywareBuilding: table(),
     propertywareTenant: table(),
     invoice: table(),
@@ -104,6 +106,7 @@ describe('who is answered with what', () => {
     expect(SEARCH_PERMISSIONS).toEqual({
       inspection: 'inspections:read',
       job: 'inspections:read',
+      jobberJob: 'inspections:read',
       property: 'properties:read',
       tenant: 'properties:read',
       invoice: 'invoices:read',
@@ -363,6 +366,9 @@ describe('what one search costs', () => {
       many(take).map((id) => ({ id, inspectionType: 'OCCUPIED', scheduledAt: new Date('2026-11-24T00:00:00.000Z'), propertywareBuilding: { name: 'A' }, propertywareUnit: null, property: null, assignments: [] })),
     );
     db.job.findMany.mockImplementation(async ({ take }) => many(take).map((id) => ({ id, number: `J-${id}`, title: 'T', propertywareBuilding: { name: 'A' }, propertywareUnit: null })));
+    db.jobberVisitImport.findMany.mockImplementation(async ({ take }) =>
+      many(take).map((id) => ({ jobberJobId: `job-${id}`, payload: { title: 'T', job: { id: `job-${id}`, jobNumber: `2${id}` }, client: { name: 'A' } } })),
+    );
     db.propertywareBuilding.findMany.mockImplementation(async ({ take }) => many(take).map((id) => ({ id, name: 'A', addressLine1: null, city: null })));
     db.propertywareTenant.findMany.mockImplementation(async ({ take }) => many(take).map((id) => ({ id, leaseName: 'A', addressLine1: null, city: null, building: null })));
     db.invoice.findMany.mockImplementation(async ({ take }) => many(take).map((id) => invoice({ id, number: `9${id}` })));
@@ -379,7 +385,7 @@ describe('what one search costs', () => {
 
     expect(found.groups.map((group) => group.kind)).toEqual([...SEARCH_KINDS]);
     for (const group of found.groups) expect(group.hits).toHaveLength(SEARCH_HITS_PER_KIND);
-    // Twelve kinds and the companies' books: thirteen reads of the console's own database, and nothing else.
+    // A read a kind and one for the companies' books: reads of the console's own database, and nothing else.
     expect(reads(db)).toBe(SEARCH_KINDS.length + 1);
     // No table is ever asked for more than a handful of rows.
     for (const entry of Object.values(db).filter((table) => table !== db.xeroSettings))
@@ -423,5 +429,55 @@ describe('the route', () => {
     expect(await problems(' a ')).toBe(1);
     expect(await problems('x'.repeat(121))).toBe(1);
     expect(await problems(undefined)).toBe(1);
+  });
+});
+
+/** The office, 2026-12-15, on the page of Jobber's job 21294: "why cant be found?" */
+describe("Jobber's own jobs", () => {
+  const visit = (over: Record<string, unknown> = {}) => ({
+    jobberJobId: 'job/1==',
+    payload: {
+      title: 'Zone 2 - Move in inspection',
+      job: { id: 'job/1==', jobNumber: 21294 },
+      client: { name: '9 Example Blvd #43' },
+      property: { address: { street1: '9 Example Blvd' } },
+    },
+    ...over,
+  });
+
+  it("finds one by Jobber's number typed whole, as text or as a number, and lists a job with several visits once", async () => {
+    const db = database();
+    db.jobberVisitImport.findMany.mockResolvedValue([visit(), visit()]);
+
+    const found = await searchOver(db).search(account(['inspections:read']), '#21294');
+
+    expect(found.groups.find((group) => group.kind === 'jobberJob')?.hits).toEqual([
+      { id: 'job/1==', targetId: 'job/1==', title: 'Job #21294 · Zone 2 - Move in inspection', detail: '9 Example Blvd #43 · 9 Example Blvd' },
+    ]);
+    const where = asked(db, 'jobberVisitImport').where;
+    expect(where.organizationId).toBe(ORG);
+    const fields = JSON.stringify(where.AND);
+    expect(fields).toContain('{"payload":{"path":["job","jobNumber"],"equals":"21294"}}');
+    expect(fields).toContain('{"payload":{"path":["job","jobNumber"],"equals":21294}}');
+    expect(asked(db, 'jobberVisitImport').take).toBeLessThanOrEqual(20);
+  });
+
+  it('finds one by a word of its title, client or street, and never asks for a number that was not typed', async () => {
+    const db = database();
+    db.jobberVisitImport.findMany.mockResolvedValue([visit()]);
+
+    const found = await searchOver(db).search(account(['inspections:read']), 'example');
+
+    expect(found.groups.map((group) => group.kind)).toEqual(['jobberJob']);
+    const fields = JSON.stringify(asked(db, 'jobberVisitImport').where.AND);
+    expect(fields).toContain('"path":["client","name"]');
+    expect(fields).toContain('"path":["property","address","street1"]');
+    expect(fields).not.toContain('jobNumber');
+  });
+
+  it('is not read for an account that may not read inspections', async () => {
+    const db = database();
+    await searchOver(db).search(account(['invoices:read']), '21294');
+    expect(db.jobberVisitImport.findMany).not.toHaveBeenCalled();
   });
 });

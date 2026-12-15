@@ -11,6 +11,9 @@
 export const SEARCH_KINDS = [
   'inspection',
   'job',
+  // Jobber's own jobs, as the Jobs pages list them (the office, 2026-12-15, with job 21294 open and
+  // "Nothing matches 21294" over it): found by Jobber's number, the visit's title, the client or the street.
+  'jobberJob',
   'property',
   'tenant',
   'invoice',

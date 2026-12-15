@@ -49,6 +49,7 @@ import { getVisibleAdminNavigation } from '@/lib/admin-navigation';
 import { api, queryString } from '@/lib/api';
 import { useAuth, usePermissions } from '@/lib/auth';
 import type { ConsoleShell } from '@/lib/console-shell';
+import { jobberJobHref } from '@/lib/jobber-jobs';
 import { useDebouncedValue } from '@/lib/use-debounced-value';
 import { useSearchText } from '@/lib/use-search-text';
 import { cn } from '@/lib/utils';
@@ -61,6 +62,8 @@ import { cn } from '@/lib/utils';
 const RECORD_KINDS: Record<SearchKind, { heading: string; icon: LucideIcon; href: (hit: SearchHit) => string }> = {
   inspection: { heading: 'Inspections', icon: ClipboardCheckIcon, href: (hit) => `/inspections/${hit.id}` },
   job: { heading: 'Jobs', icon: BriefcaseIcon, href: (hit) => `/jobs/${hit.id}` },
+  // Jobber's own job, on its page here: its id can hold a slash, so it rides as a query value.
+  jobberJob: { heading: 'Jobs in Jobber', icon: BriefcaseIcon, href: (hit) => jobberJobHref(hit.id) },
   property: { heading: 'Properties', icon: Building2Icon, href: (hit) => `/properties/${hit.id}` },
   // A tenant has no page of their own: their property, or the Tenants list narrowed to them.
   tenant: {
