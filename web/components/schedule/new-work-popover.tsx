@@ -37,6 +37,7 @@ import { useCreateScheduleItem, useScheduleAssignees } from '@/lib/schedule-item
 import {
   inspectionTypesOfLines,
   priceLabel,
+  useCreateAppJob,
   useCreateJobberJob,
   useCreateJobberRequest,
   useJobberLineItems,
@@ -293,6 +294,14 @@ function propertyAddress(property: AdminProperty) {
  * Otherwise Save says why, and More Options still opens the New job window
  * with everything typed here. Anytime is the day with no clock time; unticked,
  * the visit has a start time and the Duration says when it ends (WhenFields).
+ *
+ * "Send to Jobber" (the office, 2026-12-16, testing the console with the
+ * phone: "i dont want to synch jobber with this test ... i wanna just this
+ * modal"). Ticked, as it opens, Save is the above. Unticked, Save keeps the
+ * job in this app as a maintenance job -- a work order's kind, which needs no
+ * more than the title -- and asks nothing of Jobber, so none of Jobber's
+ * switches or people stand in its way. Line items are Jobber's price list and
+ * are not offered then.
  */
 function JobForm({
   date,
@@ -306,7 +315,10 @@ function JobForm({
   onMoreOptions: (more: NewJobPrefill) => void;
 }) {
   const catalog = useJobberLineItems();
-  const create = useCreateJobberJob();
+  const sendToJobber = useCreateJobberJob();
+  const keepHere = useCreateAppJob();
+  const [toJobber, setToJobber] = useState(true);
+  const create = toJobber ? sendToJobber : keepHere;
   // One key a form: pressing Save twice, or a retry after a dropped reply, makes one job in Jobber.
   const [requestKey] = useState(() => crypto.randomUUID());
   const [propertyId, setPropertyId] = useState('');
@@ -405,6 +417,8 @@ function JobForm({
           ? 'Choose the day.'
           : lengthProblem(startTime, hours)
             ? lengthProblem(startTime, hours)
+            : !toJobber
+            ? null
             : catalog.isLoading
             ? 'Checking Jobber…'
             : !catalog.data?.canSend
@@ -425,17 +439,34 @@ function JobForm({
   const save = () => {
     setPressed(true);
     if (blocker || create.isPending) return;
-    create.mutate(
+    const typed = {
+      requestKey,
+      propertywareBuildingId: propertyId,
+      propertywareUnitId: unitId,
+      title: title.trim(),
+      instructions: notes?.trim() ?? '',
+      date: day,
+      startTime,
+      durationHours: startTime === null ? 1 : Number(hours),
+      technicianId: technician?.id ?? null,
+    };
+    if (!toJobber) {
+      keepHere.mutate(typed, {
+        onSuccess: (made) => {
+          toast.success('The job is on the Schedule', {
+            description: technician
+              ? `Kept in this app; nothing was sent to Jobber. ${technician.name} has it on the phone.`
+              : 'Kept in this app; nothing was sent to Jobber. It reaches no phone until somebody is assigned.',
+            action: { label: 'Open the job', onClick: () => window.location.assign(`/inspections/${made.inspectionId}`) },
+          });
+          onDone();
+        },
+      });
+      return;
+    }
+    sendToJobber.mutate(
       {
-        requestKey,
-        propertywareBuildingId: propertyId,
-        propertywareUnitId: unitId,
-        title: title.trim(),
-        instructions: notes?.trim() ?? '',
-        date: day,
-        startTime,
-        durationHours: startTime === null ? 1 : Number(hours),
-        technicianId: technician?.id ?? null,
+        ...typed,
         // The id alone: the server reads the name and the price from Jobber.
         lineItems: lines.map((line) => ({ productOrServiceId: line.id, quantity: 1 })),
       },
@@ -514,7 +545,7 @@ function JobForm({
           value={notes}
         />
       )}
-      <div className="space-y-1.5">
+      <div className={cn('space-y-1.5', !toJobber && 'hidden')}>
         <LineItemPicker loading={catalog.isLoading} onChange={setLines} options={catalog.data?.items ?? []} selected={lines} />
         {lines.length ? (
           <ul aria-label="Line items" className="space-y-1">
@@ -568,6 +599,18 @@ function JobForm({
       <p className="text-muted-foreground text-xs">
         Show availability <span className="italic">({COMING_NEXT})</span>
       </p>
+      <label className="flex w-fit cursor-pointer items-center gap-2">
+        <Checkbox
+          checked={toJobber}
+          onCheckedChange={(ticked) => {
+            setToJobber(ticked === true);
+            // The other Save's refusal is not this one's.
+            sendToJobber.reset();
+            keepHere.reset();
+          }}
+        />
+        Send to Jobber
+      </label>
       {pressed && blocker ? (
         <p className="text-destructive text-xs" role="alert">
           {blocker}
@@ -575,7 +618,11 @@ function JobForm({
       ) : null}
       {create.isError ? (
         <p className="text-destructive text-xs" role="alert">
-          {create.error instanceof Error ? create.error.message : 'It could not be sent to Jobber.'}
+          {create.error instanceof Error
+            ? create.error.message
+            : toJobber
+              ? 'It could not be sent to Jobber.'
+              : 'It could not be saved.'}
         </p>
       ) : null}
       <div className="grid grid-cols-2 gap-2">
@@ -583,13 +630,15 @@ function JobForm({
           More Options
         </Button>
         <Button disabled={create.isPending} type="submit">
-          {create.isPending ? 'Sending…' : 'Save'}
+          {create.isPending ? (toJobber ? 'Sending…' : 'Saving…') : 'Save'}
         </Button>
       </div>
       <p className="bg-muted rounded-md px-2 py-1.5 text-[11px]" role="note">
-        {catalog.data && !catalog.data.canSend
-          ? `${catalog.data.reason ?? 'Nothing is sent to Jobber from here now.'}`
-          : 'Save makes this job in Jobber, and it comes onto the Schedule from there. Only the client is required.'}
+        {!toJobber
+          ? 'Save keeps this job in this app only, as a maintenance job. Nothing is sent to Jobber. Only the client is required.'
+          : catalog.data && !catalog.data.canSend
+            ? `${catalog.data.reason ?? 'Nothing is sent to Jobber from here now.'}`
+            : 'Save makes this job in Jobber, and it comes onto the Schedule from there. Only the client is required.'}
       </p>
     </form>
   );

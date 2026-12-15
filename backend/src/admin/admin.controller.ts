@@ -640,6 +640,16 @@ export class AdminController {
   createInspection(@Req() request: AuthenticatedRequest, @Body() body: CreateAdminInspectionDto) {
     return this.service.createInspection(request.user, body);
   }
+  /**
+   * The Schedule's small window with "Send to Jobber" off (2026-12-16): a
+   * maintenance job kept in this app. Nothing is asked of Jobber. The body is
+   * checked by the shared schema, as the window's Jobber save is.
+   */
+  @Post('schedule/jobs')
+  @RequirePermissions('inspections:manage')
+  createScheduleJob(@Req() request: AuthenticatedRequest, @Body() body: Record<string, unknown>) {
+    return this.service.createScheduleJob(request.user, body);
+  }
   /** A job and every inspection ticked in it, in one booking (2026-11-20). */
   @Post('jobs')
   @RequirePermissions('inspections:manage')

@@ -54,6 +54,8 @@ import {
   type QuarterCoverageProperty,
   JOB_INSPECTION_LABEL,
   JOB_INSPECTION_TYPES,
+  scheduleAppJobCreateSchema,
+  type ScheduleAppJobResult,
   formatJobNumber,
   jobStateOf,
   jobLeadType,
@@ -137,7 +139,7 @@ import {
   requestVisitPush,
   type VisitEditKind,
 } from '../integrations/jobber/jobber.outbound';
-import { businessDate, movedWindow } from '../common/business-day';
+import { businessDate, businessInstant, movedWindow } from '../common/business-day';
 import { LIVE_RECORDING } from '../media/retire-recording';
 import { PresenceService } from '../realtime/presence.service';
 import { MailService } from '../mail/mail.service';
@@ -2559,6 +2561,54 @@ export class AdminService {
     return this.page(items, total, query);
   }
 
+  /**
+   * A job from the Schedule's small window, kept in this app (the office,
+   * 2026-12-16: "i dont want to synch jobber with this test ... i wanna just
+   * this modal"). The window's "Send to Jobber" switch is off, so nothing is
+   * asked of Jobber and nothing is queued for it: no booking, and no
+   * completion later, which is owed only for a visit Jobber has.
+   *
+   * It is a maintenance job as a work order is one -- no rooms, no checklist,
+   * the technician's photos are the evidence -- because a title is all the
+   * window asks for. Made by `createInspection`, so it is held to every rule
+   * an inspection is, audited, and its technician told as for any other.
+   *
+   * Billed calls: one assignment email when a technician is on it, as for any
+   * job made in the console; no Mapbox, Google, AI or Jobber call.
+   */
+  async createScheduleJob(user: AuthenticatedUser, body: unknown): Promise<ScheduleAppJobResult> {
+    const parsed = scheduleAppJobCreateSchema.safeParse(body ?? {});
+    if (!parsed.success)
+      throw new ApplicationError(
+        400,
+        'SCHEDULE_APP_JOB_INVALID',
+        parsed.error.issues[0]?.message ?? 'That is not valid.',
+        parsed.error.issues.map((issue) => ({ path: issue.path.join('.'), message: issue.message })),
+      );
+    const input = parsed.data;
+    const startAt = input.startTime === null ? null : businessInstant(input.date, `${input.startTime}:00`);
+    const request: CreateAdminInspectionDto = {
+      propertyId: input.propertywareBuildingId,
+      unitId: input.propertywareUnitId ?? undefined,
+      technicianId: input.technicianId ?? undefined,
+      scheduledAt: input.date,
+      inspectionType: InspectionType.MAINTENANCE,
+      priority: 'STANDARD',
+      // A repair walks no rooms: a property nobody has surveyed is no reason to refuse it.
+      allowTechnicianAreaCapture: true,
+      idempotencyKey: input.requestKey,
+    };
+    const created = await this.createInspection(user, request, {
+      visit: {
+        title: input.title || null,
+        details: input.instructions.trim() || null,
+        startAt,
+        endAt: startAt ? new Date(startAt.getTime() + input.durationHours * 3_600_000) : null,
+      },
+    });
+    return { inspectionId: created.id };
+  }
+
   async createInspection(
     user: AuthenticatedUser,
     input: CreateAdminInspectionDto,
@@ -2571,6 +2621,12 @@ export class AdminService {
       within?: (tx: Prisma.TransactionClient, created: { id: string; bookedInJobber: boolean }) => Promise<void>;
       /** The visit this one books again, which it cannot clash with (`rebookOf`). */
       rebookOf?: string;
+      /**
+       * A title, Details and clock time written here, for a visit Jobber never
+       * has: the Schedule's small window with "Send to Jobber" off. Set by the
+       * server only (`createScheduleJob`); the request's own fields carry none.
+       */
+      visit?: { title: string | null; details: string | null; startAt: Date | null; endAt: Date | null };
     } = {},
   ) {
     const booking = input.jobberBooking ? this.bookableRequest(input) : null;
@@ -2593,12 +2649,14 @@ export class AdminService {
         areaIds: input.areaIds,
         allowTechnicianAreaCapture: input.allowTechnicianAreaCapture,
         rebookOf: options.rebookOf,
+        ...(options.visit ? { scheduledStartAt: options.visit.startAt, scheduledEndAt: options.visit.endAt } : {}),
       });
       const inspection = await insertInspection(tx, plan, {
         priority: input.priority,
         internalNotes: input.internalNotes,
         createdById: user.id,
         ...(unbookedServices ? { jobberVisitDetails: unbookedServices.details } : {}),
+        ...(options.visit ? { jobberVisitTitle: options.visit.title, jobberVisitDetails: options.visit.details } : {}),
       });
       await this.audit(tx, user, 'INSPECTION_CREATED', inspection.id, {
         priority: input.priority,

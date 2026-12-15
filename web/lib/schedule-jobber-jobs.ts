@@ -3,6 +3,8 @@
 import type {
   JobInspectionType,
   JobberLineItemCatalog,
+  ScheduleAppJobCreate,
+  ScheduleAppJobResult,
   ScheduleJobberJobCreate,
   ScheduleJobberJobResult,
   ScheduleJobberRequestCreate,
@@ -38,6 +40,24 @@ export const useCreateJobberJob = () => {
       api<ScheduleJobberJobResult>(`${JOBBER}/day/jobs`, { method: 'POST', body: JSON.stringify(job) }),
     // The visit is read back by the server before it answers: the day has it now.
     onSuccess: () => void client.invalidateQueries({ queryKey: ['admin', 'jobber', 'day'] }),
+  });
+};
+
+/**
+ * The same window's job with "Send to Jobber" off (2026-12-16): a maintenance
+ * job kept in this app. One request a press of Save, to this app only; the
+ * server asks nothing of Jobber, a map provider or an AI.
+ */
+export const useCreateAppJob = () => {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (job: ScheduleAppJobCreate) =>
+      api<ScheduleAppJobResult>('/api/v1/admin/schedule/jobs', { method: 'POST', body: JSON.stringify(job) }),
+    // The day draws this app's own visits too, and the Inspections list has a new row.
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['admin', 'jobber', 'day'] });
+      void client.invalidateQueries({ queryKey: ['admin', 'inspections'] });
+    },
   });
 };
 

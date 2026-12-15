@@ -185,3 +185,20 @@ export function workOrderJobberInstructions(input: {
     .map((field) => `${field.label}: ${field.value.trim()}`);
   return [first, ...access].filter(Boolean).join('\n').slice(0, 10_000);
 }
+
+/**
+ * The same window's job with "Send to Jobber" switched off (the office,
+ * 2026-12-16, testing the console with the phone: "i dont want to synch jobber
+ * with this test ... not the more option, i wanna just this modal").
+ *
+ * It is made in this app and nowhere else: a work-order job as the maintenance
+ * app hands one over -- a property, a title, instructions, a person, a day --
+ * which walks no rooms and scores no checklist, so a title is all it needs.
+ * Line items are Jobber's price list and are not part of it.
+ */
+export const scheduleAppJobCreateSchema = scheduleJobberJobCreateSchema.omit({ lineItems: true });
+export type ScheduleAppJobCreate = z.infer<typeof scheduleAppJobCreateSchema>;
+
+export interface ScheduleAppJobResult {
+  inspectionId: string;
+}

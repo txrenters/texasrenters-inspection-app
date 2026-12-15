@@ -89,6 +89,7 @@ vi.mock('@/lib/api', async (original) => ({
     }
     if (path.endsWith('/day/requests')) return { jobberRequestId: 'request-1' };
     if (path.endsWith('/day/jobs')) return { jobberJobId: 'job-1', jobberVisitId: 'visit-1', jobNumber: 501 };
+    if (path.endsWith('/admin/schedule/jobs')) return { inspectionId: 'inspection-1' };
     if (path.endsWith('/day/assignees'))
       return [
         { technicianId: '30000000-0000-4000-8000-000000000001', name: 'Ada Lane' },
@@ -392,6 +393,51 @@ describe('the ground of a column', () => {
     fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(within(window_).getByRole('alert').textContent).toMatch(/switched off on this server/));
     expect(writes()).toEqual([]);
+  });
+
+  /** The office, 2026-12-16: "i dont want to synch jobber with this test ... i wanna just this modal". */
+  it('opens with Send to Jobber ticked; unticked, Save keeps the job in this app and asks nothing of Jobber', async () => {
+    mountGround('live');
+    const window_ = await openOn('Job');
+    await pickProperty(window_);
+    fireEvent.change(within(window_).getByPlaceholderText('Title'), { target: { value: 'Fix the gate latch' } });
+    const toJobber = within(window_).getByRole('checkbox', { name: 'Send to Jobber' });
+    expect(toJobber.getAttribute('aria-checked')).toBe('true');
+
+    fireEvent.click(toJobber);
+    expect(within(window_).getByRole('note').textContent).toMatch(/in this app only.*Nothing is sent to Jobber/);
+    // Jobber's price list is not part of a job Jobber never has.
+    expect(within(window_).getByRole('button', { name: 'Add Line Item' }).closest('.hidden')).not.toBeNull();
+
+    fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0]!.path).toBe('/api/v1/admin/schedule/jobs');
+    expect(writes()[0]!.body).toEqual({
+      requestKey: expect.any(String),
+      propertywareBuildingId: 'p1',
+      propertywareUnitId: null,
+      title: 'Fix the gate latch',
+      instructions: '',
+      date: '2026-12-01',
+      startTime: null,
+      durationHours: 1,
+      technicianId: ADA,
+    });
+    expect(jobSaves()).toEqual([]);
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New work' })).toBeNull());
+  });
+
+  it('saves here while the server cannot send to Jobber, once Send to Jobber is unticked', async () => {
+    server.catalog = { items: [], canSend: false, reason: 'Sending a job to Jobber from here is switched off on this server. Use More Options.' };
+    mountGround('test');
+    const window_ = await openOn('Job');
+    await pickProperty(window_);
+    await catalogRead();
+    fireEvent.click(within(window_).getByRole('checkbox', { name: 'Send to Jobber' }));
+
+    fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0]!.path).toBe('/api/v1/admin/schedule/jobs');
   });
 
   it('sends a property with more than one unit to More Options, where the unit is chosen', async () => {
