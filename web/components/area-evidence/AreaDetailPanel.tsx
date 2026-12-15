@@ -31,6 +31,7 @@ import { AreaReviewControl } from './AreaReviewControl';
 import { EvidenceViewer, type EvidenceViewerItem } from './EvidenceViewer';
 import { FindingsReview } from './FindingsReview';
 import { LazyPhoto, captureLabel } from './LazyPhoto';
+import { PhotoEditButton } from './PhotoEditButton';
 import { ReanalyzeControl, ReanalyzeStatus, canReanalyze } from './ReanalyzeControl';
 import { RecordingDownloadButton } from './RecordingDownloadButton';
 import { RecordingSummaryCard } from './RecordingSummaryCard';
@@ -684,16 +685,23 @@ export function AreaDetailPanel({
                 </SectionHeading>
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
                   {group.photos.map((photo) => (
-                    <LazyPhoto
-                      areaName={area.name}
+                    // A pencil on each, for Replace and Remove (2026-12-15).
+                    <PhotoEditButton
+                      areaId={bundle.area.id}
+                      inspectionId={inspectionId}
                       key={photo.id}
-                      onOpen={() =>
-                        onOpenPhoto
-                          ? onOpenPhoto(photo.id)
-                          : setViewerIndex(viewerItems.findIndex((entry) => entry.id === photo.id))
-                      }
-                      photo={photo}
-                    />
+                      photo={{ id: photo.id, title: photo.label || captureLabel(photo.captureType) }}
+                    >
+                      <LazyPhoto
+                        areaName={area.name}
+                        onOpen={() =>
+                          onOpenPhoto
+                            ? onOpenPhoto(photo.id)
+                            : setViewerIndex(viewerItems.findIndex((entry) => entry.id === photo.id))
+                        }
+                        photo={photo}
+                      />
+                    </PhotoEditButton>
                   ))}
                 </div>
               </div>

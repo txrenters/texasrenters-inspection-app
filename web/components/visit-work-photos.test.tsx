@@ -79,7 +79,7 @@ describe('the visit’s job photographs', () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /Pest control$/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^(?!Edit photo).*Pest control$/ }));
 
     const viewer = await screen.findByRole('dialog');
     expect(within(viewer).getByText('Pest control')).toBeTruthy();
@@ -114,7 +114,7 @@ describe('the visit’s job photographs', () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /Pest control$/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^(?!Edit photo).*Pest control$/ }));
     const viewer = await screen.findByRole('dialog');
     expect(within(viewer).queryByRole('button', { name: 'Remove' })).toBeNull();
     fireEvent.click(within(viewer).getByRole('button', { name: 'Replace' }));
@@ -135,7 +135,7 @@ describe('the visit’s job photographs', () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /Pest control$/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^(?!Edit photo).*Pest control$/ }));
     const viewer = await screen.findByRole('dialog');
     expect(within(viewer).queryByRole('button', { name: 'Replace' })).toBeNull();
   });

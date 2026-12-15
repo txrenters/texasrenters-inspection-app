@@ -2,7 +2,7 @@ import type { AdminInspection } from '@texasrenters/shared';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ReportDetailsCard } from './report-details-card';
+import { ReportDetailsCard, ReportDetailsDialog } from './report-details-card';
 
 /** The report's title and date in the side panel (2026-12-15). Everything here is invented. */
 
@@ -18,8 +18,10 @@ vi.mock('@/lib/clock', async (importOriginal) => ({
   businessToday: () => '2026-12-15',
 }));
 
+const base = { id: 'insp-1', inspectionType: 'MOVE_IN', scheduledAt: '2026-12-10T00:00:00.000Z', reportTitle: null, reportDate: null } as unknown as AdminInspection;
+
 const show = (over: Partial<AdminInspection> = {}) =>
-  render(<ReportDetailsCard inspection={{ id: 'insp-1', reportTitle: null, reportDate: null, ...over } as AdminInspection} />);
+  render(<ReportDetailsCard inspection={{ ...base, ...over } as AdminInspection} />);
 
 beforeEach(() => {
   access.permissions = ['inspections:manage'];
@@ -73,5 +75,42 @@ describe('the Report card', () => {
     fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'Tomorrow' } });
     expect(within(dialog).getByText('A report cannot be dated after today.')).toBeTruthy();
     expect((within(dialog).getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe('the pencil beside one item (2026-12-15)', () => {
+  const open = (field: 'title' | 'date') =>
+    render(<ReportDetailsDialog field={field} inspection={base} onClose={vi.fn()} />);
+
+  it('beside the title asks for the title alone, and sends only the title', () => {
+    open('title');
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText('Change the title')).toBeTruthy();
+    expect(within(dialog).queryByLabelText('Date')).toBeNull();
+    // Empty, it prints what the job is.
+    expect((within(dialog).getByLabelText('Title') as HTMLInputElement).placeholder).toBe('Move-in inspection');
+    fireEvent.change(within(dialog).getByLabelText('Title'), { target: { value: 'Move-in, unit B' } });
+    fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'Two units' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(mutation.mutate).toHaveBeenCalledWith(
+      { id: 'insp-1', reportTitle: 'Move-in, unit B', reason: 'Two units' },
+      expect.anything(),
+    );
+  });
+
+  it('beside the date asks for the date alone, and leaves the title as it is', () => {
+    open('date');
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText('Change the date')).toBeTruthy();
+    expect(within(dialog).queryByLabelText('Title')).toBeNull();
+    // It starts on the day shown beside the pencil, not empty.
+    expect((within(dialog).getByLabelText('Date') as HTMLInputElement).value).toBe('2026-12-10');
+    fireEvent.change(within(dialog).getByLabelText('Date'), { target: { value: '2026-12-12' } });
+    fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'Walked on the 12th' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(mutation.mutate).toHaveBeenCalledWith(
+      { id: 'insp-1', reportDate: '2026-12-12', reason: 'Walked on the 12th' },
+      expect.anything(),
+    );
   });
 });

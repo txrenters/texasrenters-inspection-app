@@ -56,6 +56,12 @@ describe('the first three facts', () => {
     expect(find(list, 'onSite').detail).toBe('1 hr on the job');
   });
 
+  it("say the report's date once the office changed it, and the day it was walked under it (2026-12-15)", () => {
+    const date = find(facts(job({ ...WALKED, reportDate: '2026-12-12' } as Partial<AdminInspection>)), 'date');
+    expect(date.value).toMatch(/^Sat, /);
+    expect(date.detail).toMatch(/^Report date · visit was /);
+  });
+
   it('ask for a technician only while one is still needed', () => {
     expect(find(facts(job(), { technicianName: null }), 'technician')).toMatchObject({
       value: 'Not assigned',

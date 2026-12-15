@@ -1,9 +1,10 @@
 'use client';
 
-import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
+import { Fragment, createContext, useContext, useMemo, useState, type ReactNode } from 'react';
 
 import { EvidenceViewer, type EvidenceViewerItem } from '@/components/area-evidence/EvidenceViewer';
 import { LazyPhoto } from '@/components/area-evidence/LazyPhoto';
+import { PhotoEditButton } from '@/components/area-evidence/PhotoEditButton';
 import { PhotoManageDialog } from '@/components/area-evidence/PhotoManageDialog';
 import { usePermissions } from '@/lib/auth';
 
@@ -61,7 +62,7 @@ interface JobPhotoContext {
   day?: string | null;
 }
 
-const JobPhotos = createContext<{ open: (id: string) => void } | null>(null);
+const JobPhotos = createContext<{ open: (id: string) => void; inspectionId?: string } | null>(null);
 
 /**
  * One viewer for every job photograph of a visit. The cards inside it each show
@@ -103,8 +104,10 @@ export function JobPhotosViewer({
         const at = items.findIndex((item) => item.id === id);
         if (at !== -1) setOpenAt(at);
       },
+      // For the pencil on each thumbnail (2026-12-15).
+      inspectionId,
     }),
-    [items],
+    [inspectionId, items],
   );
   return (
     <JobPhotos.Provider value={value}>
@@ -138,17 +141,31 @@ export function ServicePhotos({ photos, areaName }: { photos: ServicePhoto[]; ar
   return (
     <>
       <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-6">
-        {photos.map((photo, index) => (
-          <LazyPhoto
-            areaName={areaName}
-            // No caption: each sits in the card of what it shows, which says so (2026-11-06).
-            // The label stays in the button's name and over the full image.
-            compact
-            key={photo.id}
-            onOpen={() => (visit ? visit.open(photo.id) : setOpenAt(index))}
-            photo={{ contentPath: contentPath(photo.id), captureType: photo.captureType, label: photo.label }}
-          />
-        ))}
+        {photos.map((photo, index) => {
+          const thumbnail = (
+            <LazyPhoto
+              areaName={areaName}
+              // No caption: each sits in the card of what it shows, which says so (2026-11-06).
+              // The label stays in the button's name and over the full image.
+              compact
+              onOpen={() => (visit ? visit.open(photo.id) : setOpenAt(index))}
+              photo={{ contentPath: contentPath(photo.id), captureType: photo.captureType, label: photo.label }}
+            />
+          );
+          // A pencil on each: Replace only, as a service photograph answers the job's checklist (2026-12-15).
+          return visit?.inspectionId ? (
+            <PhotoEditButton
+              allowRemove={false}
+              inspectionId={visit.inspectionId}
+              key={photo.id}
+              photo={{ id: photo.id, title: photo.label }}
+            >
+              {thumbnail}
+            </PhotoEditButton>
+          ) : (
+            <Fragment key={photo.id}>{thumbnail}</Fragment>
+          );
+        })}
       </div>
       {!visit && openAt !== null ? (
         <EvidenceViewer

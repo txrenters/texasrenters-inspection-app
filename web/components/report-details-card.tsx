@@ -1,6 +1,6 @@
 'use client';
 
-import type { AdminInspection } from '@texasrenters/shared';
+import { jobWorkLine, type AdminInspection } from '@texasrenters/shared';
 import { useState, type FormEvent } from 'react';
 
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -73,13 +73,32 @@ export function ReportDetailsCard({ inspection }: { inspection: AdminInspection 
   );
 }
 
-export function ReportDetailsDialog({ inspection, onClose }: { inspection: AdminInspection; onClose: () => void }) {
+/**
+ * Changes the report's title, its date, or both. `field` narrows it to the one
+ * the office pressed the pencil beside (2026-12-15: "add the edit icon or
+ * pencil icon beside the actual item"); the other is left as it is.
+ */
+export function ReportDetailsDialog({
+  inspection,
+  onClose,
+  field,
+}: {
+  inspection: AdminInspection;
+  onClose: () => void;
+  field?: 'title' | 'date';
+}) {
+  const showTitle = field !== 'date';
+  const showDate = field !== 'title';
   const { updateReportDetails } = useAdminMutations();
   const [title, setTitle] = useState(inspection.reportTitle ?? '');
-  const [date, setDate] = useState(inspection.reportDate ?? '');
+  // Opened beside the date, it starts on the day shown there; empty would read as no date at all.
+  const startDate = inspection.reportDate ?? (field === 'date' ? (inspection.scheduledAt?.slice(0, 10) ?? '') : '');
+  const [date, setDate] = useState(startDate);
   const [reason, setReason] = useState('');
   const today = businessToday();
-  const changed = title.trim() !== (inspection.reportTitle ?? '') || date !== (inspection.reportDate ?? '');
+  // What the report prints with no title of the office's own.
+  const placeholderTitle = jobWorkLine(inspection) || 'The form’s name';
+  const changed = title.trim() !== (inspection.reportTitle ?? '') || date !== startDate;
   const reasonReady = reason.trim().length >= 3;
   const dateProblem = date && date > today ? 'A report cannot be dated after today.' : null;
   const ready = changed && reasonReady && !dateProblem;
@@ -88,7 +107,13 @@ export function ReportDetailsDialog({ inspection, onClose }: { inspection: Admin
     event.preventDefault();
     if (!ready) return;
     updateReportDetails.mutate(
-      { id: inspection.id, reportTitle: title.trim() || null, reportDate: date || null, reason: reason.trim() },
+      {
+        id: inspection.id,
+        // A field the dialog did not show is left out, so the server leaves it as it is.
+        ...(showTitle ? { reportTitle: title.trim() || null } : {}),
+        ...(showDate ? { reportDate: date || null } : {}),
+        reason: reason.trim(),
+      },
       { onSuccess: onClose },
     );
   }
@@ -98,25 +123,46 @@ export function ReportDetailsDialog({ inspection, onClose }: { inspection: Admin
       <DialogContent className="sm:max-w-lg">
         <form className="grid gap-4" onSubmit={submit}>
           <DialogHeader>
-            <DialogTitle>Change the report&apos;s title and date</DialogTitle>
+            <DialogTitle>
+              {field === 'title' ? 'Change the title' : field === 'date' ? 'Change the date' : 'Change the report’s title and date'}
+            </DialogTitle>
             <DialogDescription>
-              Only the report changes. The visit stays on the day it was walked, here, in Jobber and on the
-              timesheet, and nothing is sent to Jobber.
+              {field === 'title'
+                ? 'Only the report’s title changes. Nothing is sent to Jobber.'
+                : 'Only the report changes. The visit stays on the day it was walked, here, in Jobber and on the timesheet, and nothing is sent to Jobber.'}
             </DialogDescription>
           </DialogHeader>
 
-          <Field>
-            <FieldLabel htmlFor="report-title">Title</FieldLabel>
-            <Input id="report-title" maxLength={200} onChange={(event) => setTitle(event.target.value)} value={title} />
-            <FieldDescription>Leave empty to print the form&apos;s name.</FieldDescription>
-          </Field>
+          {showTitle ? (
+            <Field>
+              <FieldLabel htmlFor="report-title">Title</FieldLabel>
+              <Input
+                autoFocus={field === 'title'}
+                id="report-title"
+                maxLength={200}
+                onChange={(event) => setTitle(event.target.value)}
+                placeholder={placeholderTitle}
+                value={title}
+              />
+              <FieldDescription>Leave empty for “{placeholderTitle}”.</FieldDescription>
+            </Field>
+          ) : null}
 
-          <Field>
-            <FieldLabel htmlFor="report-date">Date</FieldLabel>
-            <Input id="report-date" max={today} onChange={(event) => setDate(event.target.value)} type="date" value={date} />
-            <FieldDescription>Leave empty to print the day it was completed.</FieldDescription>
-            <FieldError>{dateProblem}</FieldError>
-          </Field>
+          {showDate ? (
+            <Field>
+              <FieldLabel htmlFor="report-date">Date</FieldLabel>
+              <Input
+                autoFocus={field === 'date'}
+                id="report-date"
+                max={today}
+                onChange={(event) => setDate(event.target.value)}
+                type="date"
+                value={date}
+              />
+              <FieldDescription>Leave empty to print the day it was completed.</FieldDescription>
+              <FieldError>{dateProblem}</FieldError>
+            </Field>
+          ) : null}
 
           <Field>
             <FieldLabel htmlFor="report-reason">Reason</FieldLabel>

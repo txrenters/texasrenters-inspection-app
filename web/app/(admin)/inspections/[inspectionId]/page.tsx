@@ -1,14 +1,14 @@
 'use client';
 
 import { completedWithNothingFromApp, isFinishedStatus, isWorkedVisit, visitStateOf } from '@texasrenters/shared';
-import { ClipboardCheckIcon, MoreHorizontalIcon, TriangleAlertIcon } from 'lucide-react';
+import { ClipboardCheckIcon, MoreHorizontalIcon, PencilIcon, TriangleAlertIcon } from 'lucide-react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { Suspense, useState, type ReactNode } from 'react';
 
 import { AreaEvidenceWorkspace } from '@/components/area-evidence/AreaEvidenceWorkspace';
 import { InspectionJobTime } from '@/components/jobs/inspection-job-time';
-import { ReportDetailsCard } from '@/components/report-details-card';
+import { ReportDetailsCard, ReportDetailsDialog } from '@/components/report-details-card';
 import { AssignmentDialog } from '@/components/assignment-dialog';
 import { useConsoleShell } from '@/components/console-shell-context';
 import { DataTable, DataTableSkeleton, type Column } from '@/components/data-table';
@@ -126,6 +126,8 @@ function InspectionDetail() {
   const [markingComplete, setMarkingComplete] = useState(false);
   const [requestingEvidence, setRequestingEvidence] = useState(false);
   const [sharing, setSharing] = useState(false);
+  /** The report title or date the office pressed the pencil beside (2026-12-15). */
+  const [reportField, setReportField] = useState<'title' | 'date' | null>(null);
   const [deleting, setDeleting] = useState(false);
   /** Jobber's record layout, in the Jobber-style shell only. */
   const jobber = useConsoleShell() === 'jobber';
@@ -245,6 +247,8 @@ function InspectionDetail() {
    * a visit Jobber completed still names whoever it was booked for.
    */
   const canChangeDoneTechnician = isFinishedStatus(item.status) && permissions.has('inspections:assign');
+  // A report has a title and a date; a work order prints neither (2026-12-15).
+  const canEditReport = !workOrderVisit && permissions.has('inspections:manage');
   /** The other inspection on the same Jobber visit, which changes with this one. */
   const bookedWith = item.jobberCompanionOf ?? item.jobberCompanions?.[0] ?? null;
 
@@ -405,7 +409,9 @@ function InspectionDetail() {
             {item.priority && item.priority !== 'STANDARD' ? <StatusBadge value={item.priority} /> : null}
           </>
         }
-        description={<JobHeadline item={item} />}
+        description={
+          <JobHeadline item={item} onEditTitle={canEditReport ? () => setReportField('title') : undefined} />
+        }
         prominent
         record={{
           icon: ClipboardCheckIcon,
@@ -450,8 +456,8 @@ function InspectionDetail() {
         }
       >
         <JobKeyFacts
-          actions={
-            canChangeDoneTechnician
+          actions={{
+            ...(canChangeDoneTechnician
               ? {
                   technician: (
                     <Button
@@ -464,11 +470,30 @@ function InspectionDetail() {
                     </Button>
                   ),
                 }
-              : undefined
-          }
+              : {}),
+            // A pencil beside the date it changes: the report's (2026-12-15).
+            ...(canEditReport
+              ? {
+                  date: (
+                    <Button
+                      aria-label="Change the date"
+                      className="text-muted-foreground hover:text-foreground -my-1 size-6"
+                      onClick={() => setReportField('date')}
+                      size="icon"
+                      variant="ghost"
+                    >
+                      <PencilIcon className="size-3.5" />
+                    </Button>
+                  ),
+                }
+              : {}),
+          }}
           className="mt-3"
           facts={facts}
         />
+        {reportField ? (
+          <ReportDetailsDialog field={reportField} inspection={item} onClose={() => setReportField(null)} />
+        ) : null}
 
         {/* A service still owed is said in the Visit card just below, with the
             technician's reason; this is for the other inspection on the visit. */}

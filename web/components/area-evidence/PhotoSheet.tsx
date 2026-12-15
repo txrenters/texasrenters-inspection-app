@@ -17,7 +17,8 @@ import { cn } from '@/lib/utils';
 import { STATUS_META } from './area-status';
 import { isAnswerItem, isChecklistItemAssessed } from './AreaConditionChecklist';
 import { AreaReviewControl } from './AreaReviewControl';
-import { LazyPhoto } from './LazyPhoto';
+import { LazyPhoto, captureLabel } from './LazyPhoto';
+import { PhotoEditButton } from './PhotoEditButton';
 
 /**
  * Every area on one page: its photographs, what its checklist says, and the
@@ -119,13 +120,14 @@ function SheetRow({
         ) : photos.length ? (
           <div className="grid grid-cols-4 gap-2 sm:grid-cols-5 lg:grid-cols-6">
             {photos.map((photo) => (
-              <LazyPhoto
-                areaName={area.name}
+              <PhotoEditButton
+                areaId={area.id}
+                inspectionId={inspectionId}
                 key={photo.id}
-                onOpen={() => onOpenPhoto(area.id, photo.id)}
-                photo={photo}
-                compact
-              />
+                photo={{ id: photo.id, title: photo.label || captureLabel(photo.captureType) }}
+              >
+                <LazyPhoto areaName={area.name} compact onOpen={() => onOpenPhoto(area.id, photo.id)} photo={photo} />
+              </PhotoEditButton>
             ))}
           </div>
         ) : (
