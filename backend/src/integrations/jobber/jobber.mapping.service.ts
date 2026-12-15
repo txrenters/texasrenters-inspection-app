@@ -9,6 +9,7 @@ import { PORTFOLIO_VISIBLE } from '../../admin/inspection-creation';
 import {
   addressKeyCandidates,
   buildBuildingIndex,
+  clientNameAsAddress,
   type AddressMatch,
   type BuildingIndex,
   formatJobberAddress,
@@ -130,11 +131,24 @@ export class JobberMappingService {
       property.postalCode,
     );
     const normalizedAddressKey = normalizeAddressKey(property.addressLine1, property.postalCode);
-    const match = matchBuildingByAddressOrName(
+    const byAddress = matchBuildingByAddressOrName(
       index,
       candidates,
       looseAddressKey(property.addressLine1, property.postalCode),
     );
+    // Only when the address had no answer at all: the client's name may carry
+    // the unit Jobber's address leaves out (2026-12-16), never another house.
+    const nameLine =
+      byAddress.outcome === 'NONE'
+        ? clientNameAsAddress(property.addressLine1, property.addressLine2, property.jobberClientName)
+        : null;
+    const match = nameLine
+      ? matchBuildingByAddressOrName(
+          index,
+          addressKeyCandidates(nameLine, null, property.postalCode),
+          looseAddressKey(nameLine, property.postalCode),
+        )
+      : byAddress;
     const resolution = await this.resolutionFor(organizationId, match, normalizedAddressKey);
 
     const data = {

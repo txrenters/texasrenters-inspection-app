@@ -409,6 +409,33 @@ export function matchBuildingByAddressOrName(
   return matchBuildingWithFallback(index.byName.strict, index.byName.loose, keys, looseKey);
 }
 
+/**
+ * The Jobber client's name, as the street line with the unit Jobber's own
+ * address leaves out (2026-12-16).
+ *
+ * The office names a Jobber client after the home, unit and all --
+ * `11 Mockingbird Boulevard #43` -- and often gives its property the building's
+ * street alone, with nothing on line 2. Propertyware holds the unit, so the
+ * street alone matches none of its homes, and a finished move-in sat in the
+ * mapping queue with no inspection to invoice.
+ *
+ * Only when Jobber's address names no unit, and only a name that is that same
+ * street with words after it: the house number and the street are Jobber's
+ * own address, so the name can only say which unit, never which house. The
+ * ZIP stays the address's. Null otherwise.
+ */
+export function clientNameAsAddress(
+  addressLine1: string | null | undefined,
+  addressLine2: string | null | undefined,
+  clientName: string | null | undefined,
+): string | null {
+  if (normalizeWords(streetPart(addressLine2))) return null;
+  const street = normalizeWords(streetPart(addressLine1));
+  const name = normalizeWords(streetPart(clientName));
+  if (!/^\d/.test(street) || !name.startsWith(`${street} `)) return null;
+  return clientName ?? null;
+}
+
 /** A Jobber property's address as the console shows it: `206 Winding Road • Friendswood, Texas • 77546`. */
 export function formatJobberAddress(address: {
   addressLine1?: string | null;
