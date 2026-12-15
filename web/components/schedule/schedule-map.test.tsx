@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDraftStore, ScheduleDraftContext } from '@/lib/schedule-draft';
 import { createHoverStore, ScheduleHoverContext } from '@/lib/schedule-hover';
 
-import { bearing, dayRuns, hoverLabelPlace, joinedOutOfView, pinsOf, runArrows, ScheduleMap } from './schedule-map';
+import { allInView, bearing, dayRuns, hoverLabelPlace, joinedOutOfView, pinsOf, runArrows, ScheduleMap } from './schedule-map';
 
 /**
  * The map beside the Schedule: only the shown day's properties, drawn as
@@ -372,6 +372,17 @@ describe('the card the pointer is on in the calendar (2026-12-01)', () => {
   });
 });
 
+describe('going to another day (2026-12-15)', () => {
+  const inView = ([latitude]: readonly [number, number]) => latitude > 29.85;
+
+  it('leaves the map where it is looking while every stop of the day is in view, and moves it only for one that is not', () => {
+    expect(allInView([[29.9, -95.6], [29.95, -95.5]], inView)).toBe(true);
+    expect(allInView([[29.9, -95.6], [29.7, -95.4]], inView)).toBe(false);
+    // A day with no stops has nothing out of view.
+    expect(allInView([], inView)).toBe(true);
+  });
+});
+
 describe('a stop that joins the day (2026-12-07)', () => {
   // The map is looking at the north-west: only the first place is in view.
   const inView = ([latitude]: readonly [number, number]) => latitude > 29.85;
@@ -486,6 +497,8 @@ describe('the work being typed into the small window (2026-12-15)', () => {
     act(() => store.set(draft));
     expect(container.querySelector('[data-draft-mark]')?.getAttribute('data-draft-mark')).toBe('b-far');
     expect(screen.getByText('Tue 15 6:45 AM')).toBeTruthy();
+    // Their initials are on the pin itself, not an empty ring.
+    expect(container.querySelector('[data-draft-initials]')?.textContent).toBe('AL');
     expect(screen.getByTestId('draft-on-map').textContent).toBe('New work at 9 Far Rd · Tue 15 6:45 AM · Ada Lane');
     // Beside the day's routes, not one of its pins: nothing is saved yet.
     expect(seen.portfolio?.properties.map((property) => property.id)).not.toContain('b-far');

@@ -2,7 +2,7 @@
 
 import { OFFICE, type JobberDayRow, type PropertyPosition } from '@texasrenters/shared';
 import { memo, useEffect, useMemo, useRef } from 'react';
-import { CheckIcon } from 'lucide-react';
+import { CheckIcon, PlusIcon } from 'lucide-react';
 import { Layer, Marker, Source, useMap } from 'react-map-gl/mapbox';
 
 import { ConsoleMap } from '@/components/console-map';
@@ -10,7 +10,7 @@ import { fitTo } from '@/components/map-camera';
 import type { VisitPinKind } from '@/components/map-discs';
 import { featureCollection, lineFeature, pointFeature } from '@/components/map-geometry';
 import { visitsByProperty } from '@/lib/day-visits';
-import { formatScheduledDate } from '@/lib/format';
+import { formatScheduledDate, initials } from '@/lib/format';
 import { useMapAssignments, usePropertyLocations } from '@/lib/queries';
 import { dayOfMonth, peopleOf, sortVisits, statusGroup, technicianKey, visitName, weekdayOf } from '@/lib/schedule-calendar';
 import { draftClock, useScheduleDraft } from '@/lib/schedule-draft';
@@ -18,7 +18,6 @@ import { useHoveredVisit } from '@/lib/schedule-hover';
 import { cn } from '@/lib/utils';
 
 import { useHeightToScreenBottom } from './panel-height';
-import { PersonDisc } from './person-disc';
 
 type Point = [number, number];
 type Path = Point[];
@@ -397,8 +396,16 @@ export function joinedOutOfView(
   return points.some((point) => !before.has(stopKey(point)) && !inView(point));
 }
 
+/** Whether the map is already showing every stop: going to another day then moves only the pins. */
+export function allInView(points: readonly Point[], inView: (point: Point) => boolean): boolean {
+  return points.every(inView);
+}
+
 /**
- * Frames the day's stops when the day changes or its stops first arrive, so
+ * Frames the day's stops when the map opens, and on another day only when one
+ * of its stops is out of view (2026-12-15) -- Jobber's map keeps its place
+ * from day to day, and ours jumped to fit each one. Until then it was: frames
+ * the day's stops when the day changes or its stops first arrive, so
  * the map does not jump while somebody is looking at a street. And when one
  * person is picked in the calendar, or let go: the map was asked for their
  * stops, so it goes to them once.
@@ -414,10 +421,21 @@ function FrameDay({ date, only, points }: { date: string; only: string | null; p
   const latest = useRef(points);
   latest.current = points;
   const key = `${date}:${points.length > 0}:${only ?? ''}`;
+  // Whose stops the map was last framed on: null until it has been framed once.
+  const framedFor = useRef<{ only: string | null } | null>(null);
   useEffect(() => {
     if (!map || !latest.current.length) return;
+    const again = framedFor.current !== null && framedFor.current.only === only;
+    framedFor.current = { only };
+    // Another day of the same people (the office, 2026-12-15, with Jobber's map beside ours: "i dont
+    // like the map like i kinda refresh unlike jobber only the pins move"): the map stays where it is
+    // looking, and only the pins change, while every stop of the day is in view.
+    if (again) {
+      const bounds = map.getBounds();
+      if (bounds && allInView(latest.current, ([latitude, longitude]) => bounds.contains([longitude, latitude]))) return;
+    }
     fitTo(map, latest.current, 48);
-  }, [map, key]);
+  }, [map, key, only]);
 
   // The stops themselves, as words: the same stops read again are the same words, and nothing runs.
   const stops = points.map(stopKey).sort().join('|');
@@ -499,11 +517,14 @@ export function DraftMark({ place, label, person }: { place: PropertyPosition; l
     <Marker anchor="center" latitude={place.latitude} longitude={place.longitude} style={{ zIndex: 130, pointerEvents: 'none' }}>
       <span className="pointer-events-none relative block size-8" data-draft-mark={place.id}>
         {/* The pin's own colours, not the theme's, as the hover mark's are. */}
+        {/* Their initials on the pin itself, as Jobber's "EH" (2026-12-15: "add initial on pin not circle
+            only"). The pin's own colours: the theme's disc was dark on dark here, and read as an empty ring. */}
         <span
-          className="absolute inset-0 flex items-center justify-center rounded-full"
-          style={{ background: '#d9f5cf', border: '2px solid #3f6f3c', boxShadow: '0 0 0 2px rgba(0,0,0,0.35)' }}
+          className="absolute inset-0 flex items-center justify-center rounded-full text-[11px] leading-none font-bold"
+          data-draft-initials=""
+          style={{ background: '#d9f5cf', border: '2px solid #3f6f3c', boxShadow: '0 0 0 2px rgba(0,0,0,0.35)', color: '#234a21' }}
         >
-          <PersonDisc className="size-6 text-[10px]" name={person} />
+          {person ? initials(person) : <PlusIcon aria-hidden className="size-4" />}
         </span>
         <span
           className={cn(
