@@ -7,8 +7,10 @@ import {
   CloudflareStreamWebhookController,
   FrameSuggestionController,
   InspectionVideoController,
+  OfficeVideoController,
   VideoStorageController,
 } from './inspection-video.controller';
+import { OfficeVideoService } from './office-video.service';
 import { InspectionVideoService } from './inspection-video.service';
 import { StreamReconcileScheduler } from './stream-reconcile.scheduler';
 import { TechnicianModule } from '../technician/technician.module';
@@ -30,9 +32,11 @@ import { TechnicianModule } from '../technician/technician.module';
     FrameSuggestionController,
     CloudflareStreamWebhookController,
     VideoStorageController,
+    OfficeVideoController,
   ],
   providers: [
     InspectionVideoService,
+    OfficeVideoService,
     CloudflareStreamService,
     CloudflareStreamWebhookGuard,
     ApiAuthGuard,

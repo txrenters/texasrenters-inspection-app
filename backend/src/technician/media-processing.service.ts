@@ -48,6 +48,7 @@ import { VisualReviewService } from './visual-review.service';
 import { TechnicianEventsGateway } from '../realtime/technician-events.gateway';
 import { ChecklistPrefillService } from './checklist-prefill.service';
 import { RecordingSummaryService } from './recording-summary.service';
+import { LIVE_RECORDING } from '../media/retire-recording';
 
 // 4: the transcript carries its timings, the move-out baseline is the
 // comparison's move-in with its checklist, and reviewed findings are not raised
@@ -209,6 +210,8 @@ export const LATE_VIDEO_WAIT_MS = 24 * 60 * 60_000;
  * waiting for from the phone.
  */
 export const undeliveredVideoWhere = {
+  // One the office took off is not waited for (2026-12-15).
+  removedAt: null,
   uploadStatus: { not: MediaUploadStatus.UPLOADED },
   readyAt: null,
   processingStatus: MediaProcessingStatus.PENDING,
@@ -472,6 +475,7 @@ export class MediaProcessingService implements OnModuleInit {
       return await withSystemTenant(async () => {
         const stuck = await this.prisma.inspectionMedia.findMany({
           where: {
+            ...LIVE_RECORDING,
             processingStatus: { in: [MediaProcessingStatus.PENDING, MediaProcessingStatus.PROCESSING] },
             OR: [{ streamUid: null }, { readyAt: { not: null } }],
           },
@@ -522,7 +526,8 @@ export class MediaProcessingService implements OnModuleInit {
   /** A recording with everything transcription and analysis read from it. */
   private loadMedia(mediaId: string, organizationId: string) {
     return this.prisma.inspectionMedia.findFirst({
-      where: { id: mediaId, organizationId },
+      // One the office took off is never transcribed or analysed (2026-12-15).
+      where: { id: mediaId, organizationId, ...LIVE_RECORDING },
       select: {
         id: true,
         inspectionId: true,
@@ -642,7 +647,7 @@ export class MediaProcessingService implements OnModuleInit {
   /** Re-queue a failed or stalled recording owned by this technician. */
   async reprocess(organizationId: string, technicianId: string, mediaId: string) {
     const media = await this.prisma.inspectionMedia.findFirst({
-      where: { id: mediaId, organizationId, technicianId },
+      where: { id: mediaId, organizationId, technicianId, ...LIVE_RECORDING },
       select: { id: true, processingStatus: true },
     });
     if (!media)
@@ -2195,6 +2200,8 @@ export class MediaProcessingService implements OnModuleInit {
       this.prisma.inspectionMedia.count({
         where: {
           inspectionId,
+          // One the office took off is not waited for.
+          ...LIVE_RECORDING,
           processingStatus: {
             in: [MediaProcessingStatus.PENDING, MediaProcessingStatus.PROCESSING],
           },
@@ -2306,6 +2313,42 @@ export class MediaProcessingService implements OnModuleInit {
     }
   }
 
+  /**
+   * A recording the office took off (2026-12-15): what was drawn from it is
+   * drawn again without it. The room's summary and the AI's checklist answers
+   * are written again from the room's other recordings -- one billed call each,
+   * once per removal -- and only when one is left to read; with none, the
+   * stored summary no longer matches the room's recordings and stops printing
+   * by itself. A move-out's comparison is drawn again. An inspection that was
+   * waiting on this recording no longer is. Never throws.
+   */
+  async afterRecordingRemoved(organizationId: string, inspectionId: string, inspectionAreaId: string) {
+    try {
+      const [inspection, left] = await Promise.all([
+        this.prisma.inspection.findUnique({ where: { id: inspectionId }, select: { status: true, inspectionType: true } }),
+        this.prisma.inspectionMedia.count({
+          where: { inspectionAreaId, ...LIVE_RECORDING, processingStatus: MediaProcessingStatus.READY },
+        }),
+      ]);
+      if (!inspection) return;
+      const reviewed =
+        inspection.status !== InspectionStatus.IN_PROGRESS &&
+        inspection.status !== InspectionStatus.SCHEDULED &&
+        inspection.status !== InspectionStatus.CANCELLED;
+      if (reviewed && left) {
+        await this.recordingSummary?.afterLateVideo(organizationId, inspectionId, inspectionAreaId);
+        await this.checklistPrefill?.afterLateVideo(organizationId, inspectionId, inspectionAreaId);
+      }
+      if (reviewed) await this.refreshComparison(inspectionId, inspection.inspectionType);
+      await this.advanceInspection(inspectionId);
+      await this.settleWhenNothingAwaited(organizationId, inspectionId);
+    } catch (error) {
+      this.logger.warn(
+        `After removing a recording of ${inspectionId}: ${error instanceof Error ? error.message : 'unknown error'}`,
+      );
+    }
+  }
+
   /** Settles the wait for late videos once none is still on its way or being analysed. */
   private async settleWhenNothingAwaited(organizationId: string, inspectionId: string) {
     const [inspection, unfinished] = await Promise.all([
@@ -2313,6 +2356,7 @@ export class MediaProcessingService implements OnModuleInit {
       this.prisma.inspectionMedia.count({
         where: {
           inspectionId,
+          ...LIVE_RECORDING,
           processingStatus: { in: [MediaProcessingStatus.PENDING, MediaProcessingStatus.PROCESSING] },
         },
       }),
@@ -2350,7 +2394,7 @@ export class MediaProcessingService implements OnModuleInit {
         },
       }),
       this.prisma.inspectionMedia.findMany({
-        where: { inspectionId, failureCode: VIDEO_NEVER_ARRIVED },
+        where: { inspectionId, failureCode: VIDEO_NEVER_ARRIVED, ...LIVE_RECORDING },
         select: { inspectionArea: { select: { propertyArea: { select: { name: true } } } } },
       }),
     ]);

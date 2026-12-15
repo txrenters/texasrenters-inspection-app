@@ -203,6 +203,8 @@ describe('the decisions the analysis learns from', () => {
       inspection: { organizationId: ORGANIZATION_ID },
       inspectionId: { not: 'inspection-now' },
       source: { not: 'REVIEWER' },
+      // Not rejected because the office took its video off (2026-12-15).
+      inspectionMedia: { removedAt: null },
       NOT: { findingType: 'NO_CHANGE', title: 'Room condition summary' },
     });
     expect(where.status).toEqual({ in: ['REJECTED', 'EDITED'] });

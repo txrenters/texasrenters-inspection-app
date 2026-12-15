@@ -38,6 +38,7 @@ import {
   type ComparedItem,
   type FindingSignal,
 } from './comparison-items';
+import { LIVE_RECORDING } from '../media/retire-recording';
 
 /**
  * A move-in inspection is usable as a baseline once the technician has submitted
@@ -469,8 +470,12 @@ export class ComparisonService {
           where: { inspectionArea: { inspectionId: comparison.moveOutInspectionId }, createdAt: after },
           select: { id: true },
         }),
+        // A recording added since, or one the office took off since (2026-12-15).
         this.prisma.inspectionMedia.findFirst({
-          where: { inspectionId: comparison.moveOutInspectionId, createdAt: after },
+          where: {
+            inspectionId: comparison.moveOutInspectionId,
+            OR: [{ createdAt: after, ...LIVE_RECORDING }, { removedAt: after }],
+          },
           select: { id: true },
         }),
         this.prisma.inspection.findUnique({
@@ -726,7 +731,7 @@ export class ComparisonService {
   private async loadAreaEvidenceCounts(inspectionId: string): Promise<Map<string, number>> {
     const areas = await this.prisma.inspectionArea.findMany({
       where: { inspectionId },
-      select: { propertyAreaId: true, _count: { select: { media: true, photos: true } } },
+      select: { propertyAreaId: true, _count: { select: { media: { where: LIVE_RECORDING }, photos: true } } },
     });
     return new Map(areas.map((a) => [a.propertyAreaId, a._count.media + a._count.photos]));
   }
@@ -1147,6 +1152,7 @@ export class ComparisonService {
       this.prisma.inspectionMedia.count({
         where: {
           inspectionId: record.moveOutInspectionId,
+          ...LIVE_RECORDING,
           processingStatus: { in: [MediaProcessingStatus.PENDING, MediaProcessingStatus.PROCESSING] },
         },
       }),

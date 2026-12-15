@@ -17,6 +17,7 @@ import {
   Max,
   MaxLength,
   Min,
+  MinLength,
   ValidateNested,
 } from 'class-validator';
 
@@ -150,4 +151,18 @@ export class CaptureSnapshotDto {
  */
 export class PreviewAnalysisDto {
   @IsString() @MaxLength(MAX_GUIDANCE_LENGTH) houseRules!: string;
+}
+
+/** The office takes a room's video off a job, with the reason (2026-12-15). */
+export class RemoveOfficeVideoDto {
+  @IsString() @MinLength(3) @MaxLength(500) reason!: string;
+}
+
+/** The office uploads a video in another's place: what the browser will send. */
+export class ReplaceOfficeVideoDto extends RemoveOfficeVideoDto {
+  @IsString() @MaxLength(255) filename!: string;
+  @IsIn(['video/mp4', 'video/quicktime']) mimeType!: string;
+  @Type(() => Number) @IsInt() @IsPositive() fileSize!: number;
+  @Type(() => Number) @IsNumber() @IsPositive() durationSeconds!: number;
+  @IsString() @Matches(/^[A-Za-z0-9_-]{8,128}$/) idempotencyKey!: string;
 }

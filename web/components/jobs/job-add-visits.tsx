@@ -147,7 +147,10 @@ export function AddVisitDialog({ job, multiple, onClose }: { job: JobberJobDetai
                     id="visit-start-date"
                     onChange={(event) => {
                       setStartDate(event.target.value);
-                      if (endDate < event.target.value) setEndDate(event.target.value);
+                      // A one-day visit stays one day when its day moves: moved
+                      // earlier, its end used to stay on the old day and the
+                      // visit quietly spanned two (2026-12-15).
+                      if (endDate < event.target.value || endDate === startDate) setEndDate(event.target.value);
                     }}
                     type="date"
                     value={startDate}

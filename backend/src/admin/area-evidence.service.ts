@@ -31,6 +31,7 @@ import { ApplicationError } from '../common/errors';
 import { inspectedAreas } from '../common/inspected-areas';
 import { thumbnailKeyFor } from '../common/object-storage';
 import { PrismaService } from '../common/prisma.service';
+import { LIVE_RECORDING } from '../media/retire-recording';
 import { STREAM_ENCODING_FAILED } from '../media/inspection-video.service';
 import { VIDEO_NEVER_ARRIVED } from '../technician/media-processing.service';
 import { isAiFiled, isAiRoomPhoto } from '../technician/ai-filed-frames';
@@ -462,7 +463,8 @@ export class AreaEvidenceService {
         // Recordings are few per inspection; the rows carry the flags needed for
         // primary-presence and processing state in one pass.
         this.prisma.inspectionMedia.findMany({
-          where: { inspectionId },
+          // Not one the office took off (2026-12-15).
+          where: { inspectionId, ...LIVE_RECORDING },
           select: {
             inspectionAreaId: true,
             recordingType: true,
@@ -721,7 +723,7 @@ export class AreaEvidenceService {
     const [recordings, filedPhotos, findings, summaryFinding, checklistItems, reviewers] =
       await Promise.all([
       this.prisma.inspectionMedia.findMany({
-        where: { inspectionAreaId: area.id },
+        where: { inspectionAreaId: area.id, ...LIVE_RECORDING },
         orderBy: [{ recordingType: 'asc' }, { createdAt: 'asc' }],
         select: {
           id: true,
@@ -740,6 +742,8 @@ export class AreaEvidenceService {
           failureCode: true,
           readyAt: true,
           createdAt: true,
+          // An office upload in another's place (2026-12-15).
+          replacesMediaId: true,
           // Where the technician tapped the shutter during the walkthrough.
           // Android cannot photograph while recording, so the shutter stores a
           // moment instead — until now those moments never reached the
@@ -1079,6 +1083,7 @@ export class AreaEvidenceService {
         frameMarkersMs: readFrameMarkers(recording.captureSummary, recording.durationSeconds),
         analysisRun: reanalysisState(recording.processingEvents[0]),
         contentPath: `/api/v1/admin/media/${recording.id}/content`,
+        replacesMediaId: recording.replacesMediaId,
       })),
       photoGroups: groups,
       // Every item, assessed or not. `responses` is filtered to this inspection
@@ -1232,7 +1237,7 @@ export class AreaEvidenceService {
 
     const [media, photos, pending] = await Promise.all([
       this.prisma.inspectionMedia.aggregate({
-        where: { inspectionAreaId: area.id },
+        where: { inspectionAreaId: area.id, ...LIVE_RECORDING },
         _count: { _all: true },
         _max: { createdAt: true },
       }),

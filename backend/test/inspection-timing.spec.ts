@@ -65,14 +65,20 @@ describe('the evidence it is read from', () => {
 
     await inspectionEvidenceTimes(prisma as never, 'org-1', 'job-1');
 
-    for (const delegate of [prisma.inspectionPhoto, prisma.inspectionMedia])
-      expect(delegate.findMany.mock.calls[0]![0].where).toEqual({
-        organizationId: 'org-1',
-        inspectionId: 'job-1',
-        // The job's other tasks, not rooms.
-        inspectionArea: {
-          propertyArea: { name: { notIn: ['AC filters', 'Pest control', 'Flea treatment'] } },
-        },
-      });
+    const rooms = {
+      organizationId: 'org-1',
+      inspectionId: 'job-1',
+      // The job's other tasks, not rooms.
+      inspectionArea: {
+        propertyArea: { name: { notIn: ['AC filters', 'Pest control', 'Flea treatment'] } },
+      },
+    };
+    expect(prisma.inspectionPhoto.findMany.mock.calls[0]![0].where).toEqual(rooms);
+    // Nor a video the office took off or uploaded itself: neither was made on the visit (2026-12-15).
+    expect(prisma.inspectionMedia.findMany.mock.calls[0]![0].where).toEqual({
+      ...rooms,
+      removedAt: null,
+      replacesMediaId: null,
+    });
   });
 });

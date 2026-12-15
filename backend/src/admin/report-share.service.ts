@@ -37,6 +37,7 @@ import { MailService } from '../mail/mail.service';
 import { ComparisonReportService } from './comparison-report.service';
 import { PRIMARY_VIDEO_STATE, reportRoomStatus } from './report-room-status';
 import { ComparisonService } from './comparison.service';
+import { LIVE_RECORDING } from '../media/retire-recording';
 
 const SHARE_LIFETIME_DAYS = 30;
 /** Open report's link: long enough to read and print, too short to pass around. */
@@ -765,7 +766,7 @@ export class ReportShareService {
              * still about them: their ids, and whether anything was said. Never printed.
              */
             media: {
-              where: { transcriptionJob: { status: TranscriptionStatus.COMPLETED } },
+              where: { transcriptionJob: { status: TranscriptionStatus.COMPLETED }, ...LIVE_RECORDING },
               take: MAX_REPORT_RECORDINGS,
               select: {
                 id: true,
@@ -839,7 +840,7 @@ export class ReportShareService {
     // is (2026-11-14). Apart from the area read: that one reads the room's
     // transcribed recordings only.
     const primaryVideos = await this.prisma.inspectionMedia.findMany({
-      where: { inspectionId, recordingType: VideoRecordingType.PRIMARY_AREA },
+      where: { inspectionId, recordingType: VideoRecordingType.PRIMARY_AREA, ...LIVE_RECORDING },
       select: { inspectionAreaId: true, ...PRIMARY_VIDEO_STATE.select },
     });
     const videosOf = (areaId: string) => primaryVideos.filter((video) => video.inspectionAreaId === areaId);

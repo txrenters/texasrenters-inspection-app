@@ -37,6 +37,7 @@ import { RecordingSummaryCard } from './RecordingSummaryCard';
 import { RecordingTranscript } from './RecordingTranscript';
 import { RecordingMarkers } from './RecordingMarkers';
 import { RecordingSurface, recordingFrame } from './RecordingSurface';
+import { VideoManageDialog } from './VideoManageDialog';
 
 /**
  * A section's name with an optional count: the console's one label style, the
@@ -96,6 +97,7 @@ function RecordingCard({
   onSeek,
   reanalyze,
   findingMarks = [],
+  manage = false,
 }: {
   recording: AreaRecording;
   activeId: string | null;
@@ -115,20 +117,24 @@ function RecordingCard({
   reanalyze?: { pendingFindings: number } | null;
   /** This recording's findings that have a moment, to jump to from under it. */
   findingMarks?: Array<{ id: string; title: string; start: number }>;
+  /** Offered to whoever may edit the inspection: remove or replace the video (2026-12-15). */
+  manage?: boolean;
 }) {
   const active = activeId === recording.id;
   const portrait = isPortrait(recording);
+  const [managing, setManaging] = useState<'remove' | 'replace' | null>(null);
+  const title =
+    recording.recordingType === 'PRIMARY_AREA' ? 'Primary recording' : recording.label || 'Additional recording';
+  // A replacement still on its way is waited for, not itself replaced.
+  const replacementArriving =
+    Boolean(recording.replacesMediaId) && ['PENDING', 'PROCESSING'].includes(recording.processingStatus);
 
   return (
     <article className="space-y-2 rounded-lg border p-3">
       {/* Wraps rather than truncating the name: beside the findings the card
           is narrow, and "Primary …" told the reviewer nothing. */}
       <header className="flex flex-wrap items-center justify-between gap-2">
-        <p className="truncate text-sm font-medium">
-          {recording.recordingType === 'PRIMARY_AREA'
-            ? 'Primary recording'
-            : recording.label || 'Additional recording'}
-        </p>
+        <p className="truncate text-sm font-medium">{title}</p>
         <div className="ml-auto flex shrink-0 items-center gap-2">
           {canDownload(recording) ? (
             <RecordingDownloadButton className="h-7 text-xs" mediaId={recording.id} />
@@ -141,10 +147,35 @@ function RecordingCard({
               recording={recording}
             />
           ) : null}
+          {manage && !replacementArriving ? (
+            <>
+              <Button className="h-7 text-xs" onClick={() => setManaging('replace')} size="sm" type="button" variant="outline">
+                Replace
+              </Button>
+              <Button className="h-7 text-xs" onClick={() => setManaging('remove')} size="sm" type="button" variant="outline">
+                Remove
+              </Button>
+            </>
+          ) : null}
           <StatusBadge value={recording.processingStatus} />
         </div>
       </header>
       {reanalyze ? <ReanalyzeStatus recording={recording} /> : null}
+      {replacementArriving ? (
+        <p className="text-muted-foreground text-xs">
+          Uploaded by the office in place of another video, which comes off once this one is ready.
+        </p>
+      ) : null}
+      {managing ? (
+        <VideoManageDialog
+          areaId={areaId}
+          inspectionId={inspectionId}
+          mode={managing}
+          onCancel={() => setManaging(null)}
+          onDone={() => setManaging(null)}
+          video={{ id: recording.id, title }}
+        />
+      ) : null}
 
       {notHereYet(recording) ? (
         // Nothing to play (2026-11-14): said, rather than a Play button over an
@@ -475,6 +506,7 @@ export function AreaDetailPanel({
         onActivate={setActiveRecording}
         onExpand={() => setViewerIndex(viewerItems.findIndex((entry) => entry.id === recording.id))}
         onSeek={(seconds) => seekTo(recording.id, seconds)}
+        manage={canManage}
         reanalyze={reanalyzeFor(recording)}
         recording={recording}
         startSeconds={seek?.recordingId === recording.id ? seek.seconds : null}
@@ -699,6 +731,7 @@ export function AreaDetailPanel({
                     }
                     onSeek={(seconds) => seekTo(reviewRecording.id, seconds)}
                     // Here too: the findings it replaces are the ones beside it.
+                    manage={canManage}
                     reanalyze={reanalyzeFor(reviewRecording)}
                     recording={reviewRecording}
                     startSeconds={seek?.recordingId === reviewRecording.id ? seek.seconds : null}

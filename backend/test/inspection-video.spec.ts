@@ -815,6 +815,8 @@ describe('the office re-runs the analysis of a recording', () => {
     expect(findFirst.mock.calls[0][0].where).toEqual({
       id: 'media-1',
       organizationId: reviewer.organizationId,
+      // Never one the office took off (2026-12-15).
+      removedAt: null,
     });
     expect(auditLog.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
@@ -1060,6 +1062,8 @@ describe('the office tries draft house rules on a recording', () => {
     expect(findFirst.mock.calls[0][0].where).toEqual({
       id: 'media-1',
       organizationId: configurer.organizationId,
+      // Never one the office took off (2026-12-15).
+      removedAt: null,
     });
     expect(findMany.mock.calls[0][0].where).toEqual({
       inspectionMediaId: 'media-1',

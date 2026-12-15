@@ -45,6 +45,7 @@ import {
 import { houseRulesLines } from './house-rules';
 import { InspectionMediaStorageService } from './inspection-media-storage.service';
 import { ROOM_SUMMARY_WHERE } from './room-summary';
+import { LIVE_RECORDING } from '../media/retire-recording';
 
 /**
  * The AI looks at the recording a finding came from.
@@ -448,7 +449,8 @@ export class VisualReviewService {
    */
   async review(mediaId: string, organizationId: string) {
     const media = await this.prisma.inspectionMedia.findFirst({
-      where: { id: mediaId, organizationId },
+      // Never one the office took off (2026-12-15).
+      where: { id: mediaId, organizationId, ...LIVE_RECORDING },
       select: {
         id: true,
         inspectionId: true,

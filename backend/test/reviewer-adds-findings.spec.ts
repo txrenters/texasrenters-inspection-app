@@ -143,7 +143,7 @@ describe('a reviewer adding what the AI missed', () => {
       code: 'INSPECTION_MEDIA_NOT_FOUND',
     });
     expect(tx.inspectionMedia.findFirst).toHaveBeenCalledWith({
-      where: { id: 'media-1', inspectionAreaId: 'area-1', organizationId: user.organizationId },
+      where: { id: 'media-1', inspectionAreaId: 'area-1', organizationId: user.organizationId, removedAt: null },
       select: { id: true, durationSeconds: true },
     });
     expect(tx.inspectionFinding.create).not.toHaveBeenCalled();

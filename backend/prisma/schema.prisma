@@ -2198,6 +2198,19 @@ model InspectionMedia {
   widthPx              Int?
   heightPx             Int?
 
+  // Taken off by the office (2026-12-15: "remove and replace photos or videos
+  // on the job reports"). The row, its Stream video and its AI history stay;
+  // a removed recording is left out of the console, the reports, the
+  // comparison and the AI pipeline. Never set back to null by the app.
+  removedAt            DateTime?
+  removedById          String?   @db.Uuid
+  removedReason        String?
+  // The recording the office uploaded in this one's place; the other way
+  // round, the one this upload replaces, taken off once this one is ready.
+  replacedByMediaId    String?   @db.Uuid
+  replacesMediaId      String?   @db.Uuid
+  replaceReason        String?
+
   createdAt        DateTime               @default(now())
   updatedAt        DateTime               @updatedAt
   inspectionArea   InspectionArea         @relation(fields: [inspectionAreaId], references: [id])
@@ -2208,9 +2221,11 @@ model InspectionMedia {
   findings         InspectionFinding[]
   frameSuggestions FindingFrameSuggestion[]
 
-  // One PRIMARY_AREA video per area is enforced by a partial unique index in the
-  // migration; the plain index here supports lookups by area.
+  // One PRIMARY_AREA video per area is kept by the app (no migration has the
+  // partial unique index this once said it had); the plain index supports
+  // lookups by area.
   @@index([inspectionAreaId])
+  @@index([organizationId, replacesMediaId, createdAt])
 }
 
 /// Photo evidence for an area. Unlike the single primary video, an area (and a

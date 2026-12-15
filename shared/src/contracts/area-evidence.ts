@@ -236,6 +236,11 @@ export interface AreaRecording {
   } | null;
   /** Proxy fallback for storage backends that cannot sign URLs. */
   contentPath: string;
+  /**
+   * The recording this one was uploaded by the office to replace (2026-12-15).
+   * Both are on the room until this one is ready; then the other comes off.
+   */
+  replacesMediaId?: string | null;
 }
 
 export interface AreaPhoto {

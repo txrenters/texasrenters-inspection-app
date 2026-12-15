@@ -246,6 +246,8 @@ describe('inspection report shares', () => {
     };
     expect(mediaQuery.areas.select.media.where).toEqual({
       transcriptionJob: { status: 'COMPLETED' },
+      // Never a video the office took off (2026-12-15).
+      removedAt: null,
     });
     // Only to tell whether the room's summary is about these recordings.
     expect(Object.keys(mediaQuery.areas.select.media.select).sort()).toEqual([

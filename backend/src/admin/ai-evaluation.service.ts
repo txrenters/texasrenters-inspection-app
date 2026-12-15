@@ -23,6 +23,7 @@ import {
   type KeyFinding,
   type RecordingScore,
 } from './ai-evaluation';
+import { LIVE_RECORDING } from '../media/retire-recording';
 
 /** How many recordings a run takes by default, and at most: a run costs one analysis each. */
 export const DEFAULT_TEST_SET_SIZE = 10;
@@ -193,6 +194,7 @@ export class AiEvaluationService {
     const media = await this.prisma.inspectionMedia.findMany({
       where: {
         organizationId,
+        ...LIVE_RECORDING,
         transcriptionJob: { is: { status: TranscriptionStatus.COMPLETED } },
         findings: {
           some: {

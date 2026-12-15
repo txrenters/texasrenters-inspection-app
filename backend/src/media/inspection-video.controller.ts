@@ -16,8 +16,11 @@ import {
   CaptureSnapshotDto,
   CreateUploadSessionDto,
   PreviewAnalysisDto,
+  RemoveOfficeVideoDto,
+  ReplaceOfficeVideoDto,
 } from './inspection-video.dto';
 import { InspectionVideoService } from './inspection-video.service';
+import { OfficeVideoService } from './office-video.service';
 
 @ApiTags('Inspection video')
 @Controller('inspection-videos')
@@ -178,6 +181,43 @@ export class VideoStorageController {
   @RequirePermissions('inspections:read')
   async status(): Promise<VideoStorageResponse> {
     return { usage: await this.stream.storageUsage() };
+  }
+}
+
+/**
+ * The office removes a room's video from a job, or uploads one in its place
+ * (2026-12-15). Nothing is deleted; see `OfficeVideoService`.
+ */
+@ApiTags('Inspection video')
+@ApiBearerAuth()
+@UseGuards(ApiAuthGuard, PermissionsGuard)
+@Controller('admin/inspections/:inspectionId/videos/:videoId')
+export class OfficeVideoController {
+  constructor(@Inject(OfficeVideoService) private readonly service: OfficeVideoService) {}
+
+  @Post('remove')
+  @HttpCode(200)
+  @RequirePermissions('inspections:manage')
+  remove(
+    @Req() request: AuthenticatedRequest,
+    @Param('inspectionId') inspectionId: string,
+    @Param('videoId') videoId: string,
+    @Body() body: RemoveOfficeVideoDto,
+  ) {
+    return this.service.remove(request.user, inspectionId, videoId, body.reason);
+  }
+
+  /** A Cloudflare upload link for the video going in this one's place. */
+  @Post('replace-session')
+  @HttpCode(200)
+  @RequirePermissions('inspections:manage')
+  replaceSession(
+    @Req() request: AuthenticatedRequest,
+    @Param('inspectionId') inspectionId: string,
+    @Param('videoId') videoId: string,
+    @Body() body: ReplaceOfficeVideoDto,
+  ) {
+    return this.service.replaceSession(request.user, inspectionId, videoId, body);
   }
 }
 
