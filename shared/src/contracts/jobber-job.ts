@@ -127,6 +127,13 @@ export interface JobberJobDetails {
   costing?: JobberJobCosting | null;
   /** The job's invoices, from this app's own copy of them: nothing is asked of Jobber. */
   invoices?: JobberBillingInvoice[];
+  /**
+   * Why a part could not be read, in Jobber's own words (2026-12-15, with the
+   * Labor card saying only that it "could not be read"): a field Jobber does
+   * not have, a permission the connection was not given, or too many
+   * questions at once. Only for a part that is null above.
+   */
+  unread?: Partial<Record<'labor' | 'expenses' | 'costing', string>>;
   readAt: string;
 }
 

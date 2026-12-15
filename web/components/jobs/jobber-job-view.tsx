@@ -72,12 +72,9 @@ export function JobView({
   // Time and expenses added in this app: this app's own database, read once as the page opens.
   const costs = useJobCosts(here ? '' : job.jobberJobId);
   const appCost = costs.data ? (costs.data.laborCostCents + costs.data.expenseCents) / 100 : 0;
-  const inJobber = (words: string) =>
-    job.url ? (
-      <a className="text-primary font-medium underline underline-offset-2" href={job.url} rel="noreferrer" target="_blank">
-        {words}
-      </a>
-    ) : null;
+  // No "See it in Jobber" beside a part that could not be read (the office, 2026-12-15, as Jobber is
+  // being removed: "remove the see it in jobber"). The page's one way out to Jobber is its button.
+  const inJobber: (words: string) => ReactNode = () => null;
 
   return (
     <div className="space-y-4">

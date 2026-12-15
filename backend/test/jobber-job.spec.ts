@@ -200,6 +200,10 @@ describe("one job's page", () => {
     const next = await service.details(ORG, 'job-2', new Date(NOW.getTime() + 60_000));
     expect(client.request).toHaveBeenCalledTimes(12);
     expect(next.labor).toBeNull();
+    // Why, in Jobber's own words -- on the job it refused and on the ones not asked while it rests (2026-12-15).
+    const why = "Field 'timeSheetEntries' doesn't exist on type 'Job'";
+    expect(job.unread).toEqual({ labor: why, expenses: why, costing: why });
+    expect(next.unread).toEqual({ labor: why, expenses: why, costing: why });
     // After the rest they are tried again.
     await service.details(ORG, 'job-3', new Date(NOW.getTime() + UNREAD_REST_MS + 60_000));
     expect(client.request).toHaveBeenCalledTimes(20);

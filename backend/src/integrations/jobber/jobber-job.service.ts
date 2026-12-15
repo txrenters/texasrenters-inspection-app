@@ -159,6 +159,8 @@ export interface JobPageParts {
   /** Null when Jobber has no costing for the job. */
   costing?: CostingNode | null;
   invoices?: JobberBillingInvoice[];
+  /** Jobber's own words for why a part was refused; see `JobberJobDetails.unread`. */
+  unread?: Partial<Record<'labor' | 'expenses' | 'costing', string>>;
 }
 interface VisitNode {
   id: string;
@@ -213,6 +215,8 @@ export class JobberJobService {
   private readonly reads = new Map<string, { day: string; count: number }>();
   /** Parts Jobber refused, and until when each is left alone. */
   private readonly resting = new Map<string, number>();
+  /** What Jobber last said when it refused a part, by the part: shown on the page beside "could not be read". */
+  private readonly refused = new Map<string, string>();
 
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
@@ -340,8 +344,11 @@ export class JobberJobService {
     if (main.status === 'rejected') throw main.reason;
     const named = { visits, line_items: lines, note_files: files, note_authors: authors, labor, expenses, costing, invoices };
     for (const [name, answer] of Object.entries(named)) {
+      // Read again: whatever Jobber refused it for before no longer holds.
+      if (answer.status === 'fulfilled') this.refused.delete(name);
       if (answer.status !== 'rejected' || answer.reason?.message === 'resting') continue;
       this.logger.warn({ event: `jobber_job_${name}_failed`, organizationId, message: String(answer.reason?.message ?? answer.reason) });
+      this.refused.set(name, String(answer.reason?.message ?? answer.reason).slice(0, 300));
       if (['note_authors', 'labor', 'expenses', 'costing'].includes(name)) this.resting.set(name, now.getTime() + UNREAD_REST_MS);
     }
 
@@ -359,6 +366,13 @@ export class JobberJobService {
         ...(expenses.status === 'fulfilled' ? { expenses: expenses.value?.job?.expenses?.nodes ?? [] } : {}),
         ...(costing.status === 'fulfilled' ? { costing: costing.value?.job?.jobCosting ?? null } : {}),
         ...(invoices.status === 'fulfilled' ? { invoices: invoices.value } : {}),
+        // Why each part that was not read was refused, the last time Jobber was asked for it.
+        unread: Object.fromEntries(
+          (['labor', 'expenses', 'costing'] as const).flatMap((name) => {
+            const why = { labor, expenses, costing }[name].status === 'rejected' ? this.refused.get(name) : undefined;
+            return why ? [[name, why] as const] : [];
+          }),
+        ),
       },
     );
 
@@ -544,6 +558,7 @@ export function toJobDetails(
     expenses,
     costing,
     invoices: parts.invoices ?? [],
+    ...(parts.unread && Object.keys(parts.unread).length ? { unread: parts.unread } : {}),
     readAt: now.toISOString(),
   };
 }

@@ -24,6 +24,8 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
+import { useCreateAppJob } from '@/lib/schedule-jobber-jobs';
+
 import { CheckRow } from '@/components/booking-form-controls';
 import { JobberBookingCard } from '@/components/jobber-booking-card';
 import { SECTION_LABEL } from '@/components/panel';
@@ -101,6 +103,16 @@ function listed(words: string[]) {
 export function NewJobSheet({ prefill, onClose }: { prefill: NewJobPrefill; onClose: () => void }) {
   const router = useRouter();
   const create = useCreateJob();
+  /**
+   * A job with no inspection in it (the office, 2026-12-15: "why job creation
+   * is always point to inspection"). The form made a job only of inspections,
+   * and refused one with none ticked. With none ticked it is now a job of work
+   * alone -- a repair, a delivery, an errand -- kept in this app as a
+   * maintenance job: the title and the notes are what the technician is sent,
+   * and their photos are the record. Nothing is asked of Jobber for it.
+   */
+  const createWork = useCreateAppJob();
+  const saving = create.isPending || createWork.isPending;
   const next = useNextJobNumber(true);
   // One press of Save, whatever happens to the response: a retry makes no second job.
   const [requestKey] = useState(() => crypto.randomUUID());
@@ -228,9 +240,7 @@ export function NewJobSheet({ prefill, onClose }: { prefill: NewJobPrefill; onCl
       ? 'Choose the unit.'
       : !day
         ? 'Choose the day.'
-        : ordered.length === 0
-          ? 'Tick at least one inspection.'
-          : numberProblem
+        : numberProblem
             ? 'Fix the job number.'
             : servicesProblems.length
               ? 'Fix the services.'
@@ -240,8 +250,31 @@ export function NewJobSheet({ prefill, onClose }: { prefill: NewJobPrefill; onCl
                   ? 'Checking the property…'
                   : null;
 
+  const workOnly = ordered.length === 0;
+
   async function save(openAfter: boolean) {
-    if (blocker || create.isPending) return;
+    if (blocker || saving) return;
+    if (workOnly) {
+      try {
+        const made = await createWork.mutateAsync({
+          requestKey,
+          propertywareBuildingId: propertyId,
+          propertywareUnitId: unitId || null,
+          title: title.trim(),
+          instructions: notes.trim(),
+          date: day.slice(0, 10),
+          startTime: null,
+          durationHours: 1,
+          technicianId: technicianId || null,
+        });
+        toast.success('Job saved', { description: title.trim() || 'A job of work, with no inspection' });
+        onClose();
+        if (openAfter) router.push(`/inspections/${made.inspectionId}`);
+      } catch {
+        // Shown in the panel; nothing is lost.
+      }
+      return;
+    }
     const input: CreateJobInput = {
       propertyId,
       unitId: unitId || undefined,
@@ -276,7 +309,7 @@ export function NewJobSheet({ prefill, onClose }: { prefill: NewJobPrefill; onCl
       ? `${ordered.length} ${ordered.length === 1 ? 'inspection' : 'inspections'}: ${listed(
           ordered.map((type) => JOB_INSPECTION_LABEL[type]),
         )}, each with its own report`
-      : null,
+      : 'A job of work with no inspection: the technician is sent the title and the notes, and adds photos on site',
     leadBookable && services && booksAnyService(services)
       ? `On the ${JOB_INSPECTION_LABEL[leadBookable]} inspection: ${listed(
           REPORTABLE_VISIT_SERVICES.filter((service) => services[service]).map((service) => VISIT_SERVICE_LABEL[service]),
@@ -464,7 +497,9 @@ export function NewJobSheet({ prefill, onClose }: { prefill: NewJobPrefill; onCl
             </h3>
             <fieldset className="grid gap-1 rounded-lg border p-3">
               <legend className="px-1 text-sm font-medium">Inspections</legend>
-              <p className="text-muted-foreground text-xs">Each one is its own inspection, with its own report.</p>
+              <p className="text-muted-foreground text-xs">
+                Each one is its own inspection, with its own report. Tick none for a job of work alone, such as a repair.
+              </p>
               <div className="grid gap-x-6 sm:grid-cols-2">
                 {JOB_INSPECTION_TYPES.map((type) => (
                   <CheckRow checked={types.has(type)} key={type} label={JOB_INSPECTION_LABEL[type]} onChange={toggle(type)} />
@@ -478,7 +513,7 @@ export function NewJobSheet({ prefill, onClose }: { prefill: NewJobPrefill; onCl
               <p className="text-muted-foreground rounded-lg border border-dashed p-3 text-sm">
                 {ordered.length
                   ? 'Services go with an occupied, move-in, move-out, back-to-market or HVAC inspection. Tick one of those to add the filter change, pest control or a flea treatment.'
-                  : 'Tick an inspection first. The filter change, pest control and a flea treatment go with it. A job of services alone comes with the next phone update.'}
+                  : 'No inspection is ticked, so this is a job of work alone: give it a title and notes for the technician. The filter change, pest control and a flea treatment go with an inspection.'}
               </p>
             )}
 
@@ -539,6 +574,11 @@ export function NewJobSheet({ prefill, onClose }: { prefill: NewJobPrefill; onCl
             </div>
           ) : null}
 
+          {createWork.error ? (
+            <Alert variant="destructive">
+              <AlertDescription>{createWork.error.message}</AlertDescription>
+            </Alert>
+          ) : null}
           {create.error && !numberTaken ? (
             <Alert variant="destructive">
               <AlertDescription>{create.error.message}</AlertDescription>
@@ -551,12 +591,12 @@ export function NewJobSheet({ prefill, onClose }: { prefill: NewJobPrefill; onCl
           <Button onClick={onClose} type="button" variant="outline">
             Cancel
           </Button>
-          <Button disabled={Boolean(blocker) || create.isPending} onClick={() => void save(true)} type="button" variant="outline">
+          <Button disabled={Boolean(blocker) || saving} onClick={() => void save(true)} type="button" variant="outline">
             Save and open
           </Button>
-          <Button disabled={Boolean(blocker) || create.isPending} onClick={() => void save(false)} type="button">
-            {create.isPending ? <Spinner /> : null}
-            {create.isPending ? 'Saving…' : 'Save job'}
+          <Button disabled={Boolean(blocker) || saving} onClick={() => void save(false)} type="button">
+            {saving ? <Spinner /> : null}
+            {saving ? 'Saving…' : 'Save job'}
           </Button>
         </SheetFooter>
       </SheetContent>

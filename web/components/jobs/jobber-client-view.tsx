@@ -68,12 +68,8 @@ export function ClientView({ client, embedded = false }: { client: JobberClientD
     setShown(visit);
     setOpen(true);
   };
-  const inJobber = (words: string) =>
-    client.url ? (
-      <a className="text-primary font-medium underline underline-offset-2" href={client.url} rel="noreferrer" target="_blank">
-        {words}
-      </a>
-    ) : null;
+  // No "See … in Jobber" in the page's text (2026-12-15: "remove the see it in jobber"); its button stays.
+  const inJobber: (words: string) => ReactNode = () => null;
   const openInJobber = client.url ? (
     <Button asChild size={embedded ? 'sm' : 'default'} variant="outline">
       <a href={client.url} rel="noreferrer" target="_blank">

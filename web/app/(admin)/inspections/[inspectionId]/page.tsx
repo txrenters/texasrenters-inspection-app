@@ -7,7 +7,6 @@ import { useParams } from 'next/navigation';
 import { Suspense, useState } from 'react';
 
 import { AreaEvidenceWorkspace } from '@/components/area-evidence/AreaEvidenceWorkspace';
-import { InspectionJobTime } from '@/components/jobs/inspection-job-time';
 import { JobView } from '@/components/jobs/jobber-job-view';
 import { ReportDetailsCard, ReportDetailsDialog } from '@/components/report-details-card';
 import { AssignmentDialog } from '@/components/assignment-dialog';
@@ -418,10 +417,6 @@ function InspectionDetail() {
                 (console-development). What the job is reads under the address. */}
             {item.priority && item.priority !== 'STANDARD' ? <StatusBadge value={item.priority} /> : null}
           </>
-        }
-        aside={
-          // The Jobber job's timesheet (2026-12-15), where there is a job to read.
-          item.jobberJobId ? <InspectionJobTime jobNumber={item.jobberJobNumber} jobberJobId={item.jobberJobId} /> : null
         }
         billing={
           // The report's title and date first (2026-12-15), then the invoices.

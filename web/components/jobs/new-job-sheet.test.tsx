@@ -18,6 +18,18 @@ const state = vi.hoisted(() => ({
 }));
 const router = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock('next/navigation', () => ({ useRouter: () => router }));
+/** A job of work with no inspection: what was sent to be kept in this app. */
+const work = vi.hoisted(() => ({ saved: [] as Array<Record<string, unknown>> }));
+vi.mock('@/lib/schedule-jobber-jobs', () => ({
+  useCreateAppJob: () => ({
+    isPending: false,
+    error: null,
+    mutateAsync: async (input: Record<string, unknown>) => {
+      work.saved.push(input);
+      return { inspectionId: 'work-1' };
+    },
+  }),
+}));
 
 const property = {
   id: 'p1',
@@ -165,12 +177,29 @@ describe('the New job panel', () => {
     await waitFor(() => expect(router.push).toHaveBeenCalledWith('/jobs/job-1'));
   });
 
-  it('will not save a job with no inspection, and says services alone come later', () => {
+  /** The office, 2026-12-15: "why job creation is always point to inspection". */
+  it('saves a job with no inspection ticked as a job of work alone, kept in this app, and opens it', async () => {
+    work.saved = [];
+    const before = saved().length;
     open();
+    expect(screen.getByText(/No inspection is ticked, so this is a job of work alone/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Fix the back gate latch' } });
+    fireEvent.change(screen.getByLabelText('Notes for the technician'), { target: { value: 'Bring the long screws' } });
 
-    expect(screen.getByText('Tick at least one inspection.')).toBeTruthy();
-    expect(screen.getByText(/A job of services alone comes with the next phone update/)).toBeTruthy();
-    expect((screen.getByRole('button', { name: 'Save job' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Save and open' }));
+    await waitFor(() => expect(work.saved).toHaveLength(1));
+    expect(work.saved[0]).toMatchObject({
+      propertywareBuildingId: 'p1',
+      propertywareUnitId: null,
+      title: 'Fix the back gate latch',
+      instructions: 'Bring the long screws',
+      startTime: null,
+      technicianId: null,
+    });
+    expect(work.saved[0]!.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    // No job of inspections is made beside it.
+    expect(saved()).toHaveLength(before);
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith('/inspections/work-1'));
   });
 
   it('offers no services on a job whose only inspection cannot carry them', () => {

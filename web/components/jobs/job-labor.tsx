@@ -33,6 +33,8 @@ export function JobLabor({
       {!job.labor ? (
         <p className="text-muted-foreground" role="status">
           The time tracked to this job could not be read from Jobber. {inJobber('See it in Jobber')}
+          {/* Jobber's own reason, so a refusal can be told from a slow answer (2026-12-15). */}
+          {job.unread?.labor ? <span className="mt-1 block text-xs">Jobber said: {job.unread.labor}</span> : null}
         </p>
       ) : job.labor.length ? (
         <div className="overflow-x-auto">
