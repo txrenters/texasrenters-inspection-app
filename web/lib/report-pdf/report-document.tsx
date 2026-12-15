@@ -11,6 +11,9 @@ import { REPORT_PALETTE, REPORT_TYPE } from '@texasrenters/shared';
 import type { ReportRoomView, ReportView } from '@texasrenters/shared';
 import { Fragment } from 'react';
 
+import { dataUriImageSize, fitPhoto } from './photo-size';
+import type { PhotoSize } from './photo-size';
+
 /**
  * Words wrap whole, never broken with a hyphen. At 13.5 pt (2026-10-08) the
  * library's default split a room's items mid-word -- "WALLS AND CEIL- INGS" --
@@ -68,6 +71,30 @@ const COMMENT_CHARS_PER_LINE = 34;
 
 /** Photo bytes keyed by photo id, as data URIs. */
 export type ReportImages = Map<string, string>;
+
+/**
+ * The box each photograph fits in, whole: a third of the room body wide, and
+ * as tall as an upright 3:4 phone shot at that width. A landscape shot fills
+ * the width; an upright one the height (the office, 2026-12-16).
+ */
+const PHOTO_BOX_WIDTH = 160;
+const PHOTO_BOX_HEIGHT = 213;
+/**
+ * Enough of a data URI to reach the JPEG frame header behind a camera's EXIF
+ * block (at most 64 KB) without decoding every photograph whole. A multiple
+ * of 4, so it ends on a whole base64 group.
+ */
+const SIZE_PREFIX_CHARS = 128 * 1024;
+
+/** Each photograph's printed size, keyed by photo id. */
+export function photoSizes(images: ReportImages) {
+  const sizes = new Map<string, PhotoSize>();
+  for (const [id, src] of images) {
+    const head = src.slice(0, src.indexOf(',') + 1 + SIZE_PREFIX_CHARS);
+    sizes.set(id, fitPhoto(dataUriImageSize(head), PHOTO_BOX_WIDTH, PHOTO_BOX_HEIGHT));
+  }
+  return sizes;
+}
 
 const styles = StyleSheet.create({
   page: {
@@ -169,22 +196,30 @@ const styles = StyleSheet.create({
   roomBody: { paddingTop: CARD_PAD, paddingHorizontal: CARD_PAD },
 
   // Three a row, filling it: the room body is 498 pt wide, less two 8 pt gaps
-  // (2026-10-08: bigger photographs). 4:3, as the cameras shoot. A row is kept
-  // whole, so a page break falls between rows.
+  // (2026-10-08: bigger photographs). Each photograph whole, in its own shape,
+  // centred in its cell -- never cropped to the cell, as it was until
+  // 2026-12-16, which cut the top and bottom off every upright phone shot. A
+  // row is kept whole, so a page break falls between rows.
   photoRow: { flexDirection: 'row', gap: 8, marginTop: 8 },
-  photoCell: { width: 160 },
+  photoCell: { width: PHOTO_BOX_WIDTH, alignItems: 'center' },
   photo: {
-    width: 160,
-    height: 120,
-    objectFit: 'cover',
+    // `contain` as well as the photograph's own size: one whose size could not
+    // be read is shrunk into its box rather than cut or stretched.
+    objectFit: 'contain',
     borderRadius: 4,
     borderWidth: 1,
     borderColor: C.border,
   },
-  photoFrame: { position: 'relative', width: 160, height: 120 },
-  photoCaption: { fontSize: B * 0.75, fontFamily: 'Helvetica-Bold', marginTop: 3 },
+  photoFrame: { position: 'relative' },
+  photoCaption: {
+    fontSize: B * 0.75,
+    fontFamily: 'Helvetica-Bold',
+    marginTop: 3,
+    width: PHOTO_BOX_WIDTH,
+    textAlign: 'center',
+  },
   // On the photograph, bottom left, as the office's timestamp-camera reports
-  // print it -- inside the frame, so the crop to fill the cell never cuts it.
+  // print it -- inside the photograph's own frame.
   photoStamp: {
     position: 'absolute',
     left: 4,
@@ -493,7 +528,11 @@ function linesOf(text: string, perLine: number) {
  * done; it errs high, so the worst it does is start a room on the next page a
  * little early.
  */
-function roomStartHeight(room: ReportRoomView, photos: ReportRoomView['photos']) {
+function roomStartHeight(
+  room: ReportRoomView,
+  photos: ReportRoomView['photos'],
+  sizes: Map<string, PhotoSize>,
+) {
   const header = 16 + B * 1.15 * 1.4 + (room.floorName ? B * 0.8 * 1.4 + 1 : 0) + 2;
   const first = room.checklist[0];
   if (first) {
@@ -508,10 +547,22 @@ function roomStartHeight(room: ReportRoomView, photos: ReportRoomView['photos'])
     );
     return header + CARD_PAD + head + lines * LINE + 8 + 4;
   }
-  return header + CARD_PAD + (photos.length ? 120 + B * 0.75 * 1.4 + 3 : LINE) + CARD_PAD + 4;
+  // The first row is as tall as its tallest photograph.
+  const firstRow = Math.max(0, ...photos.slice(0, 3).map((photo) => sizes.get(photo.id)?.height ?? 0));
+  return header + CARD_PAD + (photos.length ? firstRow + B * 0.75 * 1.4 + 3 : LINE) + CARD_PAD + 4;
 }
 
-function Room({ room, images, first }: { room: ReportRoomView; images: ReportImages; first: boolean }) {
+function Room({
+  room,
+  images,
+  sizes,
+  first,
+}: {
+  room: ReportRoomView;
+  images: ReportImages;
+  sizes: Map<string, PhotoSize>;
+  first: boolean;
+}) {
   const photos = room.photos.filter((photo) => images.has(photo.id));
   return (
     // Small rooms stay whole on one page; large ones are allowed to split
@@ -543,8 +594,8 @@ function Room({ room, images, first }: { room: ReportRoomView; images: ReportIma
           >
             {row.map((photo) => (
               <View key={photo.id} style={styles.photoCell}>
-                <View style={styles.photoFrame}>
-                  <Image style={styles.photo} src={images.get(photo.id)!} />
+                <View style={[styles.photoFrame, { ...sizes.get(photo.id)! }]}>
+                  <Image style={[styles.photo, { ...sizes.get(photo.id)! }]} src={images.get(photo.id)!} />
                   {photo.stamp ? <Text style={styles.photoStamp}>{photo.stamp}</Text> : null}
                 </View>
                 {photo.caption ? <Text style={styles.photoCaption}>{photo.caption}</Text> : null}
@@ -581,6 +632,7 @@ export function ReportDocument({ view, images }: { view: ReportView; images: Rep
   // ceiling, or not fetched. Said under the heading, as the comparison's PDF
   // says it -- a room with none of its photographs otherwise reads as a room
   // nobody photographed (the office, 2026-12-09).
+  const sizes = photoSizes(images);
   const photosMissing = view.rooms.reduce(
     (total, room) => total + room.photos.filter((photo) => !images.has(photo.id)).length,
     0,
@@ -658,10 +710,11 @@ export function ReportDocument({ view, images }: { view: ReportView; images: Rep
                 roomStartHeight(
                   room,
                   room.photos.filter((photo) => images.has(photo.id)),
+                  sizes,
                 )
               }
             />
-            <Room first={index === 0} images={images} room={room} />
+            <Room first={index === 0} images={images} room={room} sizes={sizes} />
           </Fragment>
         ))}
 
