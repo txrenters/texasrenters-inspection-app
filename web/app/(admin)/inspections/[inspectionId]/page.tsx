@@ -7,6 +7,7 @@ import { useParams } from 'next/navigation';
 import { Suspense, useState } from 'react';
 
 import { AreaEvidenceWorkspace } from '@/components/area-evidence/AreaEvidenceWorkspace';
+import { JobAutoLabor } from '@/components/jobs/job-auto-labor';
 import { JobView } from '@/components/jobs/jobber-job-view';
 import { ReportDetailsCard, ReportDetailsDialog } from '@/components/report-details-card';
 import { AssignmentDialog } from '@/components/assignment-dialog';
@@ -418,6 +419,8 @@ function InspectionDetail() {
             {item.priority && item.priority !== 'STANDARD' ? <StatusBadge value={item.priority} /> : null}
           </>
         }
+        // Who was at the property on the job's days, from where their phones were (2026-12-15).
+        labor={<JobAutoLabor inspectionId={id} />}
         billing={
           // The report's title and date first (2026-12-15), then the invoices.
           <div className="grid gap-4">

@@ -35,6 +35,7 @@ vi.mock('@/lib/jobber-jobs', async (original) => ({
 vi.mock('@/lib/job-cost-queries', () => ({ useJobCosts: () => ({ isLoading: false, isError: false, data: undefined }) }));
 vi.mock('@/components/jobs/job-labor', () => ({ JobLabor: () => <div>the time tracked</div>, AppCosts: () => null }));
 vi.mock('@/components/jobs/job-add-visits', () => ({ AddJobVisits: () => null }));
+vi.mock('@/components/jobs/job-auto-labor', () => ({ JobAutoLabor: () => <div>the time at the property</div> }));
 vi.mock('@/components/jobs/job-expenses', () => ({ JobExpenses: () => null }));
 vi.mock('@/components/jobs/inspection-job-time', () => ({ InspectionJobTime: () => null }));
 vi.mock('@/lib/queries', () => {
@@ -193,6 +194,8 @@ describe("laid out as Jobber's job page", () => {
     expect(screen.getByText('Property Address')).toBeInTheDocument();
     for (const section of sections) expect(screen.getByText(section)).toBeInTheDocument();
     expect(screen.getByText('No line items on this job.')).toBeInTheDocument();
+    // Labor is the time at the property, from this app's own timesheet.
+    expect(screen.getByText('the time at the property')).toBeInTheDocument();
     // The work itself is still on the page, inside the frame.
     expect(screen.getByRole('region', { name: 'Work order' })).toBeInTheDocument();
     expect(screen.getByRole('note')).toHaveTextContent('Nothing on this page was read from Jobber');

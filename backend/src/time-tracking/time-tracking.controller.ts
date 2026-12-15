@@ -1,6 +1,6 @@
 /* DTO classes and guards are runtime imports required by Nest metadata. */
 /* eslint-disable @typescript-eslint/consistent-type-imports */
-import { Body, Controller, Get, HttpCode, Inject, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Inject, Param, ParseUUIDPipe, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 
 import {
@@ -49,6 +49,17 @@ export class TimeTrackingController {
   @RequirePermissions('inspections:read')
   timesheet(@Req() request: AuthenticatedRequest, @Query() query: TimesheetQueryDto) {
     return this.time.timesheet(request.user, query);
+  }
+
+  /**
+   * A job's labor, from the timesheet (2026-12-15): who was at its property on
+   * its days, when they arrived and left, and how long inside. A read of what
+   * the sweep already wrote; nothing is worked out again.
+   */
+  @Get('jobs/:inspectionId/labor')
+  @RequirePermissions('inspections:read')
+  jobLabor(@Req() request: AuthenticatedRequest, @Param('inspectionId', ParseUUIDPipe) inspectionId: string) {
+    return this.time.jobLabor(request.user, inspectionId);
   }
 
   /**

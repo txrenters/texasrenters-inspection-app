@@ -1,9 +1,11 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
-import { TimeSegmentSource } from '@prisma/client';
+import { InspectionStatus as VisitStatus, TimeSegmentCategory, TimeSegmentSource } from '@prisma/client';
 import type { InspectionStatus, InspectionType, Prisma, TimeStopPlaceKind } from '@prisma/client';
 import {
   MAX_USEFUL_ACCURACY_M,
   type DayFence,
+  type JobAutoLabor,
+  type JobAutoLaborRow,
   type DayReading,
   type SegmentFix,
   computeDayLedger,
@@ -12,7 +14,7 @@ import {
 } from '@texasrenters/shared';
 
 import { type AuthenticatedUser, auditActor } from '../common/auth';
-import { businessDate, businessDayBounds, businessDayFromQuery } from '../common/business-day';
+import { businessDate, businessDayBounds, businessDayFromQuery, businessInstant } from '../common/business-day';
 import { ApplicationError } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
 import { JobberDayService } from '../integrations/jobber/jobber-day.service';
@@ -821,6 +823,105 @@ export class TimeTrackingService {
    * technician who stepped out to the van three times was at that house once,
    * and four rows at one address on one day read as four jobs.
    */
+  /**
+   * A job's labor, from the timesheet (the office, 2026-12-15, on what tracks a
+   * technician's time once Jobber is removed: "Automatic time first ... Labor
+   * shows that: arrival, departure, hours inside").
+   *
+   * The on-site stretches the sweep already wrote for the job's property on
+   * the job's days -- the day it is booked for, and the days it was started and
+   * submitted on -- a row a technician a day. Nothing is read from a phone or a
+   * provider here and nothing is worked out again: two reads of this app's own
+   * database, and a third to say whether another job shares the property those
+   * days. The hours are the stay at the property, as the timesheet has them,
+   * so two jobs there on one day show the same stay and it is not divided.
+   */
+  async jobLabor(user: AuthenticatedUser, inspectionId: string): Promise<JobAutoLabor> {
+    const organizationId = user.organizationId;
+    const job = await this.prisma.inspection.findFirst({
+      where: { id: inspectionId, organizationId },
+      select: { id: true, scheduledAt: true, startedAt: true, submittedAt: true, propertywareBuildingId: true },
+    });
+    if (!job) throw new ApplicationError(404, 'INSPECTION_NOT_FOUND', 'That job is not here.');
+    // `scheduledAt` is the day itself, held as its UTC midnight; the other two are instants.
+    const days = [
+      ...new Set([
+        job.scheduledAt.toISOString().slice(0, 10),
+        ...(job.startedAt ? [businessDate(job.startedAt)] : []),
+        ...(job.submittedAt ? [businessDate(job.submittedAt)] : []),
+      ]),
+    ];
+    const bounds = days.map((day) => businessDayBounds(businessInstant(day, '12:00:00')));
+    const onTheDays = bounds.map(({ start, end }) => ({ startedAt: { gte: start, lt: end } }));
+    const segments = await this.prisma.timeSegment.findMany({
+      where: {
+        organizationId,
+        category: TimeSegmentCategory.ONSITE,
+        OR: [
+          { inspectionId: job.id },
+          ...(job.propertywareBuildingId ? [{ buildingId: job.propertywareBuildingId, OR: onTheDays }] : []),
+        ],
+      },
+      orderBy: { startedAt: 'asc' },
+      take: 500,
+      select: {
+        technicianId: true,
+        startedAt: true,
+        endedAt: true,
+        durationSeconds: true,
+        quietSeconds: true,
+        source: true,
+        adjustedAt: true,
+        technician: { select: { displayName: true } },
+      },
+    });
+    const rows = new Map<string, JobAutoLaborRow & { last: Date }>();
+    for (const segment of segments) {
+      const date = businessDate(segment.startedAt);
+      const key = `${segment.technicianId}|${date}`;
+      const corrected = segment.source !== TimeSegmentSource.AUTOMATIC || segment.adjustedAt !== null;
+      const row = rows.get(key);
+      if (!row) {
+        rows.set(key, {
+          technicianId: segment.technicianId,
+          technician: segment.technician.displayName,
+          date,
+          arrivedAt: segment.startedAt.toISOString(),
+          leftAt: segment.endedAt.toISOString(),
+          seconds: segment.durationSeconds,
+          quietSeconds: segment.quietSeconds,
+          corrected,
+          last: segment.endedAt,
+        });
+        continue;
+      }
+      if (segment.endedAt > row.last) {
+        row.last = segment.endedAt;
+        row.leftAt = segment.endedAt.toISOString();
+      }
+      row.seconds += segment.durationSeconds;
+      row.quietSeconds += segment.quietSeconds;
+      row.corrected ||= corrected;
+    }
+    const sharedWithJobs = job.propertywareBuildingId
+      ? await this.prisma.inspection.count({
+          where: {
+            organizationId,
+            id: { not: job.id },
+            propertywareBuildingId: job.propertywareBuildingId,
+            status: { not: VisitStatus.CANCELLED },
+            scheduledAt: { in: days.map((day) => new Date(`${day}T00:00:00.000Z`)) },
+          },
+        })
+      : 0;
+    const list = [...rows.values()].map((held): JobAutoLaborRow => {
+      const row: JobAutoLaborRow & { last?: Date } = { ...held };
+      delete row.last;
+      return row;
+    });
+    return { rows: list, totalSeconds: list.reduce((sum, row) => sum + row.seconds, 0), sharedWithJobs };
+  }
+
   async timesheet(user: AuthenticatedUser, query: { technicianId?: string; date: string }) {
     const { organizationId } = user;
     if (!DAY.test(query.date)) throw new ApplicationError(422, 'BAD_DATES', 'Give the day as YYYY-MM-DD.');

@@ -306,3 +306,36 @@ export interface JobberPropertyClient {
   jobberClientId: string;
   name: string | null;
 }
+
+/**
+ * A technician's time at a job's property on one day, as the automatic
+ * timesheet read it from where their phone was (the office, 2026-12-15, asked
+ * what tracks labor once Jobber is removed: "Automatic time first. If the
+ * phone was at the property that day, Labor shows that: arrival, departure,
+ * hours inside. lets do it").
+ */
+export interface JobAutoLaborRow {
+  technicianId: string;
+  technician: string;
+  /** The Texas day, `YYYY-MM-DD`. */
+  date: string;
+  /** ISO instants: when they first arrived and last left that day. */
+  arrivedAt: string;
+  leftAt: string;
+  /** Inside the property's circle, in seconds: the hours. Stepping out to the van and back is not counted. */
+  seconds: number;
+  /** How much of it the phone was silent for and the rule carried through. */
+  quietSeconds: number;
+  /** The office corrected it by hand. */
+  corrected: boolean;
+}
+
+export interface JobAutoLabor {
+  rows: JobAutoLaborRow[];
+  totalSeconds: number;
+  /**
+   * Other jobs at the same property on the same days: the time is the stay at
+   * the property, so it is theirs as well, and is not divided between them.
+   */
+  sharedWithJobs: number;
+}

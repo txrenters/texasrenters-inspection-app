@@ -49,6 +49,7 @@ export function JobView({
   billing,
   notes,
   aside,
+  labor,
 }: {
   job: JobberJobDetails;
   source?: 'jobber' | 'app';
@@ -67,6 +68,8 @@ export function JobView({
   notes?: ReactNode;
   /** More cards for the side, after the total. */
   aside?: ReactNode;
+  /** The time at the property from this app's own timesheet: first in the Labor card. */
+  labor?: ReactNode;
 }) {
   const here = source === 'app';
   // Time and expenses added in this app: this app's own database, read once as the page opens.
@@ -187,10 +190,17 @@ export function JobView({
               <CardTitle>Labor</CardTitle>
             </CardHeader>
             <CardContent className="text-sm">
+              {/* The time at the property from this app's own timesheet, first (2026-12-15); then Jobber's
+                  and what was added by hand, where there is a Jobber job to hold them. */}
+              {labor}
               {here ? (
-                <p className="text-muted-foreground">No time is tracked to this job here yet.</p>
+                labor ? null : (
+                  <p className="text-muted-foreground">No time is tracked to this job here yet.</p>
+                )
               ) : (
-                <JobLabor costs={costs} inJobber={inJobber} job={job} />
+                <div className={labor ? 'mt-3' : undefined}>
+                  <JobLabor costs={costs} inJobber={inJobber} job={job} quietWhenUnread={Boolean(labor)} />
+                </div>
               )}
             </CardContent>
           </Card>
