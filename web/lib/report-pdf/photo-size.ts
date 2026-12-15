@@ -17,16 +17,38 @@ export interface PhotoSize {
   height: number;
 }
 
+/**
+ * Enough of a data URI to reach the JPEG frame header behind a camera's EXIF
+ * block (at most 64 KB) without decoding every photograph whole. A multiple
+ * of 4, so it ends on a whole base64 group.
+ */
+const SIZE_PREFIX_CHARS = 128 * 1024;
+
+/** Each photograph's pixel size, keyed by photo id: null where unreadable. */
+export function readPhotoSizes(images: Map<string, string>) {
+  const sizes = new Map<string, PhotoSize | null>();
+  for (const [id, src] of images)
+    sizes.set(id, dataUriImageSize(src.slice(0, src.indexOf(',') + 1 + SIZE_PREFIX_CHARS)));
+  return sizes;
+}
+
 /** Pixel size of a JPEG or PNG given as a data URI, or null when unreadable. */
 export function dataUriImageSize(src: string): PhotoSize | null {
   const comma = src.indexOf(',');
-  if (!src.startsWith('data:') || comma < 0 || !src.slice(0, comma).endsWith(';base64')) return null;
+  if (!src.startsWith('data:') || comma < 0 || !src.slice(0, comma).endsWith(';base64'))
+    return null;
   return imageSize(Buffer.from(src.slice(comma + 1), 'base64'));
 }
 
 /** Pixel size of JPEG or PNG bytes, as drawn upright, or null when unreadable. */
 export function imageSize(bytes: Uint8Array): PhotoSize | null {
-  if (bytes.length >= 24 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+  if (
+    bytes.length >= 24 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47
+  ) {
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     return positive(view.getUint32(16), view.getUint32(20));
   }
@@ -35,7 +57,9 @@ export function imageSize(bytes: Uint8Array): PhotoSize | null {
 }
 
 /** Start-of-frame markers: SOF0-SOF15 less DHT (C4), JPG (C8) and DAC (CC). */
-const FRAME_MARKERS = new Set([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf]);
+const FRAME_MARKERS = new Set([
+  0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf,
+]);
 
 function jpegSize(bytes: Uint8Array): PhotoSize | null {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -54,7 +78,8 @@ function jpegSize(bytes: Uint8Array): PhotoSize | null {
     }
     if (marker === 0xda) return null; // Scan data reached with no frame header.
     const length = view.getUint16(pos + 2);
-    if (marker === 0xe1) orientation = exifOrientation(bytes, view, pos + 4, length - 2) ?? orientation;
+    if (marker === 0xe1)
+      orientation = exifOrientation(bytes, view, pos + 4, length - 2) ?? orientation;
     if (FRAME_MARKERS.has(marker)) {
       if (pos + 9 > bytes.length) return null;
       const height = view.getUint16(pos + 5);
@@ -68,7 +93,12 @@ function jpegSize(bytes: Uint8Array): PhotoSize | null {
 }
 
 /** The Orientation tag (0x0112) of an APP1 Exif segment, if it has one. */
-function exifOrientation(bytes: Uint8Array, view: DataView, start: number, length: number): number | null {
+function exifOrientation(
+  bytes: Uint8Array,
+  view: DataView,
+  start: number,
+  length: number,
+): number | null {
   const end = Math.min(bytes.length, start + length);
   if (start + 14 > end) return null;
   const header = String.fromCharCode(...bytes.subarray(start, start + 6));

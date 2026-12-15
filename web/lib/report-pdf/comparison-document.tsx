@@ -25,12 +25,27 @@ import type {
   ReportTone,
 } from '@texasrenters/shared';
 
+import { fitPhoto, readPhotoSizes } from './photo-size';
+import type { PhotoSize } from './photo-size';
 import type { ReportImages } from './report-document';
 
 const C = REPORT_PALETTE;
 
 /** Photographs printed with each side of a room; the rest go to the pages at the end. */
 export const PDF_INLINE_PHOTOS = 3;
+
+/**
+ * The boxes a photograph fits in, whole: as wide as the landscape cells were,
+ * and as tall as an upright 3:4 phone shot at that width.
+ */
+const SMALL_BOX = { width: 74, height: 99 };
+const LARGE_BOX = { width: 104, height: 139 };
+
+/** A photograph's printed size in a box, as a style. */
+function fitted(sizes: Map<string, PhotoSize | null>, id: string, box: PhotoSize) {
+  const { width, height } = fitPhoto(sizes.get(id) ?? null, box.width, box.height);
+  return { width, height };
+}
 
 export interface PdfPhotoGroup {
   key: string;
@@ -185,11 +200,16 @@ const styles = StyleSheet.create({
   sides: { flexDirection: 'row', gap: 12, marginTop: 8 },
   side: { flexGrow: 1, flexBasis: 0 },
   sideHeading: { fontSize: 8, fontFamily: 'Helvetica-Bold', marginBottom: 4 },
-  photoGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 5 },
-  photoFrame: { position: 'relative', width: 74, height: 56 },
-  photo: { width: 74, height: 56, objectFit: 'cover', borderRadius: 3, borderWidth: 0.5, borderColor: C.border },
-  largeFrame: { position: 'relative', width: 104, height: 78 },
-  largePhoto: { width: 104, height: 78, objectFit: 'cover', borderRadius: 3, borderWidth: 0.5, borderColor: C.border },
+  // Each photograph whole, in its own shape, centred in a cell of the box's
+  // width -- never cropped to the cell, as they were until 2026-12-16, which
+  // cut the top and bottom off every upright phone shot (the office, as for
+  // the inspection report). `contain` as well: one whose size could not be
+  // read is shrunk into its box rather than cut or stretched.
+  photoGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 5, alignItems: 'flex-start' },
+  photoCell: { width: SMALL_BOX.width, alignItems: 'center' },
+  largeCell: { width: LARGE_BOX.width, alignItems: 'center' },
+  photoFrame: { position: 'relative' },
+  photo: { objectFit: 'contain', borderRadius: 3, borderWidth: 0.5, borderColor: C.border },
   photoStamp: {
     position: 'absolute',
     left: 2,
@@ -201,7 +221,7 @@ const styles = StyleSheet.create({
     paddingVertical: 0.5,
     borderRadius: 2,
   },
-  photoCaption: { fontSize: 6.5, marginTop: 1.5, width: 104 },
+  photoCaption: { fontSize: 6.5, marginTop: 1.5, width: LARGE_BOX.width, textAlign: 'center' },
   more: { color: C.muted, fontSize: 7.5, marginTop: 3 },
 
   uncomparedRow: { flexDirection: 'row', paddingVertical: 4, borderBottomWidth: 0.5, borderBottomColor: C.border, gap: 6 },
@@ -330,10 +350,12 @@ function SidePhotos({
   side,
   heading,
   images,
+  sizes,
 }: {
   side: ComparisonSideView;
   heading: string;
   images: ReportImages;
+  sizes: Map<string, PhotoSize | null>;
 }) {
   const photos = side.photos.slice(0, PDF_INLINE_PHOTOS).filter((photo) => images.has(photo.id));
   const rest = side.photos.length - PDF_INLINE_PHOTOS;
@@ -345,9 +367,11 @@ function SidePhotos({
       {photos.length ? (
         <View style={styles.photoGrid}>
           {photos.map((photo) => (
-            <View key={photo.id} style={styles.photoFrame} wrap={false}>
-              <Image src={images.get(photo.id)!} style={styles.photo} />
-              {photo.stamp ? <Text style={styles.photoStamp}>{photo.stamp}</Text> : null}
+            <View key={photo.id} style={styles.photoCell} wrap={false}>
+              <View style={[styles.photoFrame, fitted(sizes, photo.id, SMALL_BOX)]}>
+                <Image src={images.get(photo.id)!} style={[styles.photo, fitted(sizes, photo.id, SMALL_BOX)]} />
+                {photo.stamp ? <Text style={styles.photoStamp}>{photo.stamp}</Text> : null}
+              </View>
             </View>
           ))}
         </View>
@@ -359,7 +383,15 @@ function SidePhotos({
   );
 }
 
-function Room({ room, images }: { room: ComparisonRoomView; images: ReportImages }) {
+function Room({
+  room,
+  images,
+  sizes,
+}: {
+  room: ComparisonRoomView;
+  images: ReportImages;
+  sizes: Map<string, PhotoSize | null>;
+}) {
   const changed = room.items.filter((item) => item.changed);
   const recorded =
     !room.items.length && (room.moveIn.checklist.length > 0 || room.moveOut.checklist.length > 0);
@@ -422,8 +454,8 @@ function Room({ room, images }: { room: ComparisonRoomView; images: ReportImages
         <Notes findings={room.moveIn.findings} heading="Noted at move-in" />
         {/* Kept whole: a heading never ends a page with its photographs on the next. */}
         <View style={styles.sides} wrap={false}>
-          <SidePhotos heading="Move-in photos" images={images} side={room.moveIn} />
-          <SidePhotos heading="Move-out photos" images={images} side={room.moveOut} />
+          <SidePhotos heading="Move-in photos" images={images} side={room.moveIn} sizes={sizes} />
+          <SidePhotos heading="Move-out photos" images={images} side={room.moveOut} sizes={sizes} />
         </View>
       </View>
     </View>
@@ -458,6 +490,7 @@ function Footer({ address }: { address: string }) {
 
 export function ComparisonPdfDocument({ view, images }: { view: ComparisonView; images: ReportImages }) {
   const address = [view.title, view.subtitle].filter(Boolean).join(' · ');
+  const sizes = readPhotoSizes(images);
   const { later } = comparisonPdfPhotos(view);
   const laterShown = later
     .map((group) => ({ ...group, photos: group.photos.filter((photo) => images.has(photo.id)) }))
@@ -532,7 +565,7 @@ export function ComparisonPdfDocument({ view, images }: { view: ComparisonView; 
 
       <Page size="LETTER" style={styles.page}>
         {view.rooms.map((room) => (
-          <Room images={images} key={room.id} room={room} />
+          <Room images={images} key={room.id} room={room} sizes={sizes} />
         ))}
         {view.uncompared.length ? (
           <View style={{ marginTop: view.rooms.length ? 8 : 0 }}>
@@ -573,14 +606,17 @@ export function ComparisonPdfDocument({ view, images }: { view: ComparisonView; 
             </Text>
             {laterShown.map((group) => (
               <View key={group.key} style={{ marginBottom: 10 }}>
-                <Text style={styles.sideHeading} minPresenceAhead={110}>
+                <Text style={styles.sideHeading} minPresenceAhead={160}>
                   {group.title}
                 </Text>
                 <View style={styles.photoGrid}>
                   {group.photos.map((photo) => (
-                    <View key={photo.id} wrap={false}>
-                      <View style={styles.largeFrame}>
-                        <Image src={images.get(photo.id)!} style={styles.largePhoto} />
+                    <View key={photo.id} style={styles.largeCell} wrap={false}>
+                      <View style={[styles.photoFrame, fitted(sizes, photo.id, LARGE_BOX)]}>
+                        <Image
+                          src={images.get(photo.id)!}
+                          style={[styles.photo, fitted(sizes, photo.id, LARGE_BOX)]}
+                        />
                         {photo.stamp ? <Text style={styles.photoStamp}>{photo.stamp}</Text> : null}
                       </View>
                       {photo.caption ? <Text style={styles.photoCaption}>{photo.caption}</Text> : null}
