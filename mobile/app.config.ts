@@ -215,7 +215,13 @@ const config: ExpoConfig = {
         // shift — and the persistent notification it requires is the thing
         // that keeps the technician aware it is running.
         isAndroidForegroundServiceEnabled: true,
-        isAndroidBackgroundLocationEnabled: true,
+        // No ACCESS_BACKGROUND_LOCATION ("Allow all the time") on Android
+        // (2026-12-16). The foreground service records with the app minimised
+        // on "while using" alone, and expo-location starts it only with the app
+        // on screen whatever is granted, so the permission bought nothing --
+        // but it made Google Play review the app's background location, which
+        // asks for a separate declaration and video. Blocked below as well.
+        isAndroidBackgroundLocationEnabled: false,
       },
     ],
   ],
@@ -305,7 +311,6 @@ const config: ExpoConfig = {
     permissions: [
       'android.permission.ACCESS_COARSE_LOCATION',
       'android.permission.ACCESS_FINE_LOCATION',
-      'android.permission.ACCESS_BACKGROUND_LOCATION',
       'android.permission.FOREGROUND_SERVICE',
       'android.permission.FOREGROUND_SERVICE_LOCATION',
       /**
@@ -327,7 +332,11 @@ const config: ExpoConfig = {
      * `DeviceMotion.requestPermissionsAsync()` still resolves without it; it
      * is asked for, never depended on.
      */
-    blockedPermissions: ['android.permission.ACTIVITY_RECOGNITION'],
+    blockedPermissions: [
+      'android.permission.ACTIVITY_RECOGNITION',
+      // "Allow all the time": see `isAndroidBackgroundLocationEnabled` above.
+      'android.permission.ACCESS_BACKGROUND_LOCATION',
+    ],
     /**
      * Firebase, which `expo-notifications` requires on Android and nothing else
      * here needs.

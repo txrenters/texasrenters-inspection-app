@@ -22,11 +22,21 @@ type PreferencesState = {
    * Defaults to false: on, unless somebody turned it off on purpose.
    */
   locationPaused: boolean;
+  /**
+   * Whether the technician has read the location notice.
+   *
+   * The notice says what is recorded, when, and why, before the phone asks for
+   * location at all: Google Play requires that explanation to come first, in
+   * the app's own words, and its review is shown it on video (2026-12-16).
+   * Set by either answer, so it is shown once, not on every launch.
+   */
+  locationNoticeSeen: boolean;
   setThemePreference: (preference: ThemePreference) => void;
   setNotificationsEnabled: (enabled: boolean) => void;
   setAutoUpload: (enabled: boolean) => void;
   setWifiOnlyUploads: (enabled: boolean) => void;
   setLocationPaused: (paused: boolean) => void;
+  setLocationNoticeSeen: (seen: boolean) => void;
 };
 
 export const usePreferencesStore = create<PreferencesState>()(
@@ -37,11 +47,13 @@ export const usePreferencesStore = create<PreferencesState>()(
       autoUpload: true,
       wifiOnlyUploads: false,
       locationPaused: false,
+      locationNoticeSeen: false,
       setThemePreference: (themePreference) => set({ themePreference }),
       setNotificationsEnabled: (notificationsEnabled) => set({ notificationsEnabled }),
       setAutoUpload: (autoUpload) => set({ autoUpload }),
       setWifiOnlyUploads: (wifiOnlyUploads) => set({ wifiOnlyUploads }),
       setLocationPaused: (locationPaused) => set({ locationPaused }),
+      setLocationNoticeSeen: (locationNoticeSeen) => set({ locationNoticeSeen }),
     }),
     {
       name: 'texasrenters-inspection-preferences-v1',

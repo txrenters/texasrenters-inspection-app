@@ -25,6 +25,7 @@ import {
   Alert,
   AppState,
   Linking,
+  Platform,
   Pressable,
   ScrollView,
   Switch,
@@ -71,7 +72,11 @@ registerIcons(
   WrenchIcon,
 );
 
-type LocationAccess = 'ALWAYS' | 'WHILE_USING' | 'OFF';
+/**
+ * `ALLOWED` is Android's whole answer: the build has no "all the time" to
+ * offer there (2026-12-16), and the recording runs on "while using" alone.
+ */
+type LocationAccess = 'ALWAYS' | 'ALLOWED' | 'WHILE_USING' | 'OFF';
 
 /**
  * What the phone allows, read again whenever the app comes back -- which is
@@ -85,7 +90,15 @@ function useLocationAccess() {
         Location.getForegroundPermissionsAsync().catch(() => null),
         Location.getBackgroundPermissionsAsync().catch(() => null),
       ]).then(([foreground, background]) =>
-        setAccess(background?.granted ? 'ALWAYS' : foreground?.granted ? 'WHILE_USING' : 'OFF'),
+        setAccess(
+          background?.granted
+            ? 'ALWAYS'
+            : foreground?.granted
+              ? Platform.OS === 'android'
+                ? 'ALLOWED'
+                : 'WHILE_USING'
+              : 'OFF',
+        ),
       );
     };
     read();
@@ -101,6 +114,7 @@ function useLocationAccess() {
 // Review rejects copy that steers a permission choice (guideline 5.1.1(iv)).
 const LOCATION_ACCESS_DESCRIPTION: Record<LocationAccess, string> = {
   ALWAYS: 'Allowed all the time',
+  ALLOWED: 'Allowed',
   WHILE_USING: 'Only while using the app. Tap to change it in Settings',
   OFF: 'Not allowed. Tap to change it in Settings',
 };
@@ -116,6 +130,8 @@ export default function SettingsScreen() {
   const [recording, setRecording] = useState(!locationPaused);
   const [shiftBusy, setShiftBusy] = useState(false);
   const locationAccess = useLocationAccess();
+  const locationAllowed = locationAccess === 'ALWAYS' || locationAccess === 'ALLOWED';
+  const setLocationNoticeSeen = usePreferencesStore((state) => state.setLocationNoticeSeen);
   useEffect(() => {
     void isShiftTrackingActive().then(setRecording);
   }, []);
@@ -242,6 +258,9 @@ export default function SettingsScreen() {
       // to that effect, because this is the one moment somebody is looking at
       // the screen and can be told why it did not work.
       setLocationPaused(!next);
+      // The switch says what it records, right above it, and turning it on is
+      // the answer the notice would have asked for: it is not shown on top.
+      if (next) setLocationNoticeSeen(true);
 
       if (!next) {
         await stopShiftTracking();
@@ -326,13 +345,14 @@ export default function SettingsScreen() {
             onValueChange={(next) => void toggleShift(next)}
           />
           {/* Recording carries on in the background with location allowed only
-              while using the app, but "all the time" is what lets the phone
-              restart it after the system closes the app -- so it is shown, and
-              one tap from being fixed, rather than asked for once and forgotten. */}
+              while using the app. On iPhone "all the time" is what lets the
+              phone restart it after the system closes the app -- so it is
+              shown, and one tap from being fixed. Android has no such answer
+              in this build, so "Allowed" is all it can say there. */}
           <SettingLinkRow
             icon={NavigationIcon}
-            iconClassName={locationAccess === 'ALWAYS' ? 'text-chart-2' : 'text-destructive'}
-            iconBackground={locationAccess === 'ALWAYS' ? 'bg-chart-2/15' : 'bg-destructive/15'}
+            iconClassName={locationAllowed ? 'text-chart-2' : 'text-destructive'}
+            iconBackground={locationAllowed ? 'bg-chart-2/15' : 'bg-destructive/15'}
             title="Location access"
             description={locationAccess ? LOCATION_ACCESS_DESCRIPTION[locationAccess] : 'Checking…'}
             onPress={() => void Linking.openSettings()}

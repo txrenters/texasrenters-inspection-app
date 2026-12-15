@@ -69,7 +69,9 @@ export function trackingProblem(
       tone: 'advice',
       message: `${tracking.queuedFixes} positions are waiting on their phone to be sent.`,
     };
-  if (tracking.backgroundPermission !== 'GRANTED')
+  // iPhone only: the Android build has no "all the time" to ask for since
+  // 2026-12-16, and never needed it -- its recording starts on screen.
+  if (tracking.platform === 'ios' && tracking.backgroundPermission !== 'GRANTED')
     return {
       tone: 'advice',
       message:
