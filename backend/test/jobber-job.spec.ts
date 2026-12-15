@@ -213,7 +213,7 @@ describe("one job's page", () => {
     const { service, prisma } = setup();
     await service.details(ORG, 'job-1', NOW);
     expect(prisma.invoice.findMany).toHaveBeenCalledTimes(1);
-    expect(prisma.invoice.findMany.mock.calls[0]![0]).toMatchObject({ where: { organizationId: ORG, jobberJobId: 'job-1' }, take: 50 });
+    expect(prisma.invoice.findMany.mock.calls[0]![0]).toMatchObject({ where: { organizationId: ORG, jobberJobId: 'job-1', origin: 'CONSOLE' }, take: 50 });
   });
 
   it('still shows the job when its visits or line items cannot be read, and says which could not', async () => {

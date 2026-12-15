@@ -46,7 +46,7 @@ import { businessClockTime, businessDate, businessDayBounds, businessDayFromQuer
 import { ApplicationError } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
 import { ActualVsBudgetGateway } from './actual-vs-budget.gateway';
-import { readCompanies, shownInvoices } from './shown-invoices';
+import { invoicesInTheBooks, readCompanies } from './shown-invoices';
 import { importWorkingTechnicians } from './actual-vs-budget-import';
 import { findClearedCells, restoreClearedCells } from './actual-vs-budget-restore';
 import { importWorkbook } from './workbook-import';
@@ -261,7 +261,7 @@ export class ActualVsBudgetService {
         propertywareBuilding: { select: { addressLine1: true } },
         property: { select: { addressLine1: true } },
         invoices: {
-          where: { AND: [shownInvoices(read), { status: { not: InvoiceStatus.VOIDED } }] },
+          where: { AND: [invoicesInTheBooks(read), { status: { not: InvoiceStatus.VOIDED } }] },
           orderBy: { createdAt: 'asc' },
           select: { number: true, lines: { select: { name: true, productName: true, totalCents: true } } },
         },

@@ -152,12 +152,18 @@ describe("one client's page", () => {
     expect(prisma.$queryRaw.mock.calls[0]!.slice(1, 3)).toEqual([ORG, 'client-1']);
     expect(prisma.jobberPropertyLink.findMany.mock.calls[0]![0].where).toEqual({ organizationId: ORG, jobberClientId: 'client-1' });
     expect(prisma.jobberRecord.findMany.mock.calls[0]![0].where).toMatchObject({ organizationId: ORG, clientJobberId: 'client-1' });
-    expect(prisma.invoice.findMany.mock.calls[0]![0].where).toEqual({ organizationId: ORG, jobberClientId: 'client-1' });
+    // Only the invoices made in this app (2026-12-16): Jobber's and Xero's copies stay out of sight.
+    expect(prisma.invoice.findMany.mock.calls[0]![0].where).toEqual({ organizationId: ORG, jobberClientId: 'client-1', origin: 'CONSOLE' });
     expect(prisma.invoicePayment.findMany.mock.calls[0]![0].where).toEqual({
       organizationId: ORG,
-      invoice: { organizationId: ORG, jobberClientId: 'client-1' },
+      invoice: { organizationId: ORG, jobberClientId: 'client-1', origin: 'CONSOLE' },
     });
-    expect(prisma.invoice.aggregate.mock.calls[0]![0].where).toMatchObject({ organizationId: ORG, jobberClientId: 'client-1', status: 'AWAITING_PAYMENT' });
+    expect(prisma.invoice.aggregate.mock.calls[0]![0].where).toMatchObject({
+      organizationId: ORG,
+      jobberClientId: 'client-1',
+      origin: 'CONSOLE',
+      status: 'AWAITING_PAYMENT',
+    });
   });
 
   it('reads no client this organization holds nothing of, and asks Jobber nothing', async () => {

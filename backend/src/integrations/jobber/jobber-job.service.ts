@@ -15,6 +15,7 @@ import {
   type JobberNoteFile,
 } from '@texasrenters/shared';
 
+import { MADE_IN_CONSOLE } from '../../admin/shown-invoices';
 import { businessDate } from '../../common/business-day';
 import { ApplicationError } from '../../common/errors';
 import { PrismaService } from '../../common/prisma.service';
@@ -381,11 +382,11 @@ export class JobberJobService {
     return details;
   }
 
-  /** The job's invoices as this app holds them. One read of its own database. */
+  /** The job's invoices made in this app (2026-12-16: not Jobber's or Xero's copies). One read of its own database. */
   private async invoices(organizationId: string, jobberJobId: string): Promise<JobberBillingInvoice[]> {
     const rows = await withTenant(organizationId, () =>
       this.prisma.invoice.findMany({
-        where: { organizationId, jobberJobId },
+        where: { organizationId, jobberJobId, ...MADE_IN_CONSOLE },
         orderBy: [{ issuedOn: 'desc' }, { createdAt: 'desc' }],
         take: 50,
         select: BILLING_INVOICE_SELECT,

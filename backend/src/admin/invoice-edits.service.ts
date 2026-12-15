@@ -34,7 +34,7 @@ import { PrismaService } from '../common/prisma.service';
 import { nextInvoiceNumber, nextXeroInvoiceNumber } from './invoice-numbers';
 import { InvoicesService } from './invoices.service';
 import { invoiceWritesOff, invoiceWritesOn, officeOrganisations, organisationName, productCompanies, xeroSendingCompanies } from './invoice-settings';
-import { KEPT_IN_XERO, keptInXero, readCompanies, shownInvoices } from './shown-invoices';
+import { invoicesInTheBooks, KEPT_IN_XERO, keptInXero, readCompanies, shownInvoices } from './shown-invoices';
 
 /**
  * Editing an invoice in the console (2026-11-06, phase 3 of taking invoicing
@@ -298,7 +298,8 @@ export class InvoiceEditsService {
       if (problem) throw new ApplicationError(422, 'INVOICE_INVALID', problem);
       if (clean.number && clean.number !== before.number) {
         const taken = await tx.invoice.findFirst({
-          where: { organizationId: user.organizationId, ...shownInvoices(await readCompanies(tx, user.organizationId)), number: clean.number, id: { not: id } },
+          // Every number in the books, the copies out of sight too (2026-12-16): a number Jobber or Xero has is taken.
+          where: { organizationId: user.organizationId, ...invoicesInTheBooks(await readCompanies(tx, user.organizationId)), number: clean.number, id: { not: id } },
           select: { id: true },
         });
         if (taken) throw new ApplicationError(409, 'INVOICE_NUMBER_TAKEN', `Invoice #${clean.number} is another invoice already.`);

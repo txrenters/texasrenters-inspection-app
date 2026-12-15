@@ -145,6 +145,11 @@ export default function InvoicesPage() {
                 Xero is the record. Each company&apos;s invoices and payments are read back from it every hour, so a payment is
                 recorded in Xero, not here. No card is charged.
               </p>
+              {/* Only the console's own (2026-12-16): Jobber's and Xero's copies are kept out of sight, not deleted. */}
+              <p>
+                Only invoices made here are listed. Those made in Jobber or straight in Xero are left out, but a visit
+                they bill still counts as invoiced.
+              </p>
             </>
           ) : (
             <>
