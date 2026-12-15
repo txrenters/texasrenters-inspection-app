@@ -1,5 +1,5 @@
 import type { AdminInspection, AdminWorkOrder } from '@texasrenters/shared';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import InspectionDetailPage from './page';
@@ -16,12 +16,27 @@ const state = vi.hoisted(() => ({
   visit: null as unknown,
   workOrder: undefined as unknown,
   workOrderReads: [] as string[],
+  /** Jobber's copy of the job the visit is on, and each read of it. */
+  jobberJob: undefined as unknown,
+  jobberJobReads: [] as string[],
 }));
 
 vi.mock('next/navigation', () => ({ useParams: () => ({ inspectionId: 'visit-1' }) }));
 vi.mock('@/lib/auth', () => ({ usePermissions: () => ({ has: () => true, hasAny: () => true }) }));
 vi.mock('@/lib/url-state', () => ({ useUrlState: (initial: unknown) => [initial, () => {}] }));
-vi.mock('@/components/console-shell-context', () => ({ useConsoleShell: () => 'jobber' }));
+vi.mock('@/lib/jobber-jobs', async (original) => ({
+  ...(await original<Record<string, unknown>>()),
+  useJobberJob: (id: string) => {
+    if (id) state.jobberJobReads.push(id);
+    return { isLoading: false, isError: false, data: id ? state.jobberJob : undefined };
+  },
+}));
+// Time and expenses added here, and Jobber's own forms: none of them is this page's to test.
+vi.mock('@/lib/job-cost-queries', () => ({ useJobCosts: () => ({ isLoading: false, isError: false, data: undefined }) }));
+vi.mock('@/components/jobs/job-labor', () => ({ JobLabor: () => <div>the time tracked</div>, AppCosts: () => null }));
+vi.mock('@/components/jobs/job-add-visits', () => ({ AddJobVisits: () => null }));
+vi.mock('@/components/jobs/job-expenses', () => ({ JobExpenses: () => null }));
+vi.mock('@/components/jobs/inspection-job-time', () => ({ InspectionJobTime: () => null }));
 vi.mock('@/lib/queries', () => {
   const empty = { isLoading: false, isError: false, data: undefined };
   return {
@@ -101,6 +116,8 @@ const workOrder = {
 beforeEach(() => {
   state.workOrder = workOrder;
   state.workOrderReads = [];
+  state.jobberJob = undefined;
+  state.jobberJobReads = [];
 });
 
 describe('a work order, opened as a visit', () => {
@@ -123,7 +140,7 @@ describe('a work order, opened as a visit', () => {
   it('is called a work order, and counts no areas to inspect', () => {
     render(<InspectionDetailPage />);
 
-    expect(screen.getByText('Maintenance work order')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Maintenance work order' })).toBeInTheDocument();
     expect(screen.queryByText(/Maintenance inspection/)).toBeNull();
     expect(screen.queryByText('To inspect')).toBeNull();
     expect(screen.queryByText(/15 areas/)).toBeNull();
@@ -145,7 +162,7 @@ describe('an inspection', () => {
 
     expect(screen.getByText('the rooms to walk')).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Work order' })).toBeNull();
-    expect(screen.getByText('Occupied inspection')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Occupied inspection' })).toBeInTheDocument();
     expect(state.workOrderReads).toEqual([]);
     // What the office asked the technician to go back for sits with the rooms.
     expect(screen.getByText('requests to the technician')).toBeInTheDocument();
@@ -156,5 +173,72 @@ describe('an inspection', () => {
     render(<InspectionDetailPage />);
 
     expect(screen.queryByText('requests to the technician')).toBeNull();
+  });
+});
+
+/** The office, 2026-12-15: "can we just make all the same layout as jobber? ... inspection or not". */
+describe("laid out as Jobber's job page", () => {
+  const sections = ['Product / Service', 'Labor', 'Expenses', 'Scheduled visits'];
+
+  it("frames a job Jobber does not have with this app's own record, and asks Jobber nothing", () => {
+    state.visit = { ...visit('MAINTENANCE'), jobberVisitTitle: 'Fix the back gate latch' };
+    render(<InspectionDetailPage />);
+
+    expect(screen.getByRole('heading', { name: 'Fix the back gate latch' })).toBeInTheDocument();
+    const facts = within(screen.getByLabelText('Job details'));
+    expect(facts.getByText('WO 90001')).toBeInTheDocument();
+    expect(facts.getByText('One-off job')).toBeInTheDocument();
+    // The property is the client, and opens its own page here.
+    expect(screen.getByRole('link', { name: '12 Sample St' })).toHaveAttribute('href', '/properties/b-1');
+    expect(screen.getByText('Property Address')).toBeInTheDocument();
+    for (const section of sections) expect(screen.getByText(section)).toBeInTheDocument();
+    expect(screen.getByText('No line items on this job.')).toBeInTheDocument();
+    // The work itself is still on the page, inside the frame.
+    expect(screen.getByRole('region', { name: 'Work order' })).toBeInTheDocument();
+    expect(screen.getByRole('note')).toHaveTextContent('Nothing on this page was read from Jobber');
+    expect(screen.queryByRole('link', { name: 'Open in Jobber' })).toBeNull();
+    expect(state.jobberJobReads).toEqual([]);
+  });
+
+  it("frames a visit on a Jobber job with Jobber's copy of that job, read once, and keeps the inspection's rooms", () => {
+    state.visit = { ...visit('MOVE_IN'), jobberJobId: 'job/9==', jobberJobNumber: '21294' };
+    state.jobberJob = {
+      jobberJobId: 'job/9==',
+      number: '21294',
+      title: 'Zone 2 - Move in inspection',
+      jobType: 'ONE_OFF',
+      jobStatus: 'active',
+      standing: 'UPCOMING',
+      startDate: '2026-11-20',
+      endDate: '2026-11-20',
+      completedAt: null,
+      total: 0,
+      instructions: 'Lockbox on the front door',
+      client: '12 Sample St',
+      clientId: 'client/7==',
+      addressLines: ['12 Sample St', 'Humble, Texas 00000'],
+      url: 'https://secure.getjobber.com/jobs/9',
+      lineItems: [{ name: 'Move In Inspection', description: null, quantity: 1, unitPrice: 75, totalPrice: 75 }],
+      visits: [],
+      notes: [],
+      notesTotal: 0,
+      labor: [],
+      expenses: [],
+      costing: null,
+      invoices: [],
+      readAt: '2026-11-20T15:00:00.000Z',
+    };
+    render(<InspectionDetailPage />);
+
+    expect(screen.getByRole('heading', { name: 'Zone 2 - Move in inspection' })).toBeInTheDocument();
+    expect(within(screen.getByLabelText('Job details')).getByText('21294')).toBeInTheDocument();
+    expect(screen.getByText('Move In Inspection')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open in Jobber' })).toHaveAttribute('href', 'https://secure.getjobber.com/jobs/9');
+    for (const section of sections) expect(screen.getByText(section)).toBeInTheDocument();
+    // The inspection is still an inspection: its rooms are inside the frame.
+    expect(screen.getByText('the rooms to walk')).toBeInTheDocument();
+    // The Visit card prints what the technician was sent to do: Jobber's instructions are not printed twice.
+    expect(screen.queryByText('Lockbox on the front door')).toBeNull();
+    expect(state.jobberJobReads.every((id) => id === 'job/9==')).toBe(true);
   });
 });

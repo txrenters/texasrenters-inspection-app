@@ -1,16 +1,16 @@
 'use client';
 
 import { completedWithNothingFromApp, isFinishedStatus, isWorkedVisit, visitStateOf } from '@texasrenters/shared';
-import { ClipboardCheckIcon, MoreHorizontalIcon, PencilIcon, TriangleAlertIcon } from 'lucide-react';
+import { MoreHorizontalIcon, PencilIcon, TriangleAlertIcon } from 'lucide-react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { Suspense, useState, type ReactNode } from 'react';
+import { Suspense, useState } from 'react';
 
 import { AreaEvidenceWorkspace } from '@/components/area-evidence/AreaEvidenceWorkspace';
 import { InspectionJobTime } from '@/components/jobs/inspection-job-time';
+import { JobView } from '@/components/jobs/jobber-job-view';
 import { ReportDetailsCard, ReportDetailsDialog } from '@/components/report-details-card';
 import { AssignmentDialog } from '@/components/assignment-dialog';
-import { useConsoleShell } from '@/components/console-shell-context';
 import { DataTable, DataTableSkeleton, type Column } from '@/components/data-table';
 import { InspectionDeleteDialog } from '@/components/inspection-delete-dialog';
 import {
@@ -26,11 +26,9 @@ import { JobNotes } from '@/components/job-notes';
 import { EvidenceRequestsCard } from '@/components/evidence-request/evidence-requests-card';
 import { RequestEvidenceDialog } from '@/components/evidence-request/request-evidence-dialog';
 import { MoveInReportButtons, OpenReportButton } from '@/components/open-report-button';
-import { PageHeader } from '@/components/page-header';
 import { Pagination } from '@/components/pagination';
 import { Panel } from '@/components/panel';
 import { InvoicesCard } from '@/components/invoices/invoice-parts';
-import { RecordLayout } from '@/components/record/record-kit';
 import { ReportShareDialog } from '@/components/report-share-dialog';
 import { ErrorState, PageSkeleton } from '@/components/states';
 import { StatusBadge } from '@/components/status-badge';
@@ -58,8 +56,12 @@ import {
   useInspectionFindings,
   useInspectionWorkOrder,
 } from '@/lib/queries';
+import { businessToday } from '@/lib/clock';
+import { jobOfInspection } from '@/lib/inspection-job';
+import { useJobberJob } from '@/lib/jobber-jobs';
 import { reschedulesHref } from '@/lib/reschedule-queries';
 import { useUrlState } from '@/lib/url-state';
+import { cn } from '@/lib/utils';
 
 type AssignmentRow = NonNullable<ReturnType<typeof useAssignments>['data']>['items'][number];
 
@@ -106,6 +108,15 @@ function InspectionDetail() {
    */
   const workOrderVisit = isWorkOrderVisit(inspection.data ?? {});
   const workOrderRead = useInspectionWorkOrder(workOrderVisit ? id : '');
+  /**
+   * The page is laid out as Jobber's job page, whatever the job is (the office,
+   * 2026-12-15: "why job always go to inspection detail, can we just make all
+   * the same layout as jobber? ... inspection or not"). A visit on a Jobber job
+   * is framed with Jobber's copy of that job -- the one read the job's own page
+   * makes, kept five minutes and capped a day by the server -- and any other,
+   * or one Jobber could not be read for, with this app's own record.
+   */
+  const jobberJob = useJobberJob(inspection.data?.jobberJobId ?? '');
   const [state, setState] = useUrlState({ assignmentPage: 1, auditPage: 1 });
   const assignments = useAssignments({
     inspectionId: id,
@@ -129,8 +140,6 @@ function InspectionDetail() {
   /** The report title or date the office pressed the pencil beside (2026-12-15). */
   const [reportField, setReportField] = useState<'title' | 'date' | null>(null);
   const [deleting, setDeleting] = useState(false);
-  /** Jobber's record layout, in the Jobber-style shell only. */
-  const jobber = useConsoleShell() === 'jobber';
   // Defects only: room condition summaries are context, never a decision.
   const pendingFindings = useInspectionFindings(
     id,
@@ -273,9 +282,6 @@ function InspectionDetail() {
         technicianName={current?.technician?.displayName ?? null}
       />
   );
-  const notes = (
-      <JobNotes key="notes" inspection={item} />
-  );
   /*
    * Area-first: recordings, photos, condition summaries and findings are read
    * through the area they belong to rather than through four page-wide,
@@ -319,9 +325,13 @@ function InspectionDetail() {
     </div>
   );
 
+  /** What kind of job it is: "Move-in inspection", "Maintenance work order". */
+  const kind = `${typeTitle(item.inspectionType)} ${workOrderVisit ? 'work order' : 'inspection'}`;
+  const job = jobberJob.data ?? jobOfInspection(item, { kind, technician: technicianName, today: businessToday() });
+
   return (
     <>
-      <PageHeader
+      <JobView
         actions={
           <>
             {/* The one thing to do next is the main button, as Jobber's "Show
@@ -409,35 +419,10 @@ function InspectionDetail() {
             {item.priority && item.priority !== 'STANDARD' ? <StatusBadge value={item.priority} /> : null}
           </>
         }
-        description={
-          <JobHeadline item={item} onEditTitle={canEditReport ? () => setReportField('title') : undefined} />
+        aside={
+          // The Jobber job's timesheet (2026-12-15), where there is a job to read.
+          item.jobberJobId ? <InspectionJobTime jobNumber={item.jobberJobNumber} jobberJobId={item.jobberJobId} /> : null
         }
-        prominent
-        record={{
-          icon: ClipboardCheckIcon,
-          tone: typeTone(item.inspectionType).text,
-          label: `${typeTitle(item.inspectionType)} ${workOrderVisit ? 'work order' : 'inspection'}`,
-        }}
-        title={item.propertywareBuilding?.name ?? (workOrderVisit ? 'Work order' : 'Inspection')}
-        titleHref={item.propertywareBuilding ? `/properties/${item.propertywareBuilding.id}` : undefined}
-      />
-
-      <InspectionTabs active="overview" inspectionId={id} inspectionType={item.inspectionType} />
-
-      {/*
-        Where the review stands, in three figures -- what this page is for, once
-        there is something to review.
-
-        This was a four-step stepper (Capture, Technician submission, Admin
-        review, Finalized), a strip of facts and a banner saying findings "must
-        be reviewed before this inspection can be completed". The office does
-        not finalize (2026-10-05): the technician's submission ends the visit,
-        and the maintenance admins review the findings for the reports and the
-        comparison. A stepper whose last step never comes, and a banner about a
-        completion nobody performs, said nothing true. Who walked it and for how
-        long are the visit's facts and moved into its card below.
-      */}
-      <RecordContent
         billing={
           // The report's title and date first (2026-12-15), then the invoices.
           <div className="grid gap-4">
@@ -448,13 +433,23 @@ function InspectionDetail() {
             />
           </div>
         }
-        jobber={jobber}
+        // The property's own page here: the client is the property once Jobber is gone.
+        clientHref={item.propertywareBuilding ? `/properties/${item.propertywareBuilding.id}` : undefined}
+        // The Visit card below prints what the technician was sent to do.
+        hideInstructions
+        job={job}
         notes={<JobNotes className="" inspection={item} />}
-        time={
-          // The Jobber job's timesheet (2026-12-15), where there is a job to read.
-          item.jobberJobId ? <InspectionJobTime jobNumber={item.jobberJobNumber} jobberJobId={item.jobberJobId} /> : null
-        }
+        source={jobberJob.data ? 'jobber' : 'app'}
       >
+        <div>
+          {/* What kind of job it is, and its report's title: Jobber's page has neither. Not said twice
+              for a job with no title of its own, whose heading is already its kind. */}
+          {job.title === kind ? null : (
+            <p className={cn('text-xs font-semibold tracking-wide uppercase', typeTone(item.inspectionType).text)}>{kind}</p>
+          )}
+          <JobHeadline item={item} onEditTitle={canEditReport ? () => setReportField('title') : undefined} />
+          <InspectionTabs active="overview" inspectionId={id} inspectionType={item.inspectionType} />
+
         <JobKeyFacts
           actions={{
             ...(canChangeDoneTechnician
@@ -552,8 +547,9 @@ function InspectionDetail() {
         {/* What the visit was for and what was done on it, then the rooms. Until
             2026-11-17 a walked job led with the rooms and kept the visit a
             screen and a half down. */}
-        {jobber ? [visit, areas] : [visit, areas, notes]}
-      </RecordContent>
+        {[visit, areas]}
+        </div>
+      </JobView>
 
       {/* Assignment history and activity are reference material, not the task.
           Collapsed by default so they stop competing with the review workspace
@@ -719,57 +715,6 @@ function InspectionDetail() {
         />
       ) : null}
     </>
-  );
-}
-
-/**
- * The page body, with Jobber's side panel beside it in the Jobber-style shell
- * -- from 2xl only, as the area workspace needs the width more than the panel
- * does -- and exactly as it was in the classic console.
- */
-function RecordContent({
-  billing,
-  children,
-  jobber,
-  notes,
-  time,
-}: {
-  /** The visit's invoices: in the side panel, or under the page in the classic console. */
-  billing: ReactNode;
-  children: ReactNode;
-  jobber: boolean;
-  /** The job's notes, for the side panel. The classic console has them in the page. */
-  notes: ReactNode;
-  /** The Jobber job's timesheet: in the side panel, or under the page beside the invoices. */
-  time: ReactNode;
-}) {
-  if (!jobber)
-    return (
-      <>
-        {children}
-        <div className="mt-6 grid max-w-xl gap-4">
-          {billing}
-          {time}
-        </div>
-      </>
-    );
-  return (
-    <RecordLayout
-      aside={
-        // Invoices first: a short card, so a long run of notes never pushes it
-        // out of view.
-        <>
-          {billing}
-          {time}
-          {notes}
-        </>
-      }
-      asideLabel="About this inspection"
-      from="2xl"
-      panelLabel="Invoices, time and notes"
-    >
-      {children}
-    </RecordLayout>
   );
 }
 
