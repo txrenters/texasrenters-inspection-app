@@ -4,7 +4,7 @@ import { UserRole } from '@prisma/client';
 import { InvoiceEditsController } from '../src/admin/invoice-edits.controller';
 import { InvoiceEditsService, historyEvent, invoiceChanges } from '../src/admin/invoice-edits.service';
 import type { AuthenticatedUser } from '../src/common/auth';
-import { shownInvoices } from '../src/admin/shown-invoices';
+import { invoicesInTheBooks } from '../src/admin/shown-invoices';
 
 /**
  * Editing an invoice in the console (2026-11-06, phase 3): its details, lines,
@@ -210,8 +210,9 @@ describe('once the console owns invoicing', () => {
         code: 'INVOICE_NUMBER_TAKEN',
         message: 'Invoice #9000 is another invoice already.',
       });
-      // Not one read back from Xero (2026-11-12): those are out of sight until the pages show them.
-      expect(db.invoice.findFirst.mock.calls[1][0].where).toEqual({ organizationId: ORG, ...shownInvoices([]), number: '9000', id: { not: INVOICE } });
+      // Every number in the books (2026-12-16), Jobber's and Xero's copies out of sight included -- but not one read
+      // back from Xero for a company not read in full yet (2026-11-12).
+      expect(db.invoice.findFirst.mock.calls[1][0].where).toEqual({ organizationId: ORG, ...invoicesInTheBooks([]), number: '9000', id: { not: INVOICE } });
     });
 
     it('refuses an invoice changed since it was read, before or during the write', async () => {

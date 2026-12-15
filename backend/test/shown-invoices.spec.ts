@@ -1,11 +1,12 @@
-import { KEPT_IN_XERO, keptInXero, officeXeroBooks, shownInvoices } from '../src/admin/shown-invoices';
+import { invoicesInTheBooks, KEPT_IN_XERO, keptInXero, MADE_IN_CONSOLE, officeXeroBooks, shownInvoices } from '../src/admin/shown-invoices';
 
 /**
- * What the invoice pages show (2026-11-12, PR 3 of the plan to make invoices
- * in the console with Xero as the record): a company whose books are read from
- * Xero in full shows them as Xero has them, in place of Jobber's copies; any
- * other shows as before. The rule is a Prisma where clause, so it is read here
- * the way the database would, over invented rows.
+ * What the invoice pages show: only the console's own (2026-12-16, the office:
+ * "only retain the invoices that created from the console"). And the office's
+ * books for money earned (2026-11-12): a company whose books are read from Xero
+ * in full as Xero has them, in place of Jobber's copies; any other as before.
+ * Each rule is a Prisma where clause, so it is read here the way the database
+ * would, over invented rows.
  */
 
 const HOMES = 'b1000000-0000-4000-8000-000000000001';
@@ -44,6 +45,8 @@ function holds(row: Row, where: Where): boolean {
       const test = condition as { in?: unknown[]; notIn?: unknown[]; not?: unknown };
       // SQL: a null is in nothing and not-in nothing; the rule says `not: null` first wherever a null could reach.
       if ('not' in test && test.not === null && value === null) return false;
+      // SQL: a null is unequal to nothing either.
+      if ('not' in test && test.not !== null && (value === null || value === test.not)) return false;
       if (test.in) return value !== null && test.in.includes(value);
       if (test.notIn) return value !== null && !test.notIn.includes(value);
       return true;
@@ -54,18 +57,28 @@ function holds(row: Row, where: Where): boolean {
 const shown = (where: Where) => ROWS.filter((row) => holds(row, where)).map((row) => row.id);
 
 describe('what the invoice pages show', () => {
-  it('shows a read company’s books as Xero has them, and every other company’s as before', () => {
-    expect(shown(shownInvoices([HOMES]))).toEqual(['jobber-none', 'jobber-air', 'xero-homes', 'xero-twin', 'console-homes', 'console-none']);
-  });
-
-  it('shows Jobber’s copies and the console’s while no company is read, and nothing read from Xero', () => {
-    expect(shown(shownInvoices([]))).toEqual(['jobber-homes', 'jobber-twinned', 'jobber-none', 'jobber-air', 'console-homes', 'console-none']);
+  it('shows only the invoices made in the console, Xero’s or not, whichever companies are read', () => {
+    expect(shown(shownInvoices([HOMES]))).toEqual(['console-homes', 'console-none']);
+    expect(shown(shownInvoices([]))).toEqual(['console-homes', 'console-none']);
+    expect(shown(MADE_IN_CONSOLE)).toEqual(['console-homes', 'console-none']);
   });
 
   it('leaves out every invoice of a read company where the console must do nothing for them', () => {
-    expect(shown(shownInvoices([HOMES], { outsideXeroBooks: true }))).toEqual(['jobber-none', 'jobber-air', 'console-none']);
+    expect(shown(shownInvoices([HOMES], { outsideXeroBooks: true }))).toEqual(['console-none']);
+  });
+});
+
+describe('the office’s books, for money earned', () => {
+  it('counts a read company’s books as Xero has them, and every other company’s as before', () => {
+    expect(shown(invoicesInTheBooks([HOMES]))).toEqual(['jobber-none', 'jobber-air', 'xero-homes', 'xero-twin', 'console-homes', 'console-none']);
   });
 
+  it('counts Jobber’s copies and the console’s while no company is read, and nothing read from Xero', () => {
+    expect(shown(invoicesInTheBooks([]))).toEqual(['jobber-homes', 'jobber-twinned', 'jobber-none', 'jobber-air', 'console-homes', 'console-none']);
+  });
+});
+
+describe('invoices kept in Xero', () => {
   it('keeps an invoice in Xero once it is read from there, or the console’s own once Xero has it (2026-11-12)', () => {
     const row = (id: string) => ROWS.find((candidate) => candidate.id === id)!;
     const kept = (id: string) => keptInXero({ origin: row(id).origin, xeroInvoiceId: row(id).xeroInvoiceId ?? null });

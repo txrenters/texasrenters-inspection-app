@@ -11,6 +11,7 @@ import {
   type JobberPropertyClient,
 } from '@texasrenters/shared';
 
+import { MADE_IN_CONSOLE } from '../../admin/shown-invoices';
 import { businessDate } from '../../common/business-day';
 import { ApplicationError } from '../../common/errors';
 import { PrismaService } from '../../common/prisma.service';
@@ -218,7 +219,8 @@ export class JobberClientService {
 
   /** Everything this app holds for the client. Seven reads of its own database; nothing is asked of Jobber. */
   private async own(organizationId: string, jobberClientId: string): Promise<ClientOwnRecords> {
-    const invoiceOf = { organizationId, jobberClientId };
+    // Only those made in this app (2026-12-16): Jobber's and Xero's copies stay out of sight.
+    const invoiceOf = { organizationId, jobberClientId, ...MADE_IN_CONSOLE };
     const [visits, links, records, invoices, payments, paid, owed] = await Promise.all([
       this.prisma.$queryRaw<StoredVisit[]>`
         SELECT visit."jobberVisitId", visit."jobberJobId", visit.payload

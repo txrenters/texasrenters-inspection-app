@@ -95,8 +95,8 @@ export default function PaymentsPage() {
         info={
           <p>
             Payments are recorded by hand once the charge has posted to the tenant&apos;s ledger in Propertyware: in Xero for
-            a company whose books are read back from there, every hour; the older ones here or in Jobber. Nothing on this page
-            takes money.
+            a company whose books are read back from there, every hour. Only payments on invoices made here are listed.
+            Nothing on this page takes money.
           </p>
         }
         infoLabel="How payments are recorded"
