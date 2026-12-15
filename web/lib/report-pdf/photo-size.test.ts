@@ -9,16 +9,28 @@ function jpegHeader(width: number, height: number, orientation?: number, little 
   // A JFIF block first, as cameras and ffmpeg write one.
   parts.push(0xff, 0xe0, 0x00, 0x10, ...Buffer.from('JFIF\0'), 1, 1, 0, 0, 1, 0, 1, 0, 0);
   if (orientation) {
-    const u16 = (value: number) => (little ? [value & 0xff, value >> 8] : [value >> 8, value & 0xff]);
-    const u32 = (value: number) => (little ? [...u16(value & 0xffff), ...u16(value >>> 16)] : [...u16(value >>> 16), ...u16(value & 0xffff)]);
+    const u16 = (value: number) =>
+      little ? [value & 0xff, value >> 8] : [value >> 8, value & 0xff];
+    const u32 = (value: number) =>
+      little
+        ? [...u16(value & 0xffff), ...u16(value >>> 16)]
+        : [...u16(value >>> 16), ...u16(value & 0xffff)];
     const tiff = [
       ...(little ? [0x49, 0x49] : [0x4d, 0x4d]),
       ...u16(42),
       ...u32(8),
       ...u16(2),
       // An unrelated tag first, so the reader has to walk the directory.
-      ...u16(0x010f), ...u16(2), ...u32(4), ...u32(0),
-      ...u16(0x0112), ...u16(3), ...u32(1), ...u16(orientation), 0, 0,
+      ...u16(0x010f),
+      ...u16(2),
+      ...u32(4),
+      ...u32(0),
+      ...u16(0x0112),
+      ...u16(3),
+      ...u32(1),
+      ...u16(orientation),
+      0,
+      0,
       ...u32(0),
     ];
     const body = [...Buffer.from('Exif\0\0'), ...tiff];

@@ -9,6 +9,7 @@ import type { ComparisonReport } from '@texasrenters/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { comparisonFileName, renderComparisonPdf } from './render-comparison-pdf';
+import { drawnImageSizes, photoFetch, png } from './pdf-test-images';
 
 const photo = (id: string) => ({
   id,
@@ -205,4 +206,28 @@ describe('comparison report PDF', () => {
   it('is named for the property', () => {
     expect(comparisonFileName(REPORT)).toBe('318 Notional Harbor Ln_Move In Move Out Comparison.pdf');
   });
+});
+
+describe('the photographs in the comparison PDF', () => {
+  it('are printed whole, in their own shape: an upright phone shot is not cut to a landscape box', async () => {
+    // Five a side: three print in the room, two on the "More photographs" page.
+    const ids = ['photo-in', 'photo-in-2', 'photo-in-3', 'photo-in-4', 'photo-in-5'];
+    const shots = Object.fromEntries([...ids, 'photo-out'].map((id) => [id, png(90, 160)]));
+    shots['photo-out'] = png(160, 120);
+    vi.stubGlobal('fetch', photoFetch(shots, globalThis.fetch));
+    const report = structuredClone(REPORT);
+    report.areas[0]!.moveIn!.photos = ids.map((id) => photo(id));
+
+    const drawn = await drawnImageSizes(await renderComparisonPdf(report, { apiOrigin: 'http://x' }));
+
+    // Each upright shot 9:16, as tall as its box -- 99 pt in the room, 139 on the last page.
+    const upright = drawn.filter((size) => size.height > size.width);
+    expect(upright.map((size) => Math.round(size.height)).sort()).toEqual([139, 139, 99, 99, 99].sort());
+    for (const size of upright) expect(size.width / size.height).toBeCloseTo(90 / 160, 2);
+    // The landscape one keeps its 4:3, as wide as its box.
+    const landscape = drawn.filter((size) => size.width > size.height);
+    expect(landscape).toHaveLength(1);
+    expect(landscape[0]!.width).toBeCloseTo(74, 0);
+    expect(landscape[0]!.width / landscape[0]!.height).toBeCloseTo(160 / 120, 2);
+  }, 60_000);
 });

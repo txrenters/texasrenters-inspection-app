@@ -11,7 +11,7 @@ import { REPORT_PALETTE, REPORT_TYPE } from '@texasrenters/shared';
 import type { ReportRoomView, ReportView } from '@texasrenters/shared';
 import { Fragment } from 'react';
 
-import { dataUriImageSize, fitPhoto } from './photo-size';
+import { fitPhoto, readPhotoSizes } from './photo-size';
 import type { PhotoSize } from './photo-size';
 
 /**
@@ -79,20 +79,12 @@ export type ReportImages = Map<string, string>;
  */
 const PHOTO_BOX_WIDTH = 160;
 const PHOTO_BOX_HEIGHT = 213;
-/**
- * Enough of a data URI to reach the JPEG frame header behind a camera's EXIF
- * block (at most 64 KB) without decoding every photograph whole. A multiple
- * of 4, so it ends on a whole base64 group.
- */
-const SIZE_PREFIX_CHARS = 128 * 1024;
 
 /** Each photograph's printed size, keyed by photo id. */
-export function photoSizes(images: ReportImages) {
+function photoSizes(images: ReportImages) {
   const sizes = new Map<string, PhotoSize>();
-  for (const [id, src] of images) {
-    const head = src.slice(0, src.indexOf(',') + 1 + SIZE_PREFIX_CHARS);
-    sizes.set(id, fitPhoto(dataUriImageSize(head), PHOTO_BOX_WIDTH, PHOTO_BOX_HEIGHT));
-  }
+  for (const [id, size] of readPhotoSizes(images))
+    sizes.set(id, fitPhoto(size, PHOTO_BOX_WIDTH, PHOTO_BOX_HEIGHT));
   return sizes;
 }
 
