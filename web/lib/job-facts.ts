@@ -81,11 +81,14 @@ export function jobKeyFacts(input: {
     {
       key: 'date',
       label: 'Date',
-      value: `${weekdayOf(inspection.scheduledAt.slice(0, 10))}, ${formatScheduledDate(inspection.scheduledAt)}`,
-      // The office dated the report otherwise (2026-12-15); the visit keeps its day.
+      // The office's date for the report, once it changed it (2026-12-15), so
+      // the change shows where it was made; the visit keeps its day, said under it.
       ...(inspection.reportDate && inspection.reportDate !== inspection.scheduledAt.slice(0, 10)
-        ? { detail: `Report dated ${formatScheduledDate(inspection.reportDate)}` }
-        : {}),
+        ? {
+            value: `${weekdayOf(inspection.reportDate)}, ${formatScheduledDate(inspection.reportDate)}`,
+            detail: `Report date · visit was ${formatScheduledDate(inspection.scheduledAt)}`,
+          }
+        : { value: `${weekdayOf(inspection.scheduledAt.slice(0, 10))}, ${formatScheduledDate(inspection.scheduledAt)}` }),
     },
     worked
       ? {

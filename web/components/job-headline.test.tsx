@@ -1,6 +1,6 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import type { AdminInspection } from '@texasrenters/shared';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { JobHeadline, jobFacts } from './job-headline';
 
@@ -87,5 +87,18 @@ describe("a job's headline", () => {
 
     expect(screen.getByRole('link', { name: 'Job J-00042' })).toHaveAttribute('href', '/jobs/job-1');
     expect(screen.getByTestId('job-facts').textContent).toBe('Job J-00042·TBP·Occupied·Q4 2026·Zone 1·Jobber #20636');
+  });
+
+  it("shows the office's own title, with a pencil beside it for whoever may change it (2026-12-15)", () => {
+    const onEditTitle = vi.fn();
+    render(<JobHeadline item={job({ reportTitle: 'Occupied, unit B' })} onEditTitle={onEditTitle} />);
+    expect(screen.getByText('Occupied, unit B')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Change the title' }));
+    expect(onEditTitle).toHaveBeenCalledOnce();
+  });
+
+  it('has no pencil for whoever may not change the title', () => {
+    render(<JobHeadline item={job()} />);
+    expect(screen.queryByRole('button', { name: 'Change the title' })).toBeNull();
   });
 });
