@@ -304,7 +304,7 @@ export class JobberJobService {
   async details(organizationId: string, jobberJobId: string, now = new Date()): Promise<JobberJobDetails> {
     const key = `${organizationId}:${jobberJobId}`;
     const copy = this.remembered.get(key);
-    if (copy && now.getTime() - copy.at < FRESH_MS) return copy.details;
+    if (copy && now.getTime() - copy.at < FRESH_MS) return this.withInspections(organizationId, copy.details);
 
     // Only a job the sync has a visit of for this organization: an id from
     // anywhere else is not read from Jobber on its behalf.
@@ -379,7 +379,36 @@ export class JobberJobService {
 
     if (this.remembered.size >= REMEMBERED) this.remembered.delete(this.remembered.keys().next().value!);
     this.remembered.set(key, { at: now.getTime(), details });
-    return details;
+    return this.withInspections(organizationId, details);
+  }
+
+  /**
+   * Each visit with the inspection here that carries it (2026-12-16).
+   *
+   * The job's page had no way to invoice it: its Billing said "No invoice for
+   * this job here yet" and nothing more, and a job from Jobber reads as one
+   * this app cannot bill (the office, job 21294: "it came from jobber ... we
+   * need to be able to generate an invoice"). The inspection is what an
+   * invoice is made for, so the page needs it for each visit.
+   *
+   * Read on every open, never kept with the copy above: an inspection made
+   * after the page was read from Jobber -- a property linked a minute ago --
+   * is there at once. One read of this app's own database.
+   */
+  private async withInspections(organizationId: string, details: JobberJobDetails): Promise<JobberJobDetails> {
+    const visits = details.visits;
+    if (!visits?.length) return details;
+    const rows = await withTenant(organizationId, () =>
+      this.prisma.inspection.findMany({
+        where: { organizationId, jobberVisitId: { in: visits.map((visit) => visit.jobberVisitId) } },
+        select: { id: true, status: true, jobberVisitId: true },
+      }),
+    );
+    const carrying = new Map(rows.map((row) => [row.jobberVisitId, { id: row.id, status: row.status as string }]));
+    return {
+      ...details,
+      visits: visits.map((visit) => ({ ...visit, inspection: carrying.get(visit.jobberVisitId) ?? null })),
+    };
   }
 
   /** The job's invoices made in this app (2026-12-16: not Jobber's or Xero's copies). One read of its own database. */

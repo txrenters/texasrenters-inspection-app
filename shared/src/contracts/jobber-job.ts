@@ -73,6 +73,12 @@ export interface JobberJobVisit {
   startAt: string | null;
   completed: boolean;
   team: string[];
+  /**
+   * The inspection here that carries this visit, and where it stands: the way
+   * to invoice it from the job's page (2026-12-16). Null when none carries it;
+   * absent on a copy read before it was asked for.
+   */
+  inspection?: { id: string; status: string } | null;
 }
 
 export interface JobberJobLineItem {

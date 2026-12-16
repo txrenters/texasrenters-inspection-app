@@ -61,10 +61,15 @@ const INVOICES = [
 ];
 const LINES = [{ name: 'Move In Inspection', description: ' ', quantity: 1, unitPrice: 75, totalPrice: 75 }];
 
-function setup({ known = true, answers = {} as Record<string, unknown> } = {}) {
+function setup({
+  known = true,
+  answers = {} as Record<string, unknown>,
+  inspections = [] as Array<{ id: string; status: string; jobberVisitId: string }>,
+} = {}) {
   const prisma = {
     $queryRaw: jest.fn().mockResolvedValue(known ? [{ found: 1 }] : []),
     invoice: { findMany: jest.fn().mockResolvedValue(INVOICES) },
+    inspection: { findMany: jest.fn().mockResolvedValue(inspections) },
   };
   const client = {
     request: jest.fn(async (...[, query]: [string, string, Record<string, unknown>?]) => {
@@ -152,9 +157,33 @@ describe("one job's page", () => {
     expect(job.lineItems).toEqual([{ name: 'Move In Inspection', description: null, quantity: 1, unitPrice: 75, totalPrice: 75 }]);
     // By day, earliest first; Anytime has no clock time.
     expect(job.visits).toEqual([
-      { jobberVisitId: 'v-1', title: 'First', instructions: null, date: '2026-11-28', startAt: null, completed: false, team: [] },
-      { jobberVisitId: 'v-2', title: 'Second', instructions: null, date: '2026-12-10', startAt: '2026-12-10T15:30:00.000Z', completed: false, team: ['Ada Lane'] },
+      { jobberVisitId: 'v-1', title: 'First', instructions: null, date: '2026-11-28', startAt: null, completed: false, team: [], inspection: null },
+      { jobberVisitId: 'v-2', title: 'Second', instructions: null, date: '2026-12-10', startAt: '2026-12-10T15:30:00.000Z', completed: false, team: ['Ada Lane'], inspection: null },
     ]);
+  });
+
+  it('says which inspection here carries each visit, so the page can invoice it (2026-12-16)', async () => {
+    const { service, prisma } = setup({ inspections: [{ id: 'inspection-1', status: 'COMPLETED', jobberVisitId: 'v-1' }] });
+    const job = await service.details(ORG, 'job-1', NOW);
+
+    expect(job.visits?.map((visit) => visit.inspection)).toEqual([{ id: 'inspection-1', status: 'COMPLETED' }, null]);
+    // This organization's, for this job's visits only.
+    expect(prisma.inspection.findMany.mock.calls[0]![0]).toMatchObject({
+      where: { organizationId: ORG, jobberVisitId: { in: ['v-1', 'v-2'] } },
+    });
+  });
+
+  it('reads the inspections again on every open, even while the page is kept from Jobber', async () => {
+    // A property linked a minute ago makes its inspection at the next sync: the
+    // page must show the way to invoice it then, not five minutes later.
+    const { service, client, prisma } = setup();
+    await service.details(ORG, 'job-1', NOW);
+    prisma.inspection.findMany.mockResolvedValue([{ id: 'inspection-2', status: 'COMPLETED', jobberVisitId: 'v-2' }]);
+    const again = await service.details(ORG, 'job-1', new Date(NOW.getTime() + 60_000));
+
+    expect(client.request).toHaveBeenCalledTimes(8);
+    expect(prisma.inspection.findMany).toHaveBeenCalledTimes(2);
+    expect(again.visits?.[1]?.inspection).toEqual({ id: 'inspection-2', status: 'COMPLETED' });
   });
 
   it('reads no job this organization has no visit of, and asks Jobber nothing', async () => {

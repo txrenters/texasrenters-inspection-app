@@ -1,7 +1,7 @@
 'use client';
 
-import { JOBBER_JOB_STANDING_LABEL, type JobberJobDetails } from '@texasrenters/shared';
-import { ExternalLinkIcon } from 'lucide-react';
+import { isFinishedStatus, JOBBER_JOB_STANDING_LABEL, type JobberJobDetails, type JobberJobVisit } from '@texasrenters/shared';
+import { ExternalLinkIcon, PlusIcon } from 'lucide-react';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 
@@ -15,6 +15,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { usePermissions } from '@/lib/auth';
 import { formatCurrency, formatDateTime, formatDay } from '@/lib/format';
 import { businessToday } from '@/lib/clock';
 import { useJobCosts } from '@/lib/job-cost-queries';
@@ -78,6 +79,23 @@ export function JobView({
   // No "See it in Jobber" beside a part that could not be read (the office, 2026-12-15, as Jobber is
   // being removed: "remove the see it in jobber"). The page's one way out to Jobber is its button.
   const inJobber: (words: string) => ReactNode = () => null;
+  /**
+   * The finished visits an invoice can be made for here: each with the
+   * inspection that carries it (2026-12-16, the office on job 21294: "it came
+   * from jobber ... we need to be able to generate an invoice"). The same form
+   * the inspection's own page opens, for an account that may make invoices.
+   */
+  const { has } = usePermissions();
+  const toInvoice = has('invoices:manage')
+    ? (job.visits ?? []).filter((visit) => visit.inspection && isFinishedStatus(visit.inspection.status))
+    : [];
+  // As the inspection's page says it: a job invoiced already takes another only on purpose.
+  const invoiceLabel = (visit: JobberJobVisit) =>
+    toInvoice.length > 1
+      ? `New invoice · ${formatDay(visit.date)}`
+      : job.invoices?.length
+        ? 'Add another invoice'
+        : 'New invoice';
 
   return (
     <div className="space-y-4">
@@ -314,6 +332,18 @@ export function JobView({
             <Card>
               <CardHeader>
                 <CardTitle>Billing</CardTitle>
+                {toInvoice.length ? (
+                  <CardAction className="flex flex-wrap justify-end gap-2">
+                    {toInvoice.map((visit) => (
+                      <Button asChild key={visit.jobberVisitId} size="sm" variant="outline">
+                        <Link href={`/invoices/new?inspection=${encodeURIComponent(visit.inspection!.id)}`}>
+                          <PlusIcon />
+                          {invoiceLabel(visit)}
+                        </Link>
+                      </Button>
+                    ))}
+                  </CardAction>
+                ) : null}
               </CardHeader>
               <CardContent className="text-sm">
                 <BillingInvoices empty="No invoice for this job here yet." invoices={job.invoices ?? []} today={businessToday()} />
