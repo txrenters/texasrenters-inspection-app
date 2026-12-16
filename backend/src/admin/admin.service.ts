@@ -3462,31 +3462,30 @@ export class AdminService {
    *
    * For a visit Jobber has, the change is pushed there and the sync holds off
    * until it has gone. For one booked here and not yet sent, the booking sends
-   * the edited text. The text itself is never audited: it carries the tenant's
-   * phone and a way in.
+   * the edited text. For a job Jobber has no visit for -- one made in this app,
+   * a work order never booked there -- it is kept here: there is nothing to
+   * send. The text itself is never audited: it carries the tenant's phone and
+   * a way in.
+   *
+   * At any stage but cancelled (the office, 2026-12-17: "the instruction should
+   * be editable ... add the edit button just like others"; asked about a
+   * finished visit, "any stage, sent to Jobber"). It stopped once the
+   * technician had submitted, so a finished job's instructions could not be
+   * corrected anywhere but in Jobber. A cancelled visit's Jobber visit is gone
+   * or closed, and there is nothing left to tell.
    */
   async updateJobberVisit(user: AuthenticatedUser, id: string, input: UpdateJobberVisitDto) {
     const existing = await this.requireInspection(user.organizationId, id);
-    // A visit the technician has submitted is done: its Details are the record
-    // of what they were told, and Jobber already has the visit complete.
-    if (isDoneInspectionStatus(existing.status) || existing.status === InspectionStatus.CANCELLED)
+    if (existing.status === InspectionStatus.CANCELLED)
+      throw new ApplicationError(409, 'INSPECTION_CANCELLED', 'This visit was cancelled, so it can no longer be changed.');
+    // The second job on one Jobber visit has no visit of its own: the sync copies the first's Details onto it.
+    if (existing.jobberCompanionOfId)
       throw new ApplicationError(
         409,
-        'INSPECTION_FINALIZED',
-        'This visit has been done or cancelled, so it can no longer be changed.',
+        'JOBBER_COMPANION',
+        'This job shares one Jobber visit with another, and its instructions follow that one. Change them there.',
       );
     await this.prisma.$transaction(async (tx) => {
-      const pendingBooking = await tx.jobberOutboundTask.findFirst({
-        where: {
-          organizationId: user.organizationId,
-          inspectionId: id,
-          kind: JobberOutboundKind.VISIT_CREATE,
-          status: { in: [JobberOutboundStatus.PENDING, JobberOutboundStatus.FAILED] },
-        },
-        select: { id: true },
-      });
-      if (!existing.jobberVisitId && !pendingBooking)
-        throw new ApplicationError(409, 'NO_JOBBER_VISIT', 'This inspection has no Jobber visit to edit.');
       if (existing.jobberVisitId && !getJobberConfig().pushEditsEnabled)
         throw new ApplicationError(
           409,
@@ -3498,7 +3497,11 @@ export class AdminService {
         where: { id },
         data: { ...(title ? { jobberVisitTitle: title } : {}), jobberVisitDetails: input.details.trim() || null },
       });
-      await this.audit(tx, user, 'JOBBER_VISIT_EDITED', id, { titleChanged: Boolean(title) });
+      await this.audit(tx, user, 'JOBBER_VISIT_EDITED', id, {
+        titleChanged: Boolean(title),
+        // After the technician submitted: the instructions they were given were changed afterwards.
+        afterVisit: isDoneInspectionStatus(existing.status),
+      });
       await this.pushVisitEdit(tx, user, id, JobberOutboundKind.VISIT_EDIT);
     }, ADMIN_TRANSACTION_OPTIONS);
     await this.cacheInvalidation?.publish({ type: 'inspection.changed', organizationId: user.organizationId });
@@ -7019,6 +7022,8 @@ export class AdminService {
         scheduledStartAt: true,
         scheduledEndAt: true,
         jobberVisitId: true,
+        // The second job on one Jobber visit; see `updateJobberVisit`.
+        jobberCompanionOfId: true,
       },
     });
     if (!inspection)

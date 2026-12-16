@@ -10,12 +10,13 @@ import {
   type AdminInspection,
   type VisitDetails,
 } from '@texasrenters/shared';
-import { TriangleAlertIcon } from 'lucide-react';
+import { PencilIcon, TriangleAlertIcon } from 'lucide-react';
 import Link from 'next/link';
 import { Fragment, useMemo, type ReactNode } from 'react';
 
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { VisitFoldCard, VisitWork } from '@/components/visit-work';
 import { INSPECTION_TYPE_CHILDREN } from '@/lib/admin-navigation';
@@ -49,6 +50,7 @@ export function VisitCard({
   rescheduleHref,
   facts = true,
   instructionsOpen,
+  onEditInstructions,
 }: {
   /** False where the page already shows technician, date and time on site above the card. */
   facts?: boolean;
@@ -61,6 +63,8 @@ export function VisitCard({
   action?: ReactNode;
   /** Where the visits to book again are answered, for a viewer who may. */
   rescheduleHref?: string;
+  /** Opens the instructions to change, for a viewer who may; a pencil beside them (2026-12-17). */
+  onEditInstructions?: () => void;
 }) {
   const read = useMemo(
     () => parseVisitDetails(inspection.jobberVisitDetails),
@@ -271,8 +275,30 @@ export function VisitCard({
         {/* What to do comes before what was done (the office, 2026-11-06). One card
             for all of it, open while it is needed and folded once the visit is
             over. */}
-        {instructions ? (
-          <VisitFoldCard open={instructionsOpen ?? !planningCollapsed} summary={instructionsLine(read, tasks, tenantOrAccess)} title="Instructions">
+        {/* A pencil beside them, as beside the title and the date (the office, 2026-12-17: "the
+            instruction should be editable also ... add the edit button just like others"). A visit
+            with none yet still shows the card, so they can be written. */}
+        {instructions || onEditInstructions ? (
+          <VisitFoldCard
+            action={
+              onEditInstructions ? (
+                <Button
+                  aria-label="Edit the instructions"
+                  className="text-muted-foreground hover:text-foreground -my-1 size-6"
+                  onClick={onEditInstructions}
+                  size="icon"
+                  type="button"
+                  variant="ghost"
+                >
+                  <PencilIcon className="size-3.5" />
+                </Button>
+              ) : null
+            }
+            open={instructionsOpen ?? !planningCollapsed}
+            summary={instructions ? instructionsLine(read, tasks, tenantOrAccess) : 'None yet'}
+            title="Instructions"
+          >
+            {instructions ? null : <p className="text-muted-foreground text-sm">No instructions for this visit yet.</p>}
             {tasks.length ? (
               <section aria-label="Tasks on the visit" className="grid gap-2">
                 <h3 className="text-muted-foreground text-xs">Tasks on the visit</h3>

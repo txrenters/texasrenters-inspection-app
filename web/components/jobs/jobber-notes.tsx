@@ -33,7 +33,8 @@ export function JobberNotes({
 }) {
   const written = notes.filter((note) => note.message).length;
   return (
-    <div className="space-y-3 text-sm">
+    // `wrap-anywhere`: a link in a note breaks inside the card, never past its edge.
+    <div className="min-w-0 space-y-3 text-sm wrap-anywhere">
       {notes.length ? (
         <ul aria-label="Notes" className="space-y-3">
           {notes.map((note, index) => (

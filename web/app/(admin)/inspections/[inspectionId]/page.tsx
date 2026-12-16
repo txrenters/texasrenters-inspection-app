@@ -42,12 +42,14 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { VisitCard } from '@/components/visit-card';
+import { VisitInstructionsDialog } from '@/components/visit-instructions-dialog';
 import { isWorkOrderVisit, WorkOrderSummary, WorkOrderTabs } from '@/components/work-order-dialog';
 import { usePermissions } from '@/lib/auth';
 import { EMPTY, formatDateTime, humanize } from '@/lib/format';
 import { typeTitle, typeTone } from '@/lib/inspection-type-tone';
 import { jobKeyFacts } from '@/lib/job-facts';
-import { NOTHING_FROM_APP_WORDS, openWorkWords, reviewComesFirst } from '@/lib/job-page';
+import { useInvoices } from '@/lib/invoice-queries';
+import { instructionsCanBeEdited, NOTHING_FROM_APP_WORDS, openWorkWords, reviewComesFirst } from '@/lib/job-page';
 import {
   useAreaEvidenceSummary,
   useAssignments,
@@ -139,6 +141,8 @@ function InspectionDetail() {
   const [sharing, setSharing] = useState(false);
   /** The report title or date the office pressed the pencil beside (2026-12-15). */
   const [reportField, setReportField] = useState<'title' | 'date' | null>(null);
+  /** The pencil beside the visit's instructions was pressed (2026-12-17). */
+  const [editingInstructions, setEditingInstructions] = useState(false);
   const [deleting, setDeleting] = useState(false);
   // Defects only: room condition summaries are context, never a decision.
   const pendingFindings = useInspectionFindings(
@@ -150,6 +154,8 @@ function InspectionDetail() {
   );
   // The same read the Areas card makes, for the review summary's count.
   const areaSummary = useAreaEvidenceSummary(id);
+  // The same read the Invoices card makes (one request for both): whether this job has one already.
+  const visitInvoices = useInvoices({ inspectionId: id, pageSize: 5 }, permissions.has('invoices:read'));
 
   if (inspection.isError)
     return <ErrorState error={inspection.error} retry={() => void inspection.refetch()} />;
@@ -258,6 +264,8 @@ function InspectionDetail() {
   const canChangeDoneTechnician = isFinishedStatus(item.status) && permissions.has('inspections:assign');
   // A report has a title and a date; a work order prints neither (2026-12-15).
   const canEditReport = !workOrderVisit && permissions.has('inspections:manage');
+  // Its instructions at any stage, every job and work order alike (2026-12-17); see `instructionsCanBeEdited`.
+  const canEditInstructions = permissions.has('inspections:manage') && instructionsCanBeEdited(item);
   /** The other inspection on the same Jobber visit, which changes with this one. */
   const bookedWith = item.jobberCompanionOf ?? item.jobberCompanions?.[0] ?? null;
 
@@ -278,6 +286,7 @@ function InspectionDetail() {
         // What the technician was sent to do stays readable after the visit:
         // the office reads it against what was done (2026-11-17).
         instructionsOpen
+        onEditInstructions={canEditInstructions ? () => setEditingInstructions(true) : undefined}
         rescheduleHref={permissions.hasAny('inspections:manage', 'planning:publish') ? reschedulesHref(address) : undefined}
         technicianName={current?.technician?.displayName ?? null}
       />
@@ -425,12 +434,19 @@ function InspectionDetail() {
           // The report's title and date first (2026-12-15), then the invoices.
           <div className="grid gap-4">
             {workOrderVisit ? null : <ReportDetailsCard inspection={item} />}
-            <InvoicesCard
-              createHref={isFinishedStatus(item.status) ? `/invoices/new?inspection=${encodeURIComponent(id)}` : undefined}
-              inspectionId={id}
-            />
+            {/* Its Generate invoice is under the total, at the side (2026-12-17). */}
+            <InvoicesCard inspectionId={id} />
           </div>
         }
+        // Any job and any work order, at any stage (the office, 2026-12-17: "any job, any stage"), under the total.
+        invoiceStarts={[
+          {
+            key: id,
+            href: `/invoices/new?inspection=${encodeURIComponent(id)}`,
+            // A job invoiced already takes another only on purpose (2026-11-13); the form asks again.
+            label: visitInvoices.data?.items.length ? 'Generate another invoice' : 'Generate invoice',
+          },
+        ]}
         // The property's own page here: the client is the property once Jobber is gone.
         clientHref={item.propertywareBuilding ? `/properties/${item.propertywareBuilding.id}` : undefined}
         // The Visit card below prints what the technician was sent to do.
@@ -699,6 +715,9 @@ function InspectionDetail() {
         />
       ) : null}
       {sharing ? <ReportShareDialog inspectionId={id} onClose={() => setSharing(false)} /> : null}
+      {editingInstructions ? (
+        <VisitInstructionsDialog inspection={item} onClose={() => setEditingInstructions(false)} />
+      ) : null}
       {deleting ? (
         <InspectionDeleteDialog
           inspection={{

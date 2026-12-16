@@ -1,5 +1,5 @@
 import type { AdminInspection, AdminWorkOrder } from '@texasrenters/shared';
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import InspectionDetailPage from './page';
@@ -19,6 +19,10 @@ const state = vi.hoisted(() => ({
   /** Jobber's copy of the job the visit is on, and each read of it. */
   jobberJob: undefined as unknown,
   jobberJobReads: [] as string[],
+  /** The visit's invoices here, as the Invoices card reads them. */
+  invoices: [] as unknown[],
+  /** What the instructions window sent. */
+  instructionEdits: [] as unknown[],
 }));
 
 vi.mock('next/navigation', () => ({ useParams: () => ({ inspectionId: 'visit-1' }) }));
@@ -50,13 +54,34 @@ vi.mock('@/lib/queries', () => {
     useInspectionAudit: () => ({ ...empty, data: { items: [], total: 0, totalPages: 1 } }),
     useInspectionFindings: () => empty,
     useAreaEvidenceSummary: () => ({ ...empty, data: { totals: { areas: 15, areasReviewed: 0 } } }),
+    useAdminMutations: () => ({
+      updateJobberVisit: {
+        isPending: false,
+        error: null,
+        mutateAsync: async (input: unknown) => {
+          state.instructionEdits.push(input);
+          return {};
+        },
+      },
+    }),
   };
 });
+vi.mock('@/lib/invoice-queries', () => ({
+  useInvoices: () => ({ isLoading: false, isError: false, data: { items: state.invoices, total: state.invoices.length } }),
+}));
 // What the page is made of, each tested where it lives; here only which of them a visit gets.
 vi.mock('@/components/area-evidence/AreaEvidenceWorkspace', () => ({
   AreaEvidenceWorkspace: () => <div>the rooms to walk</div>,
 }));
-vi.mock('@/components/visit-card', () => ({ VisitCard: () => <div>the visit card</div> }));
+vi.mock('@/components/visit-card', () => ({
+  // The card's own pencil is tested with the card; here, whether the page hands it one.
+  VisitCard: ({ onEditInstructions }: { onEditInstructions?: () => void }) => (
+    <div>
+      the visit card
+      {onEditInstructions ? <button onClick={onEditInstructions}>Edit the instructions</button> : null}
+    </div>
+  ),
+}));
 vi.mock('@/components/job-notes', () => ({ JobNotes: () => null }));
 vi.mock('@/components/job-headline', () => ({ JobHeadline: () => null }));
 vi.mock('@/components/invoices/invoice-parts', () => ({ InvoicesCard: () => null }));
@@ -115,6 +140,8 @@ const workOrder = {
 } as unknown as AdminWorkOrder;
 
 beforeEach(() => {
+  state.invoices = [];
+  state.instructionEdits = [];
   state.workOrder = workOrder;
   state.workOrderReads = [];
   state.jobberJob = undefined;
@@ -243,5 +270,52 @@ describe("laid out as Jobber's job page", () => {
     // The Visit card prints what the technician was sent to do: Jobber's instructions are not printed twice.
     expect(screen.queryByText('Lockbox on the front door')).toBeNull();
     expect(state.jobberJobReads.every((id) => id === 'job/9==')).toBe(true);
+  });
+});
+
+describe('invoicing a job, and its instructions (2026-12-17)', () => {
+  // The office: "jobs and work orders should be able to generate an invoice" -- "any job, any stage" --
+  // "put back the generate invoice button ... under the total cost card"; "the instruction should be editable".
+  it.each(['MOVE_IN', 'MAINTENANCE'])('offers Generate invoice under the total on a %s still to do', (type) => {
+    state.visit = visit(type);
+    render(<InspectionDetailPage />);
+
+    const generate = screen.getByRole('region', { name: 'Generate invoice' });
+    expect(within(generate).getByRole('link', { name: 'Generate invoice' })).toHaveAttribute('href', '/invoices/new?inspection=visit-1');
+    // At the side, after the total.
+    expect(generate.closest('aside')).toBeTruthy();
+    const total = screen.getByText('Total cost to date');
+    expect(total.compareDocumentPosition(generate) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('says Generate another invoice once the job has one', () => {
+    state.visit = visit('MOVE_IN');
+    state.invoices = [{ id: 'invoice-1' }];
+    render(<InspectionDetailPage />);
+    expect(screen.getByRole('link', { name: 'Generate another invoice' })).toHaveAttribute('href', '/invoices/new?inspection=visit-1');
+  });
+
+  it('changes the instructions of a finished job from the pencil, sending only them', async () => {
+    state.visit = { ...(visit('MOVE_IN') as object), status: 'COMPLETED', jobberVisitDetails: 'Gate code 1234' } as AdminInspection;
+    render(<InspectionDetailPage />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit the instructions' }));
+    const box = await screen.findByLabelText('Instructions');
+    expect(box).toHaveValue('Gate code 1234');
+    fireEvent.change(box, { target: { value: 'Gate code 4321' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save instructions' }));
+
+    await vi.waitFor(() => expect(state.instructionEdits).toEqual([{ id: 'visit-1', details: 'Gate code 4321' }]));
+  });
+
+  it('has no pencil on a cancelled job, nor on one whose instructions follow another job on the same Jobber visit', () => {
+    state.visit = { ...(visit('MOVE_IN') as object), status: 'CANCELLED' } as AdminInspection;
+    const { unmount } = render(<InspectionDetailPage />);
+    expect(screen.queryByRole('button', { name: 'Edit the instructions' })).toBeNull();
+    unmount();
+
+    state.visit = { ...(visit('HVAC') as object), jobberCompanionOf: { id: 'visit-0', inspectionType: 'OCCUPIED' } } as AdminInspection;
+    render(<InspectionDetailPage />);
+    expect(screen.queryByRole('button', { name: 'Edit the instructions' })).toBeNull();
   });
 });

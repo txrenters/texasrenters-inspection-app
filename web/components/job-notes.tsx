@@ -58,7 +58,7 @@ function NoteGroup({
   title: string;
 }) {
   return (
-    <section aria-label={title} className="grid content-start gap-2">
+    <section aria-label={title} className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-2">
       <div className="flex min-h-7 items-center justify-between gap-2">
         <h3 className="text-muted-foreground text-xs">{title}</h3>
         {action}
@@ -75,8 +75,8 @@ function NoteList({ notes }: { notes: readonly JobNote[] }) {
     <dl className="@container grid gap-3 text-sm">
       {notes.map((note) => (
         <div className="grid gap-0.5 @md:grid-cols-[minmax(0,11rem)_minmax(0,1fr)] @md:gap-4" key={note.key}>
-          <dt className="text-muted-foreground break-words">{note.source}</dt>
-          <dd className="break-words whitespace-pre-wrap">{note.text}</dd>
+          <dt className="text-muted-foreground wrap-anywhere">{note.source}</dt>
+          <dd className="wrap-anywhere whitespace-pre-wrap">{note.text}</dd>
         </div>
       ))}
     </dl>
@@ -158,7 +158,7 @@ function OfficeNoteRow({
     .join(' · ');
   return (
     <div className="grid gap-1">
-      <p className="text-sm break-words whitespace-pre-wrap">{note.text}</p>
+      <p className="text-sm wrap-anywhere whitespace-pre-wrap">{note.text}</p>
       <div className="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
         <span>{written}</span>
         {note.visibleToTechnician ? <Badge variant="info">Shown to technician</Badge> : null}
@@ -269,7 +269,7 @@ function OfficeNotes({ inspection }: { inspection: AdminInspection }) {
       {inspection.internalNotes ? (
         <div className="grid gap-1 border-t pt-2">
           <h4 className="text-muted-foreground text-xs">Booking note · on the technician&apos;s phone</h4>
-          <p className="text-sm break-words whitespace-pre-wrap">{inspection.internalNotes}</p>
+          <p className="text-sm wrap-anywhere whitespace-pre-wrap">{inspection.internalNotes}</p>
         </div>
       ) : null}
 
@@ -328,7 +328,18 @@ export function JobNotes({
           Notes
         </CardTitle>
       </CardHeader>
-      <CardContent className="grid gap-5">
+      {/*
+        The card's width is the side column's, whatever is written in it. A
+        line with no space to break at -- the link to the maintenance app at
+        the foot of a work order's booking note -- set the width of the grid
+        it sat in: on 2507 Shady Bayou (production, 2026-12-17) the notes ran
+        past the card's edge and the whole page scrolled sideways (the
+        office: "fix the overlapping items in the notes"). One column no wider
+        than the card, and words broken anywhere once they are too long -- on
+        each note's own text too, where `break-words` let the long link
+        still set the width of the note it is in.
+      */}
+      <CardContent className="grid grid-cols-[minmax(0,1fr)] gap-5 wrap-anywhere">
         <NoteGroup title="From the technician">
           {fromTechnician.length ? (
             <NoteList notes={fromTechnician} />

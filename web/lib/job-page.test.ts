@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { NOTHING_FROM_APP_REASON } from '@texasrenters/shared';
 
-import { reviewComesFirst, visitCanBeEdited } from './job-page';
+import { instructionsCanBeEdited, reviewComesFirst, visitCanBeEdited } from './job-page';
 
 describe("a visit's title and Details", () => {
   it('can be changed on a Jobber visit only when edits reach Jobber', () => {
@@ -18,6 +18,23 @@ describe("a visit's title and Details", () => {
   it('has nothing to change on a job with no visit, or a booking already sent', () => {
     expect(visitCanBeEdited({})).toBe(false);
     expect(visitCanBeEdited({ jobberBooking: { status: 'SENT' } })).toBe(false);
+  });
+});
+
+describe("a visit's instructions, from the pencil beside them (2026-12-17)", () => {
+  it('can be changed at any stage but cancelled', () => {
+    for (const status of ['SCHEDULED', 'IN_PROGRESS', 'TECHNICIAN_SUBMITTED', 'COMPLETED'])
+      expect(instructionsCanBeEdited({ status, scheduledInJobber: true, jobberEditsPushed: true })).toBe(true);
+    expect(instructionsCanBeEdited({ status: 'CANCELLED', scheduledInJobber: true, jobberEditsPushed: true })).toBe(false);
+  });
+
+  it('can be changed on a Jobber visit only when edits reach Jobber, and on a job Jobber has no visit for', () => {
+    expect(instructionsCanBeEdited({ status: 'COMPLETED', scheduledInJobber: true, jobberEditsPushed: false })).toBe(false);
+    expect(instructionsCanBeEdited({ status: 'COMPLETED' })).toBe(true);
+  });
+
+  it('cannot be changed on the second job of one Jobber visit, whose instructions follow the first', () => {
+    expect(instructionsCanBeEdited({ status: 'SCHEDULED', jobberCompanionOf: { id: 'visit-0' } })).toBe(false);
   });
 });
 

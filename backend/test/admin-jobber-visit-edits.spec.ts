@@ -120,13 +120,13 @@ describe('console changes to a Jobber visit, when they are pushed', () => {
     });
     expect(queuedKinds(tx)).toEqual(['VISIT_EDIT']);
     const audit = tx.auditLog.create.mock.calls.map((call) => call[0].data).find((row) => row.action === 'JOBBER_VISIT_EDITED');
-    expect(audit.metadata).toEqual({ titleChanged: true });
+    expect(audit.metadata).toEqual({ titleChanged: true, afterVisit: false });
   });
 
   // Submitted is done (2026-10-05). Waiting for COMPLETED, which nobody
-  // finalizes into any more, let a walked visit be re-dated, cancelled or
-  // re-described, and the change pushed to a visit Jobber already completed.
-  it('changes nothing about a visit the technician has submitted', async () => {
+  // finalizes into any more, let a walked visit be re-dated or cancelled, and
+  // the change pushed to a visit Jobber already completed.
+  it('neither re-dates nor cancels a visit the technician has submitted', async () => {
     for (const status of ['TECHNICIAN_SUBMITTED', 'REVIEW_REQUIRED']) {
       const { service, tx } = build(existing({ status }));
       await expect(
@@ -135,19 +135,52 @@ describe('console changes to a Jobber visit, when they are pushed', () => {
       await expect(
         service.updateInspection(user, 'inspection-1', { status: 'CANCELLED', cancellationReason: 'x' }),
       ).rejects.toMatchObject({ status: 409 });
-      await expect(
-        service.updateJobberVisit(user, 'inspection-1', { details: 'Gate Code: 4321' }),
-      ).rejects.toMatchObject({ status: 409, code: 'INSPECTION_FINALIZED' });
       expect(tx.inspection.update).not.toHaveBeenCalled();
       expect(tx.jobberOutboundTask.upsert).not.toHaveBeenCalled();
     }
   });
 
-  it('refuses to edit a visit an inspection does not have', async () => {
-    const { service } = build(existing({ jobberVisitId: null }));
+  // Its instructions at any stage, sent to Jobber (the office, 2026-12-17: "any stage, sent to Jobber").
+  it('changes the instructions of a finished visit too, sends them to Jobber, and says it was after the visit', async () => {
+    for (const status of ['TECHNICIAN_SUBMITTED', 'REVIEW_REQUIRED', 'COMPLETED']) {
+      const { service, tx } = build(existing({ status }));
+      tx.inspection.findFirst = jest.fn().mockResolvedValue(JOBBER_VISIT);
+
+      await service.updateJobberVisit(user, 'inspection-1', { details: 'Gate Code: 4321' });
+
+      expect(tx.inspection.update).toHaveBeenCalledWith({ where: { id: 'inspection-1' }, data: { jobberVisitDetails: 'Gate Code: 4321' } });
+      expect(queuedKinds(tx)).toEqual(['VISIT_EDIT']);
+      const audit = tx.auditLog.create.mock.calls.map((call) => call[0].data).find((row) => row.action === 'JOBBER_VISIT_EDITED');
+      expect(audit.metadata).toEqual({ titleChanged: false, afterVisit: true });
+    }
+  });
+
+  it('refuses the instructions of a cancelled visit', async () => {
+    const { service, prisma } = build(existing({ status: 'CANCELLED' }));
     await expect(
       service.updateJobberVisit(user, 'inspection-1', { details: 'Anything' }),
-    ).rejects.toMatchObject({ status: 409, code: 'NO_JOBBER_VISIT' });
+    ).rejects.toMatchObject({ status: 409, code: 'INSPECTION_CANCELLED' });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  // A job made here, or a work order never booked in Jobber: nothing to send, kept here.
+  it('keeps the instructions of a job Jobber has no visit for here, sending nothing', async () => {
+    const { service, tx } = build(existing({ jobberVisitId: null }));
+    tx.inspection.findFirst = jest.fn().mockResolvedValue({ jobberVisitId: null, jobberJobId: null });
+
+    await service.updateJobberVisit(user, 'inspection-1', { details: 'Bring the ladder' });
+
+    expect(tx.inspection.update).toHaveBeenCalledWith({ where: { id: 'inspection-1' }, data: { jobberVisitDetails: 'Bring the ladder' } });
+    expect(tx.jobberOutboundTask.upsert).not.toHaveBeenCalled();
+  });
+
+  // The sync copies the first job's Details onto the second: a change here would not last.
+  it('refuses the second job on one Jobber visit, whose instructions follow the first', async () => {
+    const { service, prisma } = build(existing({ jobberVisitId: null, jobberCompanionOfId: 'inspection-0' }));
+    await expect(
+      service.updateJobberVisit(user, 'inspection-1', { details: 'Anything' }),
+    ).rejects.toMatchObject({ status: 409, code: 'JOBBER_COMPANION' });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
   it('edits a booking not yet sent without queueing anything: the booking carries it', async () => {
