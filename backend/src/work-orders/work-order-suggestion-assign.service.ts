@@ -68,12 +68,18 @@ export class WorkOrderSuggestionAssignService {
    * both are checked: the technician must be an active one of this
    * organization (`AdminService.assignSuggestedWorkOrder`), and the day one
    * not already past. The rest is as pressing Assign: only a work order still
-   * waiting with nobody on it, never one the maintenance app has not approved,
-   * the technician is told, the audit row names who dragged it, and nothing is
-   * sent to Jobber.
+   * waiting with nobody on it, the technician is told, the audit row names who
+   * dragged it, and nothing is sent to Jobber.
    *
-   * One small read of this app's own hand-off for the approval; no AI and no
-   * provider is asked anything.
+   * Approved or not (the office, 2026-12-16: "doesnt matter if approve or
+   * not"): a person may put somebody on a work order the maintenance app has
+   * not approved yet. That approves nothing -- the work order stays tagged
+   * "Not approved" -- and the audit row says it was not approved when it was
+   * placed. The button and the automation still wait for the approval: only a
+   * person's own drag does this.
+   *
+   * One small read of this app's own hand-off for the number and the
+   * approval; no AI and no provider is asked anything.
    */
   async place(
     user: AuthenticatedUser,
@@ -89,15 +95,16 @@ export class WorkOrderSuggestionAssignService {
       orderBy: { lastReceivedAt: 'desc' },
       select: { workOrderNumber: true, payload: true },
     });
-    if (!workOrderStanding(handoff?.payload).approved)
-      throw new ApplicationError(409, 'WORK_ORDER_NOT_APPROVED', 'This work order is not approved yet, so it is not put on the schedule.');
-
     const assignment = await this.admin.assignSuggestedWorkOrder(
       user,
       inspectionId,
       technicianId,
       date,
-      { workOrderNumber: handoff?.workOrderNumber ?? null, placedBy: 'DRAG' },
+      {
+        workOrderNumber: handoff?.workOrderNumber ?? null,
+        placedBy: 'DRAG',
+        approvedWhenPlaced: workOrderStanding(handoff?.payload).approved,
+      },
       { action: 'WORK_ORDER_PLACED_ON_SCHEDULE', reason: 'Dragged onto the Schedule' },
     );
     return {

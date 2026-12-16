@@ -113,7 +113,7 @@ describe("a card dragged onto a technician's day", () => {
       WORK_ORDER,
       TECH,
       '2026-12-17',
-      { workOrderNumber: 9001, placedBy: 'DRAG' },
+      { workOrderNumber: 9001, placedBy: 'DRAG', approvedWhenPlaced: true },
       { action: 'WORK_ORDER_PLACED_ON_SCHEDULE', reason: 'Dragged onto the Schedule' },
     );
   });
@@ -134,12 +134,12 @@ describe("a card dragged onto a technician's day", () => {
     expect(admin.assignSuggestedWorkOrder).not.toHaveBeenCalled();
   });
 
-  // Approving the cost is not a drag's to do, either.
-  it('refuses one the maintenance app sent unapproved, and assigns nobody', async () => {
+  // The office, 2026-12-16: "doesnt matter if approve or not". A person's drag places it; it approves nothing.
+  it('places one the maintenance app sent unapproved too, and the audit row says it was not approved', async () => {
     const { admin, service } = setup({ workOrderNumber: 9001, payload: { work_order: {}, approval: { rule: 'sent_unapproved' } } });
 
-    await expect(service.place(user, WORK_ORDER, TECH, '2026-12-17', NOW)).rejects.toMatchObject({ code: 'WORK_ORDER_NOT_APPROVED' });
-    expect(admin.assignSuggestedWorkOrder).not.toHaveBeenCalled();
+    await expect(service.place(user, WORK_ORDER, TECH, '2026-12-17', NOW)).resolves.toMatchObject({ sentToJobber: false });
+    expect(admin.assignSuggestedWorkOrder.mock.calls[0][4]).toEqual({ workOrderNumber: 9001, placedBy: 'DRAG', approvedWhenPlaced: false });
   });
 });
 

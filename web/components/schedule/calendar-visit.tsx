@@ -194,6 +194,12 @@ export function CalendarVisit({
               {item.kind === 'TASK' ? 'Task' : 'Event'}
             </span>
           ) : null}
+          {/* Put on the calendar before it was approved (2026-12-16: "doesnt matter if approve or not"): it says so. */}
+          {row.workOrder && !row.workOrder.approved ? (
+            <span className="border-warning/50 bg-warning/15 text-warning ml-auto shrink-0 rounded-full border px-1.5 text-[10px] leading-4 font-semibold whitespace-nowrap">
+              Not approved
+            </span>
+          ) : null}
           {more > 0 ? (
             <span
               aria-label={`and ${more} more ${more === 1 ? 'kind' : 'kinds'} of work in the job`}

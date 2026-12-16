@@ -141,6 +141,16 @@ describe('a waiting card dragged onto the calendar', () => {
     expect(sent.calls).toEqual([]);
   });
 
+  // The office, 2026-12-16: "doesnt matter if approve or not".
+  it('places one not approved yet too, and the question says it is not approved and that this does not approve it', async () => {
+    mount(work({ unapproved: true }));
+    dropOn('zoe');
+
+    expect((await screen.findByRole('alertdialog')).textContent).toContain('not approved yet, and putting somebody on it does not approve it');
+    fireEvent.click(screen.getByRole('button', { name: 'Assign' }));
+    await waitFor(() => expect(sent.calls).toHaveLength(1));
+  });
+
   it('is not put on a day already past', () => {
     mount();
     dropOn('yesterday');

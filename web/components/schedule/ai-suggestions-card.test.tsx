@@ -289,7 +289,7 @@ describe('a suggestion dragged onto the calendar', () => {
       </QueryClientProvider>,
     );
 
-  it('can be picked up on the Schedule -- one with nobody picked too -- but never one not approved yet, and picking it up asks the server nothing', async () => {
+  it('can be picked up on the Schedule -- one with nobody picked too -- and one not approved yet -- and picking it up asks the server nothing', async () => {
     server.items = [
       suggestion(),
       suggestion({ inspectionId: 'insp-2', property: '40 Stuck Rd', kind: 'NO_FIT', technician: null }),
@@ -301,8 +301,9 @@ describe('a suggestion dragged onto the calendar', () => {
     const card = (address: string) => cards.find((entry) => entry.textContent?.includes(address))!;
     expect(card('12 Sample St').getAttribute('draggable')).toBe('true');
     expect(card('40 Stuck Rd').getAttribute('draggable')).toBe('true');
-    expect(card('7 Unapproved Way').getAttribute('draggable')).toBeNull();
-    expect(card('7 Unapproved Way').getAttribute('title')).toContain('Not approved yet');
+    // The office, 2026-12-16: "doesnt matter if approve or not". It stays tagged.
+    expect(card('7 Unapproved Way').getAttribute('draggable')).toBe('true');
+    expect(within(card('7 Unapproved Way')).getByText('Not approved')).toBeTruthy();
     expect(screen.getByText(/Drag one onto a technician/)).toBeTruthy();
 
     fireEvent.dragStart(card('12 Sample St'), { dataTransfer: { setData: vi.fn(), effectAllowed: '' } });

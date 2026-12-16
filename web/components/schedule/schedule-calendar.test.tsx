@@ -698,9 +698,15 @@ describe('making a job from the Schedule (2026-11-20)', () => {
 });
 
 describe('a work order not approved yet (2026-11-26)', () => {
-  it('stays off the calendar until it is approved -- it waits on the Work orders page -- and an approved one is on it, untagged', async () => {
+  it('stays off the calendar while nobody is on it -- it waits on the Work orders page -- and an approved one is on it, untagged', async () => {
     asked.days['2026-11-04'] = day('2026-11-04', [
-      row({ inspectionId: 'insp-wait', property: '12 Elm Ct', workOrder: { approved: false, estimate: null, emergency: false } }),
+      row({
+        inspectionId: 'insp-wait',
+        property: '12 Elm Ct',
+        technicianId: null,
+        here: { startAt: null, technician: null },
+        workOrder: { approved: false, estimate: null, emergency: false },
+      }),
       row({ inspectionId: 'insp-ready', property: '3 Pine Rd', workOrder: { approved: true, estimate: null, emergency: false } }),
     ]);
     mount();
@@ -708,6 +714,17 @@ describe('a work order not approved yet (2026-11-26)', () => {
     const ready = await screen.findByRole('button', { name: /3 Pine Rd/ });
     expect(within(ready).queryByText(/Not approved|No estimate/)).toBeNull();
     expect(screen.queryByRole('button', { name: /12 Elm Ct/ })).toBeNull();
+  });
+
+  // The office, 2026-12-16: "doesnt matter if approve or not". Dropped on a technician, it must not vanish.
+  it('is on the calendar once somebody is on it, in their column', async () => {
+    asked.days['2026-11-04'] = day('2026-11-04', [
+      row({ inspectionId: 'insp-placed', property: '9 Oak Ln', workOrder: { approved: false, estimate: null, emergency: false } }),
+    ]);
+    mount();
+
+    const placed = await screen.findByRole('button', { name: /9 Oak Ln/ });
+    expect(within(placed).getByText('Not approved')).toBeTruthy();
   });
 });
 

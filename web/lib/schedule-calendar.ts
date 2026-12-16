@@ -341,8 +341,13 @@ export function calendarRows(day: JobberDayComparison | undefined): JobberDayRow
  * 2026-11-26: "the calendar, that is where we pass the work orders that ...
  * ready to get automated"). It waits on the Work orders page, tagged, until
  * the approval comes; everything else is on the calendar as before.
+ *
+ * Unless somebody is on it (2026-12-16: a card is dragged onto the calendar
+ * "doesnt matter if approve or not"): one a person put a technician on is in
+ * that technician's column, still tagged "Not approved", or it would vanish
+ * the moment it was dropped.
  */
-export const readyForCalendar = (row: JobberDayRow) => !row.workOrder || row.workOrder.approved;
+export const readyForCalendar = (row: JobberDayRow) => !row.workOrder || row.workOrder.approved || Boolean(row.technicianId);
 
 /**
  * What a visit is called on the calendar (2026-11-25: "the name of the

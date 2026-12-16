@@ -58,7 +58,7 @@ export function AiSuggestionsButton({ open, onToggle }: { open: boolean; onToggl
  * opens its work order, where a person assigns as before -- or, on the
  * Schedule, a person drags its card onto a technician's column or a day
  * (2026-12-16, `waiting-drag`), which asks before it assigns. One not approved
- * yet cannot be dragged.
+ * yet is dragged too, and stays tagged.
  *
  * A click on a suggestion points to its property on the map beside it (the
  * office, 2026-12-01: "it should show there, like point it to map"). Picking
@@ -235,19 +235,15 @@ function Suggestion({
   const picked = item.kind === 'SUGGESTED' && item.technician;
   /*
    * Dragged onto the calendar it is assigned (2026-12-16) -- one the matcher picked nobody for too: the
-   * person dragging it is the person it needs. Never one not approved yet.
+   * person dragging it is the person it needs. Approved or not ("doesnt matter if approve or not").
    */
   const waiting = useWaitingDrag();
-  const drag = waitingCardDrag(
-    waiting,
-    item.approved
-      ? {
-          inspectionId: item.inspectionId,
-          title: `${item.property}${item.workOrderNumber ? ` · WO#${item.workOrderNumber}` : ''}`,
-          suggested: picked ? { technician: item.technician!, date: item.suggestedDate } : null,
-        }
-      : null,
-  );
+  const drag = waitingCardDrag(waiting, {
+    inspectionId: item.inspectionId,
+    title: `${item.property}${item.workOrderNumber ? ` · WO#${item.workOrderNumber}` : ''}`,
+    suggested: picked ? { technician: item.technician!, date: item.suggestedDate } : null,
+    unapproved: !item.approved,
+  });
   return (
     <li
       aria-current={onMap ? 'true' : undefined}
@@ -261,13 +257,7 @@ function Suggestion({
         waiting?.dragging?.inspectionId === item.inspectionId && 'opacity-50',
         onMap && 'ring-primary ring-2',
       )}
-      title={
-        waiting
-          ? item.approved
-            ? 'Drag onto a technician’s column to assign it'
-            : 'Not approved yet, so it cannot be put on the schedule'
-          : undefined
-      }
+      title={waiting ? 'Drag onto a technician’s column to assign it' : undefined}
       {...drag}
       // Anywhere on it but its own links and buttons, which do what they say.
       onClick={(event) => {

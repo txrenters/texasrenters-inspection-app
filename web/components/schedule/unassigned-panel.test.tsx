@@ -512,16 +512,17 @@ describe('an unscheduled card dragged onto the calendar', () => {
     expect(state.assigned).toEqual([]);
   });
 
-  it('cannot be picked up by somebody who may not assign, one not approved yet, or anywhere but the Schedule', () => {
+  it('cannot be picked up by somebody who may not assign, or anywhere but the Schedule -- and one not approved yet can be', () => {
     state.permissions = new Set(['inspections:read']);
     const first = onSchedule();
     expect(card(/12 Sample St - Maintenance - #90001/).getAttribute('draggable')).toBeNull();
     first.unmount();
 
+    // The office, 2026-12-16: "doesnt matter if approve or not".
     state.permissions = new Set(['inspections:read', 'inspections:assign']);
     state.suggestions = [{ inspectionId: 'repair-1', kind: 'SUGGESTED', technician: { id: 'tech-a', name: 'Ada Lane' }, approved: false } as WorkOrderSuggestion];
     const second = onSchedule();
-    expect(card(/12 Sample St - Maintenance - #90001/).getAttribute('draggable')).toBeNull();
+    expect(card(/12 Sample St - Maintenance - #90001/).getAttribute('draggable')).toBe('true');
     second.unmount();
 
     state.suggestions = [];

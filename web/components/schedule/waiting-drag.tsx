@@ -34,8 +34,9 @@ import { formatDay } from '@/lib/format';
  * request, to this app only -- nothing is sent to Jobber, and no AI or map
  * provider is asked anything.
  *
- * Only for somebody who may assign. An unapproved work order is not offered
- * to drag, and the server refuses it whatever the browser says.
+ * Only for somebody who may assign. A work order not approved yet is dragged
+ * as any other (the office, 2026-12-16: "doesnt matter if approve or not"):
+ * the question says it is not approved, and placing it approves nothing.
  */
 
 /** The card being dragged. */
@@ -45,6 +46,8 @@ export interface WaitingWork {
   title: string;
   /** Who the matcher would send and when, when it picked somebody. */
   suggested: { technician: { id: string; name: string }; date: string } | null;
+  /** The maintenance app has not approved it yet: said in the question, and no reason not to place it. */
+  unapproved?: boolean;
 }
 
 export interface DropPerson {
@@ -181,6 +184,7 @@ export function WaitingDragProvider({ children }: { children: ReactNode }) {
               <AlertDialogDescription>
                 {asking.work.title}. {asking.person.name} is told, as for any assignment. In this app only: nothing is sent to
                 Jobber.
+                {asking.work.unapproved ? ' This work order is not approved yet, and putting somebody on it does not approve it.' : ''}
                 {differs ? ` The matcher suggested ${differs.technician.name} on ${formatDay(differs.date, 'long')}.` : ''}
               </AlertDialogDescription>
             </AlertDialogHeader>

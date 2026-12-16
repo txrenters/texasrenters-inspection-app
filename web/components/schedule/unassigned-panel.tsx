@@ -197,8 +197,8 @@ export function UnassignedPanel({
   const suggestionOf = new Map(suggested.filter(isReady).map((item) => [item.inspectionId, item] as const));
   /*
    * A work order's card can be dragged onto the calendar (the office, 2026-12-16: "can we make it like able to
-   * drag? in ai suggestion and unscheduled section?"). Not one the suggestions say is not approved yet; one
-   * they do not list is the server's to refuse. An inspection, and Jobber's own card, stay where they are.
+   * drag? in ai suggestion and unscheduled section?"). Approved or not ("doesnt matter if approve or not"):
+   * one the suggestions say is not approved yet says so in the question. An inspection, and Jobber's own card, stay where they are.
    */
   const waiting = useWaitingDrag();
   const unapproved = new Set(suggested.filter((item) => !item.approved).map((item) => item.inspectionId));
@@ -354,11 +354,12 @@ export function UnassignedPanel({
               const suggestion = suggestionOf.get(inspection.id) ?? null;
               const drag = waitingCardDrag(
                 waiting,
-                isWorkOrderVisit(inspection) && !unapproved.has(inspection.id) && bulk !== 'running'
+                isWorkOrderVisit(inspection) && bulk !== 'running'
                   ? {
                       inspectionId: inspection.id,
                       title: titleOf(inspection),
                       suggested: suggestion ? { technician: suggestion.technician!, date: suggestion.suggestedDate } : null,
+                      unapproved: unapproved.has(inspection.id),
                     }
                   : null,
                 // The popup is put away as its card is picked up.
