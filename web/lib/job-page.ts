@@ -62,3 +62,20 @@ export const visitCanBeEdited = (inspection: {
   inspection.scheduledInJobber
     ? Boolean(inspection.jobberEditsPushed)
     : inspection.jobberBooking?.status === 'PENDING' || inspection.jobberBooking?.status === 'FAILED';
+
+/**
+ * Whether the pencil beside the visit's instructions can change them (the
+ * office, 2026-12-17: "the instruction should be editable ... just like
+ * others"): at any stage but cancelled, as the server takes them. A visit
+ * Jobber has, only when edits reach Jobber, or the sync puts Jobber's back. The
+ * second job on one Jobber visit never: its instructions follow the first's.
+ */
+export const instructionsCanBeEdited = (inspection: {
+  status: string;
+  scheduledInJobber?: boolean;
+  jobberEditsPushed?: boolean;
+  jobberCompanionOf?: unknown;
+}) =>
+  inspection.status !== 'CANCELLED' &&
+  !inspection.jobberCompanionOf &&
+  (inspection.scheduledInJobber ? Boolean(inspection.jobberEditsPushed) : true);

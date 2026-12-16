@@ -9,7 +9,6 @@ import {
   splitByCompany,
   invoiceLinesProblem,
   invoiceStatusOn,
-  isFinishedStatus,
   paymentLockedReason,
   paymentProblem,
   paymentTermsLabel,
@@ -933,7 +932,7 @@ export class InvoicesService {
     const state = await invoicingState(this.prisma, user.organizationId);
     if (!state.writesOn) throw invoiceWritesOff();
     if (Boolean(form.inspectionId) === Boolean(form.propertyId))
-      throw new ApplicationError(422, 'INVOICE_INVALID', 'Invoice either a finished visit or a property.');
+      throw new ApplicationError(422, 'INVOICE_INVALID', 'Invoice either a visit or a property.');
     const target = { inspectionId: form.inspectionId ?? null, propertyId: form.propertyId ?? null };
     const keys = parts.map((part) => part.clientRequestId);
     const prior = await this.byInvoiceKeys(user, keys);
@@ -1257,8 +1256,15 @@ export class InvoicesService {
       },
     });
     if (!row) throw new ApplicationError(404, 'INSPECTION_NOT_FOUND', 'That visit was not found.');
-    if (!isFinishedStatus(row.status))
-      throw new ApplicationError(409, 'INVOICE_VISIT_NOT_FINISHED', 'A visit is invoiced once it is finished.');
+    /*
+     * At any stage, as Jobber invoices a job (the office, 2026-12-17: "jobs and
+     * work orders should be able to generate an invoice"; asked which, "any job,
+     * any stage"). It waited for the visit to be finished, so a job or work order
+     * still to do, or one closed in Jobber and never submitted here, could not be
+     * invoiced from its page. Before the technician says what was done, the
+     * office's rules bill what the job's type alone bills, often nothing, and the
+     * office adds the lines.
+     */
     const building = row.propertywareBuilding;
     if (!building) throw new ApplicationError(422, 'INVOICE_NO_PROPERTY', 'This visit has no property to invoice.');
     return {

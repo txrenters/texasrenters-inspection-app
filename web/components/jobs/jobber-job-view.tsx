@@ -1,7 +1,7 @@
 'use client';
 
-import { isFinishedStatus, JOBBER_JOB_STANDING_LABEL, type JobberJobDetails, type JobberJobVisit } from '@texasrenters/shared';
-import { ExternalLinkIcon, PlusIcon } from 'lucide-react';
+import { JOBBER_JOB_STANDING_LABEL, type JobberJobDetails } from '@texasrenters/shared';
+import { ExternalLinkIcon, FilePlusIcon } from 'lucide-react';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 
@@ -39,6 +39,13 @@ import { STANDING_BADGE, jobTypeLabel, jobberClientHref } from '@/lib/jobber-job
  * under the job's facts, where the work is read, and `billing`, `notes`
  * and `aside` take the place of, or join, the cards at the side.
  */
+/** One way to start an invoice for the job: where it goes and what its button says. */
+export interface InvoiceStart {
+  key: string;
+  href: string;
+  label: string;
+}
+
 export function JobView({
   job,
   source = 'jobber',
@@ -51,6 +58,7 @@ export function JobView({
   notes,
   aside,
   labor,
+  invoiceStarts,
 }: {
   job: JobberJobDetails;
   source?: 'jobber' | 'app';
@@ -71,6 +79,8 @@ export function JobView({
   aside?: ReactNode;
   /** The time at the property from this app's own timesheet: first in the Labor card. */
   labor?: ReactNode;
+  /** In place of the invoices the job's own visits start, under the total. */
+  invoiceStarts?: InvoiceStart[];
 }) {
   const here = source === 'app';
   // Time and expenses added in this app: this app's own database, read once as the page opens.
@@ -80,22 +90,33 @@ export function JobView({
   // being removed: "remove the see it in jobber"). The page's one way out to Jobber is its button.
   const inJobber: (words: string) => ReactNode = () => null;
   /**
-   * The finished visits an invoice can be made for here: each with the
-   * inspection that carries it (2026-12-16, the office on job 21294: "it came
-   * from jobber ... we need to be able to generate an invoice"). The same form
-   * the inspection's own page opens, for an account that may make invoices.
+   * Generate invoice, under the total (the office, 2026-12-17: "put back the
+   * generate invoice button ... under the total cost card"; it had sat at the
+   * top of the side column before the page took Jobber's layout, and since
+   * then only in Billing at the foot of the page). For any job, at any stage
+   * ("jobs and work orders should be able to generate an invoice"; asked
+   * which, "any job, any stage"): each visit an inspection here carries, done
+   * or not. A job none of whose visits is here yet is invoiced to its property,
+   * chosen on the form. Only for an account that may make invoices.
    */
   const { has } = usePermissions();
-  const toInvoice = has('invoices:manage')
-    ? (job.visits ?? []).filter((visit) => visit.inspection && isFinishedStatus(visit.inspection.status))
-    : [];
-  // As the inspection's page says it: a job invoiced already takes another only on purpose.
-  const invoiceLabel = (visit: JobberJobVisit) =>
-    toInvoice.length > 1
-      ? `New invoice · ${formatDay(visit.date)}`
-      : job.invoices?.length
-        ? 'Add another invoice'
-        : 'New invoice';
+  const carried = (job.visits ?? []).filter((visit) => visit.inspection);
+  const starts: InvoiceStart[] = !has('invoices:manage')
+    ? []
+    : (invoiceStarts ??
+      (carried.length
+        ? carried.map((visit) => ({
+            key: visit.jobberVisitId,
+            href: `/invoices/new?inspection=${encodeURIComponent(visit.inspection!.id)}`,
+            // As the inspection's page says it: a job invoiced already takes another only on purpose.
+            label:
+              carried.length > 1
+                ? `Generate invoice · ${visit.date ? formatDay(visit.date) : 'no day yet'}`
+                : job.invoices?.length
+                  ? 'Generate another invoice'
+                  : 'Generate invoice',
+          }))
+        : [{ key: 'property', href: '/invoices/new', label: 'Generate invoice' }]));
 
   return (
     <div className="space-y-4">
@@ -154,7 +175,7 @@ export function JobView({
               <CardHeader>
                 <CardTitle>Instructions</CardTitle>
               </CardHeader>
-              <CardContent className="text-sm whitespace-pre-line">{job.instructions}</CardContent>
+              <CardContent className="text-sm whitespace-pre-line wrap-anywhere">{job.instructions}</CardContent>
             </Card>
           ) : null}
 
@@ -332,18 +353,6 @@ export function JobView({
             <Card>
               <CardHeader>
                 <CardTitle>Billing</CardTitle>
-                {toInvoice.length ? (
-                  <CardAction className="flex flex-wrap justify-end gap-2">
-                    {toInvoice.map((visit) => (
-                      <Button asChild key={visit.jobberVisitId} size="sm" variant="outline">
-                        <Link href={`/invoices/new?inspection=${encodeURIComponent(visit.inspection!.id)}`}>
-                          <PlusIcon />
-                          {invoiceLabel(visit)}
-                        </Link>
-                      </Button>
-                    ))}
-                  </CardAction>
-                ) : null}
               </CardHeader>
               <CardContent className="text-sm">
                 <BillingInvoices empty="No invoice for this job here yet." invoices={job.invoices ?? []} today={businessToday()} />
@@ -352,7 +361,8 @@ export function JobView({
           )}
         </div>
 
-        <aside className="space-y-4">
+        {/* `min-w-0`: a card's long unbroken line (a link in a note) must wrap, never widen the column. */}
+        <aside className="min-w-0 space-y-4">
           {job.costing ? (
             <Card>
               <CardHeader>
@@ -397,6 +407,23 @@ export function JobView({
               </CardContent>
             </Card>
           )}
+          {starts.length ? (
+            <section aria-label="Generate invoice" className="grid gap-2">
+              {starts.map((start) => (
+                <Button asChild className="w-full" key={start.key} variant="outline">
+                  <Link href={start.href}>
+                    <FilePlusIcon />
+                    {start.label}
+                  </Link>
+                </Button>
+              ))}
+              {starts.length === 1 && starts[0]!.key === 'property' ? (
+                <p className="text-muted-foreground text-xs">
+                  No visit of this job is in this app yet, so the invoice is made out to its property, chosen on the form.
+                </p>
+              ) : null}
+            </section>
+          ) : null}
           {aside}
           {notes ?? (
             <Card>

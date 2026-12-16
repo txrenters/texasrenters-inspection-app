@@ -58,12 +58,15 @@ export function VisitFoldCard({
   summary,
   status,
   open = false,
+  action,
   children,
 }: {
   title: string;
   summary?: string | null;
   status?: CardStatus;
   open?: boolean;
+  /** A control beside the title, such as the pencil that edits what the card holds. */
+  action?: ReactNode;
   children?: ReactNode;
 }) {
   const head = (
@@ -74,6 +77,12 @@ export function VisitFoldCard({
         {summary ? <span className="text-muted-foreground block min-w-0 truncate text-xs">{summary}</span> : null}
       </span>
       {status ? <Badge variant={status.variant}>{status.label}</Badge> : null}
+      {/* Pressing it must not fold or unfold the card it sits in. */}
+      {action ? (
+        <span className="contents" onClick={(event) => event.preventDefault()}>
+          {action}
+        </span>
+      ) : null}
     </>
   );
   if (!children)

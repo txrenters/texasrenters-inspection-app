@@ -1,5 +1,5 @@
 import type { AdminInspection } from '@texasrenters/shared';
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { VisitCard } from './visit-card';
@@ -530,5 +530,34 @@ describe('the work as cards', () => {
     const work = screen.getByRole('region', { name: 'Work done' });
     expect(within(work).getByText('AC filter change')).toBeInTheDocument();
     expect(within(work).queryByText('AC filter delivery')).toBeNull();
+  });
+});
+
+describe('the pencil beside the instructions (2026-12-17)', () => {
+  // The office: "the instruction should be editable also ... add the edit button just like others".
+  it('opens the instructions to change, and pressing it neither folds nor unfolds them', () => {
+    const edit = vi.fn();
+    render(<VisitCard inspection={inspection({ status: 'COMPLETED' })} onEditInstructions={edit} />);
+    const fold = instructions()!;
+    // The title does fold it, so the pencil's not folding it says something.
+    const wasOpen = fold.open;
+    fireEvent.click(within(fold).getByText('Instructions'));
+    expect(fold.open).toBe(!wasOpen);
+
+    fireEvent.click(within(fold).getByRole('button', { name: 'Edit the instructions' }));
+
+    expect(edit).toHaveBeenCalledTimes(1);
+    expect(fold.open).toBe(!wasOpen);
+  });
+
+  it('shows the card on a visit with none yet, so they can be written', () => {
+    render(<VisitCard inspection={inspection({ jobberVisitTitle: null, jobberVisitDetails: null })} onEditInstructions={() => {}} />);
+    expect(screen.getByText('No instructions for this visit yet.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Edit the instructions' })).toBeTruthy();
+  });
+
+  it('has no pencil for a viewer who may not change them', () => {
+    show();
+    expect(screen.queryByRole('button', { name: 'Edit the instructions' })).toBeNull();
   });
 });

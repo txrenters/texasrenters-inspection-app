@@ -437,8 +437,9 @@ describe('adding visits to the job', () => {
   });
 });
 
-describe('invoicing a job from its page (2026-12-16)', () => {
-  // The office on a Jobber job: "it came from jobber ... we need to be able to generate an invoice".
+describe('invoicing a job from its page (2026-12-16; any stage and under the total, 2026-12-17)', () => {
+  // The office on a Jobber job: "it came from jobber ... we need to be able to generate an invoice";
+  // then "jobs and work orders should be able to generate an invoice" -- "any job, any stage" -- "under the total cost card".
   const carried = (finished: number) =>
     job({
       visits: [
@@ -452,40 +453,16 @@ describe('invoicing a job from its page (2026-12-16)', () => {
           team: [],
           inspection: { id: 'inspection-2', status: finished > 1 ? 'TECHNICIAN_SUBMITTED' : 'SCHEDULED' },
         },
-        // Finished in Jobber, but no inspection here carries it: nothing to make an invoice for.
+        // No inspection here carries it: nothing to make an invoice for by the visit.
         { jobberVisitId: 'v-3', title: 'Not here', date: '2026-12-11', startAt: null, completed: true, team: [], inspection: null },
       ],
       invoices: [],
     });
-  const invoiceLinks = () => screen.queryAllByRole('link', { name: /^(New invoice|Add another invoice)/ });
+  const invoiceLinks = () => screen.queryAllByRole('link', { name: /^Generate (another )?invoice/ });
 
-  it("opens the invoice form for the finished visit's inspection: the form its own page opens", async () => {
+  it('opens the invoice form for every visit an inspection here carries, done or still to do, under the total', async () => {
     permissions.granted = new Set(['inspections:read', 'invoices:manage']);
     server.job = carried(1);
-    mount(<JobberJobPage />);
-    const link = await screen.findByRole('link', { name: 'New invoice' });
-    expect(link.getAttribute('href')).toBe('/invoices/new?inspection=inspection-1');
-    // Not the unfinished one, nor the one with no inspection here.
-    expect(invoiceLinks()).toHaveLength(1);
-  });
-
-  it('says Add another invoice once the job has one here', async () => {
-    permissions.granted = new Set(['inspections:read', 'invoices:manage']);
-    server.job = {
-      ...carried(1),
-      invoices: [
-        { id: 'invoice-1', number: '8560', subject: 'For Services Rendered', status: 'DRAFT', issuedOn: '2026-11-28', dueOn: '2026-12-28', total: 75, balance: 75, jobNumber: '21089' },
-      ],
-    };
-    mount(<JobberJobPage />);
-    expect((await screen.findByRole('link', { name: 'Add another invoice' })).getAttribute('href')).toBe(
-      '/invoices/new?inspection=inspection-1',
-    );
-  });
-
-  it('names the day of each, when several visits can be invoiced', async () => {
-    permissions.granted = new Set(['inspections:read', 'invoices:manage']);
-    server.job = carried(2);
     mount(<JobberJobPage />);
     await screen.findByRole('heading', { name: 'Zone 1 - Move in Inspection' });
     const links = invoiceLinks();
@@ -493,7 +470,37 @@ describe('invoicing a job from its page (2026-12-16)', () => {
       '/invoices/new?inspection=inspection-1',
       '/invoices/new?inspection=inspection-2',
     ]);
-    for (const link of links) expect(link.textContent).toMatch(/^New invoice · /);
+    for (const link of links) expect(link.textContent).toMatch(/^Generate invoice · /);
+    // At the side, under the total: not in Billing at the foot of the page.
+    const total = screen.getByText(/^Total (cost to date|price)$/).closest('[data-slot="card"]')!;
+    const generate = screen.getByRole('region', { name: 'Generate invoice' });
+    expect(total.compareDocumentPosition(generate) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(generate.closest('aside')).toBeTruthy();
+  });
+
+  it('says Generate another invoice once the job has one here', async () => {
+    permissions.granted = new Set(['inspections:read', 'invoices:manage']);
+    const one = carried(1);
+    server.job = {
+      ...one,
+      visits: one.visits!.slice(0, 1),
+      invoices: [
+        { id: 'invoice-1', number: '8560', subject: 'For Services Rendered', status: 'DRAFT', issuedOn: '2026-11-28', dueOn: '2026-12-28', total: 75, balance: 75, jobNumber: '21089' },
+      ],
+    };
+    mount(<JobberJobPage />);
+    expect((await screen.findByRole('link', { name: 'Generate another invoice' })).getAttribute('href')).toBe(
+      '/invoices/new?inspection=inspection-1',
+    );
+  });
+
+  it('invoices a job none of whose visits is here to its property, chosen on the form', async () => {
+    permissions.granted = new Set(['inspections:read', 'invoices:manage']);
+    const one = carried(1);
+    server.job = { ...one, visits: one.visits!.slice(2) };
+    mount(<JobberJobPage />);
+    expect((await screen.findByRole('link', { name: 'Generate invoice' })).getAttribute('href')).toBe('/invoices/new');
+    expect(screen.getByText(/made out to its property/)).toBeTruthy();
   });
 
   it('is not offered to someone who may not make invoices', async () => {

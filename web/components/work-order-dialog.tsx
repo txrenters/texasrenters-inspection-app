@@ -3,6 +3,7 @@
 import { isUpcomingVisit, visitStateOf, type AdminInspection, type AdminWorkOrder } from '@texasrenters/shared';
 import {
   ExternalLinkIcon,
+  FilePlusIcon,
   KeyRoundIcon,
   LockIcon,
   MapPinIcon,
@@ -13,14 +14,17 @@ import {
   WrenchIcon,
   type LucideIcon,
 } from 'lucide-react';
+import Link from 'next/link';
 import type { ReactNode } from 'react';
 
 import { ErrorState } from '@/components/states';
 import { StatusBadge } from '@/components/status-badge';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { usePermissions } from '@/lib/auth';
 import { EMPTY, formatScheduledDate, humanize } from '@/lib/format';
 import { useInspection, useInspectionWorkOrder } from '@/lib/queries';
 import { cn } from '@/lib/utils';
@@ -455,6 +459,7 @@ export function WorkOrderTabs({
 export function WorkOrderDialog({ inspectionId, onClose }: { inspectionId: string; onClose: () => void }) {
   const visit = useInspection(inspectionId);
   const workOrder = useInspectionWorkOrder(inspectionId);
+  const { has } = usePermissions();
   const wo: AdminWorkOrder | undefined = workOrder.data;
   const data = visit.data;
   const technician = data?.assignments?.find((assignment) => assignment.isCurrent)?.technician?.displayName ?? null;
@@ -490,6 +495,18 @@ export function WorkOrderDialog({ inspectionId, onClose }: { inspectionId: strin
               {address || (loading ? 'Loading…' : EMPTY)}
             </DialogDescription>
           </div>
+          {/* A work order is invoiced like any job, at any stage (the office, 2026-12-17: "jobs and work
+              orders should be able to generate an invoice"), from the same form its page opens. */}
+          {has('invoices:manage') ? (
+            <div className="flex flex-wrap gap-2">
+              <Button asChild size="sm" variant="outline">
+                <Link href={`/invoices/new?inspection=${encodeURIComponent(inspectionId)}`}>
+                  <FilePlusIcon />
+                  Generate invoice
+                </Link>
+              </Button>
+            </div>
+          ) : null}
 
           {wo ? <WorkOrderSummary technician={technician} visit={data} workOrder={wo} /> : null}
         </DialogHeader>

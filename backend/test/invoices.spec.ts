@@ -452,11 +452,16 @@ describe("a finished visit's draft", () => {
     expect(draft).toMatchObject({ subject: 'For Services Rendered', paymentTermsDays: 30, clientMessage: '' });
   });
 
-  it('is refused for a visit not finished, and for one with no property', async () => {
+  // Any job at any stage (the office, 2026-12-17: "any job, any stage"): a visit still to do is invoiced too.
+  it('drafts an invoice for a visit still to do, as for a finished one', async () => {
     const db = database();
     db.inspection.findFirst.mockResolvedValueOnce(finishedVisit({ status: 'SCHEDULED' }));
-    await expect(serviceOver(db).draft(office, { inspectionId: VISIT })).rejects.toMatchObject({ code: 'INVOICE_VISIT_NOT_FINISHED' });
+    const draft = await serviceOver(db).draft(office, { inspectionId: VISIT });
+    expect(draft.inspection).toMatchObject({ id: VISIT, status: 'SCHEDULED' });
+  });
 
+  it('is refused for a visit with no property', async () => {
+    const db = database();
     db.inspection.findFirst.mockResolvedValueOnce(finishedVisit({ propertywareBuilding: null }));
     await expect(serviceOver(db).draft(office, { inspectionId: VISIT })).rejects.toMatchObject({ code: 'INVOICE_NO_PROPERTY' });
   });
@@ -905,10 +910,14 @@ describe('making an invoice and recording a payment', () => {
       expect(db.invoice.create).not.toHaveBeenCalled();
     });
 
-    it("refuses a visit that is not finished", async () => {
+    it('makes the invoice for a visit still in progress (2026-12-17: any job, any stage)', async () => {
       const db = database();
       db.inspection.findFirst.mockResolvedValue(finishedVisit({ status: 'IN_PROGRESS' }));
-      await expect(serviceOver(db).create(office, create)).rejects.toMatchObject({ code: 'INVOICE_VISIT_NOT_FINISHED' });
+      db.invoice.findFirst.mockImplementation(async ({ where }: { where?: { inspectionId?: string } } = {}) => (where?.inspectionId ? null : invoiceRow()));
+
+      await serviceOver(db).create(office, create);
+
+      expect(db.invoice.create.mock.calls[0][0].data).toMatchObject({ inspectionId: VISIT, propertywareBuildingId: BUILDING, totalCents: 10498 });
     });
 
     it('records nothing against an invoice kept in Xero (2026-11-12): its payments are recorded there', async () => {
