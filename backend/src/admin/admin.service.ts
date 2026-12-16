@@ -120,6 +120,7 @@ import {
   requireBuilding,
   resolveInspectionPlan,
 } from './inspection-creation';
+import { assertRetypable, retypeInspection } from './inspection-retype';
 import { assignmentPropertySearch } from './assignment-search';
 import {
   DEMO_PROPERTY_LIMIT,
@@ -4503,13 +4504,38 @@ export class AdminService {
    *
    * A field left out stays as it is; null or empty puts back what the report
    * printed before (the form's name, the day it was completed).
+   *
+   * The type can change with the title (the office, 2026-12-16: "if rename it
+   * like from move in inspection to move out inspection, it should also become
+   * a move out inspection not just a mere title but the whole job is"): a
+   * move-in made a move-out or the other way round, here only, and what that
+   * carries with it (`retypeInspection`). Its own line in the history, with
+   * everything the change moved.
    */
   async updateReportDetails(user: AuthenticatedUser, inspectionId: string, input: InspectionReportDetailsDto) {
     const existing = await this.prisma.inspection.findFirst({
       where: { id: inspectionId, organizationId: user.organizationId },
-      select: { id: true, reportTitle: true, reportDate: true },
+      select: {
+        id: true,
+        organizationId: true,
+        reportTitle: true,
+        reportDate: true,
+        inspectionType: true,
+        status: true,
+        source: true,
+        jobId: true,
+        propertywareBuildingId: true,
+        propertywareUnitId: true,
+        propertywareLeaseId: true,
+        scheduledAt: true,
+        baselineInspectionId: true,
+        finalizedAt: true,
+      },
     });
     if (!existing) throw new ApplicationError(404, 'INSPECTION_NOT_FOUND', 'Inspection was not found.');
+    const inspectionType = input.inspectionType ?? existing.inspectionType;
+    const retyped = inspectionType !== existing.inspectionType;
+    if (retyped) assertRetypable(existing, inspectionType);
     const dayOf = (value: Date | null) => (value ? value.toISOString().slice(0, 10) : null);
     const before = { reportTitle: existing.reportTitle, reportDate: dayOf(existing.reportDate) };
 
@@ -4528,21 +4554,46 @@ export class AdminService {
       }
     }
     const after = { reportTitle, reportDate };
-    if (after.reportTitle === before.reportTitle && after.reportDate === before.reportDate) return after;
+    const detailsChanged = after.reportTitle !== before.reportTitle || after.reportDate !== before.reportDate;
+    if (!detailsChanged && !retyped) return { ...after, inspectionType };
 
-    await this.prisma.$transaction(async (tx) => {
-      await tx.inspection.update({
-        where: { id: existing.id },
-        data: { reportTitle, reportDate: reportDate ? new Date(`${reportDate}T00:00:00.000Z`) : null },
-      });
-      await this.audit(tx, user, 'INSPECTION_REPORT_DETAILS_CHANGED', existing.id, {
-        reason: input.reason.trim(),
-        before,
-        after,
-      });
-    }, ADMIN_TRANSACTION_OPTIONS);
+    const reason = input.reason.trim();
+    await this.mapDuplicateBooking(() =>
+      this.prisma.$transaction(async (tx) => {
+        if (detailsChanged) {
+          await tx.inspection.update({
+            where: { id: existing.id },
+            data: { reportTitle, reportDate: reportDate ? new Date(`${reportDate}T00:00:00.000Z`) : null },
+          });
+          await this.audit(tx, user, 'INSPECTION_REPORT_DETAILS_CHANGED', existing.id, { reason, before, after });
+        }
+        if (retyped) {
+          const moved = await retypeInspection(tx, existing, inspectionType, businessDate());
+          await this.audit(tx, user, 'INSPECTION_TYPE_CHANGED', existing.id, {
+            reason,
+            before: { inspectionType: existing.inspectionType },
+            after: { inspectionType },
+            status: existing.status,
+            afterFinalization: existing.finalizedAt !== null,
+            // The user's decisions (2026-12-16): Jobber keeps its own title, and
+            // the AI's findings stay as written until a room's AI is re-run.
+            sentToJobber: false,
+            findingsKept: await tx.inspectionFinding.count({ where: { inspectionId: existing.id } }),
+            ...moved,
+          });
+        }
+      }, ADMIN_TRANSACTION_OPTIONS),
+    );
     await this.cacheInvalidation?.publish({ type: 'inspection.changed', organizationId: user.organizationId });
-    return after;
+    if (retyped) {
+      // The phone shows the type on the job and its rooms: refreshed quietly, no notification.
+      const assignees = await this.prisma.inspectionAssignment.findMany({
+        where: { inspectionId: existing.id, isCurrent: true },
+        select: { technicianId: true },
+      });
+      for (const assignee of assignees) this.technicianEvents?.publish(assignee.technicianId, existing.id, 'SYNCED');
+    }
+    return { ...after, inspectionType };
   }
 
   /** The office removes a photograph from an inspection, saying why. */

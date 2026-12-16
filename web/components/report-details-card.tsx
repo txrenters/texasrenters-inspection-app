@@ -16,6 +16,7 @@ import {
 } from '@/components/ui/dialog';
 import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
+import { SegmentedControl } from '@/components/ui/segmented';
 import { Spinner } from '@/components/ui/spinner';
 import { Textarea } from '@/components/ui/textarea';
 import { usePermissions } from '@/lib/auth';
@@ -74,9 +75,62 @@ export function ReportDetailsCard({ inspection }: { inspection: AdminInspection 
 }
 
 /**
+ * What a change of type does, said before Save (the user's decisions,
+ * 2026-12-16): the whole job follows, what was recorded stays, the AI's
+ * findings stay until a room is re-run, and Jobber is not told.
+ */
+function TypeChangeNote({ to }: { to: RetypableType }) {
+  return (
+    <span className="grid gap-1">
+      <span className="text-foreground font-medium">
+        This becomes a {to === 'MOVE_OUT' ? 'move-out' : 'move-in'} inspection.
+      </span>
+      <span>
+        {to === 'MOVE_OUT'
+          ? 'Its report prints as the exit inspection and is compared with the latest move-in before it. It stops being the move-in the next move-out is compared with.'
+          : 'It gets the Good and Needs review reports and becomes the move-in the next move-out is compared with. Its own comparison is dropped.'}
+      </span>
+      <span>
+        Rooms, videos, photos, answers and findings stay as they are. The AI’s findings stay as written until you
+        re-run the AI on a room. Jobber keeps its own title, and invoices already made keep their lines.
+      </span>
+    </span>
+  );
+}
+
+/** The two types the office can change into each other with the title (the user, 2026-12-16). */
+type RetypableType = 'MOVE_IN' | 'MOVE_OUT';
+const RETYPABLE_OPTIONS = [
+  { value: 'MOVE_IN', label: 'Move-in' },
+  { value: 'MOVE_OUT', label: 'Move-out' },
+] as const;
+
+function isRetypable(type: string | null | undefined): type is RetypableType {
+  return type === 'MOVE_IN' || type === 'MOVE_OUT';
+}
+
+/**
+ * The type a title names: "Move out inspection" is a move-out. Null when it
+ * names neither, or both, so a title like "Move-in after the move-out" is
+ * left for the office to say.
+ */
+export function typeNamedIn(title: string): RetypableType | null {
+  const moveOut = /\bmove[\s-]*out\b/i.test(title);
+  const moveIn = /\bmove[\s-]*in\b/i.test(title);
+  if (moveOut === moveIn) return null;
+  return moveOut ? 'MOVE_OUT' : 'MOVE_IN';
+}
+
+/**
  * Changes the report's title, its date, or both. `field` narrows it to the one
  * the office pressed the pencil beside (2026-12-15: "add the edit icon or
  * pencil icon beside the actual item"); the other is left as it is.
+ *
+ * Beside the title, on a move-in or a move-out, the type (the office,
+ * 2026-12-16: "if rename it like from move in inspection to move out
+ * inspection, it should also become a move out inspection not just a mere
+ * title but the whole job is"). It follows the words typed until the office
+ * picks one itself.
  */
 export function ReportDetailsDialog({
   inspection,
@@ -98,7 +152,13 @@ export function ReportDetailsDialog({
   const today = businessToday();
   // What the report prints with no title of the office's own.
   const placeholderTitle = jobWorkLine(inspection) || 'The form’s name';
-  const changed = title.trim() !== (inspection.reportTitle ?? '') || date !== startDate;
+  const currentType = isRetypable(inspection.inspectionType) ? inspection.inspectionType : null;
+  const showType = showTitle && currentType !== null;
+  const [pickedType, setPickedType] = useState<RetypableType | null>(null);
+  // The office's own pick wins; otherwise what the typed title names, then what it is now.
+  const type = currentType ? (pickedType ?? (title.trim() ? typeNamedIn(title) : null) ?? currentType) : null;
+  const retyped = showType && type !== currentType;
+  const changed = title.trim() !== (inspection.reportTitle ?? '') || date !== startDate || retyped;
   const reasonReady = reason.trim().length >= 3;
   const dateProblem = date && date > today ? 'A report cannot be dated after today.' : null;
   const ready = changed && reasonReady && !dateProblem;
@@ -112,6 +172,7 @@ export function ReportDetailsDialog({
         // A field the dialog did not show is left out, so the server leaves it as it is.
         ...(showTitle ? { reportTitle: title.trim() || null } : {}),
         ...(showDate ? { reportDate: date || null } : {}),
+        ...(retyped && type ? { inspectionType: type } : {}),
         reason: reason.trim(),
       },
       { onSuccess: onClose },
@@ -128,7 +189,9 @@ export function ReportDetailsDialog({
             </DialogTitle>
             <DialogDescription>
               {field === 'title'
-                ? 'Only the report’s title changes. Nothing is sent to Jobber.'
+                ? showType
+                  ? 'The title, and the type with it when it names another. Nothing is sent to Jobber.'
+                  : 'Only the report’s title changes. Nothing is sent to Jobber.'
                 : 'Only the report changes. The visit stays on the day it was walked, here, in Jobber and on the timesheet, and nothing is sent to Jobber.'}
             </DialogDescription>
           </DialogHeader>
@@ -145,6 +208,22 @@ export function ReportDetailsDialog({
                 value={title}
               />
               <FieldDescription>Leave empty for “{placeholderTitle}”.</FieldDescription>
+            </Field>
+          ) : null}
+
+          {showType && type ? (
+            <Field>
+              <FieldLabel>Type</FieldLabel>
+              <SegmentedControl aria-label="Type" onChange={setPickedType} options={RETYPABLE_OPTIONS} value={type} />
+              {retyped ? (
+                <Alert>
+                  <AlertDescription>
+                    <TypeChangeNote to={type} />
+                  </AlertDescription>
+                </Alert>
+              ) : (
+                <FieldDescription>Follows the title; pick one to change the whole job, not only its words.</FieldDescription>
+              )}
             </Field>
           ) : null}
 
