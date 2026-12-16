@@ -1,8 +1,10 @@
 import type { AdminInspection, JobberUnscheduledVisit, WorkOrderSuggestion } from '@texasrenters/shared';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { UnassignedButton, UnassignedPanel } from './unassigned-panel';
+import { WaitingDragProvider } from './waiting-drag';
 
 /**
  * The Unassigned panel is Jobber's Unscheduled (the office, 2026-12-08, with
@@ -473,5 +475,57 @@ describe('an inspection’s popup', () => {
     } finally {
       occupied.jobberJobId = null;
     }
+  });
+});
+
+/** The office, 2026-12-16: "can we make it like able to drag? in ai suggestion and unscheduled section?". */
+describe('an unscheduled card dragged onto the calendar', () => {
+  const onSchedule = () =>
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <WaitingDragProvider>
+          <UnassignedPanel onClose={() => {}} />
+        </WaitingDragProvider>
+      </QueryClientProvider>,
+    );
+
+  it("lets a work order's card be picked up, and not an inspection's or Jobber's own, which are not this drag's to assign", () => {
+    state.permissions = new Set(['inspections:read', 'inspections:assign']);
+    state.inJobber = [
+      unscheduled({ jobberVisitId: 'v-house', title: 'Ada’s House', property: 'Ada’s House', jobId: null, jobNumber: null, clientId: null }),
+    ];
+    onSchedule();
+
+    expect(card(/12 Sample St - Maintenance - #90001/).getAttribute('draggable')).toBe('true');
+    expect(card(/34 Example Ave/).getAttribute('draggable')).toBeNull();
+    expect(card(/Ada’s House/).getAttribute('draggable')).toBeNull();
+  });
+
+  it('puts its popup away as it is picked up, and asks the server nothing', () => {
+    state.permissions = new Set(['inspections:read', 'inspections:assign']);
+    onSchedule();
+    fireEvent.click(card(/12 Sample St - Maintenance - #90001/));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+    fireEvent.dragStart(card(/12 Sample St - Maintenance - #90001/), { dataTransfer: { setData: vi.fn(), effectAllowed: '' } });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(state.assigned).toEqual([]);
+  });
+
+  it('cannot be picked up by somebody who may not assign, one not approved yet, or anywhere but the Schedule', () => {
+    state.permissions = new Set(['inspections:read']);
+    const first = onSchedule();
+    expect(card(/12 Sample St - Maintenance - #90001/).getAttribute('draggable')).toBeNull();
+    first.unmount();
+
+    state.permissions = new Set(['inspections:read', 'inspections:assign']);
+    state.suggestions = [{ inspectionId: 'repair-1', kind: 'SUGGESTED', technician: { id: 'tech-a', name: 'Ada Lane' }, approved: false } as WorkOrderSuggestion];
+    const second = onSchedule();
+    expect(card(/12 Sample St - Maintenance - #90001/).getAttribute('draggable')).toBeNull();
+    second.unmount();
+
+    state.suggestions = [];
+    mount();
+    expect(card(/12 Sample St - Maintenance - #90001/).getAttribute('draggable')).toBeNull();
   });
 });

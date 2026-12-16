@@ -1,7 +1,7 @@
 /* DTO classes and guards are runtime imports required by Nest metadata. */
 import { Body, Controller, Get, HttpCode, Inject, Param, ParseUUIDPipe, Post, Put, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { ArrayMaxSize, IsArray, IsBoolean, IsOptional, IsUUID } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsOptional, IsUUID, Matches } from 'class-validator';
 
 import {
   ApiAuthGuard,
@@ -24,6 +24,13 @@ export class ImportScopeSheetDto {
 export class SetWorkOrderCrewDto {
   /** Everyone the matcher may pick. Empty goes back to every active technician. */
   @IsArray() @ArrayMaxSize(200) @IsUUID('4', { each: true }) technicianIds!: string[];
+}
+
+export class PlaceWaitingWorkOrderDto {
+  /** Whose column it was dropped on. */
+  @IsUUID('4') technicianId!: string;
+  /** The Texas day it was dropped on, `YYYY-MM-DD`. */
+  @Matches(/^\d{4}-\d{2}-\d{2}$/) date!: string;
 }
 
 /**
@@ -83,6 +90,22 @@ export class WorkOrderMatchingController {
   @RequirePermissions('inspections:assign')
   assignSuggested(@Req() request: AuthenticatedRequest, @Param('inspectionId', new ParseUUIDPipe()) inspectionId: string) {
     return this.suggestionAssign.accept(request.user, inspectionId);
+  }
+
+  /**
+   * A waiting work order's card dragged onto a technician's day on the
+   * Schedule (2026-12-16): that technician, that day, in this app only --
+   * nothing is sent to Jobber. `inspections:assign`, as assigning by hand is.
+   */
+  @Post('waiting/:inspectionId/place')
+  @HttpCode(200)
+  @RequirePermissions('inspections:assign')
+  placeWaiting(
+    @Req() request: AuthenticatedRequest,
+    @Param('inspectionId', new ParseUUIDPipe()) inspectionId: string,
+    @Body() body: PlaceWaitingWorkOrderDto,
+  ) {
+    return this.suggestionAssign.place(request.user, inspectionId, body.technicianId, body.date);
   }
 
   /**

@@ -5269,6 +5269,10 @@ export class AdminService {
    *
    * Only a work order still scheduled with nobody on it. Somebody put on it
    * in the meantime keeps it, and the caller is told.
+   *
+   * `how` is for the same assignment made another way -- the card dragged
+   * onto a technician's day (2026-12-16) -- so the assignment's reason and the
+   * audit row say which it was.
    */
   async assignSuggestedWorkOrder(
     user: AuthenticatedUser,
@@ -5276,6 +5280,10 @@ export class AdminService {
     technicianId: string,
     date: string,
     metadata: Prisma.InputJsonObject,
+    how: { action: string; reason: string } = {
+      action: 'WORK_ORDER_SUGGESTION_ASSIGNED',
+      reason: 'Assigned from the AI suggestion',
+    },
   ) {
     const scheduledAt = new Date(`${date}T00:00:00.000Z`);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(scheduledAt.getTime()))
@@ -5300,10 +5308,10 @@ export class AdminService {
         inspectionId,
         technicianId,
         undefined,
-        'Assigned from the AI suggestion',
+        how.reason,
       );
       await tx.inspection.update({ where: { id: inspectionId }, data: { scheduledAt } });
-      await this.audit(tx, user, 'WORK_ORDER_SUGGESTION_ASSIGNED', inspectionId, {
+      await this.audit(tx, user, how.action, inspectionId, {
         assignmentId: created.id,
         technicianId,
         scheduledOn: date,

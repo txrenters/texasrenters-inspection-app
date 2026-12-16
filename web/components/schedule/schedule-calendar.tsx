@@ -73,6 +73,7 @@ import { CalendarVisit, PersonDisc, personOf } from './calendar-visit';
 import { NewWorkGround, NewWorkHost } from './new-work-popover';
 import { ScheduleMap } from './schedule-map';
 import { UnassignedButton, UnassignedPanel } from './unassigned-panel';
+import { useWaitingDrag, WaitingDragProvider, waitingGround } from './waiting-drag';
 
 /** Height of one hour on the time grid. */
 const HOUR_PX = 48;
@@ -293,6 +294,8 @@ export function ScheduleCalendar({
       <ScheduleDraftContext.Provider value={draftStore}>
       {/* The small window is held here, above the days, so it stays while another day is shown (2026-12-15). */}
       <NewWorkHost>
+      {/* A waiting work order's card dragged from the panel beside the calendar onto it (2026-12-16). */}
+      <WaitingDragProvider>
       <h1 className="sr-only">Schedule</h1>
       <div className="flex flex-col gap-3 pb-4">
         {/* Going to another day, or changing a filter, leaves the small window open. */}
@@ -490,6 +493,7 @@ export function ScheduleCalendar({
           />
         ) : null}
       </div>
+      </WaitingDragProvider>
       </NewWorkHost>
       </ScheduleDraftContext.Provider>
       </ScheduleHoverContext.Provider>
@@ -923,6 +927,15 @@ function DayView({
   /** `at`: on its own Anytime list, how many of the list's other cards the dragged one is under. */
   const [over, setOver] = useState<{ key: string; start: string | null; at?: number } | null>(null);
   const canDrag = (row: JobberDayRow) => canDragVisit(row, edits, dayMenu.canCreate) || canReorderDone(row, edits, dayMenu.canCreate);
+  /**
+   * A waiting work order's card dragged here from the AI suggestions or the
+   * Unscheduled panel (2026-12-16): let go on a technician's column it is
+   * theirs on this day, once the question it asks is answered. The Unassigned
+   * column takes none -- it is already nobody's.
+   */
+  const waiting = useWaitingDrag();
+  const placeOn = (column: { key: string; technicianId: string | null; name: string }) =>
+    column.technicianId ? waitingGround(waiting, column.key, { technicianId: column.technicianId, name: column.name }, date) : null;
   const dragFrom =
     (from: { technicianId: string | null; name: string }): DragOf =>
     (row) =>
@@ -1076,8 +1089,10 @@ function DayView({
                     over.start === null &&
                     over.at === undefined &&
                     'bg-primary/10 ring-primary ring-2 ring-inset',
+                  placeOn(column)?.lit && 'bg-primary/10 ring-primary ring-2 ring-inset',
                 )}
                 data-drop-anytime={dragging ? column.key : undefined}
+                data-drop-waiting={placeOn(column) ? column.key : undefined}
                 date={date}
                 enabled={dayMenu.canCreate}
                 onDragOver={
@@ -1091,7 +1106,7 @@ function DayView({
                         if (over?.key !== column.key || over.start !== null || over.at !== at)
                           setOver({ key: column.key, start: null, at });
                       }
-                    : undefined
+                    : placeOn(column)?.onDragOver
                 }
                 onDrop={
                   dragging
@@ -1105,7 +1120,7 @@ function DayView({
                             : undefined,
                         );
                       }
-                    : undefined
+                    : placeOn(column)?.onDrop
                 }
                 onNewJob={dayMenu.onNewJob}
                 technician={{ id: column.technicianId, name: column.name }}
@@ -1147,7 +1162,19 @@ function DayView({
                     if (person) dropOn({ technicianId: person.technicianId, name: person.name }, start);
                   },
                 }
-              : undefined
+              : waiting?.dragging
+                ? {
+                    // A waiting work order has no clock time: on a person's hours it is theirs that day, as on their Anytime row.
+                    over: null,
+                    onOver: (column) => {
+                      if (waiting.over !== column.key) waiting.hover(column.key);
+                    },
+                    onDrop: (column) => {
+                      const person = grid.find((entry) => entry.key === column.key);
+                      if (person?.technicianId) waiting.drop({ technicianId: person.technicianId, name: person.name }, date);
+                    },
+                  }
+                : undefined
           }
           menu={menu}
           nameOf={nameOf}
@@ -1228,7 +1255,14 @@ function useDayDrag(canCreate: boolean) {
       },
     );
   };
-  return { dragging, over, setOver, dragFrom, dropOn, stays };
+  /**
+   * A waiting work order's card dragged here from the panel beside the
+   * calendar (2026-12-16). A day is nobody's, so it goes to whoever the
+   * matcher suggested for it, on the day it is let go on.
+   */
+  const waiting = useWaitingDrag();
+  const placeOn = (date: string) => waitingGround(waiting, date, null, date);
+  return { dragging, over, setOver, dragFrom, dropOn, stays, waiting, placeOn };
 }
 
 /** Jobber's Week view: Sunday to Saturday, a column a day. */
@@ -1253,7 +1287,7 @@ function WeekView({
   const onMap = (date: string) => mapDay === date;
   const template = `3.5rem repeat(${days.length}, minmax(${WEEK_DAY_MIN}, 1fr))`;
   // Its cards can be dragged to another day (2026-12-08): on a day's Anytime row, or on its hours.
-  const { dragging, over, setOver, dragFrom, dropOn, stays } = useDayDrag(dayMenu.canCreate);
+  const { dragging, over, setOver, dragFrom, dropOn, stays, waiting, placeOn } = useDayDrag(dayMenu.canCreate);
   const grid = days.map((date) => ({
     key: date,
     date,
@@ -1317,8 +1351,10 @@ function WeekView({
                   over.start === null &&
                   !stays(column.date, null) &&
                   'bg-primary/10 ring-primary ring-2 ring-inset',
+                placeOn(column.date)?.lit && 'bg-primary/10 ring-primary ring-2 ring-inset',
               )}
               data-drop-day={dragging ? column.date : undefined}
+              data-drop-waiting={placeOn(column.date) ? column.date : undefined}
               key={column.key}
               onClick={pickOnGround(mapDay, column.date, onOpenDay)}
               onDragOver={
@@ -1328,7 +1364,7 @@ function WeekView({
                       event.dataTransfer.dropEffect = 'move';
                       if (over?.date !== column.date || over.start !== null) setOver({ date: column.date, start: null });
                     }
-                  : undefined
+                  : placeOn(column.date)?.onDragOver
               }
               onDrop={
                 dragging
@@ -1336,7 +1372,7 @@ function WeekView({
                       event.preventDefault();
                       dropOn(column.date, null);
                     }
-                  : undefined
+                  : placeOn(column.date)?.onDrop
               }
             >
               <VisitStack
@@ -1363,7 +1399,16 @@ function WeekView({
                   },
                   onDrop: (column, start) => dropOn(column.date, start),
                 }
-              : undefined
+              : waiting?.dragging
+                ? {
+                    // A waiting work order has no clock time: on a day's hours it goes on that day, as on its Anytime row.
+                    over: null,
+                    onOver: (column) => {
+                      if (waiting.over !== column.date) waiting.hover(column.date);
+                    },
+                    onDrop: (column) => waiting.drop(null, column.date),
+                  }
+                : undefined
           }
           mapDay={mapDay}
           menu={menu}
@@ -1402,7 +1447,7 @@ function MonthView({
   const { days, grid } = monthOf(anchor);
   const inMonth = new Set(days);
   // Its cards can be dragged to another of the month's days (2026-12-08). A day has no hours here, so the clock time stays.
-  const { dragging, over, setOver, dragFrom, dropOn, stays } = useDayDrag(dayMenu.canCreate);
+  const { dragging, over, setOver, dragFrom, dropOn, stays, placeOn } = useDayDrag(dayMenu.canCreate);
 
   return (
     <div className="bg-card overflow-x-auto rounded-xl border">
@@ -1434,9 +1479,11 @@ function MonthView({
                     over?.date === date &&
                     !stays(date, undefined) &&
                     'bg-primary/10 ring-primary ring-2 ring-inset',
+                  own && placeOn(date)?.lit && 'bg-primary/10 ring-primary ring-2 ring-inset',
                 )}
                 // The month's own days take a drop; the grey days of the weeks around it show no visits, and take none.
                 data-drop-day={own && dragging ? date : undefined}
+                data-drop-waiting={own && placeOn(date) ? date : undefined}
                 key={date}
                 onClick={own ? pickOnGround(mapDay, date, onOpenDay) : undefined}
                 onDragOver={
@@ -1446,7 +1493,9 @@ function MonthView({
                         event.dataTransfer.dropEffect = 'move';
                         if (over?.date !== date) setOver({ date, start: null });
                       }
-                    : undefined
+                    : own
+                      ? placeOn(date)?.onDragOver
+                      : undefined
                 }
                 onDrop={
                   own && dragging
@@ -1454,7 +1503,9 @@ function MonthView({
                         event.preventDefault();
                         dropOn(date, undefined);
                       }
-                    : undefined
+                    : own
+                      ? placeOn(date)?.onDrop
+                      : undefined
                 }
               >
                 <div className="flex items-center justify-between gap-1">

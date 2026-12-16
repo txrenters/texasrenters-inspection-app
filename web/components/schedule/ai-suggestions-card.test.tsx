@@ -5,6 +5,10 @@ import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AiSuggestionsButton, AiSuggestionsCard, dayWords } from './ai-suggestions-card';
+import { WaitingDragProvider } from './waiting-drag';
+
+// Whoever is looking may assign: what the drag onto the calendar is offered to.
+vi.mock('@/lib/auth', () => ({ usePermissions: () => ({ has: () => true }) }));
 
 /**
  * The Schedule's "AI suggestions" card (2026-12-01), where Jobber has
@@ -271,5 +275,45 @@ describe('the AI suggestions card', () => {
     fireEvent.click(within(card).getByRole('button', { name: 'Close AI suggestions' }));
     expect(screen.queryByRole('region', { name: 'AI suggestions' })).toBeNull();
     expect(calls.made).toHaveLength(1);
+  });
+});
+
+/** The office, 2026-12-16: "can we make it like able to drag? in ai suggestion and unscheduled section?". */
+describe('a suggestion dragged onto the calendar', () => {
+  const onSchedule = () =>
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <WaitingDragProvider>
+          <AiSuggestionsCard onClose={() => {}} />
+        </WaitingDragProvider>
+      </QueryClientProvider>,
+    );
+
+  it('can be picked up on the Schedule -- one with nobody picked too -- but never one not approved yet, and picking it up asks the server nothing', async () => {
+    server.items = [
+      suggestion(),
+      suggestion({ inspectionId: 'insp-2', property: '40 Stuck Rd', kind: 'NO_FIT', technician: null }),
+      suggestion({ inspectionId: 'insp-3', property: '7 Unapproved Way', approved: false }),
+    ];
+    onSchedule();
+
+    const cards = await screen.findAllByRole('listitem');
+    const card = (address: string) => cards.find((entry) => entry.textContent?.includes(address))!;
+    expect(card('12 Sample St').getAttribute('draggable')).toBe('true');
+    expect(card('40 Stuck Rd').getAttribute('draggable')).toBe('true');
+    expect(card('7 Unapproved Way').getAttribute('draggable')).toBeNull();
+    expect(card('7 Unapproved Way').getAttribute('title')).toContain('Not approved yet');
+    expect(screen.getByText(/Drag one onto a technician/)).toBeTruthy();
+
+    fireEvent.dragStart(card('12 Sample St'), { dataTransfer: { setData: vi.fn(), effectAllowed: '' } });
+    expect(calls.made).toEqual([{ path: '/api/v1/admin/work-order-matching/suggestions', method: 'GET' }]);
+  });
+
+  it('stays where it is anywhere else: with no calendar to drop it on, nothing is assigned from the card', async () => {
+    mount();
+    fireEvent.click(screen.getByRole('button', { name: /AI suggestions/ }));
+
+    expect((await screen.findByRole('listitem')).getAttribute('draggable')).toBeNull();
+    expect(screen.getByText(/Nothing is assigned from here/)).toBeTruthy();
   });
 });

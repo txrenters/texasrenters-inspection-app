@@ -42,6 +42,7 @@ import { NOT_HERE_YET, useDragged } from './jobber-visit-popup';
 import { useHeightToScreenBottom } from './panel-height';
 import { PersonDisc } from './person-disc';
 import { POPUP_EDGE_PX } from './popup-placement';
+import { useWaitingDrag, waitingCardDrag } from './waiting-drag';
 
 /** How many the panel lists; the rest are on the Inspections list it links to. */
 const LISTED = 50;
@@ -194,6 +195,13 @@ export function UnassignedPanel({
   // The matcher's stored suggestions, read with the panel (2026-12-10): who it would send, and on which day.
   const suggested = useWorkOrderSuggestions(true).data?.items ?? NO_SUGGESTIONS;
   const suggestionOf = new Map(suggested.filter(isReady).map((item) => [item.inspectionId, item] as const));
+  /*
+   * A work order's card can be dragged onto the calendar (the office, 2026-12-16: "can we make it like able to
+   * drag? in ai suggestion and unscheduled section?"). Not one the suggestions say is not approved yet; one
+   * they do not list is the server's to refuse. An inspection, and Jobber's own card, stay where they are.
+   */
+  const waiting = useWaitingDrag();
+  const unapproved = new Set(suggested.filter((item) => !item.approved).map((item) => item.inspectionId));
   const canAssign = usePermissions().has('inspections:assign');
   const assignSuggested = useAssignSuggestedWorkOrder();
   // "Assign N suggested": asked about first, then one work order at a time.
@@ -344,6 +352,18 @@ export function UnassignedPanel({
               const team = entry.visit?.team ?? [];
               const tone = typeTone(inspection.inspectionType);
               const suggestion = suggestionOf.get(inspection.id) ?? null;
+              const drag = waitingCardDrag(
+                waiting,
+                isWorkOrderVisit(inspection) && !unapproved.has(inspection.id) && bulk !== 'running'
+                  ? {
+                      inspectionId: inspection.id,
+                      title: titleOf(inspection),
+                      suggested: suggestion ? { technician: suggestion.technician!, date: suggestion.suggestedDate } : null,
+                    }
+                  : null,
+                // The popup is put away as its card is picked up.
+                () => setCardId(null),
+              );
               return (
                 <li key={inspection.id}>
                   <Popover onOpenChange={(next) => setCardId(next ? inspection.id : null)} open={cardId === inspection.id}>
@@ -355,9 +375,14 @@ export function UnassignedPanel({
                           tone.bar,
                           tone.tint,
                           cardId === inspection.id && 'ring-ring/60 ring-2',
+                          drag.draggable && 'cursor-grab active:cursor-grabbing',
+                          waiting?.dragging?.inspectionId === inspection.id && 'opacity-50',
                         )}
-                        title={`${typeTitle(inspection.inspectionType)} · ${formatScheduledDate(inspection.scheduledAt)}`}
+                        title={`${typeTitle(inspection.inspectionType)} · ${formatScheduledDate(inspection.scheduledAt)}${
+                          drag.draggable ? ' · drag onto a technician’s column to assign it' : ''
+                        }`}
                         type="button"
+                        {...drag}
                       >
                         {/* Whoever Jobber has on its unscheduled visit; nobody otherwise. */}
                         <PersonDisc className="size-4 text-[8px]" name={team[0] ?? null} />

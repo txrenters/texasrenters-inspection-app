@@ -79,21 +79,32 @@ const openNewJob = vi.hoisted(() => vi.fn());
 vi.mock('@/components/jobs/new-job-context', () => ({ useNewJob: () => openNewJob }));
 // The card's own test covers what it lists; here only that picking one reaches the map.
 const suggestion = vi.hoisted(() => ({ picked: null as unknown }));
-vi.mock('./ai-suggestions-card', () => ({
-  // The Unscheduled panel reads them too (2026-12-10); none here.
-  useWorkOrderSuggestions: () => ({ data: { mode: 'suggest', items: [], more: false } }),
-  dayWords: () => '',
-  AiSuggestionsButton: ({ onToggle }: { onToggle: () => void }) => (
-    <button onClick={onToggle} type="button">
-      AI suggestions
-    </button>
-  ),
-  AiSuggestionsCard: ({ onPick }: { onPick?: (item: unknown) => void }) => (
-    <button onClick={() => onPick?.(suggestion.picked)} type="button">
-      pick the suggestion
-    </button>
-  ),
-}));
+vi.mock('./ai-suggestions-card', async () => {
+  const { useWaitingDrag, waitingCardDrag } = await import('./waiting-drag');
+  // And a card of it that can be dragged onto the calendar (2026-12-16), with nobody suggested.
+  function AiSuggestionsCard({ onPick }: { onPick?: (item: unknown) => void }) {
+    const drag = waitingCardDrag(useWaitingDrag(), { inspectionId: 'insp-w', title: '7 Waiting Way · WO#9001', suggested: null });
+    return (
+      <>
+        <button onClick={() => onPick?.(suggestion.picked)} type="button">
+          pick the suggestion
+        </button>
+        <span {...drag}>drag the suggestion</span>
+      </>
+    );
+  }
+  return {
+    // The Unscheduled panel reads them too (2026-12-10); none here.
+    useWorkOrderSuggestions: () => ({ data: { mode: 'suggest', items: [], more: false } }),
+    dayWords: () => '',
+    AiSuggestionsButton: ({ onToggle }: { onToggle: () => void }) => (
+      <button onClick={onToggle} type="button">
+        AI suggestions
+      </button>
+    ),
+    AiSuggestionsCard,
+  };
+});
 vi.mock('./schedule-map', () => ({
   ScheduleMap: ({
     date,
@@ -1238,5 +1249,61 @@ describe('a card dragged to another day on the Month view', () => {
     expect(card.getAttribute('draggable')).toBeNull();
     fireEvent.dragStart(card, data());
     expect(document.querySelector('[data-drop-day]')).toBeNull();
+  });
+});
+
+/**
+ * The office, 2026-12-16: "can we make it like able to drag? in ai suggestion
+ * and unscheduled section?". What a drop then does is the drag's own test;
+ * here, that the calendar's grounds take the card.
+ */
+describe('a waiting work order dragged from the panel beside the calendar', () => {
+  const data = () => ({ dataTransfer: { setData: vi.fn(), effectAllowed: '', dropEffect: '' } });
+  const grounds = () => [...document.querySelectorAll('[data-drop-waiting]')].map((ground) => ground.getAttribute('data-drop-waiting'));
+  const pickUp = async () => {
+    fireEvent.click(await screen.findByRole('button', { name: 'AI suggestions' }));
+    fireEvent.dragStart(screen.getByText('drag the suggestion'), data());
+  };
+
+  it("is taken by each technician's column on the Day view and not by Unassigned, only while it is dragged", async () => {
+    mount();
+    await screen.findByText('Zoe Park');
+    expect(grounds()).toEqual([]);
+
+    await pickUp();
+    expect([...grounds()].sort()).toEqual(['tech-a', 'tech-z']);
+
+    const zoe = document.querySelector('[data-drop-waiting="tech-z"]')!;
+    fireEvent.dragOver(zoe, data());
+    expect(zoe.className).toContain('ring-primary');
+
+    fireEvent.dragEnd(screen.getByText('drag the suggestion'), data());
+    expect(grounds()).toEqual([]);
+  });
+
+  it('is not put on a day already past: nothing is asked and nothing is sent', async () => {
+    sent.calls = [];
+    mount();
+    await screen.findByText('Zoe Park');
+    await pickUp();
+
+    fireEvent.drop(document.querySelector('[data-drop-waiting="tech-z"]')!, data());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(sent.calls.filter((call) => call.method !== 'GET')).toEqual([]);
+  });
+
+  it('is taken by the days of the Week view and of the Month view', async () => {
+    const week = mount({ view: 'week' });
+    await pickUp();
+    await waitFor(() => expect(grounds()).toHaveLength(7));
+    expect(grounds()).toContain('2026-11-04');
+    week.unmount();
+
+    mount({ view: 'month' });
+    await pickUp();
+    // The month's own days, and none of the grey days of the weeks around it.
+    await waitFor(() => expect(grounds()).toHaveLength(30));
+    expect(grounds()).toContain('2026-11-30');
   });
 });

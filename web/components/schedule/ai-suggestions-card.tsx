@@ -15,6 +15,7 @@ import { cn } from '@/lib/utils';
 
 import { useHeightToScreenBottom } from './panel-height';
 import { PersonDisc } from './person-disc';
+import { useWaitingDrag, waitingCardDrag } from './waiting-drag';
 import { WorkOrderTag } from './work-order-tag';
 
 /**
@@ -53,8 +54,11 @@ export function AiSuggestionsButton({ open, onToggle }: { open: boolean; onToggl
  * in scheduling"): each work order nobody is on, who the matcher would send
  * and why, or why it would send nobody.
  *
- * It suggests and nothing more. Nobody is assigned from here; a suggestion
- * opens its work order, where a person assigns as before.
+ * It suggests and nothing more: nothing here assigns by itself. A suggestion
+ * opens its work order, where a person assigns as before -- or, on the
+ * Schedule, a person drags its card onto a technician's column or a day
+ * (2026-12-16, `waiting-drag`), which asks before it assigns. One not approved
+ * yet cannot be dragged.
  *
  * A click on a suggestion points to its property on the map beside it (the
  * office, 2026-12-01: "it should show there, like point it to map"). Picking
@@ -98,6 +102,8 @@ export function AiSuggestionsCard({
   const picks = found.filter((item) => item.kind === 'SUGGESTED');
   const stuck = found.filter((item) => item.kind !== 'SUGGESTED');
   const panel = useHeightToScreenBottom<HTMLElement>();
+  // On the Schedule, for somebody who may assign, a card can be dragged onto the calendar (2026-12-16).
+  const canDrag = Boolean(useWaitingDrag());
 
   return (
     <section
@@ -131,7 +137,8 @@ export function AiSuggestionsCard({
         </button>
       </div>
       <p className="text-muted-foreground border-b px-3 py-2 text-xs">
-        Who the matcher would send to each work order nobody is on, and on which day. Nothing is assigned from here.
+        Who the matcher would send to each work order nobody is on, and on which day.{' '}
+        {canDrag ? 'Drag one onto a technician’s column, or a day, to assign it.' : 'Nothing is assigned from here.'}
       </p>
       {items.length ? (
         <div className="relative border-b px-2 py-1.5">
@@ -226,6 +233,21 @@ function Suggestion({
   onPick?: (item: WorkOrderSuggestion) => void;
 }) {
   const picked = item.kind === 'SUGGESTED' && item.technician;
+  /*
+   * Dragged onto the calendar it is assigned (2026-12-16) -- one the matcher picked nobody for too: the
+   * person dragging it is the person it needs. Never one not approved yet.
+   */
+  const waiting = useWaitingDrag();
+  const drag = waitingCardDrag(
+    waiting,
+    item.approved
+      ? {
+          inspectionId: item.inspectionId,
+          title: `${item.property}${item.workOrderNumber ? ` · WO#${item.workOrderNumber}` : ''}`,
+          suggested: picked ? { technician: item.technician!, date: item.suggestedDate } : null,
+        }
+      : null,
+  );
   return (
     <li
       aria-current={onMap ? 'true' : undefined}
@@ -235,8 +257,18 @@ function Suggestion({
         // An emergency is red, so it is seen before the rest (the office, 2026-12-01).
         item.emergency && 'border-destructive bg-destructive/10',
         onPick && 'cursor-pointer',
+        drag.draggable && 'cursor-grab active:cursor-grabbing',
+        waiting?.dragging?.inspectionId === item.inspectionId && 'opacity-50',
         onMap && 'ring-primary ring-2',
       )}
+      title={
+        waiting
+          ? item.approved
+            ? 'Drag onto a technician’s column to assign it'
+            : 'Not approved yet, so it cannot be put on the schedule'
+          : undefined
+      }
+      {...drag}
       // Anywhere on it but its own links and buttons, which do what they say.
       onClick={(event) => {
         if (onPick && !(event.target as HTMLElement).closest('a, button')) onPick(item);

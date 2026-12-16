@@ -1,0 +1,219 @@
+'use client';
+
+import type { WorkOrderSuggestionAssigned } from '@texasrenters/shared';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { createContext, useContext, useState, type DragEvent, type ReactNode } from 'react';
+import { toast } from 'sonner';
+
+import {
+  AlertDialog,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { Button } from '@/components/ui/button';
+import { api } from '@/lib/api';
+import { usePermissions } from '@/lib/auth';
+import { businessToday } from '@/lib/clock';
+import { formatDay } from '@/lib/format';
+
+/**
+ * A waiting work order's card dragged from the AI suggestions or the
+ * Unscheduled panel onto the calendar (the office, 2026-12-16: "can we make it
+ * like able to drag? in ai suggestion and unscheduled section?").
+ *
+ * Let go on a technician's column of the Day view it is theirs on that day.
+ * Let go on a day of the Week or Month view, where a column is a day and not
+ * a person, it goes to whoever the matcher suggested, on that day -- and one
+ * with nobody suggested says to drop it on a technician.
+ *
+ * A drop assigns nothing by itself: it asks first, as "Assign as suggested"
+ * does, because the technician is told the moment it is done. Then it is one
+ * request, to this app only -- nothing is sent to Jobber, and no AI or map
+ * provider is asked anything.
+ *
+ * Only for somebody who may assign. An unapproved work order is not offered
+ * to drag, and the server refuses it whatever the browser says.
+ */
+
+/** The card being dragged. */
+export interface WaitingWork {
+  inspectionId: string;
+  /** How the question names it: the property, and its work order number. */
+  title: string;
+  /** Who the matcher would send and when, when it picked somebody. */
+  suggested: { technician: { id: string; name: string }; date: string } | null;
+}
+
+export interface DropPerson {
+  technicianId: string;
+  name: string;
+}
+
+interface WaitingDrag {
+  dragging: WaitingWork | null;
+  /** The ground the card is over now: a technician's column, or a day. */
+  over: string | null;
+  start: (work: WaitingWork) => void;
+  end: () => void;
+  hover: (key: string) => void;
+  /** `person` null: a day of the Week or Month view, which is nobody's. */
+  drop: (person: DropPerson | null, date: string) => void;
+}
+
+const WaitingDragContext = createContext<WaitingDrag | null>(null);
+
+/** Null where nothing can be dragged: outside the Schedule, or for somebody who may not assign. */
+export const useWaitingDrag = () => useContext(WaitingDragContext);
+
+/** What makes a panel's card draggable; nothing for one that cannot be. */
+export function waitingCardDrag(waiting: WaitingDrag | null, work: WaitingWork | null, onStart?: () => void) {
+  if (!waiting || !work) return {};
+  return {
+    draggable: true,
+    onDragStart: (event: DragEvent<HTMLElement>) => {
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain', work.title);
+      onStart?.();
+      waiting.start(work);
+    },
+    onDragEnd: waiting.end,
+  };
+}
+
+/**
+ * What makes a ground of the calendar take the card, while one is being
+ * dragged; null otherwise, and the ground is as it was.
+ */
+export function waitingGround(waiting: WaitingDrag | null, key: string, person: DropPerson | null, date: string) {
+  if (!waiting?.dragging) return null;
+  return {
+    lit: waiting.over === key,
+    onDragOver: (event: DragEvent<HTMLElement>) => {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'move';
+      if (waiting.over !== key) waiting.hover(key);
+    },
+    onDrop: (event: DragEvent<HTMLElement>) => {
+      event.preventDefault();
+      waiting.drop(person, date);
+    },
+  };
+}
+
+const AFFECTED = [
+  ['admin', 'inspections'],
+  ['admin', 'assignments'],
+  ['admin', 'dashboard'],
+  ['admin', 'jobber', 'day'],
+  ['admin', 'work-order-matching', 'suggestions'],
+] as const;
+
+function usePlaceWaitingWorkOrder() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ inspectionId, technicianId, date }: { inspectionId: string; technicianId: string; date: string }) =>
+      api<WorkOrderSuggestionAssigned>(`/api/v1/admin/work-order-matching/waiting/${inspectionId}/place`, {
+        method: 'POST',
+        body: JSON.stringify({ technicianId, date }),
+      }),
+    // Refused or not, the lists are read again: one refused is usually one somebody else has just taken.
+    onSettled: () => {
+      for (const queryKey of AFFECTED) void client.invalidateQueries({ queryKey });
+    },
+  });
+}
+
+export function WaitingDragProvider({ children }: { children: ReactNode }) {
+  const canAssign = usePermissions().has('inspections:assign');
+  const [dragging, setDragging] = useState<WaitingWork | null>(null);
+  const [over, setOver] = useState<string | null>(null);
+  const [asking, setAsking] = useState<{ work: WaitingWork; person: DropPerson; date: string } | null>(null);
+  const place = usePlaceWaitingWorkOrder();
+
+  const waiting: WaitingDrag = {
+    dragging,
+    over,
+    start: setDragging,
+    end: () => {
+      setDragging(null);
+      setOver(null);
+    },
+    hover: setOver,
+    drop: (person, date) => {
+      const work = dragging;
+      setDragging(null);
+      setOver(null);
+      if (!work) return;
+      const who = person ?? (work.suggested ? { technicianId: work.suggested.technician.id, name: work.suggested.technician.name } : null);
+      if (!who) {
+        toast.info('Drop it on a technician', {
+          description: "Nobody is suggested for it. Open the day and drop it on a technician's column.",
+        });
+        return;
+      }
+      if (date < businessToday()) {
+        toast.info('That day is already past', { description: 'Put it on today or a later day.' });
+        return;
+      }
+      setAsking({ work, person: who, date });
+    },
+  };
+
+  const differs =
+    asking?.work.suggested &&
+    (asking.work.suggested.technician.id !== asking.person.technicianId || asking.work.suggested.date !== asking.date)
+      ? asking.work.suggested
+      : null;
+
+  return (
+    <WaitingDragContext.Provider value={canAssign ? waiting : null}>
+      {children}
+      <AlertDialog onOpenChange={(open) => (open || place.isPending ? undefined : setAsking(null))} open={Boolean(asking)}>
+        {asking ? (
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>
+                Put {asking.person.name} on it for {formatDay(asking.date, 'long')}?
+              </AlertDialogTitle>
+              <AlertDialogDescription>
+                {asking.work.title}. {asking.person.name} is told, as for any assignment. In this app only: nothing is sent to
+                Jobber.
+                {differs ? ` The matcher suggested ${differs.technician.name} on ${formatDay(differs.date, 'long')}.` : ''}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <Button disabled={place.isPending} onClick={() => setAsking(null)} type="button" variant="outline">
+                Cancel
+              </Button>
+              <Button
+                disabled={place.isPending}
+                onClick={() =>
+                  place.mutate(
+                    { inspectionId: asking.work.inspectionId, technicianId: asking.person.technicianId, date: asking.date },
+                    {
+                      onSuccess: (done) =>
+                        toast.success(`${done.technician.name} is on it for ${formatDay(done.date, 'long')}`, {
+                          description: 'In this app only. Nothing was sent to Jobber.',
+                        }),
+                      onError: (error) =>
+                        toast.error(error instanceof Error ? error.message : 'It could not be put on the schedule.', {
+                          description: 'Nobody was assigned.',
+                        }),
+                      onSettled: () => setAsking(null),
+                    },
+                  )
+                }
+                type="button"
+              >
+                {place.isPending ? 'Assigning…' : 'Assign'}
+              </Button>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        ) : null}
+      </AlertDialog>
+    </WaitingDragContext.Provider>
+  );
+}

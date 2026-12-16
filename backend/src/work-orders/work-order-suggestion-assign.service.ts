@@ -1,9 +1,13 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { WorkOrderImportStatus } from '@prisma/client';
 import type { WorkOrderSuggestionAssigned } from '@texasrenters/shared';
 
 import { AdminService } from '../admin/admin.service';
 import type { AuthenticatedUser } from '../common/auth';
+import { businessDate } from '../common/business-day';
 import { ApplicationError } from '../common/errors';
+import { PrismaService } from '../common/prisma.service';
+import { workOrderStanding } from './work-order-standing';
 import { WorkOrderSuggestionsService } from './work-order-suggestions.service';
 
 /**
@@ -29,6 +33,7 @@ export class WorkOrderSuggestionAssignService {
   constructor(
     @Inject(WorkOrderSuggestionsService) private readonly suggestions: WorkOrderSuggestionsService,
     @Inject(AdminService) private readonly admin: AdminService,
+    @Inject(PrismaService) private readonly prisma: PrismaService,
   ) {}
 
   async accept(user: AuthenticatedUser, inspectionId: string): Promise<WorkOrderSuggestionAssigned> {
@@ -52,5 +57,54 @@ export class WorkOrderSuggestionAssignService {
       emergency: item.emergency,
     });
     return { inspectionId, technician: item.technician, date: item.suggestedDate, sentToJobber: false };
+  }
+
+  /**
+   * A waiting work order's card dragged from the Schedule's AI suggestions or
+   * Unscheduled panel onto a technician's day (the office, 2026-12-16: "can we
+   * make it like able to drag? in ai suggestion and unscheduled section?").
+   *
+   * Here the person says who and which day -- that is what a drag is -- so
+   * both are checked: the technician must be an active one of this
+   * organization (`AdminService.assignSuggestedWorkOrder`), and the day one
+   * not already past. The rest is as pressing Assign: only a work order still
+   * waiting with nobody on it, never one the maintenance app has not approved,
+   * the technician is told, the audit row names who dragged it, and nothing is
+   * sent to Jobber.
+   *
+   * One small read of this app's own hand-off for the approval; no AI and no
+   * provider is asked anything.
+   */
+  async place(
+    user: AuthenticatedUser,
+    inspectionId: string,
+    technicianId: string,
+    date: string,
+    now: Date = new Date(),
+  ): Promise<WorkOrderSuggestionAssigned> {
+    if (date < businessDate(now))
+      throw new ApplicationError(422, 'SCHEDULED_DAY_PAST', 'That day is already past. Put it on today or a later day.');
+    const handoff = await this.prisma.workOrderImport.findFirst({
+      where: { organizationId: user.organizationId, inspectionId, status: WorkOrderImportStatus.PROCESSED },
+      orderBy: { lastReceivedAt: 'desc' },
+      select: { workOrderNumber: true, payload: true },
+    });
+    if (!workOrderStanding(handoff?.payload).approved)
+      throw new ApplicationError(409, 'WORK_ORDER_NOT_APPROVED', 'This work order is not approved yet, so it is not put on the schedule.');
+
+    const assignment = await this.admin.assignSuggestedWorkOrder(
+      user,
+      inspectionId,
+      technicianId,
+      date,
+      { workOrderNumber: handoff?.workOrderNumber ?? null, placedBy: 'DRAG' },
+      { action: 'WORK_ORDER_PLACED_ON_SCHEDULE', reason: 'Dragged onto the Schedule' },
+    );
+    return {
+      inspectionId,
+      technician: { id: assignment.technician.id, name: assignment.technician.displayName },
+      date,
+      sentToJobber: false,
+    };
   }
 }

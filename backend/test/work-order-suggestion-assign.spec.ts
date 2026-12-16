@@ -42,7 +42,8 @@ describe('acting on a suggestion', () => {
   const setup = (items: unknown[]) => {
     const suggestions = { list: jest.fn().mockResolvedValue({ mode: 'suggest', items, more: false }) };
     const admin = { assignSuggestedWorkOrder: jest.fn().mockResolvedValue({ id: 'assignment-1' }) };
-    return { admin, suggestions, service: new WorkOrderSuggestionAssignService(suggestions as never, admin as never) };
+    // Acting on a suggestion reads nothing of its own: the suggestion is the reading.
+    return { admin, suggestions, service: new WorkOrderSuggestionAssignService(suggestions as never, admin as never, {} as never) };
   };
 
   it('assigns who and the day the stored suggestion names, and says nothing went to Jobber', async () => {
@@ -78,6 +79,70 @@ describe('acting on a suggestion', () => {
   });
 });
 
+/** The office, 2026-12-16: "can we make it like able to drag? in ai suggestion and unscheduled section?". */
+describe("a card dragged onto a technician's day", () => {
+  const NOW = new Date('2026-12-16T18:00:00.000Z');
+  const TECH = '30000000-0000-4000-8000-000000000001';
+  const setup = (handoff: unknown = { workOrderNumber: 9001, payload: { work_order: {}, approval: { rule: 'under_threshold' } } }) => {
+    const prisma = { workOrderImport: { findFirst: jest.fn().mockResolvedValue(handoff) } };
+    const admin = {
+      assignSuggestedWorkOrder: jest.fn().mockResolvedValue({ id: 'assignment-1', technician: { id: TECH, displayName: 'Ada Example' } }),
+    };
+    const suggestions = { list: jest.fn() };
+    return { admin, prisma, suggestions, service: new WorkOrderSuggestionAssignService(suggestions as never, admin as never, prisma as never) };
+  };
+
+  it('puts on it the technician and the day it was dropped on, as a drag, and says nothing went to Jobber', async () => {
+    const { admin, prisma, suggestions, service } = setup();
+
+    await expect(service.place(user, WORK_ORDER, TECH, '2026-12-17', NOW)).resolves.toEqual({
+      inspectionId: WORK_ORDER,
+      technician: { id: TECH, name: 'Ada Example' },
+      date: '2026-12-17',
+      sentToJobber: false,
+    });
+
+    // Its own organization's hand-off, and nothing else read: the suggestions are not listed for a drop.
+    expect(prisma.workOrderImport.findFirst.mock.calls[0][0].where).toMatchObject({
+      organizationId: user.organizationId,
+      inspectionId: WORK_ORDER,
+    });
+    expect(suggestions.list).not.toHaveBeenCalled();
+    expect(admin.assignSuggestedWorkOrder).toHaveBeenCalledWith(
+      user,
+      WORK_ORDER,
+      TECH,
+      '2026-12-17',
+      { workOrderNumber: 9001, placedBy: 'DRAG' },
+      { action: 'WORK_ORDER_PLACED_ON_SCHEDULE', reason: 'Dragged onto the Schedule' },
+    );
+  });
+
+  it('takes today', async () => {
+    const { admin, service } = setup();
+
+    await service.place(user, WORK_ORDER, TECH, '2026-12-16', NOW);
+
+    expect(admin.assignSuggestedWorkOrder).toHaveBeenCalled();
+  });
+
+  it('refuses a day already past, and reads nothing', async () => {
+    const { admin, prisma, service } = setup();
+
+    await expect(service.place(user, WORK_ORDER, TECH, '2026-12-15', NOW)).rejects.toMatchObject({ code: 'SCHEDULED_DAY_PAST' });
+    expect(prisma.workOrderImport.findFirst).not.toHaveBeenCalled();
+    expect(admin.assignSuggestedWorkOrder).not.toHaveBeenCalled();
+  });
+
+  // Approving the cost is not a drag's to do, either.
+  it('refuses one the maintenance app sent unapproved, and assigns nobody', async () => {
+    const { admin, service } = setup({ workOrderNumber: 9001, payload: { work_order: {}, approval: { rule: 'sent_unapproved' } } });
+
+    await expect(service.place(user, WORK_ORDER, TECH, '2026-12-17', NOW)).rejects.toMatchObject({ code: 'WORK_ORDER_NOT_APPROVED' });
+    expect(admin.assignSuggestedWorkOrder).not.toHaveBeenCalled();
+  });
+});
+
 describe('the assignment it makes', () => {
   const setup = (inspection: unknown = { status: 'SCHEDULED', source: 'WORK_ORDER', scheduledAt: new Date('2026-12-01T00:00:00.000Z') }) => {
     const tx = {
@@ -93,8 +158,35 @@ describe('the assignment it makes', () => {
     const prisma = { ...tx, $transaction: jest.fn((run: (client: typeof tx) => unknown) => run(tx)) };
     const service = new AdminService(prisma as never, new PresenceService());
     const assign = () => service.assignSuggestedWorkOrder(user, WORK_ORDER, 'tech-ada', '2026-12-11', { confidence: 88 });
-    return { assign, tx };
+    return { assign, service, tx };
   };
+
+  it("says so when it was dragged there instead: the reason and the audit row are the drag's", async () => {
+    const { service, tx } = setup();
+
+    await service.assignSuggestedWorkOrder(
+      user,
+      WORK_ORDER,
+      'tech-ada',
+      '2026-12-11',
+      { placedBy: 'DRAG' },
+      { action: 'WORK_ORDER_PLACED_ON_SCHEDULE', reason: 'Dragged onto the Schedule' },
+    );
+
+    expect(tx.inspectionAssignment.create.mock.calls[0][0].data).toMatchObject({ assignedById: user.id, reason: 'Dragged onto the Schedule' });
+    expect(tx.auditLog.create.mock.calls[0][0].data).toMatchObject({
+      actorUserId: user.id,
+      action: 'WORK_ORDER_PLACED_ON_SCHEDULE',
+      metadata: { technicianId: 'tech-ada', scheduledOn: '2026-12-11', sentToJobber: false, placedBy: 'DRAG' },
+    });
+    for (const call of Object.values(tx.jobberOutboundTask)) expect(call).not.toHaveBeenCalled();
+    // Whoever it is dropped on must be an active technician of this organization.
+    expect(tx.userProfile.findFirst.mock.calls[0][0].where).toMatchObject({
+      id: 'tech-ada',
+      isActive: true,
+      memberships: { some: { organizationId: user.organizationId } },
+    });
+  });
 
   it('puts the technician on it and the work order on the day, in the name of whoever pressed it', async () => {
     const { assign, tx } = setup();
