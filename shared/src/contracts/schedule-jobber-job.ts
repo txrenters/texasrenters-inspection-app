@@ -70,12 +70,38 @@ export function jobberScheduleOf(
   };
 }
 
+/**
+ * The kinds of inspection the small window can make (the office, 2026-12-16:
+ * a job made there, "especially inspection, it should be search in inspection
+ * page at the same time sync to jobber"). The visits the office books in
+ * Jobber as inspections; a work order is not one, and is left as the title
+ * says.
+ */
+export const SCHEDULE_JOB_INSPECTION_KINDS = [
+  { value: 'OCCUPIED', label: 'Occupied inspection' },
+  { value: 'MOVE_IN', label: 'Move-in inspection' },
+  { value: 'MOVE_OUT', label: 'Move-out inspection' },
+  { value: 'BACK_TO_MARKET', label: 'Back-to-market inspection' },
+  { value: 'HVAC', label: 'HVAC inspection' },
+] as const;
+export type ScheduleJobInspectionKind = (typeof SCHEDULE_JOB_INSPECTION_KINDS)[number]['value'];
+
 export const scheduleJobberJobCreateSchema = z.object({
   /** Made once by the form: a retried Save never makes a second job. */
   requestKey: z.string().uuid(),
   propertywareBuildingId: z.string().uuid('Choose the client or address.'),
   propertywareUnitId: z.string().uuid().nullable().default(null),
   title: z.string().trim().max(255).default(''),
+  /**
+   * The kind of inspection the office says this job is; null to leave it as
+   * the title says, as before. Chosen, the job is sent to Jobber named so that
+   * it is read as that inspection, and it is an inspection here by the time
+   * Save answers.
+   */
+  inspectionType: z
+    .enum(SCHEDULE_JOB_INSPECTION_KINDS.map((kind) => kind.value) as [ScheduleJobInspectionKind, ...ScheduleJobInspectionKind[]])
+    .nullable()
+    .default(null),
   instructions: z.string().max(10_000).default(''),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'A day as YYYY-MM-DD.'),
   ...visitClockFields,
@@ -121,6 +147,12 @@ export interface ScheduleJobberJobResult {
   jobberVisitId: string;
   /** Jobber's job number, when it gave one. */
   jobNumber: number | null;
+  /**
+   * The inspection the visit became here, read back as Save answers
+   * (2026-12-16); null when it is not one here -- other work, or one the sync
+   * could not bring in yet. Absent from a server before this existed.
+   */
+  inspection?: { id: string; inspectionType: string } | null;
 }
 
 /**
@@ -196,7 +228,7 @@ export function workOrderJobberInstructions(input: {
  * which walks no rooms and scores no checklist, so a title is all it needs.
  * Line items are Jobber's price list and are not part of it.
  */
-export const scheduleAppJobCreateSchema = scheduleJobberJobCreateSchema.omit({ lineItems: true });
+export const scheduleAppJobCreateSchema = scheduleJobberJobCreateSchema.omit({ lineItems: true, inspectionType: true });
 export type ScheduleAppJobCreate = z.infer<typeof scheduleAppJobCreateSchema>;
 
 export interface ScheduleAppJobResult {

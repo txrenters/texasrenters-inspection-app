@@ -396,6 +396,63 @@ export function namesAnInspection(
   return titleNamesAnInspection(title) || occupiedInspectionInDetails(details);
 }
 
+/**
+ * The inspection the sync files a visit as, from its title and its details; null
+ * for one it leaves as other work, refuses, or does not import.
+ *
+ * The sync's own reading, in one place, so a job made from the Schedule's small
+ * window can be checked before it is sent (the office, 2026-12-16: a job made
+ * there as an inspection "should be search in inspection page at the same time
+ * sync to jobber"). Kept beside the rules it repeats; `syncVisit` decides.
+ */
+export function inspectionReadFrom(
+  title: string | null | undefined,
+  details: string | null | undefined,
+  rules: Record<InspectionType, string[]> = visitTypeRules(),
+): InspectionType | null {
+  const titled = resolveVisitType(title, rules);
+  const paired = pairedVisitTypes(titled, details);
+  if (paired) return paired.primary;
+  const packaged =
+    titled.outcome === 'RESOLVED' && titled.inspectionType === InspectionType.AC_FILTER_DELIVERY
+      ? benefitPackageInspectionInDetails(details)
+      : null;
+  if (packaged) return packaged;
+  if (titled.outcome !== 'RESOLVED' || !isSyncedType(titled.inspectionType)) return null;
+  return namesAnInspection(title, details) ? titled.inspectionType : null;
+}
+
+/** What the office calls each kind the small window can make, as a title says it. */
+const KIND_IN_A_TITLE: Partial<Record<InspectionType, string>> = {
+  [InspectionType.OCCUPIED]: 'Occupied Inspection',
+  [InspectionType.MOVE_IN]: 'Move In Inspection',
+  [InspectionType.MOVE_OUT]: 'Move Out Inspection',
+  [InspectionType.BACK_TO_MARKET]: 'Back to Market Inspection',
+  [InspectionType.HVAC]: 'HVAC Inspection',
+};
+
+/**
+ * The title a job is sent to Jobber with so that it is read as the kind of
+ * inspection the office chose: the title as typed when it already is, else with
+ * the kind's own words added -- "Zone 2 - Q4 2026 Tenant Benefit Package -
+ * Occupied Inspection". Null when no title would do: the typed one names
+ * another kind ("Move out ..." chosen as Occupied), and which is meant is the
+ * office's to say, not a guess.
+ */
+export function titleReadAs(
+  kind: InspectionType,
+  title: string | null | undefined,
+  details: string | null | undefined,
+  rules: Record<InspectionType, string[]> = visitTypeRules(),
+): string | null {
+  const typed = (title ?? '').trim();
+  if (typed && inspectionReadFrom(typed, details, rules) === kind) return typed;
+  const words = KIND_IN_A_TITLE[kind];
+  if (!words) return null;
+  const named = typed ? `${typed.slice(0, 255 - words.length - 3)} - ${words}` : words;
+  return inspectionReadFrom(named, details, rules) === kind ? named : null;
+}
+
 /** Shown in the console against a visit skipped for not being an inspection. */
 export const NOT_AN_INSPECTION_REASON =
   'This visit is not named as an inspection, so it is treated as other work and not imported. Rename the job in Jobber if it is one.';

@@ -1,5 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { Prisma, ScheduleJobberJobStatus, UserRole } from '@prisma/client';
+import { Prisma, ScheduleJobberJobStatus, UserRole, type InspectionType } from '@prisma/client';
 import {
   jobberScheduleOf,
   scheduleJobberJobCreateSchema,
@@ -18,6 +18,7 @@ import { jobberUserIdForEmail, linkedJobberProperty } from './jobber.booking';
 import { JobberClient } from './jobber.client';
 import { getJobberConfig } from './jobber.config';
 import { JobberError } from './jobber.errors';
+import { titleReadAs } from './jobber.visit-type';
 import {
   JOB_CREATE_MUTATION,
   PRODUCTS_AND_SERVICES_QUERY,
@@ -77,9 +78,12 @@ export function guardAllows(only: readonly string[], person: { jobberUserId: str
  * `requestKey` is unique -- and the job's id is written the moment Jobber
  * gives it, before the visit is asked for.
  *
- * Nothing is made in this app. The visit is read back through the sync, which
- * files it as any visit typed into Jobber: an inspection when its title names
- * one, Jobber's own work otherwise.
+ * Nothing is made in this app by hand. The visit is read back through the
+ * sync, which files it as any visit typed into Jobber: an inspection when its
+ * title names one, Jobber's own work otherwise. A job the office says is an
+ * inspection (2026-12-16) is sent named as that inspection, so the same sync
+ * makes it one here before Save answers -- one rule for what is an inspection,
+ * not two.
  *
  * Calls to Jobber a press of Save: two mutations and one read of the visit.
  * Not a billed provider; the catalog is read at most once in ten minutes.
@@ -148,7 +152,7 @@ export class ScheduleJobberJobService {
 
     // Sent already by an earlier press: the same answer, and nothing asked of Jobber.
     const earlier = await this.prisma.scheduleJobberJob.findFirst({ where: { organizationId, requestKey: input.requestKey } });
-    if (earlier?.status === ScheduleJobberJobStatus.SENT) return resultOf(earlier);
+    if (earlier?.status === ScheduleJobberJobStatus.SENT) return this.answer(organizationId, earlier);
 
     // Everything that can refuse it, before anything is claimed or sent.
     const person = await this.personOf(organizationId, input.technicianId);
@@ -173,7 +177,21 @@ export class ScheduleJobberJobService {
           : 'This property is not linked to a property in Jobber yet. Make the job in Jobber, or link it first.',
       );
     const lines = await this.pricedLines(organizationId, input);
-    const title = scheduleJobberJobTitle(input.title, lines.map((line) => line.name));
+    const named = scheduleJobberJobTitle(input.title, lines.map((line) => line.name));
+    /*
+     * Said to be an inspection (2026-12-16): the name it is sent with is one the
+     * sync reads as that inspection -- the name as typed when it already is, else
+     * with the kind's words added. A name that says another kind is refused
+     * before Jobber is asked anything: which is meant is the office's to say.
+     */
+    const kind = input.inspectionType as InspectionType | null;
+    const title = kind ? titleReadAs(kind, named, input.instructions) : named;
+    if (kind && !title)
+      throw new ApplicationError(
+        422,
+        'SCHEDULE_JOBBER_JOB_KIND_UNCLEAR',
+        'The title or the line items name a different kind of inspection than the one chosen. Change the title, or the kind.',
+      );
 
     const row = await this.claim(user, input);
     try {
@@ -249,6 +267,7 @@ export class ScheduleJobberJobService {
             metadata: {
               jobberJobId: jobId,
               title,
+              inspectionType: kind,
               date: input.date,
               startTime: input.startTime,
               durationHours: input.startTime === null ? null : input.durationHours,
@@ -260,7 +279,7 @@ export class ScheduleJobberJobService {
         }),
       ]);
       await this.readBack(organizationId, visitId);
-      return resultOf(sent);
+      return this.answer(organizationId, sent);
     } catch (error) {
       const message = error instanceof ApplicationError ? error.message : 'Jobber could not be reached.';
       await this.prisma.scheduleJobberJob
@@ -320,6 +339,27 @@ export class ScheduleJobberJobService {
     if (!count || !row)
       throw new ApplicationError(409, 'SCHEDULE_JOBBER_JOB_SENDING', 'This job is already being sent to Jobber. Give it a moment.');
     return row;
+  }
+
+  /**
+   * What Save says: Jobber's job, and the inspection its visit became here, if
+   * it did (2026-12-16) -- so the window can say it is on the Inspections page,
+   * or that it is not one here. One small read of this app's own; an inspection
+   * that cannot be read is said as none, never a failed Save: the job is in Jobber.
+   */
+  private async answer(
+    organizationId: string,
+    row: { jobberJobId: string | null; jobberVisitId: string | null; jobberJobNumber: number | null },
+  ): Promise<ScheduleJobberJobResult> {
+    const inspection = row.jobberVisitId
+      ? await this.prisma.inspection
+          .findFirst({
+            where: { organizationId, jobberVisitId: row.jobberVisitId },
+            select: { id: true, inspectionType: true },
+          })
+          .catch(() => null)
+      : null;
+    return { ...resultOf(row), inspection: inspection ? { id: inspection.id, inspectionType: inspection.inspectionType } : null };
   }
 
   /** The visit as Jobber has it, through the sync, so it is on the calendar at once. Never a reason to fail: it is in Jobber. */

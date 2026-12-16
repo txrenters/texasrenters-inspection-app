@@ -367,10 +367,39 @@ describe('the ground of a column', () => {
       instructions: '',
       date: '2026-12-01',
       technicianId: ADA,
+      inspectionType: null,
       lineItems: [],
     });
     expect(writes()).toHaveLength(1);
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New work' })).toBeNull());
+  });
+
+  /** The office, 2026-12-16: a job made here, "especially inspection, it should be search in inspection page at the same time sync to jobber". */
+  it('says what kind of inspection it is when one is chosen, and nothing when none is -- one request either way', async () => {
+    mountGround('live');
+    const window_ = await openOn('Job');
+    await pickProperty(window_);
+    await catalogRead();
+    const kinds = within(window_).getByRole('group', { name: 'Kind' });
+    expect(within(kinds).getByRole('button', { name: 'As the title says' }).getAttribute('aria-pressed')).toBe('true');
+    expect(within(kinds).getAllByRole('button').map((button) => button.textContent)).toEqual([
+      'As the title says',
+      'Occupied inspection',
+      'Move-in inspection',
+      'Move-out inspection',
+      'Back-to-market inspection',
+      'HVAC inspection',
+    ]);
+
+    fireEvent.change(within(window_).getByPlaceholderText('Title'), { target: { value: 'Zone 2 - Q4 2026 Tenant Benefit Package' } });
+    fireEvent.click(within(kinds).getByRole('button', { name: 'Occupied inspection' }));
+    expect(within(window_).getByRole('note').textContent).toMatch(/an inspection here at once/);
+
+    fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(jobSaves()).toHaveLength(1));
+    // The title as typed: the server names it, by the sync's own rules.
+    expect(jobSaves()[0]!.body).toMatchObject({ title: 'Zone 2 - Q4 2026 Tenant Benefit Package', inspectionType: 'OCCUPIED' });
+    expect(writes()).toHaveLength(1);
   });
 
   it("lists Jobber's own line items with their prices, and sends their ids -- never a price", async () => {

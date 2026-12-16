@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  SCHEDULE_JOB_INSPECTION_KINDS,
   scheduleItemCreateSchema,
   visitAccessFields,
   workOrderJobberInstructions,
@@ -10,6 +11,7 @@ import {
   type JobberLineItemOption,
   type PropertyPrivateDetails,
   type ScheduleItemKind,
+  type ScheduleJobInspectionKind,
 } from '@texasrenters/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { CheckIcon, DownloadIcon, GripHorizontalIcon, PlusIcon, XIcon } from 'lucide-react';
@@ -380,6 +382,8 @@ function JobForm({
   const [propertyId, setPropertyId] = useState('');
   const [selectedProperty, setSelectedProperty] = useState<AdminProperty | null>(null);
   const [title, setTitle] = useState('');
+  // The kind of inspection the office says it is (2026-12-16); none leaves it as the title says.
+  const [kind, setKind] = useState<ScheduleJobInspectionKind | null>(null);
   const [notes, setNotes] = useState<string | null>(null);
   const [lines, setLines] = useState<JobberLineItemOption[]>([]);
   const [technician, setTechnician] = useState<Person | null>(person);
@@ -441,6 +445,8 @@ function JobForm({
       }
       setNotes(workOrderJobberInstructions({ ...order, access }) || null);
       setImported({ number: order.number ?? row.workOrderNumber ?? null, unitId: row.propertywareUnit?.id ?? null });
+      // A work order is not an inspection.
+      setKind(null);
       create.reset();
     } catch (error) {
       setImportProblem(error instanceof Error ? error.message : 'The work order could not be read.');
@@ -532,14 +538,23 @@ function JobForm({
     sendToJobber.mutate(
       {
         ...typed,
+        inspectionType: kind,
         // The id alone: the server reads the name and the price from Jobber.
         lineItems: lines.map((line) => ({ productOrServiceId: line.id, quantity: 1 })),
       },
       {
         onSuccess: (job) => {
+          // What it became here, said plainly: an inspection is on the Inspections page, other work is not.
+          const inspection = job.inspection ?? null;
           toast.success(job.jobNumber ? `Job #${job.jobNumber} is in Jobber` : 'The job is in Jobber', {
-            description: 'It is on the Schedule now.',
-            action: { label: 'Open the job', onClick: () => window.location.assign(jobberJobHref(job.jobberJobId)) },
+            description: inspection
+              ? 'It is on the Schedule, and an inspection here: find it on the Inspections page.'
+              : kind
+                ? 'It is on the Schedule, but has not come in as an inspection here yet. The Jobber page says what it is waiting for.'
+                : 'It is on the Schedule as other work, not an inspection.',
+            action: inspection
+              ? { label: 'Open the inspection', onClick: () => window.location.assign(`/inspections/${inspection.id}`) }
+              : { label: 'Open the job', onClick: () => window.location.assign(jobberJobHref(job.jobberJobId)) },
           });
           onDone();
           // The work order the Schedule was holding has its job: it is let go.
@@ -595,6 +610,26 @@ function JobForm({
         placeholder="Title"
         value={title}
       />
+      {/* What it is (2026-12-16): an inspection is one here the moment it is saved; none leaves it as the title says. */}
+      <div aria-label="Kind" className={cn('flex flex-wrap items-center gap-1', !toJobber && 'hidden')} role="group">
+        {[{ value: null, label: 'As the title says' }, ...SCHEDULE_JOB_INSPECTION_KINDS].map((option) => (
+          <button
+            aria-pressed={kind === option.value}
+            className={cn(
+              'rounded-full border px-2 py-0.5 text-xs',
+              kind === option.value ? 'border-primary bg-primary/10 text-heading font-medium' : 'text-muted-foreground hover:text-heading',
+            )}
+            key={option.value ?? 'none'}
+            onClick={() => {
+              setKind(option.value);
+              create.reset();
+            }}
+            type="button"
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
       {notes === null ? (
         <Button className="flex" onClick={() => setNotes('')} size="sm" type="button" variant="outline">
           <PlusIcon className="size-4" />
@@ -703,7 +738,9 @@ function JobForm({
           ? 'Save keeps this job in this app only, as a maintenance job. Nothing is sent to Jobber. Only the client is required.'
           : catalog.data && !catalog.data.canSend
             ? `${catalog.data.reason ?? 'Nothing is sent to Jobber from here now.'}`
-            : 'Save makes this job in Jobber, and it comes onto the Schedule from there. Only the client is required.'}
+            : kind
+              ? 'Save makes this job in Jobber, named as that inspection if the title does not say so, and it is an inspection here at once. Only the client is required.'
+              : 'Save makes this job in Jobber, and it comes onto the Schedule from there. Choose a kind above to make it an inspection here. Only the client is required.'}
       </p>
     </form>
   );

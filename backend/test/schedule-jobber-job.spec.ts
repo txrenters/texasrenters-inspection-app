@@ -70,7 +70,11 @@ const body = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-function setup({ existing = null as Record<string, unknown> | null, jobber = {} as Record<string, unknown> } = {}) {
+function setup({
+  existing = null as Record<string, unknown> | null,
+  jobber = {} as Record<string, unknown>,
+  inspection = null as Record<string, unknown> | null,
+} = {}) {
   let row: Record<string, unknown> | null = existing;
   const prisma = {
     scheduleJobberJob: {
@@ -86,6 +90,7 @@ function setup({ existing = null as Record<string, unknown> | null, jobber = {} 
     userProfile: { findFirst: jest.fn().mockResolvedValue({ email: 'ada@example.test' }) },
     propertywareBuilding: { findFirst: jest.fn().mockResolvedValue({ id: BUILDING }) },
     auditLog: { create: jest.fn().mockResolvedValue({}) },
+    inspection: { findFirst: jest.fn().mockResolvedValue(inspection) },
     $transaction: jest.fn(async (steps: Array<Promise<unknown>>) => Promise.all(steps)),
   };
   const answers: Record<string, unknown> = {
@@ -113,7 +118,7 @@ describe('a job made in Jobber from the Schedule', () => {
   it('needs only the client: no title, no line item, nobody on it', async () => {
     switches();
     const { service, sentTo, sync, prisma } = setup();
-    expect(await service.create(user(), body())).toEqual({ jobberJobId: 'job-1', jobberVisitId: 'visit-1', jobNumber: 501 });
+    expect(await service.create(user(), body())).toEqual({ jobberJobId: 'job-1', jobberVisitId: 'visit-1', jobNumber: 501, inspection: null });
 
     const [job] = sentTo(JOB_CREATE_MUTATION);
     expect(job!.input).toEqual({ propertyId: 'prop-1', invoicing: { invoicingType: 'FIXED_PRICE', invoicingSchedule: 'ON_COMPLETION' } });
@@ -240,7 +245,7 @@ describe('a job made in Jobber from the Schedule', () => {
       const { service, client } = setup({
         existing: { id: ROW, status: 'SENT', jobberJobId: 'job-1', jobberJobNumber: 501, jobberVisitId: 'visit-1' },
       });
-      expect(await service.create(user(), body())).toEqual({ jobberJobId: 'job-1', jobberVisitId: 'visit-1', jobNumber: 501 });
+      expect(await service.create(user(), body())).toEqual({ jobberJobId: 'job-1', jobberVisitId: 'visit-1', jobNumber: 501, inspection: null });
       expect(client.request).not.toHaveBeenCalled();
     });
 
@@ -296,6 +301,74 @@ describe('a job made in Jobber from the Schedule', () => {
       expect(guardAllows(['Ada@Example.test'], { jobberUserId: null, email: 'ada@example.test' })).toBe(true);
       expect(guardAllows(['user-ada'], { jobberUserId: 'user-ben', email: 'ben@example.test' })).toBe(false);
       expect(guardAllows(['user-ada'], null)).toBe(false);
+    });
+  });
+
+  /** The office, 2026-12-16: a job made here, "especially inspection, it should be search in inspection page at the same time sync to jobber". */
+  describe("a job the office says is an inspection", () => {
+    it("is sent to Jobber named as that inspection, and Save answers with the inspection it became here", async () => {
+      switches();
+      const { service, sentTo, prisma } = setup({ inspection: { id: "insp-1", inspectionType: "OCCUPIED" } });
+
+      const result = await service.create(user(), body({ title: "Zone 2 - Q4 2026 Tenant Benefit Package", inspectionType: "OCCUPIED" }));
+
+      const named = "Zone 2 - Q4 2026 Tenant Benefit Package - Occupied Inspection";
+      expect(sentTo(JOB_CREATE_MUTATION)[0]!.input.title).toBe(named);
+      expect(sentTo(VISIT_CREATE_MUTATION)[0]!.input.visits[0].title).toBe(named);
+      expect(result.inspection).toEqual({ id: "insp-1", inspectionType: "OCCUPIED" });
+      // Its own organization's, by the visit Jobber just gave.
+      expect(prisma.inspection.findFirst.mock.calls[0][0].where).toEqual({ organizationId: ORG, jobberVisitId: "visit-1" });
+      expect(prisma.auditLog.create.mock.calls[0][0].data.metadata).toMatchObject({ title: named, inspectionType: "OCCUPIED" });
+    });
+
+    it("leaves alone a name the sync already reads as that inspection: by its title, or by a benefit package's services line", async () => {
+      switches();
+      const first = setup();
+      await first.service.create(user(), body({ title: "Move in inspeciton", inspectionType: "MOVE_IN" }));
+      expect(first.sentTo(JOB_CREATE_MUTATION)[0]!.input.title).toBe("Move in inspeciton");
+
+      const second = setup();
+      await second.service.create(
+        user(),
+        body({
+          title: "Zone 2 - Q4 2026 Tenant Benefit Package",
+          instructions: "Filter Change: 20x30x1 + Pest Control + Occupied inspection",
+          inspectionType: "OCCUPIED",
+        }),
+      );
+      expect(second.sentTo(JOB_CREATE_MUTATION)[0]!.input.title).toBe("Zone 2 - Q4 2026 Tenant Benefit Package");
+    });
+
+    it("is named by the kind alone when nothing was typed", async () => {
+      switches();
+      const { service, sentTo } = setup();
+      await service.create(user(), body({ inspectionType: "HVAC" }));
+      expect(sentTo(JOB_CREATE_MUTATION)[0]!.input.title).toBe("HVAC Inspection");
+    });
+
+    it("refuses a title that names another kind, before Jobber is asked anything", async () => {
+      switches();
+      const { service, client, prisma } = setup();
+      await expect(service.create(user(), body({ title: "Move out inspection", inspectionType: "OCCUPIED" }))).rejects.toMatchObject({
+        code: "SCHEDULE_JOBBER_JOB_KIND_UNCLEAR",
+      });
+      expect(client.request).not.toHaveBeenCalled();
+      expect(prisma.scheduleJobberJob.create).not.toHaveBeenCalled();
+    });
+
+    it("refuses a kind this window does not make", async () => {
+      switches();
+      const { service, client } = setup();
+      await expect(service.create(user(), body({ inspectionType: "MAINTENANCE" }))).rejects.toMatchObject({ code: "SCHEDULE_JOBBER_JOB_INVALID" });
+      expect(client.request).not.toHaveBeenCalled();
+    });
+
+    it("with no kind chosen is sent as typed, as before -- a work order's job stays other work", async () => {
+      switches();
+      const { service, sentTo } = setup();
+      const result = await service.create(user(), body({ title: "12 Sample St - Zone 4 - General Maintenance - #90001" }));
+      expect(sentTo(JOB_CREATE_MUTATION)[0]!.input.title).toBe("12 Sample St - Zone 4 - General Maintenance - #90001");
+      expect(result.inspection).toBeNull();
     });
   });
 

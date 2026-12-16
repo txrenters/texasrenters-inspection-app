@@ -38,8 +38,11 @@ export const useCreateJobberJob = () => {
   return useMutation({
     mutationFn: (job: ScheduleJobberJobCreate) =>
       api<ScheduleJobberJobResult>(`${JOBBER}/day/jobs`, { method: 'POST', body: JSON.stringify(job) }),
-    // The visit is read back by the server before it answers: the day has it now.
-    onSuccess: () => void client.invalidateQueries({ queryKey: ['admin', 'jobber', 'day'] }),
+    // The visit is read back by the server before it answers: the day has it now, and the Inspections list a new row when it is one.
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['admin', 'jobber', 'day'] });
+      void client.invalidateQueries({ queryKey: ['admin', 'inspections'] });
+    },
   });
 };
 
