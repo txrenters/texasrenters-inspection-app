@@ -38,7 +38,11 @@ const exporter = vi.hoisted(() => ({
   downloadWorkOrdersCsv: vi.fn(),
   downloadWorkOrdersPdf: vi.fn(),
 }));
-vi.mock('@/lib/work-order-export/work-order-export', () => exporter);
+// The downloads are stubbed; the page's own wording (`techVisited`) is the real one.
+vi.mock('@/lib/work-order-export/work-order-export', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  ...exporter,
+}));
 
 const DEFAULTS = { page: 1, q: '' };
 
@@ -263,6 +267,24 @@ describe('each row', () => {
     expect(screen.getByText('Nobody on it yet')).toBeInTheDocument();
     expect(screen.getByText('Not scheduled')).toBeInTheDocument();
     expect(screen.getByText('No Jobber job')).toBeInTheDocument();
+  });
+
+  /** The office, 2026-12-16: "maintenance status says done, close or awatiing on payment means tech already visit". */
+  it('says "Tech visited", not "Not scheduled", for one the maintenance app says somebody has been to -- but not for one cancelled here', () => {
+    const open = { scheduled: false, date: null, startAt: null, team: [], completed: false };
+    const standing = (serviceStatus: string, finished = false) => ({ approved: true, estimate: null, emergency: false, serviceStatus, finished });
+    mount({}, [
+      row({ id: 'wo-pay', workOrderNumber: 44921, jobberSchedule: open, workOrder: standing('Approved - Waiting on Payment') }),
+      row({ id: 'wo-closed', workOrderNumber: 44922, jobberSchedule: open, workOrder: standing('Closed') }),
+      row({ id: 'wo-bill', workOrderNumber: 44923, jobberSchedule: null, workOrder: standing('Completed - Verified - Waiting on Bill', true) }),
+      row({ id: 'wo-cancelled', workOrderNumber: 44924, status: 'CANCELLED', jobberSchedule: open, workOrder: standing('Closed') }),
+      row({ id: 'wo-waiting', workOrderNumber: 44925, jobberSchedule: open, workOrder: standing('Assigned - Waiting on Scheduling') }),
+    ]);
+
+    expect(screen.getAllByText('Tech visited')).toHaveLength(3);
+    expect(screen.getAllByText('No visit in Jobber')).toHaveLength(2);
+    // The cancelled one and the one still to be scheduled.
+    expect(screen.getAllByText('Not scheduled')).toHaveLength(2);
   });
 
   it('says in Approval which are not approved yet or have no estimate, and which are ready (2026-11-26)', () => {

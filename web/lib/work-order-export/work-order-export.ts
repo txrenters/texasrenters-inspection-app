@@ -54,9 +54,25 @@ export const workOrderApproval = (row: AdminInspection) => {
   return gaps.length ? gaps.join(', ') : 'Approved';
 };
 
-/** The In Jobber column's first word: booked, done, not booked, or no Jobber job at all. */
-export const inJobber = (schedule: WorkOrderJobberSchedule | null | undefined) =>
-  !schedule ? 'No Jobber job' : !schedule.scheduled ? 'Not scheduled' : schedule.completed ? 'Done' : 'Scheduled';
+/**
+ * The maintenance app's status says somebody has already been (the office,
+ * 2026-12-16, with the Work orders list: "maintenance status says done, close
+ * or awatiing on payment means tech already visit"): the work is finished
+ * there, or its status is closed, done or waiting on payment. Not for a visit
+ * cancelled here -- a cancelled work order is closed too, and nobody went.
+ */
+const VISITED_STATUS = /\bclosed?\b|\bdone\b|waiting\s+on\s+payment/i;
+export const techVisited = (row: AdminInspection) =>
+  visitStateOf(row) !== 'CANCELLED' &&
+  Boolean(row.workOrder?.finished || (row.workOrder?.serviceStatus && VISITED_STATUS.test(row.workOrder.serviceStatus)));
+
+/**
+ * The In Jobber column's first word: booked, done, not booked, or no Jobber
+ * job at all. A work order Jobber has no visit for that the maintenance app
+ * says somebody has been to is "Tech visited", not one waiting to be scheduled.
+ */
+export const inJobber = (schedule: WorkOrderJobberSchedule | null | undefined, visited = false) =>
+  schedule?.scheduled ? (schedule.completed ? 'Done' : 'Scheduled') : visited ? 'Tech visited' : !schedule ? 'No Jobber job' : 'Not scheduled';
 
 /** Its Jobber visit's day and time, as the page shows them: "Dec 3, 2026 · 9:00 AM" or "· Anytime". */
 const jobberDay = (schedule: WorkOrderJobberSchedule | null | undefined) => (schedule?.scheduled && schedule.date ? formatScheduledDate(schedule.date) : '');
@@ -78,7 +94,7 @@ const CSV_COLUMNS: Array<{ header: string; value: (row: AdminInspection) => CsvC
   { header: 'Status', value: workOrderStatus },
   { header: 'Approval', value: workOrderApproval },
   { header: 'Estimate', value: (row) => row.workOrder?.estimate ?? null },
-  { header: 'In Jobber', value: (row) => inJobber(row.jobberSchedule) },
+  { header: 'In Jobber', value: (row) => inJobber(row.jobberSchedule, techVisited(row)) },
   { header: 'Jobber day', value: (row) => jobberDay(row.jobberSchedule) },
   { header: 'Jobber time', value: (row) => jobberTime(row.jobberSchedule) },
   { header: 'Jobber team', value: (row) => row.jobberSchedule?.team.join(', ') },
@@ -121,7 +137,7 @@ export const WORK_ORDER_PDF_COLUMNS: Array<ListPdfColumn<AdminInspection>> = [
     width: '25%',
     value: (row) => {
       const schedule = row.jobberSchedule;
-      if (!schedule?.scheduled) return inJobber(schedule);
+      if (!schedule?.scheduled) return inJobber(schedule, techVisited(row));
       return `${inJobber(schedule)} · ${jobberDay(schedule) || '—'} · ${jobberTime(schedule)}\n${schedule.team.length ? schedule.team.join(', ') : 'Nobody on it yet'}`;
     },
   },

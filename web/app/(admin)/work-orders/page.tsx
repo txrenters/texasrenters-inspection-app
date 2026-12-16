@@ -30,6 +30,7 @@ import {
   downloadWorkOrdersCsv,
   downloadWorkOrdersPdf,
   fetchWorkOrdersForExport,
+  techVisited,
 } from '@/lib/work-order-export/work-order-export';
 
 /**
@@ -135,7 +136,7 @@ const columns: Array<Column<WorkOrderRow>> = [
     key: 'jobber',
     header: 'In Jobber',
     hideBelow: 'md',
-    cell: (row) => <InJobber schedule={row.jobberSchedule} />,
+    cell: (row) => <InJobber schedule={row.jobberSchedule} visited={techVisited(row)} />,
   },
   {
     key: 'scheduled',
@@ -191,7 +192,15 @@ const canCreateJob = (row: WorkOrderRow) => isUpcomingVisit(visitStateOf(row)) &
 const createJobHref = (inspectionId: string) => `/schedule?view=day&wo=${inspectionId}`;
 
 /** Booked in Jobber: the day and who; or done there; or not booked; or no Jobber job at all. */
-function InJobber({ schedule }: { schedule: WorkOrderRow['jobberSchedule'] }) {
+function InJobber({ schedule, visited }: { schedule: WorkOrderRow['jobberSchedule']; visited: boolean }) {
+  // The maintenance app says somebody has been (2026-12-16): not one waiting to be scheduled, whatever Jobber has.
+  if (visited && !schedule?.scheduled)
+    return (
+      <div className="grid gap-0.5 text-xs">
+        <span className="text-success font-medium">Tech visited</span>
+        <span className="text-muted-foreground">{schedule ? 'No visit in Jobber' : 'No Jobber job'}</span>
+      </div>
+    );
   if (!schedule) return <span className="text-muted-foreground text-xs">No Jobber job</span>;
   if (!schedule.scheduled)
     return (
