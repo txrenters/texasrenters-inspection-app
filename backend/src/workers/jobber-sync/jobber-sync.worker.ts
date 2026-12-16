@@ -32,6 +32,7 @@ import { JobberError } from '../../integrations/jobber/jobber.errors';
 import { VISIT_EDIT_KINDS } from '../../integrations/jobber/jobber.outbound';
 import {
   JobberMappingService,
+  jobberPropertyOf,
   type BuildingIndex,
 } from '../../integrations/jobber/jobber.mapping.service';
 import {
@@ -132,6 +133,23 @@ export const JOBBER_VISIT_UNSCHEDULED = 'JOBBER_VISIT_UNSCHEDULED';
 export const JOBBER_VISIT_MISSING = 'JOBBER_VISIT_MISSING';
 const MISSING_MESSAGE =
   'Jobber did not return this visit when the last sync asked for it. If the next sync finds the same, the inspection comes off its day.';
+
+/**
+ * On a held visit's row when its property is linked now but Jobber did not
+ * give it back as a finished visit when the sync asked (`recheckHeldAddresses`).
+ * It leaves the set asked for, so a visit Jobber no longer has costs one
+ * request rather than one every run; the window still takes it up if it comes
+ * back to a day inside it.
+ */
+export const JOBBER_VISIT_NOT_REPLAYED = 'JOBBER_VISIT_NOT_REPLAYED';
+const NOT_REPLAYED_MESSAGE =
+  'Its property is linked now, but Jobber did not return it as a finished visit when the sync asked. The sync takes it up again if it comes back to a day inside its window.';
+
+/**
+ * How long a held visit must have been left alone before it is asked for: one
+ * the webhook is handling at this moment is the webhook's to finish.
+ */
+const HELD_SETTLED_MS = 10 * 60_000;
 
 /** What the last sync kept of a visit it had imported. */
 interface StoredVisit {
@@ -434,6 +452,17 @@ export class JobberSyncWorker {
         await this.reconcileUnseen(organizationId, seen, window, index, rules, result, correlationId).catch((error) =>
           this.logger.warn({
             event: 'jobber_reconcile_failed',
+            correlationId,
+            reason: error instanceof Error ? error.message : String(error),
+          }),
+        );
+      // Held addresses asked again against the properties active now, and the
+      // finished visits behind any linked since brought in (2026-12-16) -- both
+      // beyond what the window reads. Nor does it fail the run.
+      if (!over)
+        await this.recheckHeldAddresses(organizationId, index, rules, result, correlationId).catch((error) =>
+          this.logger.warn({
+            event: 'jobber_held_recheck_failed',
             correlationId,
             reason: error instanceof Error ? error.message : String(error),
           }),
@@ -1029,16 +1058,7 @@ export class JobberSyncWorker {
 
     const link = await this.mapping.resolveProperty(
       organizationId,
-      {
-        jobberPropertyId: visit.property.id,
-        jobberClientId: visit.client?.id ?? null,
-        jobberClientName: visit.client?.name ?? null,
-        addressLine1: visit.property.address?.street1 ?? null,
-        addressLine2: visit.property.address?.street2 ?? null,
-        city: visit.property.address?.city ?? null,
-        state: visit.property.address?.province ?? null,
-        postalCode: visit.property.address?.postalCode ?? null,
-      },
+      jobberPropertyOf(visit.property, visit.client),
       index,
     );
     if (link.status !== JobberLinkStatus.LINKED || !link.propertywareBuildingId) {
@@ -2032,6 +2052,114 @@ export class JobberSyncWorker {
    * -- so one odd answer from Jobber cannot take anything off a technician's
    * day, and a withdrawal is undone if the visit reappears.
    */
+  /**
+   * Held addresses asked again, and the finished visits behind a linked one
+   * brought in (2026-12-16).
+   *
+   * Both halves are about what the window never reaches, since it reads seven
+   * days back. A property that became active after its only visit had aged out
+   * is asked about by `recheckHeld`. And a visit held behind a property that is
+   * linked now -- by that, or by a person pressing Link -- is fetched by id:
+   * linking released it, but nothing read it again, so a finished move-in from
+   * months before stayed out of the console however its address was answered.
+   *
+   * Finished visits alone. The window imports work still to do, on its day; an
+   * unfinished visit from months ago is not a technician's work now, and would
+   * land on a day long past. A finished one is recorded COMPLETED by
+   * `processVisit`'s recovery: the baseline a later move-out is compared with.
+   *
+   * At most one Jobber request a run, and none while nothing finished is held
+   * behind a linked property -- which is every run but the one after a link.
+   */
+  private async recheckHeldAddresses(
+    organizationId: string,
+    index: BuildingIndex,
+    rules: Record<InspectionType, string[]>,
+    result: JobberSyncResult,
+    correlationId: string,
+  ) {
+    const rechecked = await this.mapping.recheckHeld(organizationId, index);
+    if (rechecked.changed)
+      this.logger.log({
+        event: 'jobber_held_addresses_rechecked',
+        correlationId,
+        asked: rechecked.asked,
+        changed: rechecked.changed,
+        linked: rechecked.linked.length,
+      });
+
+    const held = await this.prisma.jobberVisitImport.findMany({
+      where: {
+        organizationId,
+        link: { status: JobberLinkStatus.LINKED },
+        // Finished, by the visit the sync last stored: the year of Jobber's completion time.
+        payload: { path: ['completedAt'], string_starts_with: '2' },
+        AND: [
+          {
+            OR: [
+              // Held by the sync before its property was linked.
+              { status: JobberVisitImportStatus.UNMATCHED_PROPERTY, failureCode: 'JOBBER_PROPERTY_UNMATCHED' },
+              // Released by a person's Link, which writes nothing else on it.
+              { status: JobberVisitImportStatus.PENDING, failureCode: null },
+            ],
+          },
+          { OR: [{ lastAttemptAt: null }, { lastAttemptAt: { lt: new Date(Date.now() - HELD_SETTLED_MS) } }] },
+        ],
+      },
+      orderBy: { lastAttemptAt: 'asc' },
+      take: RECONCILE_BATCH,
+      select: { id: true, jobberVisitId: true },
+    });
+    if (!held.length) return;
+
+    const data = await this.client.request(
+      organizationId,
+      VISITS_BY_IDS_QUERY,
+      { ids: held.map((row) => row.jobberVisitId) },
+      correlationId,
+    );
+    const parsed = jobberVisitsPageSchema.safeParse(data);
+    if (!parsed.success)
+      throw new JobberError(
+        'Jobber returned visits in an unexpected shape.',
+        'JOBBER_VISIT_SCHEMA_MISMATCH',
+        502,
+      );
+    const found = new Map(parsed.data.visits.nodes.map((visit) => [visit.id, visit]));
+    // Nothing back at all, for several, is an answer about the query rather
+    // than the visits (`reconcileUnseen` reads it the same way): nothing is marked.
+    if (!found.size && held.length > 3) {
+      this.logger.warn({ event: 'jobber_held_visits_found_nothing', correlationId, asked: held.length });
+      return;
+    }
+
+    for (const row of held) {
+      const visit = found.get(row.jobberVisitId);
+      if (visit?.completedAt) {
+        result.visitsSeen += 1;
+        const failed = await this.processVisit(organizationId, visit, index, rules, result).then(
+          () => null,
+          (error: unknown) => (error instanceof Error ? error.message : String(error)),
+        );
+        if (!failed) continue;
+        this.logger.warn({ event: 'jobber_held_visit_failed', correlationId, jobberVisitId: visit.id, reason: failed });
+      }
+      // Gone from Jobber, no longer finished there, or refused here: marked, so
+      // it is asked once. Only while it is still held -- never over an outcome.
+      await this.prisma.jobberVisitImport.updateMany({
+        where: {
+          id: row.id,
+          status: { in: [JobberVisitImportStatus.UNMATCHED_PROPERTY, JobberVisitImportStatus.PENDING] },
+        },
+        data: {
+          failureCode: JOBBER_VISIT_NOT_REPLAYED,
+          failureMessage: NOT_REPLAYED_MESSAGE,
+          lastAttemptAt: new Date(),
+        },
+      });
+    }
+  }
+
   private async reconcileUnseen(
     organizationId: string,
     seen: ReadonlySet<string>,
