@@ -46,6 +46,7 @@ import {
 import { jobEndedMessage, planEndJob } from '@/src/utils/end-job';
 import { sendUnsentTakes } from '@/src/media/unsent-takes.phone';
 import { formatTimer, formatWorked, jobElapsed } from '@/src/utils/job-clock';
+import { texasToday } from '@/src/utils/job-day';
 import { isJobRemoved } from '@/src/utils/job-removed';
 import {
   filterRulesFor,
@@ -58,6 +59,7 @@ import {
   type JobTask,
 } from '@/src/utils/job-tasks';
 import { INSPECTION_STATUS_TONE_CLASS, inspectionStatusPresentation } from '@/src/utils/inspection-status';
+import { startAheadWarning } from '@/src/utils/start-ahead';
 import { evaluateSubmissionGate } from '@/src/utils/submission-gate';
 import { formatVisitDay, formatVisitWindow } from '@/src/utils/visit-window';
 
@@ -205,7 +207,7 @@ export default function JobScreen() {
    * Straight in: the list and the running timer replace the button on the tap,
    * because the mutation draws the job as started before the server answers.
    */
-  const startJob = () => {
+  const startNow = () => {
     if (actions.start.isPending) return;
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined);
     actions.start.mutate(new Date().toISOString(), {
@@ -222,6 +224,24 @@ export default function JobScreen() {
         Alert.alert('The job did not start', 'Check the connection and press Start job again.');
       },
     });
+  };
+  /**
+   * A job booked for a later day asks first (2026-12-17): a walk started on
+   * the wrong job is filed under another property, and Jobber is told that
+   * visit is done. Today's jobs, and ones still open from earlier days, start
+   * on the tap as before.
+   */
+  const startJob = () => {
+    if (actions.start.isPending) return;
+    const ahead = startAheadWarning(item.scheduledAt, item.property.address, texasToday());
+    if (!ahead) {
+      startNow();
+      return;
+    }
+    Alert.alert(ahead.title, ahead.message, [
+      { text: 'Not this job', style: 'cancel' },
+      { text: 'Start anyway', onPress: startNow },
+    ]);
   };
   const toggle = (task: JobTask) => {
     if (isService(task)) actions.saveServices.mutate((current) => toggledService(current, task.key));
