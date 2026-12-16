@@ -1,6 +1,12 @@
 'use client';
 
-import { completedWithNothingFromApp, isFinishedStatus, isWorkedVisit, visitStateOf } from '@texasrenters/shared';
+import {
+  completedWithNothingFromApp,
+  isFinishedStatus,
+  isWorkedVisit,
+  titleForInspectionType,
+  visitStateOf,
+} from '@texasrenters/shared';
 import { MoreHorizontalIcon, PencilIcon, TriangleAlertIcon } from 'lucide-react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
@@ -327,7 +333,11 @@ function InspectionDetail() {
 
   /** What kind of job it is: "Move-in inspection", "Maintenance work order". */
   const kind = `${typeTitle(item.inspectionType)} ${workOrderVisit ? 'work order' : 'inspection'}`;
-  const job = jobberJob.data ?? jobOfInspection(item, { kind, technician: technicianName, today: businessToday() });
+  // Jobber's job title says the kind this is here (2026-12-17): "Zone 2 - Move in inspection" made a
+  // move-out heads its page "Zone 2 - Move out inspection" before Jobber's own copy is renamed.
+  const job = jobberJob.data
+    ? { ...jobberJob.data, title: titleForInspectionType(jobberJob.data.title, item.inspectionType) }
+    : jobOfInspection(item, { kind, technician: technicianName, today: businessToday() });
 
   return (
     <>

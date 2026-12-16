@@ -11,12 +11,18 @@ import type { PrismaService } from '../../common/prisma.service';
  * way: admin reaches into the integration, never the reverse. */
 type JobberOutboundClient = Prisma.TransactionClient | PrismaService;
 
-/** The console edits that are pushed to a visit Jobber already has. */
+/**
+ * The console edits that are pushed to a visit Jobber already has, and the
+ * title of its job after a change of type (2026-12-17): re-armed, switched and
+ * shown on the visit as the others are. The sync holds nothing back for the
+ * job's title (`jobberChangedSince`): no field of the visit is in it.
+ */
 export const VISIT_EDIT_KINDS = [
   JobberOutboundKind.VISIT_RESCHEDULE,
   JobberOutboundKind.VISIT_ASSIGN,
   JobberOutboundKind.VISIT_EDIT,
   JobberOutboundKind.VISIT_CANCEL,
+  JobberOutboundKind.JOB_TITLE_EDIT,
 ] as const;
 export type VisitEditKind = (typeof VISIT_EDIT_KINDS)[number];
 

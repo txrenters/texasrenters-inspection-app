@@ -76,8 +76,9 @@ export function ReportDetailsCard({ inspection }: { inspection: AdminInspection 
 
 /**
  * What a change of type does, said before Save (the user's decisions,
- * 2026-12-16): the whole job follows, what was recorded stays, the AI's
- * findings stay until a room is re-run, and Jobber is not told.
+ * 2026-12-16): the whole job follows, what was recorded stays, and the AI's
+ * findings stay until a room is re-run. Every title naming the old kind is
+ * renamed, here and on the job and visit in Jobber (2026-12-17).
  */
 function TypeChangeNote({ to }: { to: RetypableType }) {
   return (
@@ -92,7 +93,11 @@ function TypeChangeNote({ to }: { to: RetypableType }) {
       </span>
       <span>
         Rooms, videos, photos, answers and findings stay as they are. The AI’s findings stay as written until you
-        re-run the AI on a room. Jobber keeps its own title, and invoices already made keep their lines.
+        re-run the AI on a room. Invoices already made keep their lines.
+      </span>
+      <span>
+        Every title that says {to === 'MOVE_OUT' ? '“Move in”' : '“Move out”'} becomes{' '}
+        {to === 'MOVE_OUT' ? '“Move out”' : '“Move in”'}, here and on the job and visit in Jobber.
       </span>
     </span>
   );
@@ -190,7 +195,7 @@ export function ReportDetailsDialog({
             <DialogDescription>
               {field === 'title'
                 ? showType
-                  ? 'The title, and the type with it when it names another. Nothing is sent to Jobber.'
+                  ? 'The title, and the type with it when it names another. Only a change of type reaches Jobber, as the job’s new name.'
                   : 'Only the report’s title changes. Nothing is sent to Jobber.'
                 : 'Only the report changes. The visit stays on the day it was walked, here, in Jobber and on the timesheet, and nothing is sent to Jobber.'}
             </DialogDescription>

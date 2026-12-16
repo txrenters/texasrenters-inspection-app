@@ -96,6 +96,16 @@ describe('a day against Jobber', () => {
     expect(result.technicians[0]).toMatchObject({ technicianId: 't-moses', here: 1, inJobber: 1, differences: 0 });
   });
 
+  it("names a move-in made a move-out here as a move-out, while Jobber's copy still says move in (2026-12-17)", () => {
+    const result = day({
+      inspections: [inspection({ inspectionType: 'MOVE_OUT' })],
+      visits: [visit({ payload: { title: 'Zone 2 - Move in inspection' } })],
+    });
+    expect(result.rows[0].jobber?.title).toBe('Zone 2 - Move out inspection');
+    // Any other kind keeps Jobber's words as they are.
+    expect(day().rows[0].jobber?.title).toBe('Occupied Inspection');
+  });
+
   it('says the times when they differ, in Texas time', () => {
     const result = day({
       inspections: [inspection({ scheduledStartAt: new Date(ONE_PM) })],

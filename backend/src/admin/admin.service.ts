@@ -4530,6 +4530,10 @@ export class AdminService {
         scheduledAt: true,
         baselineInspectionId: true,
         finalizedAt: true,
+        // The titles that follow the type (2026-12-17), and where Jobber has them.
+        jobberVisitTitle: true,
+        jobberVisitId: true,
+        jobberJobId: true,
       },
     });
     if (!existing) throw new ApplicationError(404, 'INSPECTION_NOT_FOUND', 'Inspection was not found.');
@@ -4569,15 +4573,29 @@ export class AdminService {
         }
         if (retyped) {
           const moved = await retypeInspection(tx, existing, inspectionType, businessDate());
+          /**
+           * Jobber is told the new title (the user, 2026-12-17: "Also rename in
+           * Jobber"): the visit's, written above, and the job's, which the
+           * worker reads from Jobber when it sends and swaps the same way. Done
+           * visits too -- the title is all that changes, and the walk stays
+           * complete. Nothing is queued while pushing edits is switched off.
+           */
+          const sentToJobber: JobberOutboundKind[] = [];
+          if (moved.titles.visit && (await this.pushVisitEdit(tx, user, existing.id, JobberOutboundKind.VISIT_EDIT)))
+            sentToJobber.push(JobberOutboundKind.VISIT_EDIT);
+          if (
+            existing.jobberJobId &&
+            (await this.pushVisitEdit(tx, user, existing.id, JobberOutboundKind.JOB_TITLE_EDIT))
+          )
+            sentToJobber.push(JobberOutboundKind.JOB_TITLE_EDIT);
           await this.audit(tx, user, 'INSPECTION_TYPE_CHANGED', existing.id, {
             reason,
             before: { inspectionType: existing.inspectionType },
             after: { inspectionType },
             status: existing.status,
             afterFinalization: existing.finalizedAt !== null,
-            // The user's decisions (2026-12-16): Jobber keeps its own title, and
-            // the AI's findings stay as written until a room's AI is re-run.
-            sentToJobber: false,
+            // The AI's findings stay as written until a room's AI is re-run (2026-12-16).
+            sentToJobber,
             findingsKept: await tx.inspectionFinding.count({ where: { inspectionId: existing.id } }),
             ...moved,
           });

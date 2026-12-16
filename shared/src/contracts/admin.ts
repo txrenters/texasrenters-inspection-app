@@ -648,7 +648,8 @@ export interface AdminInspection {
   jobberBooking?: JobberBookingStatus | null;
   /** Console edits to the Jobber visit still waiting for Jobber, or refused by it. */
   jobberPushes?: {
-    kind: 'VISIT_RESCHEDULE' | 'VISIT_ASSIGN' | 'VISIT_EDIT' | 'VISIT_CANCEL';
+    /** JOB_TITLE_EDIT: the job's title after a move-in was made a move-out, or back (2026-12-17). */
+    kind: 'VISIT_RESCHEDULE' | 'VISIT_ASSIGN' | 'VISIT_EDIT' | 'VISIT_CANCEL' | 'JOB_TITLE_EDIT';
     status: 'PENDING' | 'FAILED' | 'ABANDONED';
     attempts: number;
     lastError: string | null;

@@ -142,7 +142,9 @@ describe('the type changes with the title (2026-12-16)', () => {
     fireEvent.change(within(dialog).getByLabelText('Title'), { target: { value: 'Move out inspection' } });
     expect(pressed(dialog, 'Move-out')).toBe('true');
     expect(within(dialog).getByText('This becomes a move-out inspection.')).toBeTruthy();
-    expect(within(dialog).getByText(/Jobber keeps its own title/)).toBeTruthy();
+    expect(
+      within(dialog).getByText('Every title that says “Move in” becomes “Move out”, here and on the job and visit in Jobber.'),
+    ).toBeTruthy();
 
     fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'It was the move-out walk' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));

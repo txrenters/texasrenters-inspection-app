@@ -1,4 +1,13 @@
-import { InspectionSource, InspectionStatus, InspectionType, LeaseInspectionOutcome, type Prisma } from '@prisma/client';
+import {
+  InspectionSource,
+  InspectionStatus,
+  InspectionType,
+  JobberOutboundKind,
+  JobberOutboundStatus,
+  LeaseInspectionOutcome,
+  type Prisma,
+} from '@prisma/client';
+import { titleForInspectionType } from '@texasrenters/shared';
 
 import { ApplicationError } from '../common/errors';
 import { isDoneInspectionStatus } from '../common/inspection-done';
@@ -15,9 +24,14 @@ import { DUPLICATE_BOOKING_SELECT, duplicateBooking, resolveLifecycleBaseline } 
  *   room checklist, so the rooms, recordings, photos, answers and findings
  *   already recorded mean the same under either. An occupied or AC visit asks
  *   other questions, and its answers would sit under the wrong ones.
- * - Here only. Nothing is sent to Jobber, whose visit keeps its own title. The
- *   type sticks anyway: the sync reads a type from the visit's title only when
- *   it first imports the visit, and never writes one on an inspection it has.
+ * - The type here only. The type sticks: the sync reads a type from the
+ *   visit's title only when it first imports the visit, and never writes one
+ *   on an inspection it has.
+ * - The titles follow it, here and in Jobber (the user, 2026-12-17, "Also
+ *   rename in Jobber", after the office's "all should renamed too including
+ *   all the titles that points out to it"). Only the kind's words change:
+ *   "Zone 2 - Move in inspection" becomes "Zone 2 - Move out inspection"
+ *   (`retitleForType`, `titleForInspectionType`).
  * - What was recorded stays as it was. Reports, the comparison and the
  *   baseline follow the new type when next read; the AI's findings stay as it
  *   wrote them until someone presses Re-run AI on a room (billed per room).
@@ -38,6 +52,14 @@ export interface RetypableInspection {
   propertywareLeaseId: string | null;
   scheduledAt: Date;
   baselineInspectionId: string | null;
+  /** The Jobber visit's title as the sync last read it, or as the console booked it. */
+  jobberVisitTitle: string | null;
+}
+
+/** A title the change of type rewrote, as it was and as it is. */
+export interface TitleChange {
+  before: string;
+  after: string;
 }
 
 /** What a change of type did besides the type, for the history. */
@@ -49,6 +71,17 @@ export interface RetypeSummary {
   baselinesMoved: Array<{ inspectionId: string; to: string | null }>;
   /** The lease's own booking of the old kind, which no longer counts as one. */
   leaseScheduleReleased: Array<{ id: string; leaseId: string; outcome: LeaseInspectionOutcome }>;
+  /** The titles here that named the old kind, now naming the new one (`retitleForType`). */
+  titles: RetitleSummary;
+}
+
+export interface RetitleSummary {
+  /** The Jobber visit's title on the inspection; sent to Jobber by the caller. */
+  visit: TitleChange | null;
+  /** The job this console booked it in (`Job.title`). */
+  job: TitleChange | null;
+  /** A booking not sent to Jobber yet: the title its Jobber job will be made with. */
+  bookings: Array<{ taskId: string } & TitleChange>;
 }
 
 /** Refuses a change of type the office may not make, before anything is read for it. */
@@ -142,6 +175,7 @@ export async function retypeInspection(
     where: { id: inspection.id },
     data: { inspectionType: to, baselineInspectionId: baselineAfter },
   });
+  const titles = await retitleForType(tx, inspection, to);
 
   /**
    * A comparison is drawn for a move-out against a move-in. One that has this
@@ -224,5 +258,67 @@ export async function retypeInspection(
     })),
     baselinesMoved,
     leaseScheduleReleased: leaseRows,
+    titles,
   };
+}
+
+/**
+ * The titles here that name the inspection's old kind, made to name its new
+ * one, inside the caller's transaction (2026-12-17).
+ *
+ * - The Jobber visit's title on the inspection: what the Schedule, the phone,
+ *   the visit card, search and the stock slips print. The caller sends it to
+ *   Jobber's visit; until Jobber has it, the sync keeps this copy
+ *   (`heldConsoleEdits`), and after, it reads it back the same.
+ * - The title of the job this console booked it in, which the job's page, its
+ *   email to the technician and search print.
+ * - A console booking not sent to Jobber yet, which makes Jobber's job under
+ *   the title it was queued with.
+ *
+ * A title naming both kinds, or neither, is left as it is
+ * (`titleForInspectionType`). Jobber's own job title is read and changed by
+ * the worker when it sends (`JOB_TITLE_EDIT`), as Jobber has it then.
+ */
+export async function retitleForType(
+  tx: Prisma.TransactionClient,
+  inspection: Pick<RetypableInspection, 'id' | 'organizationId' | 'jobId' | 'jobberVisitTitle'>,
+  to: InspectionType,
+): Promise<RetitleSummary> {
+  const organizationId = inspection.organizationId;
+  const changed = (before: string | null): TitleChange | null => {
+    const after = titleForInspectionType(before, to);
+    return before && after && after !== before ? { before, after } : null;
+  };
+
+  const visit = changed(inspection.jobberVisitTitle);
+  if (visit) await tx.inspection.update({ where: { id: inspection.id }, data: { jobberVisitTitle: visit.after } });
+
+  let job: TitleChange | null = null;
+  if (inspection.jobId) {
+    const row = await tx.job.findFirst({
+      where: { id: inspection.jobId, organizationId },
+      select: { id: true, title: true },
+    });
+    job = row ? changed(row.title) : null;
+    if (row && job) await tx.job.update({ where: { id: row.id }, data: { title: job.after } });
+  }
+
+  const bookings: RetitleSummary['bookings'] = [];
+  const waiting = await tx.jobberOutboundTask.findMany({
+    where: {
+      organizationId,
+      inspectionId: inspection.id,
+      kind: JobberOutboundKind.VISIT_CREATE,
+      status: { in: [JobberOutboundStatus.PENDING, JobberOutboundStatus.FAILED] },
+    },
+    select: { id: true, jobTitle: true },
+  });
+  for (const task of waiting) {
+    const title = changed(task.jobTitle);
+    if (!title) continue;
+    await tx.jobberOutboundTask.update({ where: { id: task.id }, data: { jobTitle: title.after } });
+    bookings.push({ taskId: task.id, ...title });
+  }
+
+  return { visit, job, bookings };
 }
