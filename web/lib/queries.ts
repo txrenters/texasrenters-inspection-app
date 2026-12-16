@@ -3089,9 +3089,11 @@ export function useAdminMutations() {
         id: string;
         reportTitle?: string | null;
         reportDate?: string | null;
+        /** A move-in made a move-out or the other way round, with the title (2026-12-16). */
+        inspectionType?: 'MOVE_IN' | 'MOVE_OUT';
         reason: string;
       }) =>
-        api<{ reportTitle: string | null; reportDate: string | null }>(
+        api<{ reportTitle: string | null; reportDate: string | null; inspectionType: string }>(
           `/api/v1/admin/inspections/${id}/report-details`,
           { method: 'PATCH', body: JSON.stringify(input) },
         ),

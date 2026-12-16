@@ -468,6 +468,12 @@ export class RemovePhotoDto {
 export class InspectionReportDetailsDto {
   @IsOptional() @IsString() @MaxLength(200) reportTitle?: string | null;
   @IsOptional() @IsString() @Matches(/^(\d{4}-\d{2}-\d{2})?$/) reportDate?: string | null;
+  /**
+   * The inspection's type, changed with its title (2026-12-16): a move-in made
+   * a move-out or the other way round. Any other type is refused by the
+   * service, in words (`assertRetypable`).
+   */
+  @IsOptional() @IsEnum(InspectionType) inspectionType?: InspectionType;
   @IsString() @MinLength(3) @MaxLength(500) reason!: string;
 }
 
