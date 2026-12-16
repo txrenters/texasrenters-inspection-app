@@ -3579,6 +3579,12 @@ enum JobberOutboundKind {
   VISIT_ASSIGN
   /// The visit's title and Details, as edited in the console.
   VISIT_EDIT
+  /// The Jobber job's title, after a move-in was made a move-out here or the
+  /// other way round (the user, 2026-12-17: "Also rename in Jobber"). The
+  /// worker reads the job's title from Jobber when it sends and swaps only the
+  /// kind's words ("Zone 2 - Move in inspection" -> "Zone 2 - Move out
+  /// inspection"), so a title the office changed in Jobber since is kept.
+  JOB_TITLE_EDIT
   /// The inspection was cancelled: the job is closed and its open visit
   /// removed, or only the visit when the job holds others.
   VISIT_CANCEL

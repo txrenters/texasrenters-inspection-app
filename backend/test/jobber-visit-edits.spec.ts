@@ -61,6 +61,7 @@ function build({
   assignment = { technician: { email: 'tech@example.com' } },
   jobberUsers = [{ id: 'jobber-user-7' }],
   otherVisitsOnJob = 0,
+  otherKindOnJob = 0,
   environment = { JOBBER_BOOKING_ENABLED: 'true' },
   response = {},
 }: {
@@ -69,6 +70,8 @@ function build({
   assignment?: { technician: { email: string } } | null;
   jobberUsers?: { id: string }[];
   otherVisitsOnJob?: number;
+  /** Inspections here on the same Jobber job still of the other move kind. */
+  otherKindOnJob?: number;
   environment?: Record<string, string | undefined>;
   response?: Record<string, unknown>;
 }) {
@@ -88,6 +91,7 @@ function build({
         id: 'inspection-1',
         ...inspection,
       }),
+      count: jest.fn().mockResolvedValue(otherKindOnJob),
     },
     inspectionAssignment: { findFirst: jest.fn().mockResolvedValue(assignment) },
     jobberVisitImport: { count: jest.fn().mockResolvedValue(otherVisitsOnJob) },
@@ -252,6 +256,114 @@ describe('pushing a console edit to Jobber', () => {
     );
   });
 
+  describe("the job's title after a change of type (2026-12-17)", () => {
+    const encodedId = { kind: 'NON_NULL', name: null, ofType: { kind: 'SCALAR', name: 'EncodedId' } };
+    /** What Jobber's schema answers about `jobEdit`, here as the mutation is believed to be. */
+    const schemaWith = (inputFields: string[]) => [
+      {
+        __type: {
+          fields: [
+            { name: 'visitEdit', args: [], type: { kind: 'OBJECT', name: 'VisitEditPayload' } },
+            {
+              name: 'jobEdit',
+              args: [
+                { name: 'jobId', type: encodedId },
+                { name: 'input', type: { kind: 'NON_NULL', name: null, ofType: { kind: 'INPUT_OBJECT', name: 'JobEditAttributes' } } },
+              ],
+              type: { kind: 'NON_NULL', name: null, ofType: { kind: 'OBJECT', name: 'JobEditPayload' } },
+            },
+          ],
+        },
+      },
+      {
+        input: { inputFields: inputFields.map((name) => ({ name })) },
+        payload: { fields: [{ name: 'job' }, { name: 'userErrors' }] },
+      },
+    ];
+    const moveOut = { inspection: { inspectionType: 'MOVE_OUT' } };
+
+    it("reads the job's title from Jobber and swaps only the kind's words, with the mutation Jobber's schema describes", async () => {
+      const { worker, request, prisma } = build({ task: editTask(JobberOutboundKind.JOB_TITLE_EDIT), ...moveOut });
+      const [root, shape] = schemaWith(['title', 'instructions']);
+      request
+        .mockResolvedValueOnce({ job: { title: 'Zone 2 - Move in inspection' } })
+        .mockResolvedValueOnce(root)
+        .mockResolvedValueOnce(shape)
+        .mockResolvedValueOnce({ jobEdit: { userErrors: [] } });
+
+      await expect(worker.run('org-1')).resolves.toMatchObject({ sent: 1 });
+      expect(request.mock.calls[0][2]).toEqual({ id: 'job-9' });
+      expect(request.mock.calls[2][1]).toContain('__type(name: "JobEditAttributes")');
+      const [, mutation, variables] = request.mock.calls[3];
+      expect(mutation).toContain('mutation EditJobTitle($jobId: EncodedId!, $input: JobEditAttributes!)');
+      expect(mutation).toContain('jobEdit(jobId: $jobId, input: $input)');
+      expect(variables).toEqual({ jobId: 'job-9', input: { title: 'Zone 2 - Move out inspection' } });
+      // Only another move kind on the same job holds it back; cancelled ones do not count.
+      expect(prisma.inspection.count.mock.calls[0][0].where).toEqual({
+        organizationId: 'org-1',
+        jobberJobId: 'job-9',
+        id: { not: 'inspection-1' },
+        status: { not: 'CANCELLED' },
+        inspectionType: { in: ['MOVE_IN', 'MOVE_OUT'], not: 'MOVE_OUT' },
+      });
+    });
+
+    it('sends nothing when the job already names the kind, or names neither', async () => {
+      for (const title of ['Zone 2 - Move out inspection', 'Unit B walkthrough']) {
+        const { worker, request } = build({ task: editTask(JobberOutboundKind.JOB_TITLE_EDIT), ...moveOut });
+        request.mockResolvedValueOnce({ job: { title } });
+        await expect(worker.run('org-1')).resolves.toMatchObject({ sent: 1 });
+        expect(request).toHaveBeenCalledTimes(1);
+      }
+    });
+
+    it('leaves the title alone while another inspection here on the job is still the other kind', async () => {
+      const { worker, request } = build({ task: editTask(JobberOutboundKind.JOB_TITLE_EDIT), ...moveOut, otherKindOnJob: 1 });
+      await expect(worker.run('org-1')).resolves.toMatchObject({ sent: 1 });
+      expect(request).not.toHaveBeenCalled();
+    });
+
+    it("never sends a guess: gives up at once, in words, when Jobber's jobEdit takes no title", async () => {
+      const { worker, request, prisma } = build({ task: editTask(JobberOutboundKind.JOB_TITLE_EDIT), ...moveOut });
+      const [root, shape] = schemaWith(['instructions']);
+      request
+        .mockResolvedValueOnce({ job: { title: 'Zone 2 - Move in inspection' } })
+        .mockResolvedValueOnce(root)
+        .mockResolvedValueOnce(shape);
+
+      await expect(worker.run('org-1')).resolves.toMatchObject({ abandoned: 1, sent: 0 });
+      expect(request).toHaveBeenCalledTimes(3);
+      expect(prisma.jobberOutboundTask.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            status: JobberOutboundStatus.ABANDONED,
+            lastError: "Jobber's job title could not be changed from here: JobEditAttributes has no title.",
+          }),
+        }),
+      );
+    });
+
+    it("gives up the same way when Jobber's schema has no jobEdit", async () => {
+      const { worker, request } = build({ task: editTask(JobberOutboundKind.JOB_TITLE_EDIT), ...moveOut });
+      request
+        .mockResolvedValueOnce({ job: { title: 'Zone 2 - Move in inspection' } })
+        .mockResolvedValueOnce({ __type: { fields: [{ name: 'visitEdit', args: [], type: { kind: 'OBJECT', name: 'X' } }] } });
+      await expect(worker.run('org-1')).resolves.toMatchObject({ abandoned: 1 });
+      expect(request).toHaveBeenCalledTimes(2);
+    });
+
+    it('retries when Jobber refuses the rename inside a 200', async () => {
+      const { worker, request } = build({ task: editTask(JobberOutboundKind.JOB_TITLE_EDIT), ...moveOut });
+      const [root, shape] = schemaWith(['title']);
+      request
+        .mockResolvedValueOnce({ job: { title: 'Zone 2 - Move in inspection' } })
+        .mockResolvedValueOnce(root)
+        .mockResolvedValueOnce(shape)
+        .mockResolvedValueOnce({ jobEdit: { userErrors: [{ message: 'Job is closed', path: [] }] } });
+      await expect(worker.run('org-1')).resolves.toMatchObject({ failed: 1 });
+    });
+  });
+
   it('holds every edit back while pushing edits is switched off', async () => {
     const { worker, prisma } = build({
       task: editTask(JobberOutboundKind.VISIT_EDIT),
@@ -265,6 +377,7 @@ describe('pushing a console edit to Jobber', () => {
         JobberOutboundKind.VISIT_ASSIGN,
         JobberOutboundKind.VISIT_EDIT,
         JobberOutboundKind.VISIT_CANCEL,
+        JobberOutboundKind.JOB_TITLE_EDIT,
       ]),
     );
   });
@@ -454,6 +567,41 @@ describe('the sync while a console edit is on its way to Jobber', () => {
     expect(outcome.rescheduled).toBe(1);
     // The technician was not changed in Jobber, so the console's still holds.
     expect(worker.applyAssignment).not.toHaveBeenCalled();
+  });
+
+  describe("a move-in made a move-out here, while Jobber's copy still says move in (2026-12-17)", () => {
+    const sameDay = {
+      id: 'inspection-1',
+      // Still to walk, so nothing past the title is asked of the sync here.
+      status: 'SCHEDULED',
+      startedAt: null,
+      scheduledAt: new Date('2026-09-16T00:00:00Z'),
+      scheduledStartAt: null,
+      scheduledEndAt: null,
+      jobberVisitDetails: 'Old details',
+      inspectionType: 'MOVE_OUT',
+    };
+    const stillMoveIn = { ...jobberCopy, title: 'Zone 2 - Move in inspection' } as unknown as JobberVisit;
+    const titleWrites = (prisma: ReturnType<typeof syncWith>['prisma']) =>
+      prisma.inspection.updateMany.mock.calls.map(([call]) => call.data).filter((data) => 'jobberVisitTitle' in data);
+
+    it('keeps the title naming the move-out it is', async () => {
+      const { worker, prisma } = syncWith([]);
+      prisma.inspection.findFirst.mockResolvedValue({ ...sameDay, jobberVisitTitle: 'Zone 2 - Move out inspection' });
+
+      await worker.applyChanges('org-1', stillMoveIn, 'inspection-1', result(), { payload: { ...stillMoveIn } });
+
+      expect(titleWrites(prisma)).toEqual([]);
+    });
+
+    it("puts the move-out's words in a title stored from Jobber before the change", async () => {
+      const { worker, prisma } = syncWith([]);
+      prisma.inspection.findFirst.mockResolvedValue({ ...sameDay, jobberVisitTitle: 'Zone 2 - Move in inspection' });
+
+      await worker.applyChanges('org-1', stillMoveIn, 'inspection-1', result(), { payload: { ...stillMoveIn } });
+
+      expect(titleWrites(prisma)).toEqual([{ jobberVisitTitle: 'Zone 2 - Move out inspection' }]);
+    });
   });
 
   it('holds nothing back while pushes are switched off, and withdraws what can never be sent', async () => {

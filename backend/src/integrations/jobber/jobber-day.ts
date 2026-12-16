@@ -10,6 +10,7 @@ import type {
   JobberVisitExtras,
   JobberVisitPendingChange,
 } from '@texasrenters/shared';
+import { titleForInspectionType } from '@texasrenters/shared';
 
 import { BUSINESS_TIME_ZONE, businessDate } from '../../common/business-day';
 import type { JobberVisit } from './jobber.schemas';
@@ -315,7 +316,9 @@ export function compareJobberDay(input: DayInput): JobberDayComparison {
         ? {
             startAt: timedStart(payload)?.toISOString() ?? null,
             technician: jobberName(payload),
-            title: payload.title ?? null,
+            // The card's name for it, saying the kind it is here: a move-in made a
+            // move-out reads "Move out" before Jobber's copy does (2026-12-17).
+            title: titleForInspectionType(payload.title ?? null, inspection.inspectionType),
             completed: Boolean(payload.completedAt),
             ...extrasOf(payload),
           }

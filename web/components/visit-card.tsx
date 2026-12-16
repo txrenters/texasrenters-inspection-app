@@ -524,6 +524,7 @@ const PUSH_LABEL: Record<NonNullable<AdminInspection['jobberPushes']>[number]['k
   VISIT_ASSIGN: 'the technician',
   VISIT_EDIT: 'the visit details',
   VISIT_CANCEL: 'the cancellation',
+  JOB_TITLE_EDIT: 'the job’s new title',
 };
 
 /** A glance at the Instructions card: "3 tasks · 2 filters to bring · tenant and access". */

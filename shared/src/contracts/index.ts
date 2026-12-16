@@ -152,3 +152,4 @@ export * from './vendor-bills-xero.js';
 export * from './jobs.js';
 export * from './search.js';
 export * from './video-storage.js';
+export * from './inspection-title.js';

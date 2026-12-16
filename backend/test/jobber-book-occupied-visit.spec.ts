@@ -210,6 +210,8 @@ describe('booking a console-created occupied inspection in Jobber', () => {
         JobberOutboundKind.VISIT_ASSIGN,
         JobberOutboundKind.VISIT_EDIT,
         JobberOutboundKind.VISIT_CANCEL,
+        // A change of type renames the Jobber job, as the visit's own title edit does.
+        JobberOutboundKind.JOB_TITLE_EDIT,
         // A reschedule request's notes write to the job as the edits do.
         JobberOutboundKind.RESCHEDULE_REQUESTED_NOTE,
         JobberOutboundKind.RESCHEDULE_DISMISSED_NOTE,

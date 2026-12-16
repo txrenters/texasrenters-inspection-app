@@ -15,8 +15,10 @@ import { PresenceService } from '../src/realtime/presence.service';
  * words (the office, 2026-12-16: "if rename it like from move in inspection to
  * move out inspection, it should also become a move out inspection not just a
  * mere title but the whole job is"). The user's decisions the same day: move-in
- * and move-out only, into each other; here only, nothing to Jobber; what was
- * recorded stays; at any stage but cancelled. Ids and names invented.
+ * and move-out only, into each other; the type here only; what was recorded
+ * stays; at any stage but cancelled. And on 2026-12-17: every title naming the
+ * old kind is renamed with its words swapped, here and in Jobber ("Also rename
+ * in Jobber"). Ids and names invented.
  */
 
 const ORG = '42000000-0000-4000-8000-000000000001';
@@ -48,6 +50,10 @@ interface World {
   comparisons?: Array<{ id: string; moveOutInspectionId: string; moveInInspectionId: string; reviewedAt: Date | null }>;
   dependants?: Array<Record<string, unknown>>;
   leaseRows?: Array<{ id: string; leaseId: string; outcome: string }>;
+  /** The console job it was booked in. */
+  job?: { id: string; title: string } | null;
+  /** A console booking of its visit not sent to Jobber yet. */
+  bookings?: Array<{ id: string; jobTitle: string | null }>;
 }
 
 function harness(row: Record<string, unknown> = {}, world: World = {}) {
@@ -66,6 +72,9 @@ function harness(row: Record<string, unknown> = {}, world: World = {}) {
     scheduledAt: new Date('2027-01-01T00:00:00.000Z'),
     baselineInspectionId: null,
     finalizedAt: null,
+    jobberVisitTitle: null,
+    jobberVisitId: null,
+    jobberJobId: null,
     ...row,
   };
   const tx = {
@@ -73,6 +82,8 @@ function harness(row: Record<string, unknown> = {}, world: World = {}) {
       findFirst: jest.fn(async ({ where }: { where: Record<string, unknown> }) => {
         if ('completedAt' in where) return world.latestMoveIn ? { id: world.latestMoveIn } : null;
         if ('jobId' in where) return world.jobSibling ?? null;
+        // `requestVisitPush` asking where Jobber has the visit.
+        if (where.id === JOB) return { jobberVisitId: inspection.jobberVisitId, jobberJobId: inspection.jobberJobId };
         return world.duplicate ?? null;
       }),
       findMany: jest.fn().mockResolvedValue(world.dependants ?? []),
@@ -88,7 +99,16 @@ function harness(row: Record<string, unknown> = {}, world: World = {}) {
     },
     inspectionFinding: { count: jest.fn().mockResolvedValue(51) },
     auditLog: { create: jest.fn().mockResolvedValue({}) },
-    jobberOutboundTask: { create: jest.fn() },
+    job: {
+      findFirst: jest.fn().mockResolvedValue(world.job ?? null),
+      update: jest.fn().mockResolvedValue({}),
+    },
+    jobberOutboundTask: {
+      create: jest.fn(),
+      findMany: jest.fn().mockResolvedValue(world.bookings ?? []),
+      update: jest.fn().mockResolvedValue({}),
+      upsert: jest.fn(async ({ create }: { create: Record<string, unknown> }) => ({ id: `task-${String(create.kind)}`, ...create })),
+    },
   };
   const prisma = {
     inspection: { findFirst: jest.fn().mockResolvedValue(inspection) },
@@ -107,7 +127,7 @@ describe('changing the type with the title', () => {
   beforeEach(() => jest.useFakeTimers({ now: new Date('2026-12-16T18:00:00.000Z'), doNotFake: ['setImmediate', 'nextTick'] }));
   afterEach(() => jest.useRealTimers());
 
-  it('makes a finished move-in a move-out, keeps what was recorded, tells Jobber nothing, and writes it all in the history', async () => {
+  it('makes a finished move-in a move-out, keeps what was recorded, and writes it all in the history', async () => {
     const { tx, events, service, audits, typeWrites } = harness(
       {},
       {
@@ -153,8 +173,9 @@ describe('changing the type with the title', () => {
       data: expect.objectContaining({ outcome: 'CANCELLED', inspectionId: null }),
     });
 
-    // Nothing is sent to Jobber, nothing recorded is touched, nothing reopens.
+    // With no title and no Jobber visit, nothing is renamed or sent; nothing recorded is touched, nothing reopens.
     expect(tx.jobberOutboundTask.create).not.toHaveBeenCalled();
+    expect(tx.jobberOutboundTask.upsert).not.toHaveBeenCalled();
     for (const [call] of tx.inspection.update.mock.calls) expect(call.data).not.toHaveProperty('status');
 
     expect(audits()).toEqual([
@@ -178,12 +199,13 @@ describe('changing the type with the title', () => {
           after: { inspectionType: 'MOVE_OUT' },
           status: 'REVIEW_REQUIRED',
           afterFinalization: false,
-          sentToJobber: false,
+          sentToJobber: [],
           findingsKept: 51,
           baseline: { before: null, after: OLDER_MOVE_IN },
           comparisonsDropped: [{ id: 'cmp-1', moveOutInspectionId: LATER_MOVE_OUT, moveInInspectionId: JOB, reviewedAt: null }],
           baselinesMoved: [{ inspectionId: LATER_MOVE_OUT, to: OLDER_MOVE_IN }],
           leaseScheduleReleased: [{ id: 'lease-row-1', leaseId: 'lease-1', outcome: 'ALREADY_BOOKED' }],
+          titles: { visit: null, job: null, bookings: [] },
         },
       }),
     ]);
@@ -288,6 +310,93 @@ describe('changing the type with the title', () => {
     expect(tx.inspectionComparison.findMany).not.toHaveBeenCalled();
     expect(audits().map((audit) => audit.action)).toEqual(['INSPECTION_REPORT_DETAILS_CHANGED']);
     expect(events.publish).not.toHaveBeenCalled();
+  });
+
+  describe('the titles that name it (2026-12-17: "Also rename in Jobber")', () => {
+    afterEach(() => delete process.env.JOBBER_PUSH_EDITS_ENABLED);
+
+    const jobberMoveIn = {
+      jobberVisitTitle: 'Zone 2 - Move in inspection',
+      jobberVisitId: 'visit-1',
+      jobberJobId: 'jobber-job-1',
+    };
+
+    it("swaps the kind's words in the visit's title and the console job's, and tells Jobber the visit's and the job's", async () => {
+      process.env.JOBBER_PUSH_EDITS_ENABLED = 'true';
+      const { tx, service, audits } = harness(
+        { ...jobberMoveIn, jobId: CONSOLE_JOB },
+        { job: { id: CONSOLE_JOB, title: 'Move-in inspection, filter change' } },
+      );
+
+      await service.updateReportDetails(office, JOB, { inspectionType: 'MOVE_OUT' as never, reason: 'It was the move-out' });
+
+      expect(tx.inspection.update).toHaveBeenCalledWith({ where: { id: JOB }, data: { jobberVisitTitle: 'Zone 2 - Move out inspection' } });
+      expect(tx.job.update).toHaveBeenCalledWith({ where: { id: CONSOLE_JOB }, data: { title: 'Move-out inspection, filter change' } });
+      // Queued for the worker, in the same transaction: the visit's title, then the job's, read from Jobber when sent.
+      expect(tx.jobberOutboundTask.upsert.mock.calls.map(([call]) => call.create)).toEqual([
+        expect.objectContaining({ inspectionId: JOB, kind: 'VISIT_EDIT', jobberVisitId: 'visit-1', jobberJobId: 'jobber-job-1' }),
+        expect.objectContaining({ inspectionId: JOB, kind: 'JOB_TITLE_EDIT', jobberVisitId: 'visit-1', jobberJobId: 'jobber-job-1' }),
+      ]);
+      expect(audits()).toEqual([
+        expect.objectContaining({
+          action: 'INSPECTION_TYPE_CHANGED',
+          metadata: expect.objectContaining({
+            sentToJobber: ['VISIT_EDIT', 'JOB_TITLE_EDIT'],
+            titles: {
+              visit: { before: 'Zone 2 - Move in inspection', after: 'Zone 2 - Move out inspection' },
+              job: { before: 'Move-in inspection, filter change', after: 'Move-out inspection, filter change' },
+              bookings: [],
+            },
+          }),
+        }),
+      ]);
+    });
+
+    it('renames here while pushing edits to Jobber is switched off, and queues nothing', async () => {
+      process.env.JOBBER_PUSH_EDITS_ENABLED = 'false';
+      const { tx, service, audits } = harness(jobberMoveIn);
+
+      await service.updateReportDetails(office, JOB, { inspectionType: 'MOVE_OUT' as never, reason: 'It was the move-out' });
+
+      expect(tx.inspection.update).toHaveBeenCalledWith({ where: { id: JOB }, data: { jobberVisitTitle: 'Zone 2 - Move out inspection' } });
+      expect(tx.jobberOutboundTask.upsert).not.toHaveBeenCalled();
+      expect(audits()[0]!.metadata).toMatchObject({ sentToJobber: [] });
+    });
+
+    it('leaves a title that names neither kind, and still asks for the Jobber job to be read', async () => {
+      process.env.JOBBER_PUSH_EDITS_ENABLED = 'true';
+      const { tx, service, audits } = harness({ ...jobberMoveIn, jobberVisitTitle: 'Unit B walkthrough' });
+
+      await service.updateReportDetails(office, JOB, { inspectionType: 'MOVE_OUT' as never, reason: 'It was the move-out' });
+
+      expect(tx.inspection.update.mock.calls.some(([call]) => 'jobberVisitTitle' in call.data)).toBe(false);
+      // The visit's title is not sent; the job's is read from Jobber and only renamed if it names the old kind.
+      expect(tx.jobberOutboundTask.upsert.mock.calls.map(([call]) => call.create.kind)).toEqual(['JOB_TITLE_EDIT']);
+      expect(audits()[0]!.metadata).toMatchObject({ sentToJobber: ['JOB_TITLE_EDIT'], titles: { visit: null } });
+    });
+
+    it('a booking not sent to Jobber yet makes its job under the new title', async () => {
+      const { tx, service, audits } = harness(
+        { jobberVisitTitle: 'Move-in inspection' },
+        { bookings: [{ id: 'booking-1', jobTitle: 'Move-in inspection' }] },
+      );
+
+      await service.updateReportDetails(office, JOB, { inspectionType: 'MOVE_OUT' as never, reason: 'It is the move-out' });
+
+      expect(tx.jobberOutboundTask.findMany.mock.calls[0]![0].where).toEqual({
+        organizationId: ORG,
+        inspectionId: JOB,
+        kind: 'VISIT_CREATE',
+        status: { in: ['PENDING', 'FAILED'] },
+      });
+      expect(tx.jobberOutboundTask.update).toHaveBeenCalledWith({ where: { id: 'booking-1' }, data: { jobTitle: 'Move-out inspection' } });
+      expect(tx.inspection.update).toHaveBeenCalledWith({ where: { id: JOB }, data: { jobberVisitTitle: 'Move-out inspection' } });
+      // No visit in Jobber yet: the booking carries both titles, so no edit is queued.
+      expect(tx.jobberOutboundTask.upsert).not.toHaveBeenCalled();
+      expect(audits()[0]!.metadata).toMatchObject({
+        titles: { bookings: [{ taskId: 'booking-1', before: 'Move-in inspection', after: 'Move-out inspection' }] },
+      });
+    });
   });
 
   it('takes the type in the body, and only a known one', async () => {

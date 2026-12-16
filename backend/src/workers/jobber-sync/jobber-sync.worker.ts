@@ -13,7 +13,12 @@ import {
   TbpStopStatus,
 } from '@prisma/client';
 import { InspectionType } from '@prisma/client';
-import { managementPlanExcludesHvac, NOTHING_FROM_APP_REASON, withoutVisitServices } from '@texasrenters/shared';
+import {
+  managementPlanExcludesHvac,
+  NOTHING_FROM_APP_REASON,
+  titleForInspectionType,
+  withoutVisitServices,
+} from '@texasrenters/shared';
 
 import {
   insertInspection,
@@ -1317,13 +1322,24 @@ export class JobberSyncWorker {
   private async applyVisitText(
     organizationId: string,
     visit: JobberVisit,
-    inspection: { id: string; jobberVisitTitle: string | null; jobberVisitDetails: string | null },
+    inspection: {
+      id: string;
+      jobberVisitTitle: string | null;
+      jobberVisitDetails: string | null;
+      inspectionType: InspectionType;
+    },
     /** A visit's second job: its services are answered on the first (`withoutVisitServices`). */
     options: { withoutServices?: boolean } = {},
   ) {
     const data: { jobberVisitTitle?: string | null; jobberVisitDetails?: string | null } = {};
-    if (visit.title !== undefined && (visit.title ?? null) !== inspection.jobberVisitTitle)
-      data.jobberVisitTitle = visit.title ?? null;
+    /**
+     * Named for the kind it is here (2026-12-17). A move-in made a move-out in
+     * the console keeps "Move out" in its title when Jobber's copy still says
+     * "Move in" -- a rename Jobber refused, or one not sent while pushing edits
+     * is off -- as every title of it does (`titleForInspectionType`).
+     */
+    const title = titleForInspectionType(visit.title ?? null, inspection.inspectionType);
+    if (visit.title !== undefined && title !== inspection.jobberVisitTitle) data.jobberVisitTitle = title;
     if (visit.instructions !== undefined) {
       const text = visitDetailsText(visit.instructions);
       const details = options.withoutServices ? withoutVisitServices(text) : text;

@@ -1,11 +1,18 @@
 import { randomBytes } from 'node:crypto';
 
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { isTbpZone, tenancyZoneLabel, zoneNumberOf, type VisitServicesReport } from '@texasrenters/shared';
+import {
+  isTbpZone,
+  tenancyZoneLabel,
+  titleForInspectionType,
+  zoneNumberOf,
+  type VisitServicesReport,
+} from '@texasrenters/shared';
 import {
   InspectionAreaCompletionStatus,
   InspectionSource,
   InspectionStatus,
+  InspectionType,
   JobberOutboundKind,
   JobberOutboundStatus,
   JobberVisitImportStatus,
@@ -20,6 +27,7 @@ import { JobberClient } from '../../integrations/jobber/jobber.client';
 import { jobberUserIdForEmail, linkedJobberProperty } from '../../integrations/jobber/jobber.booking';
 import { getJobberConfig } from '../../integrations/jobber/jobber.config';
 import { JobberError } from '../../integrations/jobber/jobber.errors';
+import { JOB_TITLE_QUERY, jobEditMutation } from '../../integrations/jobber/jobber.job-title';
 import { VISIT_EDIT_KINDS } from '../../integrations/jobber/jobber.outbound';
 import { rescheduleDismissedNote, rescheduleRequestedNote } from '../../integrations/jobber/jobber.reschedule-note';
 import { jobberServicesNote } from '../../integrations/jobber/jobber.services-note';
@@ -50,6 +58,8 @@ const BATCH_SIZE = 25;
 const PERMANENT_FAILURES = new Set([
   'JOBBER_BOOKING_CANCELLED',
   'JOBBER_EDIT_INSPECTION_MISSING',
+  // Jobber's schema has no rename of a job this app can send: asking again changes nothing.
+  'JOBBER_JOB_EDIT_UNAVAILABLE',
   'JOBBER_NOTE_UNSENDABLE',
   'JOBBER_TBP_ZONE_NOT_IN_PACKAGE',
 ]);
@@ -380,6 +390,7 @@ export class JobberOutboundWorker {
     if (task.kind === JobberOutboundKind.VISIT_RESCHEDULE) return this.pushSchedule(organizationId, inspectionTask);
     if (task.kind === JobberOutboundKind.VISIT_ASSIGN) return this.pushAssignment(organizationId, inspectionTask);
     if (task.kind === JobberOutboundKind.VISIT_EDIT) return this.pushVisitText(organizationId, inspectionTask);
+    if (task.kind === JobberOutboundKind.JOB_TITLE_EDIT) return this.pushJobTitle(organizationId, inspectionTask);
     if (task.kind === JobberOutboundKind.VISIT_CANCEL) return this.pushCancellation(organizationId, inspectionTask);
 
     // Only a completion reaches here, and a completion without a visit id is a
@@ -1053,6 +1064,51 @@ export class JobberOutboundWorker {
       },
     });
     this.assertNoUserErrors(response.visitEdit);
+  }
+
+  /**
+   * Renames the visit's Jobber job to name the kind its inspection is now: a
+   * move-in made a move-out here, or back (the user, 2026-12-17: "Also rename
+   * in Jobber").
+   *
+   * The title is read from Jobber when this is sent and only the kind's words
+   * are swapped ("Zone 2 - Move in inspection" -> "Zone 2 - Move out
+   * inspection"), so whatever else the office has written on the job stays.
+   * Nothing is sent when the title already names the right kind, names both or
+   * neither, or when another inspection here on the same job is still the
+   * other kind -- the title names that one too.
+   */
+  private async pushJobTitle(organizationId: string, task: { inspectionId: string; jobberJobId: string | null }) {
+    if (!task.jobberJobId)
+      throw new JobberError('This change has no Jobber job to apply to.', 'JOBBER_TASK_MISSING_JOB', 500);
+    const jobberJobId = task.jobberJobId;
+    const inspection = await this.editedInspection(organizationId, task.inspectionId, { inspectionType: true });
+    const otherKindOnJob = await this.prisma.inspection.count({
+      where: {
+        organizationId,
+        jobberJobId,
+        id: { not: task.inspectionId },
+        status: { not: InspectionStatus.CANCELLED },
+        inspectionType: { in: [InspectionType.MOVE_IN, InspectionType.MOVE_OUT], not: inspection.inspectionType },
+      },
+    });
+    if (otherKindOnJob) return;
+
+    const read = await this.client.request<{ job: { title: string | null } | null }>(organizationId, JOB_TITLE_QUERY, {
+      id: jobberJobId,
+    });
+    const before = read.job?.title ?? null;
+    const after = titleForInspectionType(before, inspection.inspectionType);
+    if (!before || !after || after === before) return;
+
+    const mutation = await jobEditMutation((query, variables = {}) =>
+      this.client.request(organizationId, query, variables),
+    );
+    const response = await this.client.request<{ jobEdit: JobberUserErrors }>(organizationId, mutation, {
+      jobId: jobberJobId,
+      input: { title: after },
+    });
+    this.assertNoUserErrors(response.jobEdit);
   }
 
   /**
