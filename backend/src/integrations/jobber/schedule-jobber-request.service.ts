@@ -10,6 +10,7 @@ import {
 import type { AuthenticatedUser } from '../../common/auth';
 import { ApplicationError } from '../../common/errors';
 import { PrismaService } from '../../common/prisma.service';
+import { jobberPropertyForNewHome } from './jobber-client-create';
 import { jobberUserIdForEmail, linkedJobberProperty } from './jobber.booking';
 import { JobberClient } from './jobber.client';
 import { getJobberConfig } from './jobber.config';
@@ -76,10 +77,15 @@ export class ScheduleJobberRequestService {
       select: { id: true },
     });
     if (!building) throw new ApplicationError(404, 'PROPERTY_NOT_FOUND', 'That property is not one of yours.');
-    const link = await linkedJobberProperty(this.prisma, organizationId, {
+    let link = await linkedJobberProperty(this.prisma, organizationId, {
       buildingId: building.id,
       unitId: input.propertywareUnitId,
     });
+    // A home Jobber does not have yet (2026-12-17): found there or made there, and linked. A unit is not.
+    if (link.status === 'NOT_LINKED' && !input.propertywareUnitId) {
+      const made = await jobberPropertyForNewHome(this.prisma, this.client, user, building.id);
+      if (made) link = { status: 'LINKED', ...made };
+    }
     if (link.status !== 'LINKED')
       throw new ApplicationError(
         422,

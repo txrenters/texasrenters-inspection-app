@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 import { UserRole } from '@texasrenters/shared';
 
 import type { AuthenticatedUser } from '../src/common/auth';
+import * as clientCreate from '../src/integrations/jobber/jobber-client-create';
 import * as booking from '../src/integrations/jobber/jobber.booking';
 import { REQUEST_CREATE_MUTATION } from '../src/integrations/jobber/jobber.queries';
 import { ScheduleJobberRequestService } from '../src/integrations/jobber/schedule-jobber-request.service';
@@ -15,6 +16,8 @@ import { ScheduleJobberRequestService } from '../src/integrations/jobber/schedul
  */
 
 jest.mock('../src/integrations/jobber/jobber.booking');
+jest.mock('../src/integrations/jobber/jobber-client-create');
+const newHome = clientCreate.jobberPropertyForNewHome as jest.Mock;
 const linked = booking.linkedJobberProperty as jest.Mock;
 const jobberUser = booking.jobberUserIdForEmail as jest.Mock;
 
@@ -95,6 +98,28 @@ function setup({ existing = null as Record<string, unknown> | null, jobber = und
   const sent = () => client.request.mock.calls.filter((call) => call[1] === REQUEST_CREATE_MUTATION).map((call) => call[2]!.input);
   return { service, prisma, client, sent };
 }
+
+describe('a request for a home Jobber does not have yet (2026-12-17)', () => {
+  it('is sent against the property found or made for it, and its client', async () => {
+    switches();
+    const { service, sent, prisma, client } = setup();
+    linked.mockResolvedValue({ status: 'NOT_LINKED' });
+    newHome.mockResolvedValue({ jobberPropertyId: 'prop-new', address: null });
+    expect(await service.create(user(), body())).toEqual({ jobberRequestId: 'request-1' });
+    expect(newHome).toHaveBeenCalledWith(prisma, client, expect.objectContaining({ organizationId: ORG }), BUILDING);
+    expect(sent()[0]).toMatchObject({ propertyId: 'prop-new', clientId: 'client-1' });
+    expect(prisma.jobberPropertyLink.findFirst.mock.calls[0][0].where).toMatchObject({ jobberPropertyId: 'prop-new' });
+  });
+
+  it('is refused as before where nothing was found or made', async () => {
+    switches();
+    const { service, sent } = setup();
+    linked.mockResolvedValue({ status: 'NOT_LINKED' });
+    newHome.mockResolvedValue(null);
+    await expect(service.create(user(), body())).rejects.toMatchObject({ code: 'JOBBER_PROPERTY_NOT_LINKED' });
+    expect(sent()).toHaveLength(0);
+  });
+});
 
 describe('a request made in Jobber from the Schedule', () => {
   it('needs only the client: no title, no instructions, nobody on it -- one call to Jobber', async () => {

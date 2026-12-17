@@ -490,6 +490,7 @@ model Organization {
   scheduleItemPhotos   ScheduleItemPhoto[]
   scheduleJobberJobs   ScheduleJobberJob[]
   scheduleJobberRequests ScheduleJobberRequest[]
+  jobberClientCreations JobberClientCreation[]
   jobberOutboundTasks  JobberOutboundTask[]
   workOrderImports     WorkOrderImport[]
   workOrderTriages     WorkOrderTriage[]
@@ -7564,4 +7565,27 @@ model AppClient {
 
   @@unique([organizationId, requestKey])
   @@index([organizationId, name])
+}
+
+/// A Jobber client and property made for a Propertyware home Jobber did not have (the office,
+/// 2026-12-17: "what if we get the address in PW then auto create ... a new client if it is NTM").
+/// One row a home, claimed before Jobber is asked: a home is made there once. The client's id is
+/// written the moment Jobber gives it, before the property is asked for, so a failure between the
+/// two is finished on the next press with that same client. See `jobber-client-create.ts`.
+model JobberClientCreation {
+  id                     String                  @id @default(uuid()) @db.Uuid
+  organizationId         String                  @db.Uuid
+  propertywareBuildingId String                  @db.Uuid
+  status                 ScheduleJobberJobStatus @default(SENDING)
+  jobberClientId         String?
+  jobberPropertyId       String?
+  /// Sanitized. Never the provider body.
+  lastError              String?
+  requestedById          String?                 @db.Uuid
+  createdAt              DateTime                @default(now())
+  updatedAt              DateTime                @updatedAt
+  organization           Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, propertywareBuildingId])
+  @@index([organizationId, createdAt])
 }

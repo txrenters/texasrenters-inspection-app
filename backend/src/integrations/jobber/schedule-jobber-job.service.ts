@@ -14,6 +14,7 @@ import type { AuthenticatedUser } from '../../common/auth';
 import { ApplicationError } from '../../common/errors';
 import { PrismaService } from '../../common/prisma.service';
 import { JobberSyncWorker } from '../../workers/jobber-sync/jobber-sync.worker';
+import { jobberPropertyForNewHome } from './jobber-client-create';
 import { jobberUserIdForEmail, linkedJobberProperty } from './jobber.booking';
 import { JobberClient } from './jobber.client';
 import { getJobberConfig } from './jobber.config';
@@ -164,18 +165,12 @@ export class ScheduleJobberJobService {
       select: { id: true },
     });
     if (!building) throw new ApplicationError(404, 'PROPERTY_NOT_FOUND', 'That property is not one of yours.');
-    const link = await linkedJobberProperty(this.prisma, organizationId, {
+    let link = await linkedJobberProperty(this.prisma, organizationId, {
       buildingId: building.id,
       unitId: input.propertywareUnitId,
     });
-    if (link.status !== 'LINKED')
-      throw new ApplicationError(
-        422,
-        link.status === 'AMBIGUOUS' ? 'JOBBER_PROPERTY_AMBIGUOUS' : 'JOBBER_PROPERTY_NOT_LINKED',
-        link.status === 'AMBIGUOUS'
-          ? 'This property is linked to more than one Jobber property. Make the job in Jobber.'
-          : 'This property is not linked to a property in Jobber yet. Make the job in Jobber, or link it first.',
-      );
+    if (link.status === 'AMBIGUOUS')
+      throw new ApplicationError(422, 'JOBBER_PROPERTY_AMBIGUOUS', 'This property is linked to more than one Jobber property. Make the job in Jobber.');
     const lines = await this.pricedLines(organizationId, input);
     const named = scheduleJobberJobTitle(input.title, lines.map((line) => line.name));
     /*
@@ -191,6 +186,23 @@ export class ScheduleJobberJobService {
         422,
         'SCHEDULE_JOBBER_JOB_KIND_UNCLEAR',
         'The title or the line items name a different kind of inspection than the one chosen. Change the title, or the kind.',
+      );
+
+    /*
+     * A home Jobber does not have yet (2026-12-17): found there or made there,
+     * and linked. Last of all, once nothing else can refuse the job, so a
+     * client is not made in Jobber for a job that was never going to be sent.
+     * A unit is not: links for a building's other units say nothing about it.
+     */
+    if (link.status === 'NOT_LINKED' && !input.propertywareUnitId) {
+      const made = await jobberPropertyForNewHome(this.prisma, this.client, user, building.id);
+      if (made) link = { status: 'LINKED', ...made };
+    }
+    if (link.status !== 'LINKED')
+      throw new ApplicationError(
+        422,
+        'JOBBER_PROPERTY_NOT_LINKED',
+        'This property is not linked to a property in Jobber yet. Make the job in Jobber, or link it first.',
       );
 
     const row = await this.claim(user, input);
