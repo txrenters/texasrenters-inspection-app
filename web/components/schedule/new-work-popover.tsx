@@ -47,6 +47,7 @@ import { usePendingWorkOrder } from '@/lib/pending-work-order';
 import { useScheduleEdits } from '@/lib/jobber-visit-changes';
 import { propertyOptionLabel } from '@/lib/property-label';
 import { api } from '@/lib/api';
+import { useCreateFromJobberAddress, useJobberAddresses } from '@/lib/clients';
 import { keys, usePropertyOptions, useUnits, useWorkOrderOptions } from '@/lib/queries';
 import { useDraftPlace } from '@/lib/schedule-draft';
 import { useCreateScheduleItem, useScheduleAssignees } from '@/lib/schedule-items';
@@ -60,7 +61,7 @@ import {
 } from '@/lib/schedule-jobber-jobs';
 import { useDebouncedValue } from '@/lib/use-debounced-value';
 
-import { NewClientFlow } from './new-client';
+import { AddClientDialog, NewClientFlow } from './new-client';
 import { cn } from '@/lib/utils';
 
 import { COMING_NEXT } from './edit-visit-dialog';
@@ -756,6 +757,9 @@ function JobForm({
   );
 }
 
+/** A choice in the search that is an address saved in Jobber, not a place here yet. */
+const FROM_JOBBER = 'jobber:';
+
 /** Jobber's "Search client or address": this app's properties, by name, address or city, read a page at a time. */
 function ClientPicker({
   id,
@@ -779,8 +783,15 @@ function ClientPicker({
   canCreate?: boolean;
 }) {
   const [search, setSearch] = useState('');
-  const [creating, setCreating] = useState(false);
+  // The window to make an address in, and what was typed in the search when it was asked for.
+  const [creating, setCreating] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
   const properties = usePropertyOptions('', search);
+  // Addresses saved in Jobber that are not a place here yet (2026-12-17): this app's copy, not Jobber.
+  const jobber = useJobberAddresses(search, canCreate);
+  const fromJobber = useCreateFromJobberAddress();
+  // One key a choice: the same Jobber address chosen twice makes one place.
+  const [jobberKeys] = useState(() => new Map<string, string>());
   const records = useMemo(() => properties.data?.pages.flatMap((page) => page.items ?? []) ?? [], [properties.data?.pages]);
   const options = useMemo(
     () =>
@@ -788,30 +799,80 @@ function ClientPicker({
         value: item.id,
         label: propertyOptionLabel(item.name, propertyAddress(item)),
         searchText: [item.addressLine1, item.addressLine2, item.city, item.state, item.postalCode].filter(Boolean).join(' '),
-        badge: isClientProperty(item) ? 'Client' : undefined,
+        badge: isClientProperty(item) ? (item.appClientId ? 'Client' : 'Address') : undefined,
       })),
     [records],
   );
+  const jobberOptions = useMemo(
+    () =>
+      (Array.isArray(jobber.data) ? jobber.data : []).map((item) => ({
+        value: `${FROM_JOBBER}${item.jobberPropertyId}`,
+        label: item.clientName && item.clientName !== item.address ? `${item.clientName} · ${item.address}` : item.address,
+        badge: 'Jobber',
+      })),
+    [jobber.data],
+  );
+  const choose = (next: string) => {
+    if (!next.startsWith(FROM_JOBBER)) {
+      onChange(next, records.find((item) => item.id === next) ?? null);
+      return;
+    }
+    const jobberPropertyId = next.slice(FROM_JOBBER.length);
+    if (!jobberKeys.has(jobberPropertyId)) jobberKeys.set(jobberPropertyId, crypto.randomUUID());
+    fromJobber.mutate(
+      { requestKey: jobberKeys.get(jobberPropertyId)!, jobberPropertyId },
+      {
+        onSuccess: (made) => {
+          onChange(made.property.id, made.property);
+          if (!made.onMap) toast.warning('The address could not be found for the map yet', { description: 'It is saved, and looked up again every hour.' });
+        },
+        onError: (error) => toast.error('That Jobber address could not be added', { description: error.message }),
+      },
+    );
+  };
+  // An address made here with no client yet: "+ Add client" under it.
+  const clientless = canCreate && selected && isClientProperty(selected) && !selected.appClientId ? selected : null;
   return (
     <>
       <SearchableSelect
       ariaLabel={ariaLabel}
       clearLabel={clearLabel}
-      footerAction={canCreate ? { label: 'Create client or address', onSelect: () => setCreating(true) } : undefined}
+      footerAction={canCreate ? { label: 'Create client or address', onSelect: setCreating } : undefined}
       hasMore={Boolean(properties.hasNextPage)}
       id={id}
       loadingMore={properties.isFetchingNextPage}
-      onChange={(next) => onChange(next, records.find((item) => item.id === next) ?? null)}
+      onChange={choose}
       onLoadMore={() => void properties.fetchNextPage()}
       onSearch={setSearch}
-      options={options}
+      options={jobberOptions.length ? [...options, ...jobberOptions] : options}
       optionsLabel="Property options"
       placeholder={placeholder}
       searchPlaceholder="Search name, address, or city…"
       selectedOption={selected ? { value: selected.id, label: propertyOptionLabel(selected.name, propertyAddress(selected)) } : undefined}
       value={value}
     />
-      {canCreate ? <NewClientFlow onClose={() => setCreating(false)} onCreated={(property) => onChange(property.id, property)} open={creating} /> : null}
+      {fromJobber.isPending ? (
+        <p className="text-muted-foreground text-xs" role="status">
+          Adding the Jobber address…
+        </p>
+      ) : null}
+      {clientless ? (
+        <Button className="h-7 px-2 text-xs" onClick={() => setAdding(true)} size="sm" type="button" variant="outline">
+          <PlusIcon className="size-3.5" />
+          Add client
+        </Button>
+      ) : null}
+      {canCreate ? (
+        <NewClientFlow
+          onClose={() => setCreating(null)}
+          onCreated={(property) => onChange(property.id, property)}
+          open={creating !== null}
+          typed={creating ?? ''}
+        />
+      ) : null}
+      {clientless ? (
+        <AddClientDialog onAdded={(property) => onChange(property.id, property)} onClose={() => setAdding(false)} open={adding} property={clientless} />
+      ) : null}
     </>
   );
 }

@@ -1,15 +1,20 @@
-import { Prisma } from '@prisma/client';
+import { JobberLinkStatus, JobberRecordKind, Prisma } from '@prisma/client';
 import {
   CLIENT_ADDRESSES_PER_DAY,
   CLIENT_PROPERTY_SOURCE_SYSTEM,
+  addClientSchema,
+  clientAddressSchema,
   clientDisplayName,
   geocodableAddress,
+  jobberAddressSchema,
+  namesClient,
   newClientAddressSchema,
   newClientSchema,
   type AppClient,
   type AppClientContact,
   type AppClientSummary,
   type CreatedClientProperty,
+  type JobberAddressOption,
 } from '@texasrenters/shared';
 import type { z } from 'zod';
 
@@ -66,6 +71,7 @@ const PROPERTY_SELECT = {
   state: true,
   postalCode: true,
   sourceSystem: true,
+  appClientId: true,
   isActive: true,
   lastSyncedAt: true,
   latitude: true,
@@ -73,7 +79,7 @@ const PROPERTY_SELECT = {
 } satisfies Prisma.PropertywareBuildingSelect;
 type PropertyRow = Prisma.PropertywareBuildingGetPayload<{ select: typeof PROPERTY_SELECT }>;
 
-function created(row: PropertyRow, client: { id: string; name: string }): CreatedClientProperty {
+function created(row: PropertyRow, client: { id: string; name: string } | null): CreatedClientProperty {
   return {
     client,
     property: {
@@ -86,6 +92,7 @@ function created(row: PropertyRow, client: { id: string; name: string }): Create
       state: row.state,
       postalCode: row.postalCode,
       sourceSystem: row.sourceSystem,
+      appClientId: row.appClientId,
       isActive: row.isActive,
       lastSyncedAt: row.lastSyncedAt.toISOString(),
       portfolio: null,
@@ -114,7 +121,7 @@ async function alreadySaved(prisma: PrismaService, organizationId: string, reque
     where: { organizationId, sourceSystem: CLIENT_PROPERTY_SOURCE_SYSTEM, externalId: externalIdOf(requestKey) },
     select: PROPERTY_SELECT,
   });
-  return row?.appClient ? created(row, row.appClient) : null;
+  return row ? created(row, row.appClient) : null;
 }
 
 /**
@@ -125,9 +132,10 @@ async function alreadySaved(prisma: PrismaService, organizationId: string, reque
  * for it would be two cards for one door in every search, and a second lookup.
  * The message names the one that is there, so it can be chosen instead.
  */
-async function refuseDuplicateOrTooMany(prisma: PrismaService, organizationId: string, address: Address) {
+/** The active place this organization already has at a street and ZIP, if any. */
+function sameAddress<S extends Prisma.PropertywareBuildingSelect>(prisma: PrismaService, organizationId: string, address: Address, select: S) {
   const zip = address.postalCode.split('-')[0]!;
-  const same = await prisma.propertywareBuilding.findFirst({
+  return prisma.propertywareBuilding.findFirst({
     where: {
       organizationId,
       isActive: true,
@@ -135,8 +143,12 @@ async function refuseDuplicateOrTooMany(prisma: PrismaService, organizationId: s
       postalCode: { startsWith: zip },
       ...(address.street2 ? { addressLine2: { equals: address.street2, mode: 'insensitive' } } : {}),
     },
-    select: { name: true },
+    select,
   });
+}
+
+async function refuseDuplicateOrTooMany(prisma: PrismaService, organizationId: string, address: Address) {
+  const same = await sameAddress(prisma, organizationId, address, { name: true });
   if (same)
     throw new ApplicationError(
       409,
@@ -159,7 +171,7 @@ async function refuseDuplicateOrTooMany(prisma: PrismaService, organizationId: s
 }
 
 /** The row for an address, placed where the geocoder put it, or unplaced for the hourly pass. */
-async function addressRow(organizationId: string, clientName: string, requestKey: string, address: Address, geocode: Geocode) {
+async function addressRow(organizationId: string, clientName: string | null, requestKey: string, address: Address, geocode: Geocode) {
   const parts = { addressLine1: address.street1, city: address.city, state: address.state, postalCode: address.postalCode };
   const asked = geocodableAddress(parts);
   // A geocoder that fails is no reason to lose what was typed: the place is saved without a pin.
@@ -168,7 +180,8 @@ async function addressRow(organizationId: string, clientName: string, requestKey
     organizationId,
     sourceSystem: CLIENT_PROPERTY_SOURCE_SYSTEM,
     externalId: externalIdOf(requestKey),
-    name: clientName,
+    // An address with no client is named by its street, as a home from Propertyware is.
+    name: clientName ?? address.street1,
     ...parts,
     addressLine2: address.street2 || null,
     country: address.country || null,
@@ -186,6 +199,32 @@ async function addressRow(organizationId: string, clientName: string, requestKey
   } satisfies Prisma.PropertywareBuildingUncheckedCreateInput;
 }
 
+type ClientFields = Omit<z.output<typeof addClientSchema>, 'requestKey'> & { requestKey: string };
+
+/** A client's row, from the fields "New client" and "+ Add client" share. */
+function clientRow(user: Who, input: ClientFields, name: string) {
+  return {
+    organizationId: user.organizationId,
+    requestKey: input.requestKey,
+    title: input.title,
+    firstName: input.firstName || null,
+    lastName: input.lastName || null,
+    companyName: input.companyName || null,
+    name,
+    phone: input.phone || null,
+    email: input.email || null,
+    leadSource: input.leadSource || null,
+    contacts: input.contacts.map((contact) => ({
+      name: contact.name || null,
+      phone: contact.phone || null,
+      email: contact.email || null,
+    })),
+    billingAddress: input.billingAddress ?? Prisma.DbNull,
+    createdById: user.id,
+    createdByName: user.displayName,
+  } satisfies Prisma.AppClientUncheckedCreateInput;
+}
+
 const twice = (error: unknown) => error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
 
 /** "New client": the client and the first address, written together or not at all. */
@@ -197,33 +236,13 @@ export async function createClientWithAddress(prisma: PrismaService, user: Who, 
   if (before) return before;
   await refuseDuplicateOrTooMany(prisma, user.organizationId, input.address);
 
-  const name = clientDisplayName(input);
+  // "It is like finding a address first ... then we can add client": with no name, the address alone.
+  const name = namesClient(input) ? clientDisplayName(input) : null;
   const row = await addressRow(user.organizationId, name, input.requestKey, input.address, geocode);
   try {
+    if (!name) return created(await prisma.propertywareBuilding.create({ data: row, select: PROPERTY_SELECT }), null);
     return await prisma.$transaction(async (tx) => {
-      const client = await tx.appClient.create({
-        data: {
-          organizationId: user.organizationId,
-          requestKey: input.requestKey,
-          title: input.title,
-          firstName: input.firstName || null,
-          lastName: input.lastName || null,
-          companyName: input.companyName || null,
-          name,
-          phone: input.phone || null,
-          email: input.email || null,
-          leadSource: input.leadSource || null,
-          contacts: input.contacts.map((contact) => ({
-            name: contact.name || null,
-            phone: contact.phone || null,
-            email: contact.email || null,
-          })),
-          billingAddress: input.billingAddress ?? Prisma.DbNull,
-          createdById: user.id,
-          createdByName: user.displayName,
-        },
-        select: { id: true, name: true },
-      });
+      const client = await tx.appClient.create({ data: clientRow(user, input, name), select: { id: true, name: true } });
       const building = await tx.propertywareBuilding.create({ data: { ...row, appClientId: client.id }, select: PROPERTY_SELECT });
       return created(building, client);
     });
@@ -352,4 +371,156 @@ export async function clientOfProperty(prisma: PrismaService, organizationId: st
     contacts: contactsOf(row.contacts),
     billingAddress: billingOf(row.billingAddress),
   };
+}
+
+/**
+ * "+ Add client": a client for an address made here that has none yet.
+ *
+ * Only an address of this app's own source, found within the caller's
+ * organization: a home from Propertyware has its owner and its tenants from
+ * Propertyware, and is not given a client here. The address takes the
+ * client's name, as one made with its client has it. Nothing is looked up:
+ * the address and its pin do not change.
+ */
+export async function addClientToAddress(prisma: PrismaService, user: Who, buildingId: string, body: unknown): Promise<CreatedClientProperty> {
+  const parsed = addClientSchema.safeParse(body ?? {});
+  if (!parsed.success) invalid('CLIENT_INVALID', parsed.error);
+  const input = parsed.data;
+  const place = await prisma.propertywareBuilding.findFirst({
+    where: { id: buildingId, organizationId: user.organizationId, sourceSystem: CLIENT_PROPERTY_SOURCE_SYSTEM },
+    select: PROPERTY_SELECT,
+  });
+  if (!place) throw new ApplicationError(404, 'CLIENT_ADDRESS_NOT_FOUND', 'That address was not found among the ones made here.');
+  if (place.appClient) {
+    // The same form saved twice is answered with what the first made; another form is refused.
+    const mine = await prisma.appClient.findFirst({
+      where: { id: place.appClient.id, organizationId: user.organizationId, requestKey: input.requestKey },
+      select: { id: true },
+    });
+    if (mine) return created(place, place.appClient);
+    throw new ApplicationError(409, 'CLIENT_ADDRESS_HAS_CLIENT', `That address already has a client: ${place.appClient.name}.`);
+  }
+  const name = clientDisplayName(input);
+  return prisma.$transaction(async (tx) => {
+    const client = await tx.appClient.create({ data: clientRow(user, input, name), select: { id: true, name: true } });
+    // Only while it still has none: two people adding one at once make one client, and the other is told.
+    const taken = await tx.propertywareBuilding.updateMany({
+      where: { id: place.id, organizationId: user.organizationId, appClientId: null },
+      data: { appClientId: client.id, name },
+    });
+    if (!taken.count) throw new ApplicationError(409, 'CLIENT_ADDRESS_HAS_CLIENT', 'That address was just given a client by somebody else.');
+    return created({ ...place, name, appClientId: client.id, appClient: client }, client);
+  });
+}
+
+const text = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : null);
+const part = (value: Prisma.JsonValue | undefined, key: string): Prisma.JsonValue | undefined =>
+  value && typeof value === 'object' && !Array.isArray(value) ? value[key] : undefined;
+
+/**
+ * Addresses the office saved in Jobber that are not a place here yet, for the
+ * Schedule's search (2026-12-17: "jobber has a list of address").
+ *
+ * Read from this app's stored copy of Jobber's properties (`JobberRecord`),
+ * so the search asks Jobber nothing. One already tied to a place here
+ * (`JobberPropertyLink`, LINKED) is left out: the place itself is in the
+ * search. Eight at most, and nothing for less than three characters.
+ */
+export async function listJobberAddresses(prisma: PrismaService, organizationId: string, search: string | undefined): Promise<JobberAddressOption[]> {
+  const term = search?.trim().slice(0, 100) ?? '';
+  if (term.length < 3) return [];
+  const rows = await prisma.jobberRecord.findMany({
+    where: {
+      organizationId,
+      kind: JobberRecordKind.PROPERTY,
+      deletedInJobberAt: null,
+      address: { contains: term, mode: 'insensitive' },
+    },
+    orderBy: { address: 'asc' },
+    take: 24,
+    select: { jobberId: true, address: true, payload: true },
+  });
+  if (!rows.length) return [];
+  const linked = await prisma.jobberPropertyLink.findMany({
+    where: { organizationId, status: JobberLinkStatus.LINKED, jobberPropertyId: { in: rows.map((row) => row.jobberId) } },
+    select: { jobberPropertyId: true },
+  });
+  const here = new Set(linked.map((link) => link.jobberPropertyId));
+  return rows
+    .filter((row) => !here.has(row.jobberId) && row.address)
+    .slice(0, 8)
+    .map((row) => ({ jobberPropertyId: row.jobberId, clientName: text(part(part(row.payload, 'client'), 'name')), address: row.address! }));
+}
+
+/**
+ * An address saved in Jobber, chosen in the search: made a place here, with
+ * its Jobber client's name as its client.
+ *
+ * Read from the stored copy; Jobber is asked nothing and told nothing. Where
+ * this organization already has a place at that street and ZIP, that place is
+ * the answer and nothing is written or looked up. A client of the same name
+ * made here before is the client: one Jobber client's several addresses are
+ * one client here too.
+ */
+export async function createFromJobberAddress(prisma: PrismaService, user: Who, body: unknown, geocode: Geocode): Promise<CreatedClientProperty> {
+  const parsed = jobberAddressSchema.safeParse(body ?? {});
+  if (!parsed.success) invalid('JOBBER_ADDRESS_INVALID', parsed.error);
+  const input = parsed.data;
+  const record = await prisma.jobberRecord.findFirst({
+    where: { organizationId: user.organizationId, kind: JobberRecordKind.PROPERTY, jobberId: input.jobberPropertyId },
+    select: { payload: true },
+  });
+  if (!record) throw new ApplicationError(404, 'JOBBER_ADDRESS_NOT_FOUND', 'That Jobber address was not found in this app’s copy.');
+  const theirs = part(record.payload, 'address');
+  const read = clientAddressSchema.safeParse({
+    street1: text(part(theirs, 'street1')) ?? '',
+    street2: text(part(theirs, 'street2')) ?? '',
+    city: text(part(theirs, 'city')) ?? '',
+    state: text(part(theirs, 'province')) ?? '',
+    postalCode: text(part(theirs, 'postalCode')) ?? '',
+  });
+  if (!read.success)
+    throw new ApplicationError(
+      422,
+      'JOBBER_ADDRESS_INCOMPLETE',
+      'Jobber holds that address without a street, city, state or ZIP. Use “Create client or address” and type it.',
+    );
+  const address = read.data;
+  const before = await alreadySaved(prisma, user.organizationId, input.requestKey);
+  if (before) return before;
+  const here = await sameAddress(prisma, user.organizationId, address, PROPERTY_SELECT);
+  if (here) return created(here, here.appClient);
+  await refuseDuplicateOrTooMany(prisma, user.organizationId, address);
+
+  const name = text(part(part(record.payload, 'client'), 'name'));
+  const row = await addressRow(user.organizationId, name, input.requestKey, address, geocode);
+  try {
+    if (!name) return created(await prisma.propertywareBuilding.create({ data: row, select: PROPERTY_SELECT }), null);
+    return await prisma.$transaction(async (tx) => {
+      const client =
+        (await tx.appClient.findFirst({
+          where: { organizationId: user.organizationId, name: { equals: name, mode: 'insensitive' } },
+          orderBy: { createdAt: 'asc' },
+          select: { id: true, name: true },
+        })) ??
+        (await tx.appClient.create({
+          data: {
+            organizationId: user.organizationId,
+            requestKey: input.requestKey,
+            companyName: name,
+            name,
+            leadSource: 'Jobber',
+            createdById: user.id,
+            createdByName: user.displayName,
+          },
+          select: { id: true, name: true },
+        }));
+      const building = await tx.propertywareBuilding.create({ data: { ...row, appClientId: client.id }, select: PROPERTY_SELECT });
+      return created(building, client);
+    });
+  } catch (error) {
+    const first = twice(error) ? await alreadySaved(prisma, user.organizationId, input.requestKey) : null;
+    if (first) return first;
+    throw error;
+  }
 }

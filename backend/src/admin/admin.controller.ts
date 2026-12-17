@@ -288,11 +288,49 @@ export class AdminController {
   createClient(@Req() request: AuthenticatedRequest, @Body() body: Record<string, unknown>) {
     return this.service.createClientAddress(request.user, null, body, (address) => this.propertyGeocoding.geocodeAddress(address));
   }
+  /**
+   * An address saved in Jobber, chosen in the Schedule's search: made a place
+   * here from this app's stored copy. Jobber is asked and told nothing.
+   * Declared before `clients/:clientId/properties` for readability only.
+   */
+  @Post('clients/from-jobber')
+  @RequirePermissions('inspections:manage')
+  createFromJobberAddress(@Req() request: AuthenticatedRequest, @Body() body: Record<string, unknown>) {
+    return this.service.createClientAddress(request.user, { jobber: true }, body, (address) => this.propertyGeocoding.geocodeAddress(address));
+  }
+  /** Addresses saved in Jobber that are not a place here yet. This database only. */
+  @Get('jobber-addresses')
+  @RequirePermissions('properties:read')
+  jobberAddresses(@Req() request: AuthenticatedRequest, @Query('search') search?: string) {
+    return this.service.jobberAddresses(request.user, typeof search === 'string' ? search : undefined);
+  }
+  /**
+   * "Find": an address typed on one line, read into street, city, state and
+   * ZIP by the free Census geocoder. Once a press, capped a day, writes nothing.
+   */
+  @Get('addresses/find')
+  @RequirePermissions('inspections:manage')
+  async findAddress(@Query('address') address?: string) {
+    const found = await this.propertyGeocoding.findAddress(typeof address === 'string' ? address : '');
+    if (found === undefined)
+      throw new ApplicationError(503, 'ADDRESS_FIND_UNAVAILABLE', 'The address service could not be asked just now. Type the address in the fields below.');
+    return { found };
+  }
+  /** "+ Add client": a client for an address made here that has none yet. */
+  @Post('properties/:propertyId/client')
+  @RequirePermissions('inspections:manage')
+  addClientToAddress(
+    @Req() request: AuthenticatedRequest,
+    @Param('propertyId', ParseUUIDPipe) id: string,
+    @Body() body: Record<string, unknown>,
+  ) {
+    return this.service.addClientToAddress(request.user, id, body);
+  }
   /** Another address for a client already here. */
   @Post('clients/:clientId/properties')
   @RequirePermissions('inspections:manage')
   addClientAddress(@Req() request: AuthenticatedRequest, @Param('clientId', ParseUUIDPipe) clientId: string, @Body() body: Record<string, unknown>) {
-    return this.service.createClientAddress(request.user, clientId, body, (address) => this.propertyGeocoding.geocodeAddress(address));
+    return this.service.createClientAddress(request.user, { clientId }, body, (address) => this.propertyGeocoding.geocodeAddress(address));
   }
   /** The client an address made in this app is one of; null for a home from Propertyware. */
   @Get('properties/:propertyId/client')

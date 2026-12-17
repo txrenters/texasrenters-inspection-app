@@ -4,7 +4,9 @@ import {
   type GeocodePrecision,
   geocodableAddress,
   geofenceRadiusProblem,
+  foundAddress,
   isDemoProperty,
+  type FoundAddress,
   isTbpZone,
   isWorthReplacing,
   needsGeocoding,
@@ -14,6 +16,7 @@ import {
 
 import { type AuthenticatedUser, auditActor } from '../common/auth';
 import { businessDate } from '../common/business-day';
+import { ceilingFrom, DailyAllowance, spendFrom } from '../common/daily-allowance';
 import { ApplicationError } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
 import { withSystemTenant } from '../database/tenant-context';
@@ -183,6 +186,27 @@ export class PropertyGeocodingService {
       if (answer) return { ...answer, source: GOOGLE_GEOCODE_SOURCE };
     }
     return this.geocodeWithCensus(address);
+  }
+
+  /** "Find" lookups a day, across every organization. Free, and capped as every outside call is. */
+  private readonly findAllowance = new DailyAllowance('address-find', ceilingFrom('ADDRESS_FIND_DAILY_LOOKUPS', 500));
+
+  /**
+   * "Find" on the New client form (2026-12-17): an address typed on one line,
+   * read by the Census geocoder into street, city, state and ZIP. The office
+   * asked for a free way, so this is Census alone -- never Google -- once per
+   * press of Find, and never while typing. It writes nothing.
+   *
+   * `null` is "nothing matched"; `undefined` is "could not ask" (the day's
+   * allowance is spent, or Census is down), which says nothing about the address.
+   */
+  async findAddress(typed: string): Promise<FoundAddress | null | undefined> {
+    const line = typed.replace(/\s+/g, ' ').trim().slice(0, 200);
+    if (line.length < 6) return null;
+    if (!spendFrom(1, [this.findAllowance], this.logger)) return undefined;
+    const answer = await this.geocodeWithCensus(line);
+    if (answer === UNAVAILABLE) return undefined;
+    return answer?.matchedAddress ? foundAddress(line, answer.matchedAddress) : null;
   }
 
   /** The keyless fallback, and the only geocoder this used to have. */

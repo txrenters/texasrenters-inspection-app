@@ -116,7 +116,7 @@ export function SearchableSelect({
    * Jobber's "Create client or address" under its client search. Always shown,
    * whatever was typed, and the list closes as it is pressed.
    */
-  footerAction?: { label: string; onSelect: () => void };
+  footerAction?: { label: string; onSelect: (typed: string) => void };
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -261,8 +261,10 @@ export function SearchableSelect({
             <button
               className="text-primary hover:bg-accent focus-visible:bg-accent flex w-full items-center gap-2 border-t px-3 py-2 text-left text-sm font-medium outline-none"
               onClick={() => {
+                // What was typed goes with it: an address searched for and not found is the one to make.
+                const typed = query.trim();
                 handleOpenChange(false);
-                footerAction.onSelect();
+                footerAction.onSelect(typed);
               }}
               type="button"
             >

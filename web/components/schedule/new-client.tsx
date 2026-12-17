@@ -8,60 +8,49 @@ import {
   type ClientTitle,
   type CreatedClientProperty,
 } from '@texasrenters/shared';
-import { PlusIcon, XIcon } from 'lucide-react';
+import { PlusIcon, SearchIcon, XIcon } from 'lucide-react';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { useAddClientAddress, useClients, useCreateClient } from '@/lib/clients';
+import { useAddClientAddress, useAddClientToAddress, useClients, useCreateClient, useFindAddress } from '@/lib/clients';
 import { useDebouncedValue } from '@/lib/use-debounced-value';
-import { cn } from '@/lib/utils';
 
 /**
- * Jobber's "Create client or address" (the office, 2026-12-17, with its three
- * windows: "can we add a feature to add new client and their address the same
- * how as jobber works?"): "Select or create a client", then "New client", or
- * a new address for a client already here.
+ * "Create client or address" (the office, 2026-12-17, with Jobber's windows:
+ * "can we add a feature to add new client and their address the same how as
+ * jobber works?"), address first: "it is like finding a address first, then
+ * there is address and without client, then we can add client".
  *
- * What is saved is kept in this app and sent to nobody. The address is looked
- * up once as it is saved, so it is a pin on the map and the job made at it is
- * drawn there; the answer says when it could not be found.
+ * The window opens on the address. "Find" reads one typed on a single line
+ * into its street, city, state and ZIP with the free Census geocoder -- once
+ * a press, never while typing -- and what it found is shown to be checked. A
+ * client's details are optional: with none the address is saved by itself,
+ * and "+ Add client" gives it one later.
+ *
+ * What is saved is kept in this app and sent to nobody. The address is a pin
+ * on the map as it is saved; the answer says when it could not be found.
  */
 
-type Step = { at: 'select' } | { at: 'new' } | { at: 'address'; client: AppClientSummary };
+type Address = Required<ClientAddressInput>;
+type Step = 'new' | 'select' | { client: AppClientSummary };
 
-const NO_ADDRESS: Required<ClientAddressInput> = {
-  street1: '',
-  street2: '',
-  city: '',
-  state: '',
-  postalCode: '',
-  country: 'United States',
-};
+const NO_ADDRESS: Address = { street1: '', street2: '', city: '', state: '', postalCode: '', country: 'United States' };
 const COUNTRIES = ['United States', 'Canada', 'Mexico'];
 /** Radix's Select has no empty value: this one stands for Jobber's "No title". */
 const NO_TITLE = 'none';
+const HEADING = 'text-heading mb-1 text-sm font-semibold';
 
 /** The place as the Schedule's window holds a property it has chosen. */
 const asProperty = (made: CreatedClientProperty): AdminProperty => made.property;
 
 function said(made: CreatedClientProperty, what: string) {
-  if (made.onMap)
-    toast.success(what, {
-      description: 'Kept in this app; nothing was sent to Jobber. The address is on the map.',
-    });
+  if (made.onMap) toast.success(what, { description: 'Kept in this app; nothing was sent to Jobber. The address is on the map.' });
   else
     toast.warning(what, {
       description:
@@ -71,16 +60,22 @@ function said(made: CreatedClientProperty, what: string) {
 
 export function NewClientFlow({
   open,
+  typed = '',
   onClose,
   onCreated,
 }: {
   open: boolean;
+  /** What was typed in the search that found nothing: the address to look for. */
+  typed?: string;
   onClose: () => void;
   onCreated: (property: AdminProperty) => void;
 }) {
-  const [step, setStep] = useState<Step>({ at: 'select' });
+  const [step, setStep] = useState<Step>('new');
+  // Held here, so the address typed is still there when a client already here is chosen for it.
+  const [address, setAddress] = useState(NO_ADDRESS);
   const close = () => {
-    setStep({ at: 'select' });
+    setStep('new');
+    setAddress(NO_ADDRESS);
     onClose();
   };
   const done = (made: CreatedClientProperty, what: string) => {
@@ -91,34 +86,31 @@ export function NewClientFlow({
   return (
     <Dialog onOpenChange={(next) => (next ? undefined : close())} open={open}>
       {/* Nothing is read or held while it is closed: the Schedule's window opens far more often than this does. */}
-      {!open ? null : step.at === 'select' ? (
-        <SelectClient
-          onAddress={(client) => setStep({ at: 'address', client })}
-          onNew={() => setStep({ at: 'new' })}
-        />
-      ) : step.at === 'new' ? (
+      {!open ? null : step === 'new' ? (
         <NewClient
+          address={address}
+          onAddress={setAddress}
           onCancel={close}
-          onSaved={(made) => done(made, `${made.client.name} is a client here`)}
+          onExisting={() => setStep('select')}
+          onSaved={(made) => done(made, made.client ? `${made.client.name} is a client here` : 'The address was saved')}
+          typed={typed}
         />
+      ) : step === 'select' ? (
+        <SelectClient onBack={() => setStep('new')} onChosen={(client) => setStep({ client })} />
       ) : (
         <NewAddress
+          address={address}
           client={step.client}
+          onAddress={setAddress}
           onCancel={close}
-          onSaved={(made) => done(made, `The address was added to ${made.client.name}`)}
+          onSaved={(made) => done(made, `The address was added to ${made.client?.name ?? step.client.name}`)}
         />
       )}
     </Dialog>
   );
 }
 
-function SelectClient({
-  onNew,
-  onAddress,
-}: {
-  onNew: () => void;
-  onAddress: (client: AppClientSummary) => void;
-}) {
+function SelectClient({ onBack, onChosen }: { onBack: () => void; onChosen: (client: AppClientSummary) => void }) {
   const [typed, setTyped] = useState('');
   const search = useDebouncedValue(typed.trim(), 300);
   const clients = useClients(search, true);
@@ -126,19 +118,10 @@ function SelectClient({
   return (
     <DialogContent className="gap-3 sm:max-w-xl">
       <DialogHeader>
-        <DialogTitle>Select or create a client</DialogTitle>
-        <DialogDescription>
-          The clients made in this app. Choose one to add another address to it, or create a new
-          client. A home from Propertyware is found in the search itself.
-        </DialogDescription>
+        <DialogTitle>Select a client</DialogTitle>
+        <DialogDescription>The clients made in this app. Choose the one this address is for.</DialogDescription>
       </DialogHeader>
-      <Input
-        aria-label="Select a client"
-        autoFocus
-        onChange={(event) => setTyped(event.target.value)}
-        placeholder="Select a client"
-        value={typed}
-      />
+      <Input aria-label="Select a client" autoFocus onChange={(event) => setTyped(event.target.value)} placeholder="Select a client" value={typed} />
       <ul aria-label="Clients" className="max-h-64 divide-y overflow-y-auto rounded-md border">
         {clients.isLoading ? (
           <li className="text-muted-foreground px-3 py-2 text-sm" role="status">
@@ -146,100 +129,102 @@ function SelectClient({
           </li>
         ) : clients.isError ? (
           <li className="text-destructive px-3 py-2 text-sm" role="alert">
-            The clients could not be read. You can still create a new one.
+            The clients could not be read.
           </li>
         ) : !rows.length ? (
-          <li className="text-muted-foreground px-3 py-2 text-sm">
-            {search ? 'No client here matches that.' : 'No client has been made here yet.'}
-          </li>
+          <li className="text-muted-foreground px-3 py-2 text-sm">{search ? 'No client here matches that.' : 'No client has been made here yet.'}</li>
         ) : (
           rows.map((client) => (
             <li key={client.id}>
-              <button
-                className="hover:bg-accent focus-visible:bg-accent w-full px-3 py-2 text-left outline-none"
-                onClick={() => onAddress(client)}
-                type="button"
-              >
+              <button className="hover:bg-accent focus-visible:bg-accent w-full px-3 py-2 text-left outline-none" onClick={() => onChosen(client)} type="button">
                 <span className="text-heading block text-sm font-semibold">{client.name}</span>
                 <span className="text-muted-foreground block text-xs">
-                  {client.properties.length === 1
-                    ? client.properties[0]!.address
-                    : `${client.properties.length} Properties`}
+                  {client.properties.length === 1 ? client.properties[0]!.address : `${client.properties.length} Properties`}
                 </span>
                 {client.email || client.phone ? (
-                  <span className="text-muted-foreground block text-xs">
-                    {[client.email, client.phone].filter(Boolean).join(' · ')}
-                  </span>
+                  <span className="text-muted-foreground block text-xs">{[client.email, client.phone].filter(Boolean).join(' · ')}</span>
                 ) : null}
               </button>
             </li>
           ))
         )}
       </ul>
-      <button
-        className="text-primary hover:bg-accent focus-visible:bg-accent flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm font-medium outline-none"
-        onClick={onNew}
-        type="button"
-      >
-        <PlusIcon aria-hidden className="size-4" />
-        Create new client
-      </button>
+      <DialogFooter>
+        <Button onClick={onBack} type="button" variant="outline">
+          Back
+        </Button>
+      </DialogFooter>
     </DialogContent>
   );
 }
 
-function AddressFields({
-  value,
-  onChange,
-  legend,
-  name,
-}: {
-  value: Required<ClientAddressInput>;
-  onChange: (next: Required<ClientAddressInput>) => void;
-  legend: string;
-  name: string;
-}) {
-  const set = (field: keyof ClientAddressInput) => (event: { target: { value: string } }) =>
-    onChange({ ...value, [field]: event.target.value });
+/**
+ * "Find": the address typed on one line, read into the fields below it. One
+ * request a press, to this app, which asks the free Census geocoder. Street 2
+ * and the country are left as they are: Census knows neither a suite nor one.
+ */
+function FindAddress({ typed, onFound }: { typed: string; onFound: (found: Pick<Address, 'street1' | 'city' | 'state' | 'postalCode'>) => void }) {
+  const find = useFindAddress();
+  const [line, setLine] = useState(typed);
+  const [said_, setSaid] = useState<{ tone: 'found' | 'none'; words: string } | null>(null);
+  const look = () => {
+    const asked = line.trim();
+    if (asked.length < 6 || find.isPending) return;
+    setSaid(null);
+    find.mutate(asked, {
+      onSuccess: ({ found }) => {
+        if (!found) {
+          setSaid({ tone: 'none', words: 'No address was found for that. Give the house number, the street, and the city or ZIP, or type it in the fields below.' });
+          return;
+        }
+        onFound({ street1: found.street1, city: found.city, state: found.state, postalCode: found.postalCode });
+        setSaid({ tone: 'found', words: `Found: ${found.matched}. Check it is the right one before saving.` });
+      },
+      onError: (error) => setSaid({ tone: 'none', words: error.message }),
+    });
+  };
+  return (
+    <div className="space-y-1">
+      <div className="flex gap-2">
+        <Input
+          aria-label="Find an address"
+          autoComplete="off"
+          autoFocus
+          onChange={(event) => setLine(event.target.value)}
+          onKeyDown={(event) => {
+            // Enter looks the address up; it does not save the form around it.
+            if (event.key !== 'Enter') return;
+            event.preventDefault();
+            look();
+          }}
+          placeholder="Type the address: number, street, and city or ZIP"
+          value={line}
+        />
+        <Button disabled={find.isPending || line.trim().length < 6} onClick={look} type="button" variant="outline">
+          <SearchIcon aria-hidden />
+          {find.isPending ? 'Finding…' : 'Find'}
+        </Button>
+      </div>
+      {said_ ? (
+        <p className={said_.tone === 'found' ? 'text-muted-foreground text-xs' : 'text-destructive text-xs'} role="status">
+          {said_.words}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+function AddressFields({ value, onChange, legend, name }: { value: Address; onChange: (next: Address) => void; legend: string; name: string }) {
+  const set = (field: keyof ClientAddressInput) => (event: { target: { value: string } }) => onChange({ ...value, [field]: event.target.value });
   return (
     <fieldset className="space-y-2">
-      <legend className="text-heading mb-1 text-sm font-semibold">{legend}</legend>
-      <Input
-        aria-label={`${name} street 1`}
-        autoComplete="off"
-        onChange={set('street1')}
-        placeholder="Street 1"
-        value={value.street1}
-      />
-      <Input
-        aria-label={`${name} street 2`}
-        autoComplete="off"
-        onChange={set('street2')}
-        placeholder="Street 2"
-        value={value.street2}
-      />
+      {legend ? <legend className={HEADING}>{legend}</legend> : null}
+      <Input aria-label={`${name} street 1`} autoComplete="off" onChange={set('street1')} placeholder="Street 1" value={value.street1} />
+      <Input aria-label={`${name} street 2`} autoComplete="off" onChange={set('street2')} placeholder="Street 2" value={value.street2} />
       <div className="grid grid-cols-2 gap-2">
-        <Input
-          aria-label={`${name} city`}
-          autoComplete="off"
-          onChange={set('city')}
-          placeholder="City"
-          value={value.city}
-        />
-        <Input
-          aria-label={`${name} state`}
-          autoComplete="off"
-          onChange={set('state')}
-          placeholder="State"
-          value={value.state}
-        />
-        <Input
-          aria-label={`${name} ZIP code`}
-          autoComplete="off"
-          onChange={set('postalCode')}
-          placeholder="ZIP code"
-          value={value.postalCode}
-        />
+        <Input aria-label={`${name} city`} autoComplete="off" onChange={set('city')} placeholder="City" value={value.city} />
+        <Input aria-label={`${name} state`} autoComplete="off" onChange={set('state')} placeholder="State" value={value.state} />
+        <Input aria-label={`${name} ZIP code`} autoComplete="off" onChange={set('postalCode')} placeholder="ZIP code" value={value.postalCode} />
         <Select onValueChange={(country) => onChange({ ...value, country })} value={value.country}>
           <SelectTrigger aria-label={`${name} country`} className="w-full">
             <SelectValue />
@@ -258,7 +243,7 @@ function AddressFields({
 }
 
 /** What is missing from an address the map could place, said before anything is sent. */
-function addressProblem(address: Required<ClientAddressInput>, of = ''): string | null {
+function addressProblem(address: Address, of = ''): string | null {
   if (!address.street1.trim()) return `Enter the ${of}street.`;
   if (!address.city.trim()) return `Enter the ${of}city.`;
   if (!address.state.trim()) return `Enter the ${of}state.`;
@@ -276,16 +261,8 @@ function Problem({ children }: { children: ReactNode }) {
 
 type Contact = { name: string; phone: string; email: string };
 
-function NewClient({
-  onCancel,
-  onSaved,
-}: {
-  onCancel: () => void;
-  onSaved: (made: CreatedClientProperty) => void;
-}) {
-  const create = useCreateClient();
-  // One key a form: Save pressed twice, or again after a dropped reply, makes one client.
-  const [requestKey] = useState(() => crypto.randomUUID());
+/** A client's details, as "New client" and "+ Add client" both take them. */
+function useClientDetails() {
   const [title, setTitle] = useState<ClientTitle | ''>('');
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
@@ -293,231 +270,171 @@ function NewClient({
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [leadSource, setLeadSource] = useState('');
-  const [address, setAddress] = useState(NO_ADDRESS);
   const [every, setEvery] = useState(false);
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [billingSame, setBillingSame] = useState(true);
   const [billing, setBilling] = useState(NO_ADDRESS);
-  const [pressed, setPressed] = useState(false);
-
-  const filled = contacts.filter(
-    (contact) => contact.name.trim() || contact.phone.trim() || contact.email.trim(),
-  );
-  const problem = ![firstName, lastName, companyName].some((part) => part.trim())
-    ? 'Enter a first name, a last name or a company name.'
-    : (addressProblem(address) ?? (billingSame ? null : addressProblem(billing, 'billing ')));
-
-  const save = (event: FormEvent) => {
-    event.preventDefault();
-    event.stopPropagation();
-    setPressed(true);
-    if (problem || create.isPending) return;
-    create.mutate(
-      {
-        requestKey,
-        title: title || null,
-        firstName,
-        lastName,
-        companyName,
-        phone,
-        email,
-        leadSource,
-        contacts: filled,
-        billingAddress: billingSame ? null : billing,
-        address,
-      },
-      { onSuccess: onSaved },
-    );
+  const filled = contacts.filter((contact) => contact.name.trim() || contact.phone.trim() || contact.email.trim());
+  const named = [firstName, lastName, companyName].some((part) => part.trim());
+  return {
+    state: { title, firstName, lastName, companyName, phone, email, leadSource, every, contacts, billingSame, billing },
+    set: { setTitle, setFirstName, setLastName, setCompanyName, setPhone, setEmail, setLeadSource, setEvery, setContacts, setBillingSame, setBilling },
+    /** A first name, a last name or a company: what makes it a client. */
+    named,
+    /** Something of a client's was typed, with or without a name. */
+    touched: named || Boolean(phone.trim() || email.trim() || leadSource.trim() || filled.length || !billingSame),
+    billingProblem: billingSame ? null : addressProblem(billing, 'billing '),
+    body: {
+      title: title || null,
+      firstName,
+      lastName,
+      companyName,
+      phone,
+      email,
+      leadSource,
+      contacts: filled,
+      billingAddress: billingSame ? null : billing,
+    },
   };
+}
 
+function ClientDetails({ details, autoFocus = false }: { details: ReturnType<typeof useClientDetails>; autoFocus?: boolean }) {
+  const { state, set } = details;
+  const { contacts } = state;
   return (
-    <DialogContent className="gap-3 sm:max-w-xl">
-      <DialogHeader>
-        <DialogTitle>New client</DialogTitle>
-        <DialogDescription>
-          Kept in this app; nothing is sent to Jobber. The address goes on the map as it is saved.
-        </DialogDescription>
-      </DialogHeader>
-      <form className="space-y-3" noValidate onSubmit={save}>
-        <fieldset className="space-y-2">
-          {every ? (
-            <legend className="text-heading mb-1 text-sm font-semibold">
-              Primary contact details
-            </legend>
-          ) : null}
-          <div className="grid grid-cols-[6.5rem_1fr_1fr] gap-2">
-            <Select onValueChange={(next) => setTitle(next === NO_TITLE ? '' : (next as ClientTitle))} value={title || NO_TITLE}>
-              <SelectTrigger aria-label="Title" className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={NO_TITLE}>No title</SelectItem>
-                {CLIENT_TITLES.map((option) => (
-                  <SelectItem key={option} value={option}>
-                    {option}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Input
-              aria-label="First name"
-              autoComplete="off"
-              autoFocus
-              onChange={(event) => setFirstName(event.target.value)}
-              placeholder="First name"
-              value={firstName}
-            />
-            <Input
-              aria-label="Last name"
-              autoComplete="off"
-              onChange={(event) => setLastName(event.target.value)}
-              placeholder="Last name"
-              value={lastName}
-            />
-          </div>
-          <Input
-            aria-label="Company name"
-            autoComplete="off"
-            onChange={(event) => setCompanyName(event.target.value)}
-            placeholder="Company name"
-            value={companyName}
-          />
-        </fieldset>
-        <fieldset className="space-y-2">
-          {every ? (
-            <legend className="text-heading mb-1 text-sm font-semibold">Communication</legend>
-          ) : null}
-          <Input
-            aria-label="Phone number"
-            autoComplete="off"
-            inputMode="tel"
-            onChange={(event) => setPhone(event.target.value)}
-            placeholder="Phone number"
-            value={phone}
-          />
-          <Input
-            aria-label="Email"
-            autoComplete="off"
-            inputMode="email"
-            onChange={(event) => setEmail(event.target.value)}
-            placeholder="Email"
-            value={email}
-          />
-        </fieldset>
-        <fieldset className="space-y-2">
-          {every ? (
-            <legend className="text-heading mb-1 text-sm font-semibold">Lead information</legend>
-          ) : null}
-          <Input
-            aria-label="Lead source"
-            autoComplete="off"
-            onChange={(event) => setLeadSource(event.target.value)}
-            placeholder="Lead source"
-            value={leadSource}
-          />
-        </fieldset>
-        {every ? (
+    <>
+      <div className="space-y-2">
+        <div className="grid grid-cols-[6.5rem_1fr_1fr] gap-2">
+          <Select onValueChange={(next) => set.setTitle(next === NO_TITLE ? '' : (next as ClientTitle))} value={state.title || NO_TITLE}>
+            <SelectTrigger aria-label="Title" className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={NO_TITLE}>No title</SelectItem>
+              {CLIENT_TITLES.map((option) => (
+                <SelectItem key={option} value={option}>
+                  {option}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Input aria-label="First name" autoComplete="off" autoFocus={autoFocus} onChange={(event) => set.setFirstName(event.target.value)} placeholder="First name" value={state.firstName} />
+          <Input aria-label="Last name" autoComplete="off" onChange={(event) => set.setLastName(event.target.value)} placeholder="Last name" value={state.lastName} />
+        </div>
+        <Input aria-label="Company name" autoComplete="off" onChange={(event) => set.setCompanyName(event.target.value)} placeholder="Company name" value={state.companyName} />
+        <Input aria-label="Phone number" autoComplete="off" inputMode="tel" onChange={(event) => set.setPhone(event.target.value)} placeholder="Phone number" value={state.phone} />
+        <Input aria-label="Email" autoComplete="off" inputMode="email" onChange={(event) => set.setEmail(event.target.value)} placeholder="Email" value={state.email} />
+        <Input aria-label="Lead source" autoComplete="off" onChange={(event) => set.setLeadSource(event.target.value)} placeholder="Lead source" value={state.leadSource} />
+      </div>
+      {state.every ? (
+        <>
           <fieldset className="space-y-2">
-            <legend className="text-heading mb-1 text-sm font-semibold">Additional contacts</legend>
+            <legend className={HEADING}>Additional contacts</legend>
             {contacts.map((contact, index) => {
-              const set = (field: keyof Contact) => (event: { target: { value: string } }) =>
-                setContacts(
-                  contacts.map((other, at) =>
-                    at === index ? { ...other, [field]: event.target.value } : other,
-                  ),
-                );
+              const change = (field: keyof Contact) => (event: { target: { value: string } }) =>
+                set.setContacts(contacts.map((other, at) => (at === index ? { ...other, [field]: event.target.value } : other)));
               return (
                 <div className="grid grid-cols-[1fr_1fr_1fr_auto] gap-2" key={index}>
-                  <Input
-                    aria-label={`Contact ${index + 1} name`}
-                    autoComplete="off"
-                    onChange={set('name')}
-                    placeholder="Name"
-                    value={contact.name}
-                  />
-                  <Input
-                    aria-label={`Contact ${index + 1} phone`}
-                    autoComplete="off"
-                    onChange={set('phone')}
-                    placeholder="Phone number"
-                    value={contact.phone}
-                  />
-                  <Input
-                    aria-label={`Contact ${index + 1} email`}
-                    autoComplete="off"
-                    onChange={set('email')}
-                    placeholder="Email"
-                    value={contact.email}
-                  />
-                  <Button
-                    aria-label={`Remove contact ${index + 1}`}
-                    onClick={() => setContacts(contacts.filter((_, at) => at !== index))}
-                    size="icon"
-                    type="button"
-                    variant="ghost"
-                  >
+                  <Input aria-label={`Contact ${index + 1} name`} autoComplete="off" onChange={change('name')} placeholder="Name" value={contact.name} />
+                  <Input aria-label={`Contact ${index + 1} phone`} autoComplete="off" onChange={change('phone')} placeholder="Phone number" value={contact.phone} />
+                  <Input aria-label={`Contact ${index + 1} email`} autoComplete="off" onChange={change('email')} placeholder="Email" value={contact.email} />
+                  <Button aria-label={`Remove contact ${index + 1}`} onClick={() => set.setContacts(contacts.filter((_, at) => at !== index))} size="icon" type="button" variant="ghost">
                     <XIcon aria-hidden />
                   </Button>
                 </div>
               );
             })}
             {contacts.length < 10 ? (
-              <Button
-                onClick={() => setContacts([...contacts, { name: '', phone: '', email: '' }])}
-                size="sm"
-                type="button"
-                variant="outline"
-              >
+              <Button onClick={() => set.setContacts([...contacts, { name: '', phone: '', email: '' }])} size="sm" type="button" variant="outline">
                 <PlusIcon aria-hidden />
                 Add contact
               </Button>
             ) : null}
           </fieldset>
-        ) : null}
-        <AddressFields
-          legend={every ? 'Property address' : ''}
-          name="Property"
-          onChange={setAddress}
-          value={address}
-        />
-        {every ? (
-          <>
-            <Label className="flex items-center gap-2 text-sm font-normal">
-              <Checkbox
-                checked={billingSame}
-                onCheckedChange={(checked) => setBillingSame(checked === true)}
-              />
-              Billing address is the same as property address
-            </Label>
-            {billingSame ? null : (
-              <AddressFields
-                legend="Billing address"
-                name="Billing"
-                onChange={setBilling}
-                value={billing}
-              />
-            )}
-          </>
-        ) : null}
-        <button
-          className={cn(
-            'text-primary text-sm font-semibold underline underline-offset-4 outline-none focus-visible:ring-2',
-          )}
-          onClick={() => setEvery(!every)}
-          type="button"
-        >
-          {every ? 'Show fewer client details' : 'Show every client detail'}
-        </button>
+          <Label className="flex items-center gap-2 text-sm font-normal">
+            <Checkbox checked={state.billingSame} onCheckedChange={(checked) => set.setBillingSame(checked === true)} />
+            Billing address is the same as property address
+          </Label>
+          {state.billingSame ? null : <AddressFields legend="Billing address" name="Billing" onChange={set.setBilling} value={state.billing} />}
+        </>
+      ) : null}
+      <button className="text-primary text-sm font-semibold underline underline-offset-4 outline-none focus-visible:ring-2" onClick={() => set.setEvery(!state.every)} type="button">
+        {state.every ? 'Show fewer client details' : 'Show every client detail'}
+      </button>
+    </>
+  );
+}
+
+function Buttons({ onCancel, pending }: { onCancel: () => void; pending: boolean }) {
+  return (
+    <DialogFooter>
+      <Button onClick={onCancel} type="button" variant="outline">
+        Cancel
+      </Button>
+      <Button disabled={pending} type="submit">
+        {pending ? 'Saving…' : 'Save'}
+      </Button>
+    </DialogFooter>
+  );
+}
+
+function NewClient({
+  typed,
+  address,
+  onAddress,
+  onExisting,
+  onCancel,
+  onSaved,
+}: {
+  typed: string;
+  address: Address;
+  onAddress: (next: Address) => void;
+  onExisting: () => void;
+  onCancel: () => void;
+  onSaved: (made: CreatedClientProperty) => void;
+}) {
+  const create = useCreateClient();
+  // One key a form: Save pressed twice, or again after a dropped reply, makes one address.
+  const [requestKey] = useState(() => crypto.randomUUID());
+  const details = useClientDetails();
+  const [pressed, setPressed] = useState(false);
+  const problem =
+    addressProblem(address) ??
+    (details.touched && !details.named ? 'Enter a first name, a last name or a company name for the client, or clear the client’s details to save the address alone.' : null) ??
+    details.billingProblem;
+
+  const save = (event: FormEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setPressed(true);
+    if (problem || create.isPending) return;
+    create.mutate({ requestKey, ...details.body, address }, { onSuccess: onSaved });
+  };
+
+  return (
+    <DialogContent className="gap-3 sm:max-w-xl">
+      <DialogHeader>
+        <DialogTitle>New address or client</DialogTitle>
+        <DialogDescription>Kept in this app; nothing is sent to Jobber. The address goes on the map as it is saved.</DialogDescription>
+      </DialogHeader>
+      <form className="space-y-3" noValidate onSubmit={save}>
+        <section className="space-y-2">
+          <h3 className={HEADING}>Address</h3>
+          <FindAddress onFound={(found) => onAddress({ ...address, ...found })} typed={typed} />
+          <AddressFields legend="" name="Property" onChange={onAddress} value={address} />
+        </section>
+        <section className="space-y-2">
+          <h3 className={HEADING}>
+            Client <span className="text-muted-foreground font-normal">(optional: leave empty to save the address alone, and add the client later)</span>
+          </h3>
+          <ClientDetails details={details} />
+          <button className="text-primary block text-sm font-semibold underline underline-offset-4 outline-none focus-visible:ring-2" onClick={onExisting} type="button">
+            This address is for a client already here
+          </button>
+        </section>
         <Problem>{pressed ? problem : null}</Problem>
         <Problem>{create.isError ? create.error.message : null}</Problem>
-        <DialogFooter>
-          <Button onClick={onCancel} type="button" variant="outline">
-            Cancel
-          </Button>
-          <Button disabled={create.isPending} type="submit">
-            {create.isPending ? 'Saving…' : 'Save'}
-          </Button>
-        </DialogFooter>
+        <Buttons onCancel={onCancel} pending={create.isPending} />
       </form>
     </DialogContent>
   );
@@ -525,16 +442,19 @@ function NewClient({
 
 function NewAddress({
   client,
+  address,
+  onAddress,
   onCancel,
   onSaved,
 }: {
   client: AppClientSummary;
+  address: Address;
+  onAddress: (next: Address) => void;
   onCancel: () => void;
   onSaved: (made: CreatedClientProperty) => void;
 }) {
   const add = useAddClientAddress();
   const [requestKey] = useState(() => crypto.randomUUID());
-  const [address, setAddress] = useState(NO_ADDRESS);
   const [pressed, setPressed] = useState(false);
   const problem = addressProblem(address);
   const save = (event: FormEvent) => {
@@ -555,22 +475,76 @@ function NewAddress({
         </DialogDescription>
       </DialogHeader>
       <form className="space-y-3" noValidate onSubmit={save}>
-        <AddressFields
-          legend="Property address"
-          name="Property"
-          onChange={setAddress}
-          value={address}
-        />
+        <FindAddress onFound={(found) => onAddress({ ...address, ...found })} typed="" />
+        <AddressFields legend="Property address" name="Property" onChange={onAddress} value={address} />
         <Problem>{pressed ? problem : null}</Problem>
         <Problem>{add.isError ? add.error.message : null}</Problem>
-        <DialogFooter>
-          <Button onClick={onCancel} type="button" variant="outline">
-            Cancel
-          </Button>
-          <Button disabled={add.isPending} type="submit">
-            {add.isPending ? 'Saving…' : 'Save'}
-          </Button>
-        </DialogFooter>
+        <Buttons onCancel={onCancel} pending={add.isPending} />
+      </form>
+    </DialogContent>
+  );
+}
+
+/**
+ * "+ Add client": a client for an address made here that has none yet. The
+ * address is shown, not asked for again, and is not changed.
+ */
+export function AddClientDialog({
+  property,
+  open,
+  onClose,
+  onAdded,
+}: {
+  property: Pick<AdminProperty, 'id' | 'addressLine1' | 'addressLine2' | 'city' | 'state' | 'postalCode'>;
+  open: boolean;
+  onClose: () => void;
+  onAdded: (property: AdminProperty) => void;
+}) {
+  return (
+    <Dialog onOpenChange={(next) => (next ? undefined : onClose())} open={open}>
+      {open ? <AddClient onAdded={onAdded} onClose={onClose} property={property} /> : null}
+    </Dialog>
+  );
+}
+
+function AddClient({ property, onClose, onAdded }: Omit<Parameters<typeof AddClientDialog>[0], 'open'>) {
+  const add = useAddClientToAddress();
+  const [requestKey] = useState(() => crypto.randomUUID());
+  const details = useClientDetails();
+  const [pressed, setPressed] = useState(false);
+  const problem = !details.named ? 'Enter a first name, a last name or a company name.' : details.billingProblem;
+  const where = [[property.addressLine1, property.addressLine2].filter(Boolean).join(' '), property.city, [property.state, property.postalCode].filter(Boolean).join(' ')]
+    .filter(Boolean)
+    .join(', ');
+  const save = (event: FormEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setPressed(true);
+    if (problem || add.isPending) return;
+    add.mutate(
+      { propertyId: property.id, requestKey, ...details.body },
+      {
+        onSuccess: (made) => {
+          toast.success(`${made.client?.name ?? 'The client'} is the client of ${property.addressLine1 ?? 'this address'}`, {
+            description: 'Kept in this app; nothing was sent to Jobber.',
+          });
+          onAdded(asProperty(made));
+          onClose();
+        },
+      },
+    );
+  };
+  return (
+    <DialogContent className="gap-3 sm:max-w-xl">
+      <DialogHeader>
+        <DialogTitle>Add client</DialogTitle>
+        <DialogDescription>For {where}. Kept in this app; nothing is sent to Jobber.</DialogDescription>
+      </DialogHeader>
+      <form className="space-y-3" noValidate onSubmit={save}>
+        <ClientDetails autoFocus details={details} />
+        <Problem>{pressed ? problem : null}</Problem>
+        <Problem>{add.isError ? add.error.message : null}</Problem>
+        <Buttons onCancel={onClose} pending={add.isPending} />
       </form>
     </DialogContent>
   );

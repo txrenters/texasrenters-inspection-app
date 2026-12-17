@@ -122,7 +122,16 @@ import {
 } from './inspection-creation';
 import { assertRetypable, retypeInspection } from './inspection-retype';
 import { assignmentPropertySearch } from './assignment-search';
-import { addClientAddress, clientOfProperty, createClientWithAddress, listClients } from './app-clients';
+import {
+  addClientAddress,
+  addClientToAddress,
+  clientOfProperty,
+  createClientWithAddress,
+  createFromJobberAddress,
+  listClients,
+  listJobberAddresses,
+} from './app-clients';
+import type { CreatedClientProperty } from '@texasrenters/shared';
 import type { GeocodeAnswer } from './property-geocoding.service';
 import {
   DEMO_PROPERTY_LIMIT,
@@ -968,6 +977,8 @@ export class AdminService {
           // lives in apart from these, and the difference has to be visible
           // rather than inferred from a name somebody could rename.
           sourceSystem: true,
+          // Whether an address made here has its client yet ("+ Add client").
+          appClientId: true,
           isActive: true,
           lastSyncedAt: true,
           updatedAt: true,
@@ -1034,19 +1045,36 @@ export class AdminService {
    */
   async createClientAddress(
     user: AuthenticatedUser,
-    clientId: string | null,
+    /** A client already here to add the address to; a Jobber address to make a place of; or a new form. */
+    from: { clientId: string } | { jobber: true } | null,
     body: unknown,
     geocode: (address: string) => Promise<GeocodeAnswer | null>,
   ) {
-    const made = clientId
-      ? await addClientAddress(this.prisma, user, clientId, body, geocode)
-      : await createClientWithAddress(this.prisma, user, body, geocode);
+    const made = !from
+      ? await createClientWithAddress(this.prisma, user, body, geocode)
+      : 'clientId' in from
+        ? await addClientAddress(this.prisma, user, from.clientId, body, geocode)
+        : await createFromJobberAddress(this.prisma, user, body, geocode);
+    return this.clientAddressMade(user, made, !from ? (made.client ? 'client.created' : 'client.address_created') : 'clientId' in from ? 'client.address_added' : 'client.address_from_jobber');
+  }
+
+  /** "+ Add client": a client for an address made here that has none yet. Nothing is looked up. */
+  async addClientToAddress(user: AuthenticatedUser, buildingId: string, body: unknown) {
+    return this.clientAddressMade(user, await addClientToAddress(this.prisma, user, buildingId, body), 'client.added_to_address');
+  }
+
+  /** Addresses saved in Jobber that are not a place here yet, from this app's stored copy. */
+  jobberAddresses(user: AuthenticatedUser, search?: string) {
+    return listJobberAddresses(this.prisma, user.organizationId, search);
+  }
+
+  private async clientAddressMade(user: AuthenticatedUser, made: CreatedClientProperty, action: string) {
     await this.audit(
       this.prisma,
       user,
-      clientId ? 'client.address_added' : 'client.created',
+      action,
       made.property.id,
-      { clientId: made.client.id, client: made.client.name, address: made.property.addressLine1, onMap: made.onMap },
+      { clientId: made.client?.id ?? null, client: made.client?.name ?? null, address: made.property.addressLine1, onMap: made.onMap },
       'PropertywareBuilding',
     );
     await Promise.all([
@@ -1503,6 +1531,7 @@ export class AdminService {
         // Read here as well as in the list, so the badge does not disappear the
         // moment somebody clicks through from one to the other.
         sourceSystem: true,
+        appClientId: true,
         isActive: true,
         lastSyncedAt: true,
         updatedAt: true,

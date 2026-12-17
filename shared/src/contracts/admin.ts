@@ -236,6 +236,8 @@ export interface AdminProperty {
    * scoped to, so a row that says `demo` is a row no sync will ever touch.
    */
   sourceSystem?: string | null;
+  /** The client made in this app that an address made here is one of; null while it has none. */
+  appClientId?: string | null;
   isActive: boolean;
   lastSyncedAt: string;
   /**
