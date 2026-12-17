@@ -8,15 +8,22 @@ import { useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Skeleton } from '@/components/ui/skeleton';
 import { api } from '@/lib/api';
 import { formatScheduledDate } from '@/lib/format';
+import { useInspection, useJobberUnscheduled } from '@/lib/queries';
 import { cn } from '@/lib/utils';
 
 import { useHeightToScreenBottom } from './panel-height';
 import { PersonDisc } from './person-disc';
+import { POPUP_EDGE_PX } from './popup-placement';
+import { dayWords, isReady } from './suggestion-words';
 import { useWaitingDrag, waitingCardDrag } from './waiting-drag';
+import { UnassignedPopover, useVisitWindows } from './waiting-visit-popup';
 import { WorkOrderTag } from './work-order-tag';
+
+export { dayWords };
 
 /**
  * The matcher's stored suggestions, read only while the card is open: once when
@@ -54,11 +61,15 @@ export function AiSuggestionsButton({ open, onToggle }: { open: boolean; onToggl
  * in scheduling"): each work order nobody is on, who the matcher would send
  * and why, or why it would send nobody.
  *
- * It suggests and nothing more: nothing here assigns by itself. A suggestion
- * opens its work order, where a person assigns as before -- or, on the
- * Schedule, a person drags its card onto a technician's column or a day
- * (2026-12-16, `waiting-drag`), which asks before it assigns. One not approved
- * yet is dragged too, and stays tagged.
+ * It suggests and nothing more: nothing here assigns by itself. "Open the
+ * work order" opens the visit's popup beside the card -- the one an
+ * Unscheduled card opens, laid out as Jobber's -- and the Schedule stays where
+ * it is (the office, 2026-12-17, with Jobber's visit popup: "when select open
+ * work order ... make it modal the same as like this"); it was a link that
+ * left for the work order's page, which is still under the popup's ···. A
+ * person assigns from there as before -- or drags the card onto a
+ * technician's column or a day (2026-12-16, `waiting-drag`), which asks
+ * before it assigns. One not approved yet is dragged too, and stays tagged.
  *
  * A click on a suggestion points to its property on the map beside it (the
  * office, 2026-12-01: "it should show there, like point it to map"). Picking
@@ -104,6 +115,17 @@ export function AiSuggestionsCard({
   const panel = useHeightToScreenBottom<HTMLElement>();
   // On the Schedule, for somebody who may assign, a card can be dragged onto the calendar (2026-12-16).
   const canDrag = Boolean(useWaitingDrag());
+  // One popup at a time, as Jobber's: opening another puts the first away.
+  const [openId, setOpenId] = useState<string | null>(null);
+  const windows = useVisitWindows();
+  const suggestionProps = (item: WorkOrderSuggestion) => ({
+    item,
+    onPick,
+    picked: item.inspectionId === pickedId,
+    open: item.inspectionId === openId,
+    onOpen: (next: boolean) => setOpenId(next ? item.inspectionId : null),
+    windows,
+  });
 
   return (
     <section
@@ -177,7 +199,7 @@ export function AiSuggestionsCard({
             {picks.length ? (
               <ul aria-label="Suggested" className="flex flex-col gap-2">
                 {picks.map((item) => (
-                  <Suggestion item={item} key={item.inspectionId} onPick={onPick} picked={item.inspectionId === pickedId} />
+                  <Suggestion key={item.inspectionId} {...suggestionProps(item)} />
                 ))}
               </ul>
             ) : null}
@@ -188,7 +210,7 @@ export function AiSuggestionsCard({
                 </h3>
                 <ul aria-label="Needs a person" className="flex flex-col gap-2">
                   {stuck.map((item) => (
-                    <Suggestion item={item} key={item.inspectionId} onPick={onPick} picked={item.inspectionId === pickedId} />
+                    <Suggestion key={item.inspectionId} {...suggestionProps(item)} />
                   ))}
                 </ul>
               </>
@@ -204,33 +226,84 @@ export function AiSuggestionsCard({
           </>
         )}
       </div>
+      {/* The popup closes as one of these opens. */}
+      {windows.windows}
     </section>
   );
 }
 
-/** Why the suggested day, in the office's words. */
-export function dayWords(item: WorkOrderSuggestion): string {
-  const beside = item.near ? `beside ${item.near.property}, ${item.near.miles} mi away` : null;
-  if (item.emergency)
-    return item.overdue
-      ? `Created ${formatScheduledDate(item.created)}: an emergency is done the same day`
-      : ['An emergency is done the day it is created', beside].filter(Boolean).join(', ');
-  const due = `due by ${formatScheduledDate(item.dueBy)}`;
-  if (item.overdue) return `Was ${due}: the first day now possible`;
-  if (item.dayRule === 'CLUSTER' && item.near)
-    return `${item.technician?.name ?? 'The technician'} is ${item.near.miles} mi away that day, at ${item.near.property} · ${due}`;
-  return `The first day the rules allow, with nothing of theirs nearby · ${due}`;
+type VisitWindows = ReturnType<typeof useVisitWindows>;
+
+/**
+ * A suggestion's visit popup: the Unscheduled panel's own, for the same work
+ * order. A suggestion carries less than the popup shows, so the visit is read
+ * once as the popup opens -- this app's own copy, and nothing of Jobber's or
+ * the AI's is asked.
+ */
+function SuggestionPopover({ item, onClose, windows }: { item: WorkOrderSuggestion; onClose: () => void; windows: VisitWindows }) {
+  const visit = useInspection(item.inspectionId);
+  // Whoever Jobber has on its unscheduled visit: the read the toolbar's Unscheduled button already makes.
+  const inJobber = useJobberUnscheduled().data?.visits;
+  const inspection = visit.data;
+  if (!inspection)
+    return (
+      <PopoverContent
+        align="start"
+        className="w-[300px] max-w-[calc(100vw-2rem)] p-3 text-sm"
+        collisionPadding={POPUP_EDGE_PX}
+        side="left"
+      >
+        {visit.isError ? (
+          <p role="alert">
+            {visit.error instanceof Error ? visit.error.message : 'The work order could not be read.'}{' '}
+            <Link className="text-primary font-medium underline" href={`/inspections/${item.inspectionId}`}>
+              Open the work order’s page
+            </Link>
+          </p>
+        ) : (
+          <Skeleton aria-label="Reading the work order" className="h-40 w-full" />
+        )}
+      </PopoverContent>
+    );
+  const team =
+    inJobber?.find(
+      (each) => each.inspectionId === inspection.id || (inspection.jobberJobId && each.jobId === inspection.jobberJobId),
+    )?.team ?? [];
+  // Put the popup away, then open the window it asked for.
+  const from = (open: () => void) => () => {
+    onClose();
+    open();
+  };
+  return (
+    <UnassignedPopover
+      inspection={inspection}
+      onAssign={from(() => windows.assign(inspection))}
+      onClose={onClose}
+      onComplete={from(() => windows.complete(inspection.id))}
+      onEdit={from(() => windows.edit(inspection.id))}
+      onWorkOrder={from(() => windows.workOrder(inspection.id))}
+      suggestion={isReady(item) ? item : null}
+      team={team}
+    />
+  );
 }
 
 function Suggestion({
   item,
   picked: onMap = false,
   onPick,
+  open,
+  onOpen,
+  windows,
 }: {
   item: WorkOrderSuggestion;
   /** The map is pointing to this one. */
   picked?: boolean;
   onPick?: (item: WorkOrderSuggestion) => void;
+  /** Its visit popup is open. */
+  open: boolean;
+  onOpen: (open: boolean) => void;
+  windows: VisitWindows;
 }) {
   const picked = item.kind === 'SUGGESTED' && item.technician;
   /*
@@ -238,12 +311,17 @@ function Suggestion({
    * person dragging it is the person it needs. Approved or not ("doesnt matter if approve or not").
    */
   const waiting = useWaitingDrag();
-  const drag = waitingCardDrag(waiting, {
-    inspectionId: item.inspectionId,
-    title: `${item.property}${item.workOrderNumber ? ` · WO#${item.workOrderNumber}` : ''}`,
-    suggested: picked ? { technician: item.technician!, date: item.suggestedDate } : null,
-    unapproved: !item.approved,
-  });
+  const drag = waitingCardDrag(
+    waiting,
+    {
+      inspectionId: item.inspectionId,
+      title: `${item.property}${item.workOrderNumber ? ` · WO#${item.workOrderNumber}` : ''}`,
+      suggested: picked ? { technician: item.technician!, date: item.suggestedDate } : null,
+      unapproved: !item.approved,
+    },
+    // The popup is put away as its card is picked up.
+    () => onOpen(false),
+  );
   return (
     <li
       aria-current={onMap ? 'true' : undefined}
@@ -259,9 +337,11 @@ function Suggestion({
       )}
       title={waiting ? 'Drag onto a technician’s column to assign it' : undefined}
       {...drag}
-      // Anywhere on it but its own links and buttons, which do what they say.
+      // Anywhere on it but its own links and buttons, which do what they say -- and not in its popup,
+      // which is drawn elsewhere on the page and whose clicks still reach here.
       onClick={(event) => {
-        if (onPick && !(event.target as HTMLElement).closest('a, button')) onPick(item);
+        const target = event.target as HTMLElement;
+        if (onPick && event.currentTarget.contains(target) && !target.closest('a, button')) onPick(item);
       }}
     >
       <div className="flex items-start gap-2">
@@ -335,9 +415,14 @@ function Suggestion({
             Show on the map
           </Button>
         ) : null}
-        <Button asChild className="h-7 px-2 text-xs" size="sm" variant="outline">
-          <Link href={`/inspections/${item.inspectionId}`}>Open the work order</Link>
-        </Button>
+        <Popover onOpenChange={onOpen} open={open}>
+          <PopoverTrigger asChild>
+            <Button className="h-7 px-2 text-xs" size="sm" type="button" variant={open ? 'default' : 'outline'}>
+              Open the work order
+            </Button>
+          </PopoverTrigger>
+          {open ? <SuggestionPopover item={item} onClose={() => onOpen(false)} windows={windows} /> : null}
+        </Popover>
       </div>
     </li>
   );
