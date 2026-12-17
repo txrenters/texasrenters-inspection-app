@@ -24,8 +24,43 @@ vi.mock('@/lib/api', () => ({
   api: async (path: string, init: { method?: string } = {}) => {
     calls.made.push({ path, method: init.method ?? 'GET' });
     if (server.fail) throw new Error('The suggestions could not be read just now.');
+    // What a suggestion's popup reads as it opens: the visit, its work order, and Jobber's unscheduled visits.
+    if (path.endsWith('/work-order')) return { number: 9001, description: 'The kitchen tap drips under the sink.', address: null };
+    if (path.includes('/admin/inspections/'))
+      return {
+        id: path.split('/').pop(),
+        status: 'SCHEDULED',
+        inspectionType: 'MAINTENANCE',
+        scheduledAt: '2026-12-02T00:00:00.000Z',
+        workOrderNumber: 9001,
+        jobberJobId: 'job 1',
+        jobberJobNumber: '90210',
+        propertywareBuilding: { id: 'b-1', name: '12 Sample St', addressLine1: '12 Sample St', city: 'Humble', state: 'TX' },
+        propertywareUnit: null,
+        assignments: [],
+      };
+    if (path.endsWith('/unscheduled'))
+      return { visits: [{ jobberVisitId: 'v-1', inspectionId: 'insp-1', jobId: 'job 1', team: ['Grace Poe'], technicianIds: ['tech-g'] }], more: false };
     return { mode: 'suggest', items: server.items, more: server.more };
   },
+}));
+// The windows the popup opens are their own; here each only says it opened.
+vi.mock('@/components/work-order-dialog', () => ({
+  isWorkOrderVisit: (row: { inspectionType?: string | null }) => row.inspectionType === 'MAINTENANCE',
+  WorkOrderDialog: ({ inspectionId }: { inspectionId: string }) => <div>work order window for {inspectionId}</div>,
+}));
+vi.mock('@/components/assignment-dialog', () => ({
+  AssignmentDialog: ({ inspectionId, subject }: { inspectionId: string; subject?: string }) => (
+    <div>
+      assigning {subject} {inspectionId}
+    </div>
+  ),
+}));
+vi.mock('@/components/inspection-actions-dialogs', () => ({
+  InspectionEditDialog: ({ inspection }: { inspection: { id: string } }) => <div>editing {inspection.id}</div>,
+}));
+vi.mock('@/components/inspection-workflow', () => ({
+  MarkCompleteDialog: ({ inspectionId }: { inspectionId: string }) => <div>marking {inspectionId} done</div>,
 }));
 
 const suggestion = (over: Partial<WorkOrderSuggestion> = {}): WorkOrderSuggestion => ({
@@ -82,6 +117,11 @@ const mount = (withMap = false) =>
       <Harness withMap={withMap} />
     </QueryClientProvider>,
   );
+/** A suggestion's popup, once the visit it shows has been read. */
+const visitPopup = async () => {
+  await screen.findByText('Location');
+  return within(screen.getByRole('dialog'));
+};
 const open = async () => {
   fireEvent.click(screen.getByRole('button', { name: /AI suggestions/ }));
   return screen.findByRole('region', { name: 'AI suggestions' });
@@ -119,7 +159,7 @@ describe('the AI suggestions card', () => {
     expect(within(list).getByText(/Ada Lane is 3.1 mi away that day, at 9 Near Rd · due by Dec 4, 2026/)).toBeTruthy();
     expect(within(list).getByText('The kitchen tap drips.')).toBeTruthy();
     expect(within(list).getByText('Ada Lane holds Plumbing at Major and is 4 miles away.')).toBeTruthy();
-    expect(within(list).getByRole('link', { name: 'Open the work order' }).getAttribute('href')).toBe('/inspections/insp-1');
+    expect(within(list).getByRole('button', { name: 'Open the work order' })).toBeTruthy();
     expect(card.textContent).toContain('Nothing is assigned from here');
   });
 
@@ -255,10 +295,58 @@ describe('the AI suggestions card', () => {
 
     fireEvent.click(within(item).getByRole('button', { name: 'Show on the map' }));
     expect(picks.made).toEqual(['insp-1', 'insp-1']);
-    // The link is still a link: it opens the work order and does not pick.
-    fireEvent.click(within(item).getByRole('link', { name: 'Open the work order' }));
-    expect(picks.made).toHaveLength(2);
     expect(calls.made).toHaveLength(1);
+    // "Open the work order" opens its popup and does not pick; nor does a click inside the popup.
+    fireEvent.click(within(item).getByRole('button', { name: 'Open the work order' }));
+    const popup = await visitPopup();
+    fireEvent.click(popup.getByText('Location'));
+    expect(picks.made).toHaveLength(2);
+  });
+
+  it('opens the work order in the visit popup, beside the card, where it was a link that left the Schedule', async () => {
+    mount(true);
+    const card = await open();
+    const item = (await within(card).findByText('12 Sample St')).closest('li')!;
+    // Nothing of the visit is read while the popup is closed.
+    expect(calls.made).toHaveLength(1);
+    expect(within(item).queryByRole('link', { name: 'Open the work order' })).toBeNull();
+
+    fireEvent.click(within(item).getByRole('button', { name: 'Open the work order' }));
+    const popup = await visitPopup();
+    // Jobber's layout, as an Unscheduled card's popup: the title, Visit, Completed, Details, Team, Location, Start.
+    expect(await popup.findByText('12 Sample St - Maintenance - #9001')).toBeTruthy();
+    expect(popup.getByText('Visit')).toBeTruthy();
+    expect(popup.getByText('Completed')).toBeTruthy();
+    expect(await popup.findByText('The kitchen tap drips under the sink.')).toBeTruthy();
+    expect(popup.getByRole('link', { name: 'Job #90210' })).toBeTruthy();
+    // Who Jobber has on its unscheduled visit of the same work order.
+    expect(await popup.findByText('Grace Poe')).toBeTruthy();
+    // The matcher's pick, to act on from here.
+    expect(popup.getByRole('button', { name: 'Assign as suggested' })).toBeTruthy();
+    for (const name of ['Move', 'Close', 'More', 'Find a time', 'Edit', 'Details'])
+      expect(popup.getByRole('button', { name })).toBeTruthy();
+    // Our own server's reads, each once, and nothing but reads.
+    expect(calls.made.map((call) => call.path).sort()).toEqual([
+      '/api/v1/admin/inspections/insp-1',
+      '/api/v1/admin/inspections/insp-1/work-order',
+      '/api/v1/admin/integrations/jobber/unscheduled',
+      '/api/v1/admin/work-order-matching/suggestions',
+    ]);
+    expect(calls.made.every((call) => call.method === 'GET')).toBe(true);
+
+    // Details is the work order's window, over the Schedule; the popup is put away for it.
+    fireEvent.click(popup.getByRole('button', { name: 'Details' }));
+    expect(await screen.findByText('work order window for insp-1')).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('offers no "Assign as suggested" in the popup of one not approved yet', async () => {
+    server.items = [suggestion({ approved: false })];
+    mount();
+    const card = await open();
+    fireEvent.click(await within(card).findByRole('button', { name: 'Open the work order' }));
+    const popup = await visitPopup();
+    expect(popup.queryByRole('button', { name: 'Assign as suggested' })).toBeNull();
   });
 
   it('offers no "Show on the map" where there is no map to point', async () => {
