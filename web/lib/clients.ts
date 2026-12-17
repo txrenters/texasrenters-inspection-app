@@ -1,9 +1,13 @@
 'use client';
 
 import type {
+  AddClientInput,
   AppClient,
   AppClientSummary,
   CreatedClientProperty,
+  FoundAddress,
+  JobberAddressInput,
+  JobberAddressOption,
   NewClientAddressInput,
   NewClientInput,
 } from '@texasrenters/shared';
@@ -48,6 +52,7 @@ function useNewPlace() {
     void client.invalidateQueries({ queryKey: ['admin', 'clients'] });
     void client.invalidateQueries({ queryKey: ['admin', 'properties'] });
     void client.invalidateQueries({ queryKey: ['admin', 'property-options'] });
+    void client.invalidateQueries({ queryKey: ['admin', 'jobber-addresses'] });
   };
 }
 
@@ -68,6 +73,55 @@ export const useAddClientAddress = () => {
         method: 'POST',
         body: JSON.stringify(input),
       }),
+    onSuccess,
+  });
+};
+
+/** "+ Add client": a client for an address made here that has none yet. */
+export const useAddClientToAddress = () => {
+  const onSuccess = useNewPlace();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ propertyId, ...input }: AddClientInput & { propertyId: string }) =>
+      api<CreatedClientProperty>(`/api/v1/admin/properties/${propertyId}/client`, { method: 'POST', body: JSON.stringify(input) }),
+    onSuccess: (made) => {
+      onSuccess();
+      // The address's own page: its name is the client's now, and its client card has somebody in it.
+      void client.invalidateQueries({ queryKey: ['admin', 'property', made.property.id] });
+    },
+  });
+};
+
+/**
+ * "Find": one request a press, never while typing. The server asks the free
+ * Census geocoder and writes nothing; `found` is null where nothing matched.
+ */
+export const useFindAddress = () =>
+  useMutation({
+    mutationFn: (address: string) => api<{ found: FoundAddress | null }>(`/api/v1/admin/addresses/find${queryString({ address })}`),
+  });
+
+/**
+ * Addresses saved in Jobber that are not a place here yet, for the Schedule's
+ * search: this app's stored copy, so Jobber is asked nothing. Not read for
+ * less than three characters, which the server would answer with none.
+ */
+export const useJobberAddresses = (search: string, enabled: boolean) =>
+  useQuery({
+    queryKey: ['admin', 'jobber-addresses', search],
+    queryFn: ({ signal }) => api<JobberAddressOption[]>(`/api/v1/admin/jobber-addresses${queryString({ search })}`, { signal }),
+    enabled: enabled && search.trim().length >= 3,
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
+
+/** One of those, chosen: made a place here, with its Jobber client's name as its client. */
+export const useCreateFromJobberAddress = () => {
+  const onSuccess = useNewPlace();
+  return useMutation({
+    mutationFn: (input: JobberAddressInput) =>
+      api<CreatedClientProperty>(`${CLIENTS}/from-jobber`, { method: 'POST', body: JSON.stringify(input) }),
     onSuccess,
   });
 };

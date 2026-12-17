@@ -1,8 +1,13 @@
 'use client';
 
+import type { AdminProperty } from '@texasrenters/shared';
 import Link from 'next/link';
+import { useState } from 'react';
 
 import { Panel } from '@/components/panel';
+import { AddClientDialog } from '@/components/schedule/new-client';
+import { Button } from '@/components/ui/button';
+import { usePermissions } from '@/lib/auth';
 import { usePropertyClient } from '@/lib/clients';
 
 /**
@@ -12,8 +17,11 @@ import { usePropertyClient } from '@/lib/clients';
  * the client's other addresses. Read from this app's own record; shown only
  * for such an address, so a home from Propertyware asks nothing.
  */
-export function PropertyClientCard({ propertyId }: { propertyId: string }) {
+export function PropertyClientCard({ property }: { property: AdminProperty }) {
+  const propertyId = property.id;
   const client = usePropertyClient(propertyId, true);
+  const permissions = usePermissions();
+  const [adding, setAdding] = useState(false);
   if (client.isLoading)
     return (
       <Panel title="Client">
@@ -31,7 +39,23 @@ export function PropertyClientCard({ propertyId }: { propertyId: string }) {
       </Panel>
     );
   const item = client.data;
-  if (!item) return null;
+  // An address saved by itself (2026-12-17: "there is address and without client, then we can add client").
+  if (!item)
+    return (
+      <Panel
+        actions={
+          permissions.has('inspections:manage') ? (
+            <Button onClick={() => setAdding(true)} size="sm" variant="outline">
+              Add client
+            </Button>
+          ) : null
+        }
+        title="Client"
+      >
+        <p className="text-muted-foreground px-4 py-3 text-sm">This address has no client yet. It was made in this app, and is not in Jobber or Propertyware.</p>
+        <AddClientDialog onAdded={() => void client.refetch()} onClose={() => setAdding(false)} open={adding} property={property} />
+      </Panel>
+    );
   const person = [item.title, item.firstName, item.lastName].filter(Boolean).join(' ');
   const others = item.properties.filter((place) => place.id !== propertyId);
   const facts: Array<[string, React.ReactNode]> = [

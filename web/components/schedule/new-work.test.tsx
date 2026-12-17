@@ -46,6 +46,8 @@ const server = vi.hoisted(() => ({
   accessRefused: null as string | null,
   /** Jobber's Add Line Item list, and whether Save can send now. */
   catalog: { items: [] as unknown[], canSend: true, reason: null as string | null },
+  /** Addresses saved in Jobber that are not a place here yet, as this app's copy has them. Invented. */
+  jobberAddresses: [] as unknown[],
 }));
 
 vi.mock('@/lib/api', async (original) => ({
@@ -67,6 +69,13 @@ vi.mock('@/lib/api', async (original) => ({
       };
     // "Create client or address": the clients made here, and a new one with its address. Invented.
     if (path.endsWith('/admin/clients') && method === 'GET') return [];
+    if (path.includes('/admin/jobber-addresses')) return server.jobberAddresses;
+    if (path.endsWith('/clients/from-jobber'))
+      return {
+        client: { id: 'client-2', name: 'Sample Depot' },
+        property: { id: 'place-2', externalId: 'client-address-y', name: 'Sample Depot', addressLine1: '200 Sample Depot Ln', addressLine2: null, city: 'Testville', state: 'TX', postalCode: '00000', sourceSystem: 'client', appClientId: 'client-2', isActive: true, lastSyncedAt: '2026-12-17T00:00:00.000Z', portfolio: null },
+        onMap: true,
+      };
     if (path.endsWith('/admin/clients'))
       return {
         client: { id: 'client-1', name: 'Sample Supply Co' },
@@ -196,6 +205,7 @@ beforeEach(() => {
   calls.made = [];
   forgetPhotos();
   server.refuse = null;
+  server.jobberAddresses = [];
   holding.order = null;
   holding.clear.mockReset();
   server.propertyId = 'p1';
@@ -550,8 +560,7 @@ describe('the ground of a column', () => {
     const window_ = await openOn('Job');
     fireEvent.click(within(window_).getByRole('combobox', { name: 'Client or address' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Create client or address' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Create new client' }));
-    fireEvent.change(screen.getByLabelText('Company name'), { target: { value: 'Sample Supply Co' } });
+    fireEvent.change(await screen.findByLabelText('Company name'), { target: { value: 'Sample Supply Co' } });
     fireEvent.change(screen.getByLabelText('Property street 1'), { target: { value: '100 Sample Store Rd' } });
     fireEvent.change(screen.getByLabelText('Property city'), { target: { value: 'Testville' } });
     fireEvent.change(screen.getByLabelText('Property state'), { target: { value: 'TX' } });
@@ -575,6 +584,23 @@ describe('the ground of a column', () => {
     expect(writes()[1]!.path).toBe('/api/v1/admin/schedule/jobs');
     expect(writes()[1]!.body).toMatchObject({ propertywareBuildingId: 'place-1', technicianId: ADA });
     expect(jobSaves()).toEqual([]);
+  });
+
+  /** The office, 2026-12-17: "jobber has a list of address ... once selecting an address, it will auto populate here". */
+  it('lists an address saved in Jobber in the search, and choosing it makes it a place here and the window’s client', async () => {
+    server.jobberAddresses = [{ jobberPropertyId: 'jp-1', clientName: 'Sample Depot', address: '200 Sample Depot Ln, Testville, TX 00000' }];
+    mountGround('live');
+    const window_ = await openOn('Job');
+    fireEvent.click(within(window_).getByRole('combobox', { name: 'Client or address' }));
+    fireEvent.change(await screen.findByPlaceholderText('Search name, address, or city…'), { target: { value: 'sample depot' } });
+    fireEvent.click(await screen.findByRole('option', { name: /Sample Depot · 200 Sample Depot Ln/ }));
+
+    await waitFor(() => expect(within(window_).getByRole('combobox', { name: 'Client or address' }).textContent).toContain('Sample Depot'));
+    expect(writes()).toEqual([
+      { path: '/api/v1/admin/clients/from-jobber', method: 'POST', body: { requestKey: expect.any(String), jobberPropertyId: 'jp-1' } },
+    ]);
+    // Read from this app's copy: nothing was asked of Jobber's own routes for it.
+    expect(calls.made.some((call) => call.path.includes('/admin/jobber-addresses?search=sample'))).toBe(true);
   });
 
   it('saves here while the server cannot send to Jobber, once Send to Jobber is unticked', async () => {

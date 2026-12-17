@@ -58,7 +58,7 @@ const COLUMNS: Array<Column<PropertyRow>> = [
             the one thing a reader must not skim past. */}
         {isDemoProperty(row) ? <Badge variant="warning">Demo</Badge> : null}
         {/* A client's address made in this app (2026-12-17), not a home from Propertyware. */}
-        {isClientProperty(row) ? <Badge variant="secondary">Client</Badge> : null}
+        {isClientProperty(row) ? <Badge variant="secondary">{row.appClientId ? 'Client' : 'Address'}</Badge> : null}
       </span>
     ),
   },

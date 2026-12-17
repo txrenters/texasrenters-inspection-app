@@ -1,6 +1,14 @@
 import { Prisma } from '@prisma/client';
 
-import { addClientAddress, clientOfProperty, createClientWithAddress, listClients } from '../src/admin/app-clients';
+import {
+  addClientAddress,
+  addClientToAddress,
+  clientOfProperty,
+  createClientWithAddress,
+  createFromJobberAddress,
+  listClients,
+  listJobberAddresses,
+} from '../src/admin/app-clients';
 import type { PrismaService } from '../src/common/prisma.service';
 
 /**
@@ -24,6 +32,9 @@ function build({
   same = null as { name: string } | null,
   today = 0,
   client = { id: CLIENT, name: 'Sample Supply Co' } as { id: string; name: string } | null,
+  place = null as Record<string, unknown> | null,
+  jobber = [] as Array<{ jobberId: string; address: string | null; payload: unknown }>,
+  linked = [] as string[],
 } = {}) {
   const buildingCreate = jest.fn(async ({ data }: { data: Record<string, unknown> }) => ({
     id: 'building-1',
@@ -31,16 +42,23 @@ function build({
     addressLine2: null,
     ...data,
     latitude: data.latitude ?? null,
-    appClient: client,
+    appClientId: data.appClientId ?? null,
+    appClient: data.appClientId ? client : null,
   }));
   const clientCreate = jest.fn(async ({ data }: { data: { name: string } }) => ({ id: CLIENT, name: data.name }));
   const prisma = {
     propertywareBuilding: {
       // The first read asks whether this form was saved before; the second, whether the address is here already.
-      findFirst: jest.fn(async ({ where }: { where: { externalId?: string } }) => (where.externalId ? saved : same)),
+      findFirst: jest.fn(async ({ where }: { where: { externalId?: string; id?: string } }) => (where.externalId ? saved : where.id ? place : same)),
       count: jest.fn().mockResolvedValue(today),
       create: buildingCreate,
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
+    jobberRecord: {
+      findMany: jest.fn().mockResolvedValue(jobber),
+      findFirst: jest.fn(async ({ where }: { where: { jobberId: string } }) => jobber.find((row) => row.jobberId === where.jobberId) ?? null),
+    },
+    jobberPropertyLink: { findMany: jest.fn().mockResolvedValue(linked.map((jobberPropertyId) => ({ jobberPropertyId }))) },
     appClient: {
       create: clientCreate,
       findFirst: jest.fn().mockResolvedValue(client),
@@ -154,12 +172,24 @@ describe('a client made in this app', () => {
     expect(geocode).not.toHaveBeenCalled();
   });
 
-  it('refuses a client with no name, an address with no street, and an email that is not one', async () => {
+  // The office, 2026-12-17: "finding a address first, then there is address and without client, then we can add client".
+  it('saves an address by itself where no client is named: no client row, and named by its street', async () => {
+    const { db, prisma, buildingCreate, clientCreate } = build();
+    const made = await createClientWithAddress(db, USER, { requestKey: KEY, address: ADDRESS }, jest.fn().mockResolvedValue(FOUND));
+    expect(clientCreate).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    const row = buildingCreate.mock.calls[0]![0].data;
+    expect(row).toMatchObject({ sourceSystem: 'client', name: '100 Sample Store Rd', latitude: 29.8 });
+    expect(row.appClientId).toBeUndefined();
+    expect(made).toMatchObject({ client: null, property: { appClientId: null }, onMap: true });
+  });
+
+  it('refuses a phone with nobody to belong to, an address with no street, and an email that is not one', async () => {
     const { db, prisma } = build();
     const geocode = jest.fn();
-    await expect(createClientWithAddress(db, USER, { requestKey: KEY, address: ADDRESS }, geocode)).rejects.toMatchObject({
+    await expect(createClientWithAddress(db, USER, { requestKey: KEY, phone: '555-010-0100', address: ADDRESS }, geocode)).rejects.toMatchObject({
       code: 'CLIENT_INVALID',
-      message: 'Enter a first name, a last name or a company name.',
+      message: expect.stringContaining('Enter a first name, a last name or a company name'),
     });
     await expect(
       createClientWithAddress(db, USER, { requestKey: KEY, companyName: 'Sample', address: { ...ADDRESS, street1: ' ' } }, geocode),
@@ -237,5 +267,110 @@ describe('reading clients', () => {
       organizationId: ORG,
       buildings: { some: { id: 'building-1', organizationId: ORG } },
     });
+  });
+});
+
+const PLACE = {
+  id: 'building-1',
+  externalId: `client-address-${KEY}`,
+  name: '100 Sample Store Rd',
+  addressLine1: '100 Sample Store Rd',
+  addressLine2: null,
+  city: 'Katy',
+  state: 'TX',
+  postalCode: '77449',
+  sourceSystem: 'client',
+  appClientId: null,
+  isActive: true,
+  lastSyncedAt: new Date('2026-12-17T00:00:00Z'),
+  latitude: new Prisma.Decimal(29.8),
+  appClient: null,
+};
+
+describe('a client added to an address that has none', () => {
+  it('is made and tied to the address, which takes its name, with nothing looked up', async () => {
+    const { db, prisma, clientCreate } = build({ place: PLACE });
+    const made = await addClientToAddress(db, USER, 'building-1', { requestKey: KEY, firstName: 'Sample', lastName: 'Person', phone: '555-010-0100' });
+    // Only an address made here, of the caller's organization.
+    expect(prisma.propertywareBuilding.findFirst.mock.calls[0]![0].where).toEqual({ id: 'building-1', organizationId: ORG, sourceSystem: 'client' });
+    expect(clientCreate.mock.calls[0]![0].data).toMatchObject({ name: 'Sample Person', phone: '555-010-0100', organizationId: ORG });
+    // Only while it still has none.
+    expect(prisma.propertywareBuilding.updateMany.mock.calls[0]![0]).toEqual({
+      where: { id: 'building-1', organizationId: ORG, appClientId: null },
+      data: { appClientId: CLIENT, name: 'Sample Person' },
+    });
+    expect(made).toMatchObject({ client: { id: CLIENT }, property: { id: 'building-1', name: 'Sample Person', appClientId: CLIENT }, onMap: true });
+  });
+
+  it('refuses a home from Propertyware or another organization’s address, an address that has a client, and a client with no name', async () => {
+    const none = build({ place: null });
+    await expect(addClientToAddress(none.db, USER, 'building-1', { requestKey: KEY, companyName: 'Sample' })).rejects.toMatchObject({ code: 'CLIENT_ADDRESS_NOT_FOUND' });
+    expect(none.clientCreate).not.toHaveBeenCalled();
+
+    const has = build({ place: { ...PLACE, appClientId: CLIENT, appClient: { id: CLIENT, name: 'Sample Supply Co' } } });
+    has.prisma.appClient.findFirst.mockResolvedValue(null);
+    await expect(addClientToAddress(has.db, USER, 'building-1', { requestKey: KEY, companyName: 'Other' })).rejects.toMatchObject({
+      code: 'CLIENT_ADDRESS_HAS_CLIENT',
+      message: expect.stringContaining('Sample Supply Co'),
+    });
+    expect(has.clientCreate).not.toHaveBeenCalled();
+
+    const blank = build({ place: PLACE });
+    await expect(addClientToAddress(blank.db, USER, 'building-1', { requestKey: KEY })).rejects.toMatchObject({ code: 'CLIENT_INVALID' });
+    expect(blank.prisma.propertywareBuilding.findFirst).not.toHaveBeenCalled();
+  });
+});
+
+const JOBBER_PLACE = {
+  jobberId: 'jobber-property-1',
+  address: '200 Sample Depot Ln, Katy, TX 77449',
+  payload: {
+    id: 'jobber-property-1',
+    address: { street1: '200 Sample Depot Ln', street2: null, city: 'Katy', province: 'TX', postalCode: '77449' },
+    client: { id: 'jobber-client-1', name: 'Sample Depot' },
+  },
+};
+
+describe('addresses saved in Jobber', () => {
+  it('are searched in this app’s copy, without the ones already a place here, and not for less than three characters', async () => {
+    const { db, prisma } = build({ jobber: [JOBBER_PLACE, { ...JOBBER_PLACE, jobberId: 'jobber-property-2', address: '201 Sample Depot Ln, Katy, TX 77449' }], linked: ['jobber-property-2'] });
+    await expect(listJobberAddresses(db, ORG, 'sample depot')).resolves.toEqual([
+      { jobberPropertyId: 'jobber-property-1', clientName: 'Sample Depot', address: '200 Sample Depot Ln, Katy, TX 77449' },
+    ]);
+    expect(prisma.jobberRecord.findMany.mock.calls[0]![0].where).toMatchObject({ organizationId: ORG, kind: 'PROPERTY', deletedInJobberAt: null });
+    expect(prisma.jobberPropertyLink.findMany.mock.calls[0]![0].where).toMatchObject({ organizationId: ORG, status: 'LINKED' });
+
+    await expect(listJobberAddresses(db, ORG, 'sa')).resolves.toEqual([]);
+    expect(prisma.jobberRecord.findMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('become a place here with the Jobber client’s name as the client, looked up once', async () => {
+    const { db, prisma, buildingCreate, clientCreate } = build({ jobber: [JOBBER_PLACE] });
+    prisma.appClient.findFirst.mockResolvedValue(null);
+    const geocode = jest.fn().mockResolvedValue(FOUND);
+    const made = await createFromJobberAddress(db, USER, { requestKey: KEY, jobberPropertyId: 'jobber-property-1' }, geocode);
+    expect(prisma.jobberRecord.findFirst.mock.calls[0]![0].where).toEqual({ organizationId: ORG, kind: 'PROPERTY', jobberId: 'jobber-property-1' });
+    expect(geocode).toHaveBeenCalledTimes(1);
+    expect(clientCreate.mock.calls[0]![0].data).toMatchObject({ name: 'Sample Depot', companyName: 'Sample Depot', leadSource: 'Jobber' });
+    expect(buildingCreate.mock.calls[0]![0].data).toMatchObject({ sourceSystem: 'client', name: 'Sample Depot', addressLine1: '200 Sample Depot Ln', state: 'TX', appClientId: CLIENT });
+    expect(made.onMap).toBe(true);
+  });
+
+  it('give the place already here at that address, with nothing written or looked up', async () => {
+    const { db, buildingCreate, clientCreate } = build({ jobber: [JOBBER_PLACE], same: { ...PLACE, id: 'building-9' } as never });
+    const geocode = jest.fn();
+    const made = await createFromJobberAddress(db, USER, { requestKey: KEY, jobberPropertyId: 'jobber-property-1' }, geocode);
+    expect(made.property.id).toBe('building-9');
+    expect(geocode).not.toHaveBeenCalled();
+    expect(buildingCreate).not.toHaveBeenCalled();
+    expect(clientCreate).not.toHaveBeenCalled();
+  });
+
+  it('are refused where the copy has no such address, or holds it without a street or city', async () => {
+    const { db } = build({ jobber: [{ ...JOBBER_PLACE, payload: { address: { street1: '200 Sample Depot Ln' } } }] });
+    const geocode = jest.fn();
+    await expect(createFromJobberAddress(db, USER, { requestKey: KEY, jobberPropertyId: 'nope' }, geocode)).rejects.toMatchObject({ code: 'JOBBER_ADDRESS_NOT_FOUND' });
+    await expect(createFromJobberAddress(db, USER, { requestKey: KEY, jobberPropertyId: 'jobber-property-1' }, geocode)).rejects.toMatchObject({ code: 'JOBBER_ADDRESS_INCOMPLETE' });
+    expect(geocode).not.toHaveBeenCalled();
   });
 });

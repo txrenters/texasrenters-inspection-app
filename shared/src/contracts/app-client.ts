@@ -74,7 +74,18 @@ const clientFields = {
   billingAddress: clientAddressSchema.nullable().default(null),
 };
 
-/** "New client": the client and the first address work is done at, made together. */
+const named = (client: { firstName: string; lastName: string; companyName: string }) =>
+  Boolean(client.firstName || client.lastName || client.companyName);
+
+/**
+ * "New client": an address, and the client it is one of when a name is given.
+ *
+ * The name is not required (the office, 2026-12-17: "it is like finding a
+ * address first, then there is address and without client, then we can add
+ * client"): with none, the address is saved by itself, and a client is added
+ * to it later (`addClientSchema`). What else was typed without a name -- a
+ * phone, a lead source -- has nobody to belong to and is refused, not dropped.
+ */
 export const newClientSchema = z
   .object({
     /** One key a form: Save pressed twice makes one client. */
@@ -82,11 +93,65 @@ export const newClientSchema = z
     ...clientFields,
     address: clientAddressSchema,
   })
-  .refine((client) => client.firstName || client.lastName || client.companyName, {
-    message: 'Enter a first name, a last name or a company name.',
+  .refine((client) => named(client) || !(client.phone || client.email || client.leadSource || client.contacts.length || client.billingAddress), {
+    message: 'Enter a first name, a last name or a company name for the client, or leave the client’s details empty to save the address alone.',
     path: ['firstName'],
   });
 export type NewClientInput = z.input<typeof newClientSchema>;
+
+/** Whether a "New client" form names a client, or is an address alone. */
+export const namesClient = named;
+
+/** "+ Add client": a client for an address made here that has none yet. The address is not part of it. */
+export const addClientSchema = z
+  .object({ requestKey: z.string().uuid(), ...clientFields })
+  .refine(named, { message: 'Enter a first name, a last name or a company name.', path: ['firstName'] });
+export type AddClientInput = z.input<typeof addClientSchema>;
+
+/** An address your team saved in Jobber, chosen in the search: it is made a place here. */
+export const jobberAddressSchema = z.object({ requestKey: z.string().uuid(), jobberPropertyId: z.string().trim().min(1).max(200) });
+export type JobberAddressInput = z.input<typeof jobberAddressSchema>;
+
+/** A row of the search for an address saved in Jobber and not a place here yet. */
+export interface JobberAddressOption {
+  jobberPropertyId: string;
+  /** The Jobber client it is one of, where the copy has it. */
+  clientName: string | null;
+  /** On one line, as Jobber holds it. */
+  address: string;
+}
+
+/**
+ * What "Find" made of an address typed on one line (2026-12-17): the US Census
+ * geocoder's one answer, free and keyless. The street is kept as it was typed
+ * where that can be told -- Census writes "1111 FRY RD" for "1111 N Fry Rd" --
+ * and `matched` is the answer in its own words, shown so a wrong city is seen
+ * before Save.
+ */
+export interface FoundAddress {
+  street1: string;
+  city: string;
+  state: string;
+  postalCode: string;
+  matched: string;
+}
+
+const titleCase = (words: string) => words.toLowerCase().replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
+
+/** Reads Census's "1111 FRY RD, KATY, TX, 77449" against what was typed. Null when it is not that shape. */
+export function foundAddress(typed: string, matched: string): FoundAddress | null {
+  const parts = matched.split(',').map((part) => part.trim());
+  if (parts.length !== 4 || parts.some((part) => !part)) return null;
+  const [street, city, state, postalCode] = parts as [string, string, string, string];
+  const line = typed.replace(/\s+/g, ' ').trim();
+  // What was typed before the city or the ZIP is the street as the office writes it.
+  const lower = line.toLowerCase();
+  const ends = [lower.lastIndexOf(city.toLowerCase()), lower.lastIndexOf(postalCode)].filter((at) => at > 0);
+  const own = ends.length ? line.slice(0, Math.min(...ends)).replace(/[\s,]+$/, '') : '';
+  // Only where it starts with the same house number: anything else is not the street.
+  const number = street.split(' ')[0]!;
+  return { street1: own.startsWith(`${number} `) ? own : titleCase(street), city: titleCase(city), state, postalCode, matched };
+}
 
 /** Another address for a client already here. */
 export const newClientAddressSchema = z.object({ requestKey: z.string().uuid(), address: clientAddressSchema });
@@ -128,7 +193,8 @@ export interface AppClient extends AppClientSummary {
 
 /** What making a client, or an address for one, gives back: the place to book the job at. */
 export interface CreatedClientProperty {
-  client: { id: string; name: string };
+  /** Null for an address saved by itself. */
+  client: { id: string; name: string } | null;
   property: {
     id: string;
     externalId: string;
@@ -139,6 +205,8 @@ export interface CreatedClientProperty {
     state: string | null;
     postalCode: string | null;
     sourceSystem: string;
+    /** The client it is one of; null while it has none. */
+    appClientId: string | null;
     isActive: boolean;
     lastSyncedAt: string;
     portfolio: null;

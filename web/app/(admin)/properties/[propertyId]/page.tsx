@@ -183,7 +183,7 @@ export default function PropertyDetailPage() {
     // A client's address made in this app (2026-12-17): not a home from Propertyware.
     isClientProperty(item) ? (
       <Badge key="client" variant="secondary">
-        Client
+        {item.appClientId ? 'Client' : 'Address'}
       </Badge>
     ) : null,
     // The office's switches (2026-10-08), beside the Create inspection button,
@@ -393,7 +393,7 @@ export default function PropertyDetailPage() {
           */}
           {isClientProperty(item) ? (
             <div className="mb-4">
-              <PropertyClientCard propertyId={item.id} />
+              <PropertyClientCard property={item} />
             </div>
           ) : null}
           <div className="mb-4">
