@@ -93,6 +93,9 @@ export function getJobberConfig(env: NodeJS.ProcessEnv = process.env): JobberCon
     // payment to Jobber, one made here would be a second record that Jobber,
     // and the office working in it, never sees.
     invoiceWritesEnabled: env.JOBBER_INVOICE_WRITES_ENABLED === 'true',
+    // Off unless exactly "true" (2026-12-17): the only path that makes a
+    // client in the office's Jobber. See `jobber-client-create.ts`.
+    clientCreateEnabled: env.JOBBER_CLIENT_CREATE_ENABLED === 'true',
   };
   if (config.redirectUri) {
     const redirect = new URL(config.redirectUri);

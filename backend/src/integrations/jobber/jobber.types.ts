@@ -51,6 +51,12 @@ export interface JobberConfig {
    * console sends them to Jobber: before that, either would exist here only.
    */
   invoiceWritesEnabled: boolean;
+  /**
+   * Whether a home Jobber does not have is made there -- a client and its
+   * property -- when a job or request is sent for it (2026-12-17). Off unless
+   * exactly "true"; it only ever acts under the Schedule's own switches.
+   */
+  clientCreateEnabled: boolean;
 }
 
 export interface JobberTokenResponse {
