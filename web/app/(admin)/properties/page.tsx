@@ -1,6 +1,6 @@
 'use client';
 
-import { isDemoProperty } from '@texasrenters/shared';
+import { isClientProperty, isDemoProperty } from '@texasrenters/shared';
 import { Building2Icon, PlusIcon, Trash2Icon } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
@@ -57,6 +57,8 @@ const COLUMNS: Array<Column<PropertyRow>> = [
         {/* `warning`, not a neutral tone: this says "not a real house", which is
             the one thing a reader must not skim past. */}
         {isDemoProperty(row) ? <Badge variant="warning">Demo</Badge> : null}
+        {/* A client's address made in this app (2026-12-17), not a home from Propertyware. */}
+        {isClientProperty(row) ? <Badge variant="secondary">Client</Badge> : null}
       </span>
     ),
   },

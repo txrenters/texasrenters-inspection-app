@@ -16,6 +16,7 @@ import type { AuthenticatedUser } from '../../common/auth';
 import { ApplicationError } from '../../common/errors';
 import { PrismaService } from '../../common/prisma.service';
 import { PropertywareClient } from './propertyware.client';
+import { PROPERTYWARE_SOURCE_SYSTEM } from './propertyware.constants';
 import {
   classifyFileName,
   type DocumentKind,
@@ -89,7 +90,9 @@ export class PropertywareInspectionDocsService {
   async discover({ organizationId, since, limit }: DiscoverOptions) {
     const correlationId = randomUUID();
     const buildings = await this.prisma.propertywareBuilding.findMany({
-      where: { organizationId },
+      // Propertyware's own only: a client's address made in this app, or a demo property, is not
+      // a building Propertyware has, and asking about one is a request that can only fail.
+      where: { organizationId, sourceSystem: PROPERTYWARE_SOURCE_SYSTEM },
       select: { id: true, externalId: true, name: true },
       orderBy: { externalId: 'asc' },
       ...(limit ? { take: limit } : {}),

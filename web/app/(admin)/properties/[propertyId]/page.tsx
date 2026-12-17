@@ -1,6 +1,6 @@
 'use client';
 
-import { isDemoProperty, leaseExpiryLabel, leaseExpiryStatus } from '@texasrenters/shared';
+import { isClientProperty, isDemoProperty, leaseExpiryLabel, leaseExpiryStatus } from '@texasrenters/shared';
 import { Building2Icon, Trash2Icon } from 'lucide-react';
 import { useParams } from 'next/navigation';
 import { useState, type ReactNode } from 'react';
@@ -15,6 +15,7 @@ import { FloorPlanManager } from '@/components/floor-plan-manager';
 import { PropertyJobberClient } from '@/components/jobs/property-jobber-client';
 import { PageHeader } from '@/components/page-header';
 import { Panel, SECTION_LABEL } from '@/components/panel';
+import { PropertyClientCard } from '@/components/property-client-card';
 import { PropertyDetailsPanel } from '@/components/property-details-panel';
 import { PropertyGeofenceCard } from '@/components/property-geofence-card';
 import { BillingCard } from '@/components/invoices/billing-card';
@@ -177,6 +178,12 @@ export default function PropertyDetailPage() {
     isDemoProperty(item) ? (
       <Badge key="demo" variant="warning">
         Demo
+      </Badge>
+    ) : null,
+    // A client's address made in this app (2026-12-17): not a home from Propertyware.
+    isClientProperty(item) ? (
+      <Badge key="client" variant="secondary">
+        Client
       </Badge>
     ) : null,
     // The office's switches (2026-10-08), beside the Create inspection button,
@@ -384,6 +391,11 @@ export default function PropertyDetailPage() {
             word on the property where Propertyware has not caught up, and they
             decide whether anything more is booked here (2026-10-08).
           */}
+          {isClientProperty(item) ? (
+            <div className="mb-4">
+              <PropertyClientCard propertyId={item.id} />
+            </div>
+          ) : null}
           <div className="mb-4">
             <PropertyServiceCard propertyId={item.id} propertyName={item.name} />
           </div>

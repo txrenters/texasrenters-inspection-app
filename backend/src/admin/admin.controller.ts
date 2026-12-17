@@ -272,6 +272,34 @@ export class AdminController {
    * Declared before `properties/:propertyId` for readability only; the two are
    * different methods and Nest never confuses them.
    */
+  /** "Select or create a client": the clients made in this app, searched by name, phone, email or address. */
+  @Get('clients')
+  @RequirePermissions('properties:read')
+  clients(@Req() request: AuthenticatedRequest, @Query('search') search?: string) {
+    return this.service.clients(request.user, typeof search === 'string' ? search : undefined);
+  }
+  /**
+   * "New client": a client and the address work is done at, kept in this app
+   * (2026-12-17). `inspections:manage`, the permission that makes the job the
+   * address is being added for. One address lookup, so its pin is on the map.
+   */
+  @Post('clients')
+  @RequirePermissions('inspections:manage')
+  createClient(@Req() request: AuthenticatedRequest, @Body() body: Record<string, unknown>) {
+    return this.service.createClientAddress(request.user, null, body, (address) => this.propertyGeocoding.geocodeAddress(address));
+  }
+  /** Another address for a client already here. */
+  @Post('clients/:clientId/properties')
+  @RequirePermissions('inspections:manage')
+  addClientAddress(@Req() request: AuthenticatedRequest, @Param('clientId', ParseUUIDPipe) clientId: string, @Body() body: Record<string, unknown>) {
+    return this.service.createClientAddress(request.user, clientId, body, (address) => this.propertyGeocoding.geocodeAddress(address));
+  }
+  /** The client an address made in this app is one of; null for a home from Propertyware. */
+  @Get('properties/:propertyId/client')
+  @RequirePermissions('properties:read')
+  propertyClient(@Req() request: AuthenticatedRequest, @Param('propertyId', ParseUUIDPipe) id: string) {
+    return this.service.propertyClient(request.user, id);
+  }
   @Post('properties/demo')
   @RequirePermissions('properties:manage')
   createDemoProperty(@Req() request: AuthenticatedRequest) {

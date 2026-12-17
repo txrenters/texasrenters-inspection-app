@@ -65,6 +65,27 @@ vi.mock('@/lib/api', async (original) => ({
         totalPages: 1,
         items: [{ id: server.propertyId, name: '12 Sample St', addressLine1: '12 Sample St', city: 'Testville', state: 'TX', postalCode: '00000' }],
       };
+    // "Create client or address": the clients made here, and a new one with its address. Invented.
+    if (path.endsWith('/admin/clients') && method === 'GET') return [];
+    if (path.endsWith('/admin/clients'))
+      return {
+        client: { id: 'client-1', name: 'Sample Supply Co' },
+        property: {
+          id: 'place-1',
+          externalId: 'client-address-x',
+          name: 'Sample Supply Co',
+          addressLine1: '100 Sample Store Rd',
+          addressLine2: null,
+          city: 'Testville',
+          state: 'TX',
+          postalCode: '00000',
+          sourceSystem: 'client',
+          isActive: true,
+          lastSyncedAt: '2026-12-17T00:00:00.000Z',
+          portfolio: null,
+        },
+        onMap: true,
+      };
     if (path.endsWith('/units?page=1&pageSize=100')) return { items: server.units };
     if (path.endsWith('/areas')) return server.areas;
     if (path.endsWith('/day/line-items')) return server.catalog;
@@ -521,6 +542,39 @@ describe('the ground of a column', () => {
     });
     expect(jobSaves()).toEqual([]);
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New work' })).toBeNull());
+  });
+
+  /** The office, 2026-12-17, with Jobber's windows: "add new client an their address the same how as jobber works". */
+  it('makes a client and address from "Create client or address", books the job at it, and keeps that job here: Jobber has no such client', async () => {
+    mountGround('live');
+    const window_ = await openOn('Job');
+    fireEvent.click(within(window_).getByRole('combobox', { name: 'Client or address' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Create client or address' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Create new client' }));
+    fireEvent.change(screen.getByLabelText('Company name'), { target: { value: 'Sample Supply Co' } });
+    fireEvent.change(screen.getByLabelText('Property street 1'), { target: { value: '100 Sample Store Rd' } });
+    fireEvent.change(screen.getByLabelText('Property city'), { target: { value: 'Testville' } });
+    fireEvent.change(screen.getByLabelText('Property state'), { target: { value: 'TX' } });
+    fireEvent.change(screen.getByLabelText('Property ZIP code'), { target: { value: '00000' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    // The new place is the window's client, and the window is still open with what it held.
+    await waitFor(() => expect(within(window_).getByRole('combobox', { name: 'Client or address' }).textContent).toContain('Sample Supply Co'));
+    expect(writes().map((call) => call.path)).toEqual(['/api/v1/admin/clients']);
+    const toJobber = within(window_).getByRole('checkbox', { name: 'Send to Jobber' });
+    expect(toJobber.getAttribute('aria-checked')).toBe('false');
+    expect(toJobber.hasAttribute('disabled')).toBe(true);
+    expect(within(window_).getByRole('note').textContent).toContain('is not in Jobber');
+
+    // The place's units have been read: until then Save says it is checking the property.
+    await waitFor(() => expect(calls.made.some((call) => call.path.includes('place-1') && call.path.includes('/units'))).toBe(true));
+    await waitFor(() => expect(within(window_).getByRole('note').textContent).toContain('is not in Jobber'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(writes()).toHaveLength(2));
+    expect(writes()[1]!.path).toBe('/api/v1/admin/schedule/jobs');
+    expect(writes()[1]!.body).toMatchObject({ propertywareBuildingId: 'place-1', technicianId: ADA });
+    expect(jobSaves()).toEqual([]);
   });
 
   it('saves here while the server cannot send to Jobber, once Send to Jobber is unticked', async () => {

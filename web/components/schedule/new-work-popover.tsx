@@ -2,6 +2,7 @@
 
 import {
   SCHEDULE_JOB_INSPECTION_KINDS,
+  isClientProperty,
   scheduleItemCreateSchema,
   visitAccessFields,
   workOrderJobberInstructions,
@@ -58,6 +59,8 @@ import {
   useJobberLineItems,
 } from '@/lib/schedule-jobber-jobs';
 import { useDebouncedValue } from '@/lib/use-debounced-value';
+
+import { NewClientFlow } from './new-client';
 import { cn } from '@/lib/utils';
 
 import { COMING_NEXT } from './edit-visit-dialog';
@@ -375,12 +378,15 @@ function JobForm({
   const catalog = useJobberLineItems();
   const sendToJobber = useCreateJobberJob();
   const keepHere = useCreateAppJob();
-  const [toJobber, setToJobber] = useState(true);
-  const create = toJobber ? sendToJobber : keepHere;
+  const [wantsJobber, setToJobber] = useState(true);
   // One key a form: pressing Save twice, or a retry after a dropped reply, makes one job in Jobber.
   const [requestKey] = useState(() => crypto.randomUUID());
   const [propertyId, setPropertyId] = useState('');
   const [selectedProperty, setSelectedProperty] = useState<AdminProperty | null>(null);
+  // A client made in this app is not in Jobber, so a job at its address cannot be sent there: it is kept here.
+  const ownClient = selectedProperty ? isClientProperty(selectedProperty) : false;
+  const toJobber = wantsJobber && !ownClient;
+  const create = toJobber ? sendToJobber : keepHere;
   const [title, setTitle] = useState('');
   // The kind of inspection the office says it is (2026-12-16); none leaves it as the title says.
   const [kind, setKind] = useState<ScheduleJobInspectionKind | null>(null);
@@ -592,6 +598,7 @@ function JobForm({
         </p>
       ) : null}
       <ClientPicker
+        canCreate
         id="new-job-property"
         onChange={(next, record) => {
           setPropertyId(next);
@@ -702,6 +709,7 @@ function JobForm({
       <label className="flex w-fit cursor-pointer items-center gap-2">
         <Checkbox
           checked={toJobber}
+          disabled={ownClient}
           onCheckedChange={(ticked) => {
             setToJobber(ticked === true);
             // The other Save's refusal is not this one's.
@@ -734,7 +742,9 @@ function JobForm({
         </Button>
       </div>
       <p className="bg-muted rounded-md px-2 py-1.5 text-[11px]" role="note">
-        {!toJobber
+        {ownClient
+          ? 'This client was made in this app and is not in Jobber, so Save keeps this job in this app only, as a maintenance job. Only the client is required.'
+          : !toJobber
           ? 'Save keeps this job in this app only, as a maintenance job. Nothing is sent to Jobber. Only the client is required.'
           : catalog.data && !catalog.data.canSend
             ? `${catalog.data.reason ?? 'Nothing is sent to Jobber from here now.'}`
@@ -755,6 +765,7 @@ function ClientPicker({
   ariaLabel = 'Client or address',
   placeholder = 'Search client or address',
   clearLabel,
+  canCreate = false,
 }: {
   id: string;
   value: string;
@@ -764,8 +775,11 @@ function ClientPicker({
   placeholder?: string;
   /** Where the address is not required: the choice that takes it off again. */
   clearLabel?: string;
+  /** Jobber's "Create client or address" under the list (2026-12-17): a client and address kept in this app. */
+  canCreate?: boolean;
 }) {
   const [search, setSearch] = useState('');
+  const [creating, setCreating] = useState(false);
   const properties = usePropertyOptions('', search);
   const records = useMemo(() => properties.data?.pages.flatMap((page) => page.items ?? []) ?? [], [properties.data?.pages]);
   const options = useMemo(
@@ -774,13 +788,16 @@ function ClientPicker({
         value: item.id,
         label: propertyOptionLabel(item.name, propertyAddress(item)),
         searchText: [item.addressLine1, item.addressLine2, item.city, item.state, item.postalCode].filter(Boolean).join(' '),
+        badge: isClientProperty(item) ? 'Client' : undefined,
       })),
     [records],
   );
   return (
-    <SearchableSelect
+    <>
+      <SearchableSelect
       ariaLabel={ariaLabel}
       clearLabel={clearLabel}
+      footerAction={canCreate ? { label: 'Create client or address', onSelect: () => setCreating(true) } : undefined}
       hasMore={Boolean(properties.hasNextPage)}
       id={id}
       loadingMore={properties.isFetchingNextPage}
@@ -794,6 +811,8 @@ function ClientPicker({
       selectedOption={selected ? { value: selected.id, label: propertyOptionLabel(selected.name, propertyAddress(selected)) } : undefined}
       value={value}
     />
+      {canCreate ? <NewClientFlow onClose={() => setCreating(false)} onCreated={(property) => onChange(property.id, property)} open={creating} /> : null}
+    </>
   );
 }
 
@@ -1330,6 +1349,7 @@ function ItemForm({
       {task ? (
         <ClientPicker
           ariaLabel="Address"
+          canCreate
           clearLabel={place ? 'No address' : undefined}
           id="new-task-property"
           onChange={(_, record) => setPlace(record)}

@@ -1,6 +1,6 @@
 'use client';
 
-import { CheckIcon, ChevronsUpDownIcon } from 'lucide-react';
+import { CheckIcon, ChevronsUpDownIcon, PlusIcon } from 'lucide-react';
 import { useEffect, useMemo, useState, type UIEvent } from 'react';
 
 import {
@@ -81,6 +81,7 @@ export function SearchableSelect({
   onChange,
   onSearch,
   onLoadMore,
+  footerAction,
 }: {
   id: string;
   value: string;
@@ -110,6 +111,12 @@ export function SearchableSelect({
   onChange: (value: string) => void;
   onSearch?: (query: string) => void;
   onLoadMore?: () => void;
+  /**
+   * One thing to do under the list that is not choosing from it (2026-12-17):
+   * Jobber's "Create client or address" under its client search. Always shown,
+   * whatever was typed, and the list closes as it is pressed.
+   */
+  footerAction?: { label: string; onSelect: () => void };
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -250,6 +257,19 @@ export function SearchableSelect({
               <p className="text-muted-foreground px-3 py-2 text-xs">{moreHint}</p>
             ) : null}
           </CommandList>
+          {footerAction ? (
+            <button
+              className="text-primary hover:bg-accent focus-visible:bg-accent flex w-full items-center gap-2 border-t px-3 py-2 text-left text-sm font-medium outline-none"
+              onClick={() => {
+                handleOpenChange(false);
+                footerAction.onSelect();
+              }}
+              type="button"
+            >
+              <PlusIcon aria-hidden className="size-4" />
+              {footerAction.label}
+            </button>
+          ) : null}
         </Command>
       </PopoverContent>
     </Popover>

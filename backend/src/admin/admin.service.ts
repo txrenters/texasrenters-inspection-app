@@ -122,6 +122,8 @@ import {
 } from './inspection-creation';
 import { assertRetypable, retypeInspection } from './inspection-retype';
 import { assignmentPropertySearch } from './assignment-search';
+import { addClientAddress, clientOfProperty, createClientWithAddress, listClients } from './app-clients';
+import type { GeocodeAnswer } from './property-geocoding.service';
 import {
   DEMO_PROPERTY_LIMIT,
   DEMO_SOURCE_SYSTEM,
@@ -1015,6 +1017,46 @@ export class AdminService {
    * a failure to record who did this surfaces as a failed request instead of
    * silently leaving an unattributed property in the portfolio.
    */
+  /** "Select or create a client": the clients made in this app. This database only. */
+  clients(user: AuthenticatedUser, search?: string) {
+    return listClients(this.prisma, user.organizationId, search);
+  }
+
+  /** The client an address made in this app is one of; null for a home from Propertyware. */
+  propertyClient(user: AuthenticatedUser, buildingId: string) {
+    return clientOfProperty(this.prisma, user.organizationId, buildingId);
+  }
+
+  /**
+   * "New client", or another address for one (`clientId`): see `app-clients.ts`
+   * for where the address lives and the one lookup it costs. Audited, and the
+   * property lists every console holds are told there is a new place in them.
+   */
+  async createClientAddress(
+    user: AuthenticatedUser,
+    clientId: string | null,
+    body: unknown,
+    geocode: (address: string) => Promise<GeocodeAnswer | null>,
+  ) {
+    const made = clientId
+      ? await addClientAddress(this.prisma, user, clientId, body, geocode)
+      : await createClientWithAddress(this.prisma, user, body, geocode);
+    await this.audit(
+      this.prisma,
+      user,
+      clientId ? 'client.address_added' : 'client.created',
+      made.property.id,
+      { clientId: made.client.id, client: made.client.name, address: made.property.addressLine1, onMap: made.onMap },
+      'PropertywareBuilding',
+    );
+    await Promise.all([
+      this.cacheInvalidation?.bump('properties', user.organizationId),
+      this.cacheInvalidation?.bump('propertySearch', user.organizationId),
+      this.cacheInvalidation?.bump('propertyDetails', user.organizationId),
+    ]);
+    return made;
+  }
+
   async createDemoProperty(user: AuthenticatedUser) {
     /**
      * Every demo property this organization holds, active or not — the unique
