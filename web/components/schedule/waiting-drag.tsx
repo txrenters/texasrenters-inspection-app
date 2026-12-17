@@ -71,6 +71,28 @@ const WaitingDragContext = createContext<WaitingDrag | null>(null);
 /** Null where nothing can be dragged: outside the Schedule, or for somebody who may not assign. */
 export const useWaitingDrag = () => useContext(WaitingDragContext);
 
+/**
+ * What follows the pointer while a card is dragged: a small card with the
+ * work order's name, the size of one on the calendar (the office, 2026-12-17,
+ * with a suggestion's whole card hanging from the pointer: "the size should
+ * be like a small card when drag"). The browser's own picture is the element
+ * picked up, and a suggestion is a card of a dozen lines that hid the column
+ * it was being carried to.
+ *
+ * Drawn off the page for the browser to photograph, and taken away once it
+ * has. Nothing where the browser cannot be given a picture.
+ */
+function showSmallCard(event: DragEvent<HTMLElement>, title: string) {
+  if (typeof event.dataTransfer.setDragImage !== 'function') return;
+  const card = document.createElement('div');
+  card.textContent = title;
+  card.className =
+    'bg-card text-heading border-primary pointer-events-none fixed -top-96 -left-96 line-clamp-2 w-44 rounded-md border border-l-[3px] px-2 py-1 text-xs leading-tight font-medium shadow-md';
+  document.body.appendChild(card);
+  event.dataTransfer.setDragImage(card, 12, 12);
+  setTimeout(() => card.remove(), 0);
+}
+
 /** What makes a panel's card draggable; nothing for one that cannot be. */
 export function waitingCardDrag(waiting: WaitingDrag | null, work: WaitingWork | null, onStart?: () => void) {
   if (!waiting || !work) return {};
@@ -79,6 +101,7 @@ export function waitingCardDrag(waiting: WaitingDrag | null, work: WaitingWork |
     onDragStart: (event: DragEvent<HTMLElement>) => {
       event.dataTransfer.effectAllowed = 'move';
       event.dataTransfer.setData('text/plain', work.title);
+      showSmallCard(event, work.title);
       onStart?.();
       waiting.start(work);
     },
