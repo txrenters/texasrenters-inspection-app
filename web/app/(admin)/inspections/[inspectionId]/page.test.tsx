@@ -50,6 +50,8 @@ vi.mock('@/lib/queries', () => {
       if (id) state.workOrderReads.push(id);
       return { isLoading: false, data: id ? state.workOrder : undefined };
     },
+    // The tenant and the way in on file for the property (2026-12-17): none here.
+    useInspectionOnFile: () => ({ ...empty, data: { tenants: [], access: [] } }),
     useAssignments: () => ({ ...empty, data: { items: [], total: 0, totalPages: 1 } }),
     useInspectionAudit: () => ({ ...empty, data: { items: [], total: 0, totalPages: 1 } }),
     useInspectionFindings: () => empty,

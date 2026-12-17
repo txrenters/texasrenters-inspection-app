@@ -62,6 +62,7 @@ import {
   useInspection,
   useInspectionAudit,
   useInspectionFindings,
+  useInspectionOnFile,
   useInspectionWorkOrder,
 } from '@/lib/queries';
 import { businessToday } from '@/lib/clock';
@@ -116,6 +117,8 @@ function InspectionDetail() {
    */
   const workOrderVisit = isWorkOrderVisit(inspection.data ?? {});
   const workOrderRead = useInspectionWorkOrder(workOrderVisit ? id : '');
+  // The tenant and the way in this app holds for the property, for an inspection and a work order alike (2026-12-17).
+  const onFile = useInspectionOnFile(id);
   /**
    * The page is laid out as Jobber's job page, whatever the job is (the office,
    * 2026-12-15: "why job always go to inspection detail, can we just make all
@@ -293,6 +296,7 @@ function InspectionDetail() {
         // the office reads it against what was done (2026-11-17).
         instructionsOpen
         onEditInstructions={canEditInstructions ? () => setEditingInstructions(true) : undefined}
+        onFile={onFile.data}
         rescheduleHref={permissions.hasAny('inspections:manage', 'planning:publish') ? reschedulesHref(address) : undefined}
         technicianName={current?.technician?.displayName ?? null}
       />

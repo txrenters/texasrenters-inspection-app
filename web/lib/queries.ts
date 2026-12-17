@@ -40,6 +40,7 @@ import type {
   AdminLease,
   AdminPortfolio,
   AdminProperty,
+  InspectionOnFile,
   PropertyPrivateDetails,
   AdminPropertyArea,
   AdminReportShare,
@@ -576,6 +577,21 @@ export const useInspection = (id: string) =>
     queryKey: keys.inspection(id),
     queryFn: ({ signal }) => api<AdminInspection>(`/api/v1/admin/inspections/${id}`, { signal }),
     enabled: Boolean(id),
+  });
+/**
+ * Who to call and how to get in at a job's property (2026-12-17): this app's
+ * own copies, read once as the job's page opens. It carries the gate and
+ * lockbox codes, so it is dropped as the page is left and not kept for the
+ * next one.
+ */
+export const useInspectionOnFile = (id: string) =>
+  useQuery({
+    queryKey: [...keys.inspection(id), 'on-file'] as const,
+    queryFn: ({ signal }) => api<InspectionOnFile>(`/api/v1/admin/inspections/${id}/on-file`, { signal }),
+    enabled: Boolean(id),
+    staleTime: 60_000,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
   });
 /** The work order behind a handed-over visit, as the maintenance app last sent it. */
 export const useInspectionWorkOrder = (id: string) =>

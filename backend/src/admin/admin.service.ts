@@ -128,6 +128,7 @@ import {
   demoPropertyFixture,
   nextDemoSequence,
 } from './demo-property';
+import { inspectionOnFile } from './inspection-on-file';
 import { inspectionEvidenceTimes, inspectionSpan } from './inspection-timing';
 import { detailsView, ownerView, privateDetails } from './property-details-view';
 import { SERVICE_STATUS_VIEW_SELECT, serviceStatusView } from './property-service-status';
@@ -2419,6 +2420,11 @@ export class AdminService {
       occupancy: leases > 0 || (!unitId && tenancies.length > 0) ? ('OCCUPIED' as const) : ('VACANT' as const),
       zone: zoneNumberOf(tenancies.find((tenancy) => tenancy.zone)?.zone),
     };
+  }
+
+  /** Who to call and how to get in at the job's property: see `inspectionOnFile`. */
+  inspectionOnFile(user: AuthenticatedUser, id: string) {
+    return inspectionOnFile(this.prisma, user.organizationId, id);
   }
 
   /**
