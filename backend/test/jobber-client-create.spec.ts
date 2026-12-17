@@ -59,6 +59,23 @@ const SCHEMA = {
   item: { __type: { inputFields: [{ name: 'address' }, { name: 'name' }] } },
 };
 
+/** How Jobber's published API lets its clients be searched, and holds a client's properties. */
+const SEARCH_SHAPE = {
+  root: { fields: [{ name: 'clients', args: [{ name: 'first' }, { name: 'after' }, { name: 'searchTerm' }] }] },
+  client: {
+    fields: [
+      { name: 'name', args: [], type: scalar('String') },
+      { name: 'clientProperties', args: [{ name: 'first' }], type: nonNull(object('PropertyConnection')) },
+    ],
+  },
+};
+const there = (over: Record<string, unknown> = {}) => ({
+  id: 'client-there',
+  name: '100 Sample Ridge Dr',
+  clientProperties: { nodes: [{ id: 'prop-there', address: { street1: '100 Sample Ridge Dr', street2: null, city: 'Exampleville', province: 'Texas', postalCode: '77001' } }] },
+  ...over,
+});
+
 const copyRow = (over: Record<string, unknown> = {}) => ({
   jobberId: 'prop-there',
   street1: '100 Sample Ridge Dr',
@@ -83,6 +100,11 @@ function setup({
   today = 0,
   schema = SCHEMA,
   jobber = {} as { client?: unknown; property?: unknown },
+  // What Jobber answers when asked for its clients by the street: nobody, unless a test says.
+  search = [] as Record<string, unknown>[],
+  searchShape = SEARCH_SHAPE as unknown,
+  more = false,
+  links = [] as Record<string, unknown>[],
 } = {}) {
   let row = existing;
   const prisma = {
@@ -103,7 +125,7 @@ function setup({
       }),
     },
     jobberMirrorCursor: { findFirst: jest.fn(async () => (walkedAt ? { walkCompletedAt: walkedAt } : null)) },
-    jobberPropertyLink: { upsert: jest.fn<Promise<object>, [any]>(async () => ({})) },
+    jobberPropertyLink: { upsert: jest.fn<Promise<object>, [any]>(async () => ({})), findMany: jest.fn(async () => links) },
     auditLog: { create: jest.fn<Promise<object>, [any]>(async () => ({})) },
     $queryRaw: jest.fn(async () => copy),
     $transaction: jest.fn(async (steps: Array<Promise<unknown>>) => Promise.all(steps)),
@@ -113,6 +135,8 @@ function setup({
       if (query.includes('ClientCreateShape')) return schema.mutation;
       if (query.includes('ClientCreateFields')) return schema.fields;
       if (query.includes('PropertyCreateItem')) return schema.item;
+      if (query.includes('ClientSearchShape')) return searchShape;
+      if (query.includes('query FindClients')) return { clients: { nodes: search, pageInfo: { hasNextPage: more } } };
       const answer = query.includes('CreateClient')
         ? (jobber.client ?? { clientCreate: { client: { id: 'client-new' }, userErrors: [] } })
         : (jobber.property ?? { propertyCreate: { properties: [{ id: 'prop-new' }], userErrors: [] } });
@@ -243,14 +267,72 @@ describe('a home Jobber does not have, when a job is sent for it', () => {
     expect(client.request).not.toHaveBeenCalled();
   });
 
-  it("makes nothing when the copy of Jobber's properties was never walked, or not in two days", async () => {
-    on();
-    for (const walkedAt of [null, new Date('2026-12-14T06:00:00Z')]) {
-      const { run, client, prisma } = setup({ walkedAt });
-      await expect(run()).rejects.toMatchObject({ code: 'JOBBER_COPY_NOT_CURRENT' });
-      expect(client.request).not.toHaveBeenCalled();
+  describe("with no current copy of Jobber's properties (never walked, or not in two days)", () => {
+    const stale = [null, new Date('2026-12-14T06:00:00Z')];
+
+    it('asks Jobber for its clients by the house number and street name, and makes the home when it has none', async () => {
+      on();
+      for (const walkedAt of stale) {
+        const { run, client, sent, prisma } = setup({ walkedAt, search: [there({ name: '100 Sample Court', clientProperties: { nodes: [{ id: 'other', address: { street1: '100 Sample Court', postalCode: '77001' } }] } })] });
+        expect(await run()).toMatchObject({ jobberPropertyId: 'prop-new' });
+        const asked = client.request.mock.calls.find((call) => call[1].includes('query FindClients'))!;
+        expect(asked[2]).toEqual({ term: '100 Sample' });
+        expect(asked[1]).toContain('clientProperties(first: 25) { nodes { id address');
+        expect(sent('CreateClient')).toHaveLength(1);
+        expect(prisma.$queryRaw).not.toHaveBeenCalled();
+      }
+    });
+
+    it('links the one Jobber has at the address and makes nothing', async () => {
+      on();
+      const { run, sent, prisma } = setup({ walkedAt: null, search: [there()] });
+      expect(await run()).toMatchObject({ jobberPropertyId: 'prop-there' });
+      expect(sent('CreateClient')).toHaveLength(0);
       expect(prisma.jobberClientCreation.create).not.toHaveBeenCalled();
-    }
+      expect(prisma.jobberPropertyLink.upsert.mock.calls[0]![0].create).toMatchObject({
+        jobberPropertyId: 'prop-there',
+        jobberClientId: 'client-there',
+        status: 'LINKED',
+        propertywareBuildingId: HOME,
+      });
+    });
+
+    it('refuses two there, and reads past one a person linked to another house', async () => {
+      on();
+      const twin = there({ id: 'client-twin', clientProperties: { nodes: [{ id: 'prop-twin', address: { street1: '100 Sample Ridge Drive', postalCode: '77001' } }] } });
+      const two = setup({ walkedAt: null, search: [there(), twin] });
+      await expect(two.run()).rejects.toMatchObject({ code: 'JOBBER_PROPERTY_AMBIGUOUS' });
+      expect(two.sent('CreateClient')).toHaveLength(0);
+
+      const one = setup({
+        walkedAt: null,
+        search: [there(), twin],
+        links: [{ jobberPropertyId: 'prop-twin', status: 'LINKED', propertywareBuildingId: 'other', propertywareBuilding: { addressLine1: '9 Other Way', postalCode: '77001' } }],
+      });
+      expect(await one.run()).toMatchObject({ jobberPropertyId: 'prop-there' });
+    });
+
+    it('reads a client that holds its properties as a plain list', async () => {
+      on();
+      const { run } = setup({
+        walkedAt: null,
+        searchShape: { ...SEARCH_SHAPE, client: { fields: [{ name: 'properties', args: [], type: nonNull({ name: null, kind: 'LIST', ofType: object('Property') }) }] } },
+        search: [{ id: 'client-there', name: 'A Person', properties: [{ id: 'prop-there', address: { street1: '100 Sample Ridge Drive', postalCode: '77001-0001' } }] }],
+      });
+      expect(await run()).toMatchObject({ jobberPropertyId: 'prop-there' });
+    });
+
+    it('makes nothing when Jobber cannot be searched, or has more clients like the address than one read holds', async () => {
+      on();
+      const unsearchable = setup({ walkedAt: null, searchShape: { root: { fields: [{ name: 'clients', args: [{ name: 'first' }] }] }, client: SEARCH_SHAPE.client } });
+      await expect(unsearchable.run()).rejects.toMatchObject({ code: 'JOBBER_CLIENT_SEARCH_UNAVAILABLE' });
+      const wide = setup({ walkedAt: null, more: true });
+      await expect(wide.run()).rejects.toMatchObject({ code: 'JOBBER_CLIENT_SEARCH_TOO_WIDE' });
+      for (const { sent, prisma } of [unsearchable, wide]) {
+        expect(sent('CreateClient')).toHaveLength(0);
+        expect(prisma.jobberClientCreation.create).not.toHaveBeenCalled();
+      }
+    });
   });
 
   it('does nothing with the switch off, and reads nothing', async () => {
