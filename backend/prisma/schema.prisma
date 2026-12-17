@@ -432,6 +432,7 @@ model Organization {
   truckStockAsks TruckStockAsk[]
   truckStockAskLines TruckStockAskLine[]
   stockPieces StockPiece[]
+  appClients AppClient[]
   jobs Job[]
   revenueTechnicianSettings RevenueTechnicianSetting[]
   revenueDayEntries RevenueDayEntry[]
@@ -1831,6 +1832,10 @@ model PropertywareBuilding {
   /// Owners and their phones, from the property-owner report
   /// (PROPERTYWARE_OWNER_REPORT_URL; `PropertyOwnerDetails` in shared).
   ownerDetails        Json?
+  /// The client this address is one of, for a place made in this app
+  /// (`sourceSystem` "client"); null for every home from Propertyware.
+  appClientId         String?                @db.Uuid
+  appClient           AppClient?             @relation(fields: [appClientId], references: [id], onDelete: SetNull)
   createdAt           DateTime               @default(now())
   updatedAt           DateTime               @updatedAt
   portfolio           PropertywarePortfolio? @relation(fields: [portfolioId], references: [id])
@@ -1841,6 +1846,7 @@ model PropertywareBuilding {
 
   @@unique([organizationId, sourceSystem, externalId])
   @@index([organizationId, isActive, name])
+  @@index([appClientId])
   @@map("propertyware_buildings")
   jobberPropertyLinks    JobberPropertyLink[]
   tenants             PropertywareTenant[]
@@ -7523,4 +7529,39 @@ model TruckStockAskLine {
 
   @@unique([askId, itemId])
   @@index([organizationId, askId])
+}
+
+/// A client made in this app (the office, 2026-12-17: "can we add a feature to add new client
+/// and their address the same how as jobber works?"). Who work is done for at an address that is
+/// not a managed home -- a supplier's store, anybody's house. This app's own record: it is sent
+/// to nobody, and is not a copy of a Jobber client. Its addresses are `PropertywareBuilding` rows
+/// with `sourceSystem` "client", which is what makes them bookable and puts them on the map.
+model AppClient {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @db.Uuid
+  /// One per "New client" form: Save pressed twice makes one client.
+  requestKey     String   @db.Uuid
+  title          String?
+  firstName      String?
+  lastName       String?
+  companyName    String?
+  /// The company, else the person: what lists and its addresses are named by.
+  name           String
+  phone          String?
+  email          String?
+  leadSource     String?
+  /// "Additional contacts": [{ name, phone, email }].
+  contacts       Json     @default("[]")
+  /// Null where billing is the same as the property's address; else { street1, street2, city, state, postalCode, country }.
+  billingAddress Json?
+  createdById    String?  @db.Uuid
+  createdByName  String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization           @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  buildings    PropertywareBuilding[]
+
+  @@unique([organizationId, requestKey])
+  @@index([organizationId, name])
 }

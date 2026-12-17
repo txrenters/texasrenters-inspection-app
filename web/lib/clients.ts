@@ -1,0 +1,73 @@
+'use client';
+
+import type {
+  AppClient,
+  AppClientSummary,
+  CreatedClientProperty,
+  NewClientAddressInput,
+  NewClientInput,
+} from '@texasrenters/shared';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+
+import { api, queryString } from './api';
+
+/**
+ * Clients made in this app and the addresses work is done at for them (the
+ * office, 2026-12-17: "can we add a feature to add new client and their
+ * address the same how as jobber works?"). Read from this app's own database;
+ * a Save is one request, and the server looks the address up once for the map.
+ */
+const CLIENTS = '/api/v1/admin/clients';
+
+/** "Select or create a client": read while its window is open, as what was typed settles. */
+export const useClients = (search: string, enabled: boolean) =>
+  useQuery({
+    queryKey: ['admin', 'clients', search],
+    queryFn: ({ signal }) =>
+      api<AppClientSummary[]>(`${CLIENTS}${queryString({ search })}`, { signal }),
+    enabled,
+    staleTime: 30_000,
+    refetchOnWindowFocus: false,
+  });
+
+/** The client an address is one of; asked only for an address made in this app. */
+export const usePropertyClient = (propertyId: string, enabled: boolean) =>
+  useQuery({
+    queryKey: ['admin', 'properties', propertyId, 'client'],
+    queryFn: ({ signal }) =>
+      api<AppClient | null>(`/api/v1/admin/properties/${propertyId}/client`, { signal }),
+    enabled: enabled && Boolean(propertyId),
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
+  });
+
+/** A new place is in every property list and search, and on the map. */
+function useNewPlace() {
+  const client = useQueryClient();
+  return () => {
+    void client.invalidateQueries({ queryKey: ['admin', 'clients'] });
+    void client.invalidateQueries({ queryKey: ['admin', 'properties'] });
+    void client.invalidateQueries({ queryKey: ['admin', 'property-options'] });
+  };
+}
+
+export const useCreateClient = () => {
+  const onSuccess = useNewPlace();
+  return useMutation({
+    mutationFn: (input: NewClientInput) =>
+      api<CreatedClientProperty>(CLIENTS, { method: 'POST', body: JSON.stringify(input) }),
+    onSuccess,
+  });
+};
+
+export const useAddClientAddress = () => {
+  const onSuccess = useNewPlace();
+  return useMutation({
+    mutationFn: ({ clientId, ...input }: NewClientAddressInput & { clientId: string }) =>
+      api<CreatedClientProperty>(`${CLIENTS}/${clientId}/properties`, {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }),
+    onSuccess,
+  });
+};
