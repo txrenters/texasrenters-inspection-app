@@ -32,10 +32,14 @@ import { JobberError } from './jobber.errors';
  *
  * Sixty-two addresses are in this office's Jobber twice already. So before
  * anything is made:
- * - the copy of Jobber's properties (the mirror) is read for one at this
- *   address, and one found is linked instead -- two found is refused;
- * - a copy not walked whole in the last two days is not trusted to say "Jobber
- *   has none", and nothing is made;
+ * - Jobber's properties are read for one at this address, and one found is
+ *   linked instead -- two found is refused. From this app's copy of them (the
+ *   mirror) when it was walked whole in the last two days; else Jobber itself
+ *   is asked for its clients by the street's number and name, which is how the
+ *   office names them. Production had no copy at all on the day this shipped
+ *   (2026-12-17), and every Save was refused for want of one;
+ * - a search Jobber cannot answer, or one too wide to read whole, is not
+ *   taken for "Jobber has none", and nothing is made;
  * - one row a home (`JobberClientCreation`, unique) is claimed first, and the
  *   client's id is kept the moment Jobber gives it, so a press that died
  *   between the client and the property is finished on the next one with that
@@ -47,14 +51,15 @@ import { JobberError } from './jobber.errors';
  * own Jobber clients (`clientNameAsAddress`); the property is the home's
  * address. No person's name, phone or email is sent.
  *
- * Calls to Jobber for one home, once: two or three reads of its schema, then
- * two mutations. Not a billed provider; never on a read, a poll or a refetch.
+ * Calls to Jobber for one home, once: where there is no current copy, one
+ * read of its schema and one search; then two or three reads of its schema
+ * and two mutations. Not a billed provider; never on a read, a poll or a refetch.
  * Off unless JOBBER_CLIENT_CREATE_ENABLED is "true", under every switch a job
  * from the Schedule obeys, and at most `CLIENTS_PER_DAY` a day.
  */
 
 export const CLIENTS_PER_DAY = 20;
-/** The copy of Jobber's properties is walked whole daily; past this it cannot say what Jobber lacks. */
+/** The copy of Jobber's properties is walked whole daily; past this Jobber itself is asked. */
 const COPY_FRESH_MS = 48 * 60 * 60_000;
 /** A press still marked as sending after this long died half way: the next press takes it over. */
 const SENDING_STALE_MS = 2 * 60_000;
@@ -259,6 +264,11 @@ async function inJobbersCopy(prisma: PrismaService, organizationId: string, home
        AND record."deletedInJobberAt" IS NULL
        AND left(regexp_replace(coalesce(record.payload->'address'->>'postalCode', ''), '[^0-9]', '', 'g'), 5) = ${postal}
   `;
+  return atTheHome(rows, home);
+}
+
+/** The rows that are this home, by the rules above `inJobbersCopy`. */
+function atTheHome(rows: CopyRow[], home: Home): CopyRow[] {
   const loose = looseAddressKey(home.street, home.postalCode);
   return rows.filter((row) => {
     if (/do not use/i.test(`${row.street1 ?? ''} ${row.street2 ?? ''}`)) return false;
@@ -276,6 +286,134 @@ async function inJobbersCopy(prisma: PrismaService, organizationId: string, home
     // A unit on line 2 is another door; the street type alone may differ.
     return keys.length === 1 && looseAddressKey(row.street1, row.postalCode) === loose;
   });
+}
+
+/** How many clients one search reads. More than this for one house number and street is not read through. */
+const SEARCH_PAGE = 50;
+const ADDRESS_FIELDS = 'address { street1 street2 city province postalCode }';
+
+/**
+ * The search for Jobber's clients by words, written from what Jobber's own
+ * schema says `clients` takes and how a client holds its properties. Asked
+ * rather than guessed, as the mutations are. Introspection only.
+ */
+export async function clientSearchQuery(ask: Ask): Promise<{ query: string; propertiesField: string }> {
+  const cannot = (why: string) =>
+    new JobberError(
+      `This property is not linked to a property in Jobber yet, and Jobber could not be asked whether it has it: ${why} Make the job in Jobber.`,
+      'JOBBER_CLIENT_SEARCH_UNAVAILABLE',
+      422,
+    );
+  const shape = await ask<{
+    root: { fields: { name: string; args: { name: string }[] }[] | null } | null;
+    client: { fields: { name: string; args: { name: string }[]; type: TypeRef }[] | null } | null;
+  }>(
+    `query ClientSearchShape {
+      root: __type(name: "Query") { fields { name args { name } } }
+      client: __type(name: "Client") { fields { name args { name } type { ${TYPE_REF} } } }
+    }`,
+  );
+  const clients = shape.root?.fields?.find((field) => field.name === 'clients');
+  if (!clients?.args.some((arg) => arg.name === 'searchTerm') || !clients.args.some((arg) => arg.name === 'first'))
+    throw cannot('its clients cannot be searched by words.');
+  const properties = ['clientProperties', 'properties']
+    .map((name) => shape.client?.fields?.find((field) => field.name === name))
+    .find(Boolean);
+  if (!properties) throw cannot("a client's properties cannot be read.");
+  const selection = isList(properties.type)
+    ? `${properties.name} { id ${ADDRESS_FIELDS} }`
+    : `${properties.name}${properties.args.some((arg) => arg.name === 'first') ? '(first: 25)' : ''} { nodes { id ${ADDRESS_FIELDS} } }`;
+  return {
+    propertiesField: properties.name,
+    query: `
+  query FindClients($term: String!) {
+    clients(first: ${SEARCH_PAGE}, searchTerm: $term) {
+      nodes {
+        id
+        name
+        ${selection}
+      }
+      pageInfo {
+        hasNextPage
+      }
+    }
+  }
+`,
+  };
+}
+
+/**
+ * The Jobber properties at this home's address, asked of Jobber itself: its
+ * clients found by the house number and the street's name -- the office names
+ * a client after the home -- and their properties, held to the same rules as
+ * the copy's. A client under a person's name whose property Jobber's search
+ * does not find by its address is not seen here; one seen on any visit the
+ * sync has read was found before this was ever asked (`linkedJobberProperty`).
+ */
+async function inJobberNow(prisma: PrismaService, ask: Ask, organizationId: string, home: Home): Promise<CopyRow[]> {
+  const search = await clientSearchQuery(ask);
+  // "7718 Sagemark" of "7718 Sagemark Ridge Drive"; "100 N Main" of "100 N Main St". Not the type, which is written two ways.
+  const words = home.street.split(/\s+/).filter(Boolean);
+  const name = words.findIndex((word, index) => index > 0 && word.replace(/\W/g, '').length > 2);
+  const term = words.slice(0, name < 0 ? words.length : name + 1).join(' ');
+  type Property = { id?: string | null; address?: Partial<Record<'street1' | 'street2' | 'city' | 'province' | 'postalCode', string | null>> | null };
+  const found = await ask<{
+    clients: { nodes: Array<{ id: string; name?: string | null } & Record<string, unknown>>; pageInfo?: { hasNextPage?: boolean | null } | null };
+  }>(search.query, { term });
+  if (found.clients.pageInfo?.hasNextPage)
+    throw new ApplicationError(
+      422,
+      'JOBBER_CLIENT_SEARCH_TOO_WIDE',
+      'This property is not linked to a property in Jobber yet, and Jobber has too many clients like its address to tell whether it has it. Make the job in Jobber.',
+    );
+  const rows: CopyRow[] = [];
+  for (const client of found.clients.nodes) {
+    const held = client[search.propertiesField] as Property[] | { nodes?: Property[] | null } | null | undefined;
+    for (const property of Array.isArray(held) ? held : (held?.nodes ?? [])) {
+      if (!property.id) continue;
+      rows.push({
+        jobberId: property.id,
+        street1: property.address?.street1 ?? null,
+        street2: property.address?.street2 ?? null,
+        city: property.address?.city ?? null,
+        province: property.address?.province ?? null,
+        postalCode: property.address?.postalCode ?? null,
+        clientId: client.id,
+        clientName: client.name ?? null,
+        linkStatus: null,
+        linkedBuildingId: null,
+        linkedAddressLine1: null,
+        linkedPostalCode: null,
+      });
+    }
+  }
+  if (!rows.length) return [];
+  // What a person or the matcher has already said about any of them.
+  const links = await prisma.jobberPropertyLink.findMany({
+    where: { organizationId, jobberPropertyId: { in: rows.map((row) => row.jobberId) } },
+    select: {
+      jobberPropertyId: true,
+      status: true,
+      propertywareBuildingId: true,
+      propertywareBuilding: { select: { addressLine1: true, postalCode: true } },
+    },
+  });
+  const linkOf = new Map(links.map((link) => [link.jobberPropertyId, link] as const));
+  return atTheHome(
+    rows.map((row) => {
+      const link = linkOf.get(row.jobberId);
+      return link
+        ? {
+            ...row,
+            linkStatus: link.status,
+            linkedBuildingId: link.propertywareBuildingId,
+            linkedAddressLine1: link.propertywareBuilding?.addressLine1 ?? null,
+            linkedPostalCode: link.propertywareBuilding?.postalCode ?? null,
+          }
+        : row;
+    }),
+    home,
+  );
 }
 
 const twice = (error: unknown) => error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
@@ -306,6 +444,7 @@ export async function jobberPropertyForNewHome(
   if (!building || !key || !/^\d/.test(street)) return null;
   const home: Home = { id: building.id, street, city: building.city, state: building.state, postalCode: building.postalCode, key };
 
+  const ask: Ask = (query, variables) => jobber.request(organizationId, query, variables);
   const where = { organizationId, propertywareBuildingId: home.id };
   const earlier = await prisma.jobberClientCreation.findFirst({ where });
   // Made before, and not linked now: a person took the link off. Their answer stands.
@@ -316,13 +455,10 @@ export async function jobberPropertyForNewHome(
       where: { organizationId, kind: JobberRecordKind.PROPERTY },
       select: { walkCompletedAt: true },
     });
-    if (!walked?.walkCompletedAt || now.getTime() - walked.walkCompletedAt.getTime() > COPY_FRESH_MS)
-      throw new ApplicationError(
-        422,
-        'JOBBER_COPY_NOT_CURRENT',
-        "This property is not linked to a property in Jobber yet, and this app's copy of Jobber's properties is too old to tell whether Jobber has it. Make the job in Jobber.",
-      );
-    const there = await inJobbersCopy(prisma, organizationId, home);
+    // The copy when it is current; Jobber itself when there is none to trust.
+    const walkedAt = walked?.walkCompletedAt ?? null;
+    const current = walkedAt !== null && now.getTime() - walkedAt.getTime() <= COPY_FRESH_MS;
+    const there = current ? await inJobbersCopy(prisma, organizationId, home) : await inJobberNow(prisma, ask, organizationId, home);
     if (new Set(there.map((row) => row.jobberId)).size > 1)
       throw new ApplicationError(
         422,
@@ -344,7 +480,6 @@ export async function jobberPropertyForNewHome(
   }
 
   const row = await claim(prisma, user, home.id, now);
-  const ask: Ask = (query, variables) => jobber.request(organizationId, query, variables);
   const refusal = (errors: { message: string }[] | undefined, what: string) => {
     // Jobber's own sentence about the input: nothing of ours is echoed in it.
     if (errors?.[0]) throw new JobberError(`Jobber did not take the new ${what}: ${errors[0].message.slice(0, 200)}`, 'JOBBER_USER_ERROR', 422);
