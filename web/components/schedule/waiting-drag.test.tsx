@@ -180,4 +180,18 @@ describe('a waiting card dragged onto the calendar', () => {
     mount(null);
     expect(screen.getByText('the card').getAttribute('draggable')).toBeNull();
   });
+
+  it('carries a small card with the work order’s name, not a picture of the whole card it was picked up from', async () => {
+    mount();
+    const shown: Array<{ text: string | null; onPage: boolean }> = [];
+    const setDragImage = vi.fn((picture: Element) => shown.push({ text: picture.textContent, onPage: document.body.contains(picture) }));
+    fireEvent.dragStart(screen.getByText('the card'), { dataTransfer: { ...data().dataTransfer, setDragImage } });
+    // Given to the browser while it is on the page, which is when the browser photographs it.
+    expect(shown).toEqual([{ text: '12 Sample St · WO#9001', onPage: true }]);
+    const picture = setDragImage.mock.calls[0]![0] as HTMLElement;
+    expect(picture).not.toBe(screen.getByText('the card'));
+    expect(picture.className).toContain('w-44');
+    // And taken away again: nothing is left on the page.
+    await waitFor(() => expect(document.body.contains(picture)).toBe(false));
+  });
 });
