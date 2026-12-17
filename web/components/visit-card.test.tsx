@@ -561,3 +561,63 @@ describe('the pencil beside the instructions (2026-12-17)', () => {
     expect(screen.queryByRole('button', { name: 'Edit the instructions' })).toBeNull();
   });
 });
+
+/**
+ * The tenant and the way in this app holds for the property, below the
+ * instructions (the office, 2026-12-17: "can we auto fetch tenants contact
+ * information? gate ... if there is currently instruction ... or note always
+ * put them below"). Invented people, numbers and codes.
+ */
+describe('what is on file for the property', () => {
+  const onFile = {
+    tenants: [
+      { name: 'Jane Q Sample', phones: ['832-555-0101', '(832) 555-0199'], email: 'jane@example.test', source: 'PROPERTYWARE' as const },
+    ],
+    access: [
+      { label: 'Key Information', value: 'Key under the grey mat' },
+      { label: 'Lockbox Code', value: '7788' },
+      { label: 'Gate Code', value: '4321' },
+    ],
+  };
+  const below = () => within(screen.getByRole('region', { name: 'On file for the property' }));
+
+  it('is shown on a job with no instructions at all, an inspection or a work order', () => {
+    render(
+      <VisitCard
+        inspection={inspection({ inspectionType: 'MAINTENANCE', jobberVisitTitle: null, jobberVisitDetails: null })}
+        onFile={onFile}
+        technicianName={null}
+      />,
+    );
+    expect(instructions()?.textContent).toContain('Tenant and access on file');
+    expect(below().getByText('Jane Q Sample')).toBeTruthy();
+    expect(below().getByRole('link', { name: '832-555-0101' }).getAttribute('href')).toBe('tel:8325550101');
+    expect(below().getByRole('link', { name: 'jane@example.test' }).getAttribute('href')).toBe('mailto:jane@example.test');
+    expect(below().getByText('From Propertyware', { selector: 'li p' })).toBeTruthy();
+    expect(below().getByText('4321')).toBeTruthy();
+    expect(below().getByText('7788')).toBeTruthy();
+    expect(below().getByText('Key under the grey mat')).toBeTruthy();
+  });
+
+  it('goes below the instructions, and does not say again a number or a code they carry', () => {
+    render(<VisitCard inspection={inspection({})} onFile={onFile} technicianName="Sam Tech" />);
+    const card = instructions()!;
+    const block = screen.getByRole('region', { name: 'On file for the property' });
+    // After the visit's own tenant and access, which stay as they were.
+    const written = within(card).getByRole('region', { name: 'Access' });
+    expect(written.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The number and the gate code typed on the visit are not repeated; what is new is shown.
+    expect(below().queryByRole('link', { name: '832-555-0101' })).toBeNull();
+    expect(below().getByRole('link', { name: '(832) 555-0199' })).toBeTruthy();
+    expect(below().queryByText('4321')).toBeNull();
+    expect(below().getByText('7788')).toBeTruthy();
+  });
+
+  it('is not there when nothing is on file, or the page did not read it', () => {
+    const { unmount } = render(<VisitCard inspection={inspection({})} onFile={{ tenants: [], access: [] }} technicianName={null} />);
+    expect(screen.queryByRole('region', { name: 'On file for the property' })).toBeNull();
+    unmount();
+    show();
+    expect(screen.queryByRole('region', { name: 'On file for the property' })).toBeNull();
+  });
+});

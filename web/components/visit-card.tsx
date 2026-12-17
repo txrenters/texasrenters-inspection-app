@@ -2,12 +2,14 @@
 
 import {
   isFinishedStatus,
+  onFileBelowInstructions,
   parseVisitDetails,
   servicesToReschedule,
   VISIT_SERVICE_LABEL,
   visitStateLabel,
   visitStateOf,
   type AdminInspection,
+  type InspectionOnFile,
   type VisitDetails,
 } from '@texasrenters/shared';
 import { PencilIcon, TriangleAlertIcon } from 'lucide-react';
@@ -51,6 +53,7 @@ export function VisitCard({
   facts = true,
   instructionsOpen,
   onEditInstructions,
+  onFile = null,
 }: {
   /** False where the page already shows technician, date and time on site above the card. */
   facts?: boolean;
@@ -65,6 +68,11 @@ export function VisitCard({
   rescheduleHref?: string;
   /** Opens the instructions to change, for a viewer who may; a pencil beside them (2026-12-17). */
   onEditInstructions?: () => void;
+  /**
+   * The tenant and the way in this app holds for the property (2026-12-17),
+   * shown below the instructions; absent where the page does not read them.
+   */
+  onFile?: InspectionOnFile | null;
 }) {
   const read = useMemo(
     () => parseVisitDetails(inspection.jobberVisitDetails),
@@ -104,6 +112,12 @@ export function VisitCard({
   const planning =
     services.length || read.services.filterChange || read.plan || tenantOrAccess || read.notes.length;
   const instructions = tasks.length || planning || read.raw || inspection.jobberVisitTitle;
+  // What is on file that the instructions do not already say: a number or a code typed there is not said twice.
+  const below = useMemo(
+    () => (onFile ? onFileBelowInstructions(onFile, inspection.jobberVisitDetails) : null),
+    [onFile, inspection.jobberVisitDetails],
+  );
+  const hasBelow = Boolean(below && (below.tenants.length || below.access.length));
   // Where the visit stands with Jobber, as words after the visit's state.
   const sync = [
     inJobber ? { key: 'jobber', text: 'Jobber' } : null,
@@ -278,7 +292,7 @@ export function VisitCard({
         {/* A pencil beside them, as beside the title and the date (the office, 2026-12-17: "the
             instruction should be editable also ... add the edit button just like others"). A visit
             with none yet still shows the card, so they can be written. */}
-        {instructions || onEditInstructions ? (
+        {instructions || onEditInstructions || hasBelow ? (
           <VisitFoldCard
             action={
               onEditInstructions ? (
@@ -295,7 +309,13 @@ export function VisitCard({
               ) : null
             }
             open={instructionsOpen ?? !planningCollapsed}
-            summary={instructions ? instructionsLine(read, tasks, tenantOrAccess) : 'None yet'}
+            summary={
+              instructions
+                ? instructionsLine(read, tasks, tenantOrAccess || hasBelow)
+                : hasBelow
+                  ? 'Tenant and access on file'
+                  : 'None yet'
+            }
             title="Instructions"
           >
             {instructions ? null : <p className="text-muted-foreground text-sm">No instructions for this visit yet.</p>}
@@ -319,6 +339,9 @@ export function VisitCard({
               </section>
             ) : null}
             {planning ? <Planning read={read} services={services} tenantOrAccess={tenantOrAccess} /> : null}
+            {/* Always below whatever instructions or notes the visit has (the office, 2026-12-17: "if there
+                is currently instruction ... or note always put them below"). */}
+            {below && hasBelow ? <OnFile onFile={below} /> : null}
             {read.raw || inspection.jobberVisitTitle ? (
               <details>
                 <summary className="text-muted-foreground cursor-pointer text-sm select-none">
@@ -402,6 +425,70 @@ function visitTasks(read: VisitDetails): { text: string; heading: boolean }[] {
     const heading = /:\s*$/.test(line) || /^additional tasks?$/i.test(line.trim());
     return { text: line.replace(/:\s*$/, ''), heading };
   });
+}
+
+/**
+ * Who to call and how to get in, as this app holds them for the property --
+ * the tenant from the work order or Propertyware's tenant report, the gate
+ * code, lockbox code and key information from the Propertyware building. Not
+ * part of the visit's text: nothing here was typed on the visit or is sent
+ * to Jobber, and it changes when Propertyware does.
+ */
+function OnFile({ onFile }: { onFile: InspectionOnFile }) {
+  return (
+    <section aria-label="On file for the property" className="grid gap-3 border-t pt-4">
+      <h3 className="text-muted-foreground text-xs">On file for the property</h3>
+      <div className="grid gap-5 md:grid-cols-2">
+        {onFile.tenants.length ? (
+          <section aria-label="Tenant on file" className="grid content-start gap-2">
+            <h4 className="text-muted-foreground text-xs">Tenant</h4>
+            <ul className="grid gap-2 text-sm">
+              {onFile.tenants.map((tenant, index) => (
+                <li key={index}>
+                  <p className="font-medium">{tenant.name ?? 'Name not given'}</p>
+                  {tenant.phones.length ? (
+                    <p className="flex flex-wrap gap-x-3">
+                      {tenant.phones.map((phone) => (
+                        <a
+                          className="text-primary font-mono underline-offset-4 hover:underline"
+                          href={`tel:${phone.replace(/[^\d+]/g, '')}`}
+                          key={phone}
+                        >
+                          {phone}
+                        </a>
+                      ))}
+                    </p>
+                  ) : null}
+                  {tenant.email ? (
+                    <a className="text-primary break-all underline-offset-4 hover:underline" href={`mailto:${tenant.email}`}>
+                      {tenant.email}
+                    </a>
+                  ) : null}
+                  <p className="text-muted-foreground text-xs">
+                    {tenant.source === 'WORK_ORDER' ? 'From the work order' : 'From Propertyware'}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
+        {onFile.access.length ? (
+          <section aria-label="Access on file" className="grid content-start gap-2">
+            <h4 className="text-muted-foreground text-xs">Access</h4>
+            <dl className="grid gap-1 text-sm">
+              {onFile.access.map((field) => (
+                <div className="flex flex-wrap gap-x-2" key={field.label}>
+                  <dt className="text-muted-foreground">{field.label}:</dt>
+                  <dd className="font-medium wrap-anywhere">{field.value}</dd>
+                </div>
+              ))}
+            </dl>
+            <p className="text-muted-foreground text-xs">From Propertyware</p>
+          </section>
+        ) : null}
+      </div>
+    </section>
+  );
 }
 
 /** What the visit was booked for, and how to get in: what to know before going. */

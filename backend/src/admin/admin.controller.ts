@@ -859,6 +859,16 @@ export class AdminController {
   ) {
     return this.service.inspectionAudit(request.user, id, query);
   }
+  /**
+   * The tenant to call and the way in at the job's property, from this app's
+   * own copies (2026-12-17). For whoever may read the job, codes included:
+   * the office's answer to who sees them was "the user and technician".
+   */
+  @Get('inspections/:inspectionId/on-file')
+  @RequirePermissions('inspections:read')
+  inspectionOnFile(@Req() request: AuthenticatedRequest, @Param('inspectionId') id: string) {
+    return this.service.inspectionOnFile(request.user, id);
+  }
   @Get('inspections/:inspectionId/work-order')
   @RequirePermissions('inspections:read')
   inspectionWorkOrder(@Req() request: AuthenticatedRequest, @Param('inspectionId') id: string) {
