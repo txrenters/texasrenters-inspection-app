@@ -179,6 +179,9 @@ export const worthSuggesting = (typed: string) => {
   return line.length >= 3 && /[a-z]/i.test(line);
 };
 
+/** The house number a typed line begins with -- "9086" of "9086 N Point Dr" -- once it is followed by more; null where it begins with none. */
+export const typedHouseNumber = (typed: string): string | null => /^\s*(\d+[a-z]?)\s+\S/i.exec(typed)?.[1] ?? null;
+
 /** The post's short street endings, for the words OpenStreetMap spells out. */
 const STREET_ENDINGS: Record<string, string> = {
   avenue: 'Ave',
@@ -224,8 +227,13 @@ const text = (value: unknown) => (typeof value === 'string' ? value.replace(/\s+
  * Reads Photon's answer (OpenStreetMap, GeoJSON) without trusting any of it.
  * Kept: a place in Texas with a house number, a street and a city -- what the
  * form needs to be whole -- once each, five at most.
+ *
+ * With `houseNumber`, only places at that number (2026-12-18: "9086 N Point
+ * DR" was answered with a credit union and a school that had "Point" in their
+ * names, in other cities). Somebody who typed a house number is after that
+ * house, and a place at another number is not a suggestion of it.
  */
-export function addressSuggestions(body: unknown): AddressSuggestion[] {
+export function addressSuggestions(body: unknown, houseNumber?: string | null): AddressSuggestion[] {
   const features = (body as { features?: unknown } | null)?.features;
   if (!Array.isArray(features)) return [];
   const seen = new Set<string>();
@@ -235,6 +243,7 @@ export function addressSuggestions(body: unknown): AddressSuggestion[] {
     if (!place || typeof place !== 'object') continue;
     const [number, street, city] = [text(place.housenumber), text(place.street), text(place.city)];
     if (!number || !street || !city || text(place.countrycode).toUpperCase() !== 'US' || text(place.state) !== 'Texas') continue;
+    if (houseNumber && number.toLowerCase() !== houseNumber.toLowerCase()) continue;
     const zip = text(place.postcode);
     const suggestion = {
       name: text(place.name) || null,

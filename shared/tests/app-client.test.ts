@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { addClientSchema, addressSuggestions, clientDisplayName, foundAddress, shortStreet, worthSuggesting, isClientProperty, newClientAddressSchema, newClientSchema } from '../src/contracts/app-client';
+import { addClientSchema, addressSuggestions, clientDisplayName, foundAddress, shortStreet, typedHouseNumber, worthSuggesting, isClientProperty, newClientAddressSchema, newClientSchema } from '../src/contracts/app-client';
 
 /**
  * The "New client" form's rules (the office, 2026-12-17: "add new client an
@@ -140,6 +140,20 @@ describe('what is suggested under the Address box', () => {
         ],
       }).map((found) => found.street1),
     ).toEqual(['1111 N Sample Rd', '100 N Sample Rd', '101 N Sample Rd', '102 N Sample Rd', '103 N Sample Rd']);
+  });
+
+  // The office, 2026-12-18: "9086 N Point DR" was answered with places that only had "Point" in their names.
+  it('keeps only the places at the house number typed, when one was', () => {
+    expect(typedHouseNumber('9086 N Sample Point DR')).toBe('9086');
+    expect(typedHouseNumber(' 12b Sample St')).toBe('12b');
+    // Still being typed, or not a number at the front: no house is named yet.
+    expect(typedHouseNumber('9086')).toBeNull();
+    expect(typedHouseNumber('9086 ')).toBeNull();
+    expect(typedHouseNumber('Sample Supply 9086')).toBeNull();
+
+    const features = [place({ ...HOUSE, name: 'Sample Point Credit Union', housenumber: '141' }), place({ ...HOUSE, housenumber: '9086' })];
+    expect(addressSuggestions({ features }, '9086').map((found) => found.street1)).toEqual(['9086 N Sample Rd']);
+    expect(addressSuggestions({ features }, null)).toHaveLength(2);
   });
 
   it('leaves the ZIP to be typed where the answer has none, and is empty for an answer of another shape', () => {

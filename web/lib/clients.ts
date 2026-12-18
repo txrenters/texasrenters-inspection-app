@@ -3,6 +3,7 @@
 import { worthSuggesting } from '@texasrenters/shared';
 import type {
   AddClientInput,
+  AdminProperty,
   AddressSuggestion,
   AppClient,
   AppClientSummary,
@@ -91,6 +92,31 @@ export const useAddClientToAddress = () => {
       // The address's own page: its name is the client's now, and its client card has somebody in it.
       void client.invalidateQueries({ queryKey: ['admin', 'property', made.property.id] });
     },
+  });
+};
+
+/** Whether this app's own addresses are looked through for what is typed: three characters, a house number alone included. */
+export const ownWorthAsking = (typed: string) => typed.replace(/\s+/g, ' ').trim().length >= 3;
+
+/**
+ * The addresses this app already holds that match what is typed in the Address
+ * box -- the homes from Propertyware and the ones saved here (the office,
+ * 2026-12-18: "if we have address in propertyware we will use it not only
+ * openstreet"). The Schedule's own search of places, one small page: this
+ * app's database, no outside service. Asked once typing has paused, and not
+ * again for the same words for a minute.
+ */
+export const useOwnAddresses = (typed: string) => {
+  const search = typed.replace(/\s+/g, ' ').trim();
+  return useQuery({
+    queryKey: ['own-addresses', search.toLowerCase()],
+    queryFn: ({ signal }) =>
+      api<{ items?: AdminProperty[] }>(`/api/v1/admin/properties${queryString({ page: 1, pageSize: 5, active: true, search })}`, { signal }),
+    enabled: ownWorthAsking(search),
+    placeholderData: (previous) => previous,
+    staleTime: 60_000,
+    retry: false,
+    refetchOnWindowFocus: false,
   });
 };
 

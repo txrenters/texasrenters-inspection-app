@@ -1,5 +1,5 @@
 import { Logger } from '@nestjs/common';
-import { addressSuggestions, worthSuggesting, type AddressSuggestion } from '@texasrenters/shared';
+import { addressSuggestions, typedHouseNumber, worthSuggesting, type AddressSuggestion } from '@texasrenters/shared';
 
 import { ceilingFrom, DailyAllowance, spendFrom } from '../common/daily-allowance';
 
@@ -38,22 +38,66 @@ const NEAR = { lat: '29.76', lon: '-95.37' };
 /** Texas, roughly; the state is checked again on each answer. */
 const WITHIN = '-106.65,25.84,-93.51,36.5';
 
+/**
+ * The Census geocoder's reading of a whole address, as a suggestion: `null`
+ * for "no such address", `undefined` for "could not be asked".
+ */
+export type WholeAddressReader = (typed: string) => Promise<AddressSuggestion | null | undefined>;
+/** Census lookups a day made for the list, apart from the ones a press of Find makes. */
+const DAILY_WHOLE_ADDRESS_LOOKUPS = 1_000;
+/** A house number, a street of at least two words, and something after: a city or a ZIP is what Census reads an address by. */
+const WHOLE_ADDRESS_WORDS = 4;
+
 export class AddressSuggestionsClient {
   private readonly logger = new Logger(AddressSuggestionsClient.name);
   private readonly today = new DailyAllowance('address-suggest', ceilingFrom('ADDRESS_SUGGEST_DAILY_LOOKUPS', DAILY_LOOKUPS));
+  private readonly wholeToday = new DailyAllowance(
+    'address-suggest-census',
+    ceilingFrom('ADDRESS_SUGGEST_CENSUS_DAILY_LOOKUPS', DAILY_WHOLE_ADDRESS_LOOKUPS),
+  );
   private readonly remembered = new Map<string, { at: number; suggestions: AddressSuggestion[] }>();
 
-  constructor(private readonly now: () => number = () => Date.now()) {}
+  constructor(
+    private readonly now: () => number = () => Date.now(),
+    private readonly whole?: WholeAddressReader,
+  ) {}
 
-  /** Never throws. Empty is "nothing to suggest", whatever the reason: the form does not depend on it. */
+  /**
+   * Never throws. Empty is "nothing to suggest", whatever the reason: the form does not depend on it.
+   *
+   * A line that begins with a house number is answered only with places at
+   * that number (2026-12-18: "9086 N Point DR" brought back a credit union and
+   * a school with "Point" in their names). Where OpenStreetMap has none --
+   * most plain homes -- and a city or a ZIP looks to have been typed, the free
+   * Census geocoder is asked for the address as a whole, once, and its answer
+   * is the suggestion. Each has a ceiling of its own; both are free.
+   */
   async suggest(typed: string): Promise<AddressSuggestion[]> {
-    const line = typed.replace(/\s+/g, ' ').trim().slice(0, 120).toLowerCase();
+    const asTyped = typed.replace(/\s+/g, ' ').trim().slice(0, 120);
+    const line = asTyped.toLowerCase();
     if (!worthSuggesting(line)) return [];
 
     const held = this.remembered.get(line);
     if (held && this.now() - held.at < REMEMBERED_MS) return held.suggestions;
-    if (!spendFrom(1, [this.today], this.logger)) return [];
 
+    const houseNumber = typedHouseNumber(line);
+    // Null where OpenStreetMap could not be asked: an outage says nothing about the address, and is not remembered.
+    const places = spendFrom(1, [this.today], this.logger) ? await this.fromOpenStreetMap(line, houseNumber) : null;
+    if (places?.length) {
+      this.remember(line, places);
+      return places;
+    }
+
+    const wholeAddress =
+      this.whole && houseNumber && line.split(' ').length >= WHOLE_ADDRESS_WORDS && spendFrom(1, [this.wholeToday], this.logger)
+        ? await this.whole(asTyped).catch(() => undefined)
+        : null;
+    const suggestions = wholeAddress ? [wholeAddress] : [];
+    if (places !== null && wholeAddress !== undefined) this.remember(line, suggestions);
+    return suggestions;
+  }
+
+  private async fromOpenStreetMap(line: string, houseNumber: string | null): Promise<AddressSuggestion[] | null> {
     const url = new URL(ENDPOINT);
     url.searchParams.set('q', line);
     url.searchParams.set('limit', String(ASKED_FOR));
@@ -66,15 +110,12 @@ export class AddressSuggestionsClient {
       const response = await fetch(url, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS), headers: { accept: 'application/json' } });
       if (!response.ok) {
         this.logger.warn({ event: 'address_suggest_http_error', status: response.status });
-        return [];
+        return null;
       }
-      const suggestions = addressSuggestions(await response.json());
-      this.remember(line, suggestions);
-      return suggestions;
+      return addressSuggestions(await response.json(), houseNumber);
     } catch (error) {
-      // Not remembered: an outage says nothing about the address.
       this.logger.warn({ event: 'address_suggest_request_failed', message: error instanceof Error ? error.message : String(error) });
-      return [];
+      return null;
     }
   }
 
