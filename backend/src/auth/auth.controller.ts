@@ -17,6 +17,7 @@ import {
   ResetPasswordDto,
   SignInDto,
 } from './auth.dto';
+import { AuthThrottle, AuthThrottleGuard } from './auth-throttle';
 import { clientContext } from './client-context';
 import { PasswordResetService } from './password-reset.service';
 import { SessionService } from './session.service';
@@ -64,9 +65,13 @@ export class AuthController {
    * Unauthenticated by definition, and every failure returns the same 401
    * whether the address is unknown, the password is wrong, or the profile has
    * been deactivated.
+   *
+   * Counted by `AuthThrottleGuard`, as are the two reset routes below.
    */
   @Post('login')
   @HttpCode(200)
+  @AuthThrottle('login')
+  @UseGuards(AuthThrottleGuard)
   signIn(@Req() request: Request, @Body() body: SignInDto) {
     return this.sessions.signIn(body.email, body.password, {
       ...clientContext(request),
@@ -116,6 +121,8 @@ export class AuthController {
    */
   @Post('request-password-reset')
   @HttpCode(204)
+  @AuthThrottle('reset-request')
+  @UseGuards(AuthThrottleGuard)
   async requestPasswordReset(@Body() body: RequestPasswordResetDto) {
     // Routed inside the service: which credential store holds the password and
     // which system mints the link must be the same answer.
@@ -131,6 +138,8 @@ export class AuthController {
    */
   @Post('reset-password')
   @HttpCode(204)
+  @AuthThrottle('reset-redeem')
+  @UseGuards(AuthThrottleGuard)
   async resetPassword(@Body() body: ResetPasswordDto) {
     await this.passwordReset.reset(body.token, body.password);
   }

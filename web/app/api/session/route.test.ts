@@ -112,3 +112,50 @@ describe('remembering a sign-in', () => {
     expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).not.toHaveProperty('remember');
   });
 });
+
+/**
+ * The API counts sign-in tries per caller (whole-project review, finding 8,
+ * 2026-12-18). It is called from this server, so without the caller's address
+ * every console sign-in would be one caller to it.
+ */
+describe('too many sign-in tries', () => {
+  const signIn = (headers: Record<string, string> = {}) =>
+    POST(
+      new NextRequest('https://inspection.texasrenters.com/api/session', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ email: 'coordinator@example.com', password: 'example-password' }),
+      }),
+    );
+
+  it('tells the API who asked', async () => {
+    process.env.API_INTERNAL_BASE_URL = 'http://backend:3000';
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(null, { status: 401 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await signIn({ 'x-forwarded-for': '203.0.113.7, 10.0.0.2' });
+
+    expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get('x-forwarded-for')).toBe(
+      '203.0.113.7, 10.0.0.2',
+    );
+  });
+
+  it('passes on the 429, its words and how long to wait', async () => {
+    process.env.API_INTERNAL_BASE_URL = 'http://backend:3000';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        Response.json(
+          { code: 'TOO_MANY_ATTEMPTS', message: 'Too many attempts. Try again in 9 minutes.' },
+          { status: 429, headers: { 'retry-after': '540' } },
+        ),
+      ),
+    );
+
+    const response = await signIn();
+
+    expect(response.status).toBe(429);
+    expect(response.headers.get('retry-after')).toBe('540');
+    expect(await response.json()).toEqual({ message: 'Too many attempts. Try again in 9 minutes.' });
+  });
+});
