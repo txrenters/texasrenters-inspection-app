@@ -440,6 +440,21 @@ export function useAssignSuggestedWorkOrder() {
     },
   });
 }
+/**
+ * "Send to Jobber" on a work order that has a technician and a day here and no
+ * visit in Jobber (2026-12-18). One request, which queues the send; the day is
+ * read again so the card says it is on its way.
+ */
+export function useSendWorkOrderToJobber() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (inspectionId: string) =>
+      api<{ inspectionId: string; queued: true }>(`/api/v1/admin/work-order-matching/waiting/${inspectionId}/send-to-jobber`, { method: 'POST' }),
+    onSuccess: () => {
+      void verifyAffectedQueries(client, [['admin', 'jobber', 'day']]);
+    },
+  });
+}
 /** What a work order's notes or messages saying it is done changes: the lists, the counts and the suggestions. */
 const DONE_READING_AFFECTS = [
   keys.inspectionsRoot,

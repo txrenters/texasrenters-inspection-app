@@ -14,7 +14,7 @@ import { WorkOrderSuggestionsService } from './work-order-suggestions.service';
  * Acting on one of the matcher's suggestions from the Schedule's Unscheduled
  * panel (the office, 2026-12-10: "what if we put the automated assign
  * technician here ... do it, but do not send the assigned to the jobber
- * first").
+ * first"; sent to Jobber since 2026-12-18, "just sync to jobber").
  *
  * The caller says only which work order. Who and which day are read again
  * here, from the same stored readings the card showed -- no AI is asked, and
@@ -26,7 +26,8 @@ import { WorkOrderSuggestionsService } from './work-order-suggestions.service';
  * maintenance app has not approved -- approving the cost is not this
  * button's to do.
  *
- * Nothing is sent to Jobber (`AdminService.assignSuggestedWorkOrder`).
+ * The work order's Jobber job gets the day and the person too, queued with
+ * the assignment (`AdminService.assignSuggestedWorkOrder`).
  */
 @Injectable()
 export class WorkOrderSuggestionAssignService {
@@ -50,13 +51,13 @@ export class WorkOrderSuggestionAssignService {
     if (!item.approved)
       throw new ApplicationError(409, 'WORK_ORDER_NOT_APPROVED', 'This work order is not approved yet, so it is not assigned from a suggestion.');
 
-    await this.admin.assignSuggestedWorkOrder(user, inspectionId, item.technician.id, item.suggestedDate, {
+    const assignment = await this.admin.assignSuggestedWorkOrder(user, inspectionId, item.technician.id, item.suggestedDate, {
       workOrderNumber: item.workOrderNumber,
       confidence: item.confidence,
       dayRule: item.dayRule,
       emergency: item.emergency,
     });
-    return { inspectionId, technician: item.technician, date: item.suggestedDate, sentToJobber: false };
+    return { inspectionId, technician: item.technician, date: item.suggestedDate, sentToJobber: Boolean(assignment.sentToJobber) };
   }
 
   /**
@@ -69,7 +70,7 @@ export class WorkOrderSuggestionAssignService {
    * organization (`AdminService.assignSuggestedWorkOrder`), and the day one
    * not already past. The rest is as pressing Assign: only a work order still
    * waiting with nobody on it, the technician is told, the audit row names who
-   * dragged it, and nothing is sent to Jobber.
+   * dragged it, and Jobber is sent the day and the person.
    *
    * Approved or not (the office, 2026-12-16: "doesnt matter if approve or
    * not"): a person may put somebody on a work order the maintenance app has
@@ -111,7 +112,12 @@ export class WorkOrderSuggestionAssignService {
       inspectionId,
       technician: { id: assignment.technician.id, name: assignment.technician.displayName },
       date,
-      sentToJobber: false,
+      sentToJobber: Boolean(assignment.sentToJobber),
     };
+  }
+
+  /** "Send to Jobber" on a work order with a technician and a day here and no visit in Jobber. */
+  sendToJobber(user: AuthenticatedUser, inspectionId: string) {
+    return this.admin.sendWorkOrderToJobber(user, inspectionId);
   }
 }

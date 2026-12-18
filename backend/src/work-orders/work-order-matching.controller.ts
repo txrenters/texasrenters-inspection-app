@@ -81,8 +81,8 @@ export class WorkOrderMatchingController {
 
   /**
    * Assign on a suggestion's card in the Unscheduled panel (2026-12-10): the
-   * work order gets the technician and the day suggested, in this app only --
-   * nothing is sent to Jobber. `inspections:assign`, as assigning by hand is;
+   * work order gets the technician and the day suggested, here and on its
+   * Jobber job's visit (2026-12-18). `inspections:assign`, as assigning by hand is;
    * who and which day are read here, never taken from the request.
    */
   @Post('suggestions/:inspectionId/assign')
@@ -94,8 +94,8 @@ export class WorkOrderMatchingController {
 
   /**
    * A waiting work order's card dragged onto a technician's day on the
-   * Schedule (2026-12-16): that technician, that day, in this app only --
-   * nothing is sent to Jobber. `inspections:assign`, as assigning by hand is.
+   * Schedule (2026-12-16): that technician, that day, here and on its Jobber
+   * job's visit (2026-12-18). `inspections:assign`, as assigning by hand is.
    */
   @Post('waiting/:inspectionId/place')
   @HttpCode(200)
@@ -106,6 +106,19 @@ export class WorkOrderMatchingController {
     @Body() body: PlaceWaitingWorkOrderDto,
   ) {
     return this.suggestionAssign.place(request.user, inspectionId, body.technicianId, body.date);
+  }
+
+  /**
+   * "Send to Jobber" on a work order that has a technician and a day here and
+   * no visit in Jobber (2026-12-18): one assigned while assignments stayed in
+   * this app, or one Jobber refused. Queues the send; the outbound worker
+   * makes it, a tick later. No call to Jobber in the request.
+   */
+  @Post('waiting/:inspectionId/send-to-jobber')
+  @HttpCode(200)
+  @RequirePermissions('inspections:assign')
+  sendToJobber(@Req() request: AuthenticatedRequest, @Param('inspectionId', new ParseUUIDPipe()) inspectionId: string) {
+    return this.suggestionAssign.sendToJobber(request.user, inspectionId);
   }
 
   /**

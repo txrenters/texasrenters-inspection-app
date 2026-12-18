@@ -2644,9 +2644,25 @@ export class JobberSyncWorker {
     const ordersOfJob = new Map<string, number>();
     for (const order of orders) ordersOfJob.set(order.jobberJobId!, (ordersOfJob.get(order.jobberJobId!) ?? 0) + 1);
     const today = businessDate();
+    // A day or technician set here and still owed to Jobber (2026-12-18): Jobber's older copy
+    // would put the work order back before the outbound worker, which runs after this, has sent it.
+    const owed = new Set(
+      (
+        await this.prisma.jobberOutboundTask.findMany({
+          where: {
+            organizationId,
+            kind: JobberOutboundKind.WORK_ORDER_VISIT,
+            status: { in: [JobberOutboundStatus.PENDING, JobberOutboundStatus.FAILED] },
+            inspectionId: { in: orders.map((order) => order.id) },
+          },
+          select: { inspectionId: true },
+        })
+      ).map((task) => task.inspectionId),
+    );
 
     let followed = 0;
     for (const order of orders) {
+      if (owed.has(order.id)) continue;
       // Two open work orders on one Jobber job: which visit is whose is for a person to say.
       if ((ordersOfJob.get(order.jobberJobId!) ?? 0) > 1) continue;
       const ofJob = rows.filter((row) => row.jobberJobId === order.jobberJobId);

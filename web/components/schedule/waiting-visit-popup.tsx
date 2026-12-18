@@ -20,6 +20,7 @@ import {
 import { PopoverContent } from '@/components/ui/popover';
 import { Skeleton } from '@/components/ui/skeleton';
 import { isWorkOrderVisit, WorkOrderDialog } from '@/components/work-order-dialog';
+import { sentToJobberWords } from '@/lib/jobber-day';
 import { usePermissions } from '@/lib/auth';
 import { formatScheduledDate } from '@/lib/format';
 import { typeTitle } from '@/lib/inspection-type-tone';
@@ -112,7 +113,7 @@ function SuggestedAssign({
       {!canAssign ? null : asking ? (
         <div className="bg-muted mt-1.5 rounded-md px-2 py-1.5 text-xs">
           <p>
-            Put {who} on it for {day}? In this app only: nothing is sent to Jobber.
+            Put {who} on it for {day}? They are told, and Jobber is sent the day and the technician.
           </p>
           <div className="mt-1.5 flex gap-1.5">
             <Button
@@ -122,7 +123,7 @@ function SuggestedAssign({
                 assign.mutate(suggestion.inspectionId, {
                   onSuccess: (done) => {
                     toast.success(`${done.technician.name} is on it for ${formatScheduledDate(done.date)}`, {
-                      description: 'In this app only. Nothing was sent to Jobber.',
+                      description: sentToJobberWords(done.sentToJobber),
                     });
                     onDone();
                   },

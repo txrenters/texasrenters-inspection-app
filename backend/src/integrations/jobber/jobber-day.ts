@@ -40,6 +40,13 @@ export interface DayInspection {
   technician: { id: string; displayName: string; email: string | null } | null;
   /** Outbound kinds of ours still PENDING or FAILED. */
   waitingKinds: string[];
+  /**
+   * A work order's send of its day and technician to its Jobber job
+   * (2026-12-18), however it stands; null when none was ever queued.
+   */
+  jobberSend?: { status: string; lastError: string | null; sentAt: Date | null } | null;
+  /** Whether it is a work order with a Jobber job to book a visit on. */
+  hasJobberJob?: boolean;
   /** The job it was booked in, for one card a job on the Schedule. */
   job?: JobberDayJob | null;
   /** A maintenance work order's approval and estimate; absent for anything else. */
@@ -78,6 +85,8 @@ export interface DayInput {
   technicians: DayTechnician[];
   /** Jobber property id -> the building it is linked to, for the map (2026-11-26). */
   buildingOfProperty?: Map<string, string>;
+  /** When this is read: how long ago a work order's send went. Now, unless a test says. */
+  now?: Date;
   connection: {
     connected: boolean;
     lastSyncCompletedAt: Date | null;
@@ -111,10 +120,35 @@ const ORDER: JobberDayState[] = [
   'DAY_DIFFERS',
   'TIME_DIFFERS',
   'TECHNICIAN_DIFFERS',
+  'NOT_SENT_TO_JOBBER',
   'NOT_IN_JOBBER',
   'ONLY_IN_JOBBER',
+  'SENDING_TO_JOBBER',
   'MATCHES',
 ];
+
+/** A send that went is believed for this long; a visit the sync has not brought back by then is not in Jobber. */
+const SENT_BELIEVED_MS = 60 * 60_000;
+
+/**
+ * How a work order with no Jobber visit yet stands, from its send
+ * (2026-12-18): on its way, just gone, or refused with Jobber's reason. Null
+ * when nothing was queued, or a send went long ago and nothing came back.
+ */
+function sendStanding(
+  send: { status: string; lastError: string | null; sentAt: Date | null } | null,
+  now: Date,
+): [JobberDayState, string] | null {
+  if (!send) return null;
+  if (send.status === 'ABANDONED')
+    return ['NOT_SENT_TO_JOBBER', `Not sent to Jobber: ${send.lastError ?? 'Jobber did not take it.'}`];
+  if (send.status === 'FAILED')
+    return ['SENDING_TO_JOBBER', `Jobber did not take it yet, and it is being tried again: ${send.lastError ?? 'no reason given'}`];
+  if (send.status === 'PENDING') return ['SENDING_TO_JOBBER', 'Being sent to Jobber'];
+  if (send.status === 'SENT' && send.sentAt && now.getTime() - send.sentAt.getTime() < SENT_BELIEVED_MS)
+    return ['SENDING_TO_JOBBER', 'Sent to Jobber; it is read back at the next sync'];
+  return null;
+}
 
 /** The Day view's order, most pressing first. The daily check lists in the same one (2026-12-04). */
 export const JOBBER_DAY_STATE_ORDER: readonly JobberDayState[] = ORDER;
@@ -252,7 +286,9 @@ export function compareJobberDay(input: DayInput): JobberDayComparison {
 
     const states: Array<[JobberDayState, string]> = [];
     if (!inspection.jobberVisitId) {
-      if (!inspection.walkedAgain) states.push(['NOT_IN_JOBBER', 'Not booked in Jobber']);
+      const send = sendStanding(inspection.jobberSend ?? null, input.now ?? new Date());
+      if (send) states.push(send);
+      else if (!inspection.walkedAgain) states.push(['NOT_IN_JOBBER', 'Not booked in Jobber']);
     } else if (!payload) {
       states.push(['UNSEEN', 'Linked to a Jobber visit the sync has not read yet']);
     } else {
@@ -327,6 +363,11 @@ export function compareJobberDay(input: DayInput): JobberDayComparison {
       differences: states.map(([, words]) => words),
       waitingToSend: inspection.waitingKinds.length > 0,
       importNote: null,
+      canSendToJobber:
+        Boolean(inspection.hasJobberJob) &&
+        !cancelled &&
+        !isDone(inspection.status) &&
+        (states[0]?.[0] === 'NOT_IN_JOBBER' || states[0]?.[0] === 'NOT_SENT_TO_JOBBER'),
       job: inspection.job ?? null,
       workOrder: inspection.workOrder ?? null,
       change: changed,
