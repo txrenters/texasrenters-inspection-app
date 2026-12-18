@@ -27,7 +27,12 @@ export function WorkOrderReportedDoneNote({
 }) {
   const canAssign = usePermissions().has('inspections:assign');
   const dismiss = useDismissWorkOrderDoneReading();
-  const where = reportedDone.source === 'MESSAGES' ? 'Messages say done' : 'Notes say done';
+  const where =
+    reportedDone.source === 'MESSAGES'
+      ? 'Messages say done'
+      : reportedDone.source === 'JOBBER'
+        ? 'Jobber note says done'
+        : 'Notes say done';
   return (
     <div className="grid max-w-80 gap-1 text-xs">
       <span className="text-success font-medium">

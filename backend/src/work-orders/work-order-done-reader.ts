@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
 import {
   InspectionSource,
   WorkOrderDoneOutcome,
@@ -43,6 +44,13 @@ import { workOrderHandoffSchema, type WorkOrderHandoff } from './work-order-hand
  * every reading counts against a daily ceiling
  * (`WORK_ORDER_DONE_DAILY_CEILING`, 300). Nothing on a page asks for one: the
  * lists read the stored answer.
+ *
+ * The notes on its Jobber job are read beside them (the office, 2026-12-18,
+ * with work order 45022: a technician wrote "Job completed" on the Jobber job
+ * and the work order still waited here). `WorkOrderJobberJobFinder` hands
+ * them over when Jobber says the job changed; they are kept on the reading so
+ * a later hand-off is read with them too. The same rules hold: one reading
+ * per change of text, under the same daily ceiling.
  */
 
 export const DONE_PROMPT_VERSION = 'work-order-done-v1';
@@ -58,7 +66,24 @@ const answerSchema = z.object({
 
 export type DoneReading =
   | { done: false }
-  | { done: true; quote: string; source: 'NOTE' | 'MESSAGES'; saidOn: Date | null };
+  | { done: true; quote: string; source: 'NOTE' | 'MESSAGES' | 'JOBBER'; saidOn: Date | null };
+
+/** One note on a work order's Jobber job. */
+export interface JobberJobNote {
+  message: string;
+  createdAt: string | null;
+}
+
+const jobberNotesSchema = z.array(
+  z.object({ message: z.string().trim().min(1).max(4000), createdAt: z.string().max(40).nullable().default(null) }),
+);
+
+/** Jobber's notes as they are kept and read: the newest first, no more than the reader takes, nothing empty. */
+export function jobberJobNotes(value: unknown): JobberJobNote[] {
+  const parsed = jobberNotesSchema.safeParse(value);
+  if (!parsed.success) return [];
+  return [...parsed.data].sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? '')).slice(0, NOTES_READ);
+}
 
 /** The notes, newest first: the order they arrive in is oldest first. */
 const newestNotes = (handoff: WorkOrderHandoff) => [...(handoff.notes ?? [])].reverse().slice(0, NOTES_READ);
@@ -84,16 +109,17 @@ const plain = (text: string) =>
     .toLowerCase();
 
 /** What the AI reads. No tenant names, phones or emails. Empty when there is nothing to read. */
-export function doneText(handoff: WorkOrderHandoff): string {
+export function doneText(handoff: WorkOrderHandoff, jobberNotes: readonly JobberJobNote[] = []): string {
   const notes = newestNotes(handoff);
   const summary = handoff.messages_summary;
-  if (!notes.length && !summary) return '';
+  if (!notes.length && !summary && !jobberNotes.length) return '';
   const wo = handoff.work_order;
   const status = [wo.status, wo.service_status].filter(Boolean).join(' / ');
   return [
     status ? `Status: ${status}` : null,
     wo.description?.trim() ? `Work asked for: ${wo.description.trim().slice(0, 600)}` : null,
     ...notes.map((note) => `Note (${dayOf(note.date)}): ${noteText(note).slice(0, 800)}`),
+    ...jobberNotes.map((note) => `Technician's job note (${dayOf(note.createdAt)}): ${note.message.slice(0, 800)}`),
     summary ? `Messages summary (${dayOf(summary.read_at)}): ${summary.summary}` : null,
   ]
     .filter((line): line is string => Boolean(line))
@@ -123,7 +149,11 @@ export function donePrompt(text: string): string {
  * The AI's answer, kept only when it is the answer asked for and a done
  * reading's sentence is in the notes or the summary. Null otherwise.
  */
-export function parseDoneReading(answer: string, handoff: WorkOrderHandoff): DoneReading | null {
+export function parseDoneReading(
+  answer: string,
+  handoff: WorkOrderHandoff,
+  jobberNotes: readonly JobberJobNote[] = [],
+): DoneReading | null {
   let raw: unknown;
   try {
     raw = JSON.parse(jsonIn(answer, '{'));
@@ -139,6 +169,8 @@ export function parseDoneReading(answer: string, handoff: WorkOrderHandoff): Don
   const wanted = plain(quote);
   const note = newestNotes(handoff).find((entry) => plain(noteText(entry)).includes(wanted));
   if (note) return { done: true, quote, source: 'NOTE', saidOn: dateOf(note.date) };
+  const jobNote = jobberNotes.find((entry) => plain(entry.message).includes(wanted));
+  if (jobNote) return { done: true, quote, source: 'JOBBER', saidOn: dateOf(jobNote.createdAt) };
   const summary = handoff.messages_summary;
   if (summary && plain(summary.summary).includes(wanted))
     return { done: true, quote, source: 'MESSAGES', saidOn: dateOf(summary.read_at) };
@@ -172,19 +204,31 @@ export class WorkOrderDoneReaderService {
     );
   }
 
-  async read(actor: AuthenticatedUser, inspectionId: string, handoff: WorkOrderHandoff) {
+  /**
+   * `jobberNotes`: the notes on its Jobber job, when the caller has just read
+   * them from Jobber. Left out, the ones kept from the last time are read.
+   */
+  async read(
+    actor: Pick<AuthenticatedUser, 'organizationId'>,
+    inspectionId: string,
+    handoff: WorkOrderHandoff,
+    jobberNotes?: readonly JobberJobNote[],
+  ) {
     const organizationId = actor.organizationId;
     const inspection = await this.prisma.inspection.findFirst({
       where: { id: inspectionId, organizationId },
       select: {
         status: true,
-        workOrderDoneReading: { select: { inputHash: true, outcome: true, dismissedAt: true, dismissedQuote: true } },
+        workOrderDoneReading: {
+          select: { inputHash: true, outcome: true, dismissedAt: true, dismissedQuote: true, jobberNotes: true },
+        },
       },
     });
     // Only work still waiting: a visit done or cancelled needs no reading, and costs nothing.
     if (!inspection || !UPCOMING_INSPECTION_STATUSES.includes(inspection.status)) return null;
 
-    const text = doneText(handoff);
+    const jobNotes = jobberJobNotes(jobberNotes ?? inspection.workOrderDoneReading?.jobberNotes);
+    const text = doneText(handoff, jobNotes);
     const inputHash = createHash('sha256').update(DONE_PROMPT_VERSION).update('\n').update(text).digest('hex');
     const stored = inspection.workOrderDoneReading;
     if (
@@ -193,7 +237,9 @@ export class WorkOrderDoneReaderService {
     )
       return stored;
 
-    const found: Outcome = text ? await this.ask(organizationId, inspectionId, text, handoff) : { outcome: WorkOrderDoneOutcome.NOT_DONE };
+    const found: Outcome = text
+      ? await this.ask(organizationId, inspectionId, text, handoff, jobNotes)
+      : { outcome: WorkOrderDoneOutcome.NOT_DONE };
     // A "Not done" holds while the reading rests on the sentence it set aside.
     const keepDismissal =
       Boolean(stored?.dismissedAt) && found.reading !== undefined && plain(found.reading.quote) === plain(stored?.dismissedQuote ?? '');
@@ -204,6 +250,8 @@ export class WorkOrderDoneReaderService {
       quote: found.reading?.quote ?? null,
       quoteSource: found.reading?.source ?? null,
       saidOn: found.reading?.saidOn ?? null,
+      // Kept only when just read from Jobber: a hand-off's reading leaves the ones already here.
+      ...(jobberNotes ? { jobberNotes: jobNotes as unknown as Prisma.InputJsonValue } : {}),
       ...(keepDismissal ? {} : { dismissedAt: null, dismissedById: null, dismissedQuote: null }),
     };
     return this.prisma.workOrderDoneReading.upsert({
@@ -286,7 +334,13 @@ export class WorkOrderDoneReaderService {
     });
   }
 
-  private async ask(organizationId: string, inspectionId: string, text: string, handoff: WorkOrderHandoff): Promise<Outcome> {
+  private async ask(
+    organizationId: string,
+    inspectionId: string,
+    text: string,
+    handoff: WorkOrderHandoff,
+    jobberNotes: readonly JobberJobNote[],
+  ): Promise<Outcome> {
     if (!this.aiSettings) return { outcome: WorkOrderDoneOutcome.AI_FAILED };
     if (!spendFrom(1, [this.readingsToday], this.logger)) return { outcome: WorkOrderDoneOutcome.DAILY_LIMIT };
     try {
@@ -300,7 +354,7 @@ export class WorkOrderDoneReaderService {
       await this.aiSettings
         .recordUsage(organizationId, configuration, 'WORK_ORDER_DONE_READING', usage, inspectionId)
         .catch(() => undefined);
-      const reading = parseDoneReading(answer, handoff);
+      const reading = parseDoneReading(answer, handoff, jobberNotes);
       if (!reading) return { outcome: WorkOrderDoneOutcome.AI_FAILED };
       return reading.done ? { outcome: WorkOrderDoneOutcome.DONE, reading } : { outcome: WorkOrderDoneOutcome.NOT_DONE };
     } catch (error) {

@@ -4603,6 +4603,8 @@ model WorkOrderDoneReading {
   dismissedById  String?              @db.Uuid
   /// The sentence that was set aside, so the same one does not hide it again.
   dismissedQuote String?
+  /// The notes on its Jobber job as last read: [{ message, createdAt }]. Read beside the maintenance app's.
+  jobberNotes    Json?
   createdAt      DateTime             @default(now())
   updatedAt      DateTime             @updatedAt
 
