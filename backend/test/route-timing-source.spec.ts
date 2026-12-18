@@ -75,6 +75,8 @@ function routers(
   mapbox: State = 'unconfigured',
   /** Mapbox's matrix apart from its drive, for a matrix that fails while the drive answers. */
   mapboxMatrix: State = mapbox,
+  /** Mapbox turned away by the month's cap rather than by an outage. */
+  monthSpent = false,
 ) {
   const calls = { google: 0, mapbox: 0, googleMatrix: 0, mapboxMatrix: 0 };
   const googleClient = {
@@ -96,6 +98,8 @@ function routers(
   };
   const mapboxClient = {
     configured: mapbox !== 'unconfigured',
+    matrixPaused: monthSpent,
+    directionsPaused: monthSpent,
     matrix: async (points: unknown[]) => {
       calls.mapboxMatrix += 1;
       return mapboxMatrix === 'answers' ? { durations: grid(points), distances: grid(points) } : null;
@@ -226,6 +230,18 @@ describe('ordering the stops', () => {
 
     expect(calls.googleMatrix).toBe(1);
     expect(route.legs.length).toBeGreaterThan(0);
+  });
+
+  /** The office, 2026-12-18, of Mapbox: "we will not go beyond 20$". Google bills as well. */
+  it('asks Google for nothing once the month’s cap is what stopped Mapbox', async () => {
+    const { service, calls } = routers('answers', 'unconfigured', 'fails', 'fails', true);
+
+    const route = await service.planDay('org', 'tech', DAY);
+
+    expect([calls.googleMatrix, calls.google]).toEqual([0, 0]);
+    // The day keeps its stops, in straight-line order, with no road drawn between them.
+    expect(route.stops.map((stop) => stop.inspectionId)).toEqual(['inspection-b', 'inspection-a']);
+    expect(route.source).toBeNull();
   });
 
   it('orders by the straight line, and still draws the drive, when no matrix answers', async () => {

@@ -25,6 +25,7 @@ import { z } from 'zod';
 
 import { MAPBOX_TOKEN } from '@/components/mapbox-token';
 import { BROWSER_MATRIX_ELEMENTS_A_DAY, createAllowance, type Allowance } from '@/lib/daily-allowance';
+import { takeFromMapboxMonth } from '@/lib/mapbox-month';
 
 import type { LngLat } from './road-routes';
 
@@ -246,8 +247,10 @@ export interface MatrixSourceOptions {
    * is worked out from straight-line distances instead, and Mapbox is not asked.
    */
   allowance?: Allowance;
-  /** Told once a page, the first time the allowance turns a request away. */
-  onAllowanceReached?: () => void;
+  /** Takes elements from everybody's month, which the server counts; false when it is spent. */
+  month?: (elements: number) => Promise<boolean>;
+  /** Told once a page, the first time either turns a request away, and which. */
+  onAllowanceReached?: (spent: 'day' | 'month') => void;
 }
 
 export interface MatrixSource {
@@ -342,14 +345,16 @@ export function createMatrixSource(options: MatrixSourceOptions): MatrixSource {
     const whole = coordinates.length * coordinates.length;
     const elements = Math.min(partial, whole);
 
-    if (options.allowance && !options.allowance.fits(elements)) {
+    const turnedAway = (spent: 'day' | 'month') => {
       if (!toldOfAllowance) {
         toldOfAllowance = true;
-        options.onAllowanceReached?.();
+        options.onAllowanceReached?.(spent);
       }
       return straightLineDurations(coordinates);
-    }
+    };
+    if (options.allowance && !options.allowance.fits(elements)) return turnedAway('day');
     options.allowance?.spend(elements);
+    if (options.month && !(await options.month(elements))) return turnedAway('month');
 
     if (partial < whole) {
       remember(keys, await request(coordinates, { sources: fresh }), fresh, every);
@@ -383,9 +388,13 @@ export function getMatrixSource(): MatrixSource {
     token: MAPBOX_TOKEN,
     fetch: (url) => fetch(url),
     allowance: createAllowance('mapbox-matrix-elements', BROWSER_MATRIX_ELEMENTS_A_DAY),
-    onAllowanceReached: () =>
-      toast.info('Routes are ordered by straight-line distance for the rest of today', {
-        description: 'This browser has used today’s drive-time allowance, which keeps the Mapbox bill down.',
+    month: (elements) => takeFromMapboxMonth('matrix', elements),
+    onAllowanceReached: (spent) =>
+      toast.info(`Routes are ordered by straight-line distance ${spent === 'day' ? 'for the rest of today' : 'until next month'}`, {
+        description:
+          spent === 'day'
+            ? 'This browser has used today’s drive-time allowance, which keeps the Mapbox bill down.'
+            : 'This month’s drive-time allowance is used up, which keeps the Mapbox bill down.',
       }),
   });
   return shared;
