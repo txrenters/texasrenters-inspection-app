@@ -82,7 +82,13 @@ describe('a visit moved onto a day from the map', () => {
 
     await service.move(COORDINATOR, 'plan-1', 'day-2', 'stop-1');
 
-    expect(edits.edit).toHaveBeenCalledWith(COORDINATOR, 'stop-1', { scheduledOn: '2099-01-06', assignedTechnicianId: 'tech-1' });
+    // The move measures the day itself, below, so the edit is told not to as well.
+    expect(edits.edit).toHaveBeenCalledWith(
+      COORDINATOR,
+      'stop-1',
+      { scheduledOn: '2099-01-06', assignedTechnicianId: 'tech-1' },
+      { measureDays: false },
+    );
     expect(admin.updateInspection).not.toHaveBeenCalled();
     // It had no day, so only the day it joined is ordered again.
     expect(planner.optimizeDays).toHaveBeenCalledWith('org-1', 'plan-1', [{ date: '2099-01-06', technicianId: 'tech-1' }]);

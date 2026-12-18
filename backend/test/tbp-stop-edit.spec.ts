@@ -152,6 +152,22 @@ const build = (
 const written = (stopUpdate: jest.Mock) => stopUpdate.mock.calls[0]![0].data as Record<string, unknown>;
 
 describe('a coordinator editing a visit in a draft', () => {
+  it('leaves the measuring to a caller that says it will measure the days itself, and still moves the visit', async () => {
+    const { service, stopUpdate, planner, auditCreate } = build();
+
+    const result = await service.edit(
+      USER,
+      's1',
+      { scheduledOn: '2026-10-08', assignedTechnicianId: 'tech-2' },
+      { measureDays: false },
+    );
+
+    expect(result.changed).toEqual(['scheduledOn', 'assignedTechnicianId']);
+    expect(written(stopUpdate)).toMatchObject({ scheduledOn: new Date('2026-10-08T00:00:00.000Z'), assignedTechnicianId: 'tech-2' });
+    expect(planner.measureDays).not.toHaveBeenCalled();
+    expect(auditCreate).toHaveBeenCalledTimes(1);
+  });
+
   it('moves a visit to another day and technician, kept through a rebuild, and measures both days', async () => {
     const { service, stopUpdate, planner, auditCreate } = build();
 

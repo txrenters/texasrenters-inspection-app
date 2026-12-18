@@ -132,7 +132,19 @@ export class TbpStopEditService {
    * technician; a tenancy in a building of several units, by choosing its unit.
    * Nothing is refused for making a day long -- the day shows over its limits.
    */
-  async edit(user: AuthenticatedUser, stopId: string, input: PlanStopEdit): Promise<PlanStopEditResult> {
+  async edit(
+    user: AuthenticatedUser,
+    stopId: string,
+    input: PlanStopEdit,
+    /**
+     * `false` from a caller that measures the days itself straight after, as a
+     * move on the map does (`optimizeDays`). Measuring here as well bought a
+     * Mapbox matrix for each of the two days twice over, the first pair written
+     * over at once (the project review, 2026-12-18). A booked visit's days are
+     * measured as before whatever this says.
+     */
+    { measureDays = true }: { measureDays?: boolean } = {},
+  ): Promise<PlanStopEditResult> {
     const organizationId = user.organizationId;
     const stop = await this.prisma.tbpQuarterPlanStop.findFirst({
       where: { id: stopId, organizationId },
@@ -334,7 +346,7 @@ export class TbpStopEditService {
         days.set(`${before.date}|${before.technicianId}`, { date: before.date, technicianId: before.technicianId });
       if (status === TbpStopStatus.PLANNED && date && technicianId) days.set(`${date}|${technicianId}`, { date, technicianId });
     }
-    if (days.size) await this.planner.measureDays(organizationId, stop.planId, [...days.values()]);
+    if (days.size && measureDays) await this.planner.measureDays(organizationId, stop.planId, [...days.values()]);
 
     if (status !== stop.status) {
       const blockedCount = await this.prisma.tbpQuarterPlanStop.count({

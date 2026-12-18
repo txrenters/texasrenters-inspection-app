@@ -849,6 +849,9 @@ export class QuarterPlannerService {
     });
     const maxLegSeconds = (plan?.maxLegMinutes ?? MAX_LEG_MINUTES) * 60;
     const unique = new Map(days.map((day) => [crewKey(day.date, day.technicianId), day]));
+    // A day whose visits are where they were keeps its measurement: a new
+    // visit length changes the time inspecting and nothing about the road.
+    const stored = await this.storedMeasurements(organizationId, planId, [...unique.values()]);
     for (const { date, technicianId } of unique.values()) {
       const stops = await this.stopsOfDay(organizationId, planId, date, technicianId, [TbpStopStatus.PLANNED]);
       if (stops.length === 0) {
@@ -858,7 +861,9 @@ export class QuarterPlannerService {
         continue;
       }
 
-      const crew = await this.measure({ date, technicianId, stops }, OFFICE, maxLegSeconds);
+      const day = { date, technicianId, stops };
+      const crew =
+        reuseMeasurement(stored, day, OFFICE, maxLegSeconds) ?? (await this.measure(day, OFFICE, maxLegSeconds));
       await this.writeDay(organizationId, planId, crew);
     }
   }
@@ -878,6 +883,12 @@ export class QuarterPlannerService {
    * Jobber books a visit for its date with no time of day and nothing reads the
    * order from the plan, so reordering a published day moves nothing in Jobber.
    * A day left with nothing on it is removed, as `measureDays` removes one.
+   *
+   * Billed calls: one Mapbox matrix of the office and the day's stops for each
+   * day whose stops changed since it was last put in this order, and none for
+   * a day that is as it was (`reuseMeasurement`) -- so asking twice, or for a
+   * whole quarter of which two days changed, buys what changed and no more
+   * (the project review, 2026-12-18: every day was measured again each time).
    */
   async optimizeDays(
     organizationId: string,
@@ -885,6 +896,7 @@ export class QuarterPlannerService {
     days: readonly { date: string; technicianId: string }[],
   ): Promise<OptimizedDay[]> {
     const unique = new Map(days.map((day) => [crewKey(day.date, day.technicianId), day]));
+    const stored = await this.storedMeasurements(organizationId, planId, [...unique.values()]);
     const optimized: OptimizedDay[] = [];
     for (const { date, technicianId } of unique.values()) {
       const on = new Date(`${date}T00:00:00.000Z`);
@@ -901,7 +913,8 @@ export class QuarterPlannerService {
         continue;
       }
       const order = await this.orderOfDay(organizationId, planId, date, technicianId);
-      const crew = await this.measure({ date, technicianId, stops }, OFFICE);
+      const day = { date, technicianId, stops };
+      const crew = reuseMeasurement(stored, day, OFFICE, undefined) ?? (await this.measure(day, OFFICE));
       const dayId = await this.writeDay(organizationId, planId, crew);
       optimized.push({
         dayId,
@@ -1353,11 +1366,26 @@ export class QuarterPlannerService {
    * Every day of the plan measured on a road, by what it was measured from
    * (`measuredFor`): its stops in driving order, the drive into each, and its
    * totals. The stops and anchors are read only when there is a day to read
-   * them for.
+   * them for. `only` keeps the read to the dates asked about -- an edit touches
+   * one or two days, and has no use for the rest of the quarter.
    */
-  private async storedMeasurements(organizationId: string, planId: string): Promise<Map<string, StoredMeasurement>> {
+  private async storedMeasurements(
+    organizationId: string,
+    planId: string,
+    only?: readonly { date: string }[],
+  ): Promise<Map<string, StoredMeasurement>> {
+    if (only && only.length === 0) return new Map();
+    const on = only
+      ? { in: [...new Set(only.map((day) => day.date))].map((date) => new Date(`${date}T00:00:00.000Z`)) }
+      : undefined;
     const days = await this.prisma.tbpQuarterPlanDay.findMany({
-      where: { planId, organizationId, measuredFor: { not: null }, durationSource: { in: ROAD_SOURCES } },
+      where: {
+        planId,
+        organizationId,
+        measuredFor: { not: null },
+        durationSource: { in: ROAD_SOURCES },
+        ...(on ? { date: on } : {}),
+      },
       select: {
         date: true,
         technicianId: true,
@@ -1373,11 +1401,11 @@ export class QuarterPlannerService {
 
     const [stops, anchors] = await Promise.all([
       this.prisma.tbpQuarterPlanStop.findMany({
-        where: { planId, organizationId, positionInDay: { not: null } },
+        where: { planId, organizationId, positionInDay: { not: null }, ...(on ? { scheduledOn: on } : {}) },
         select: { id: true, scheduledOn: true, assignedTechnicianId: true, positionInDay: true, driveSecondsForecast: true },
       }),
       this.prisma.tbpQuarterPlanAnchor.findMany({
-        where: { planId, organizationId, positionInDay: { not: null } },
+        where: { planId, organizationId, positionInDay: { not: null }, ...(on ? { date: on } : {}) },
         select: { inspectionId: true, date: true, technicianId: true, positionInDay: true, driveSecondsForecast: true },
       }),
     ]);
