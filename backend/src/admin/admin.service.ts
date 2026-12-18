@@ -2606,7 +2606,11 @@ export class AdminService {
       const areaName =
         (row.action.startsWith('AREA_REVIEW') ||
           row.action === 'AI_REANALYSIS_REQUESTED' ||
-          row.action === 'RECORDING_DOWNLOADED') &&
+          row.action === 'RECORDING_DOWNLOADED' ||
+          // Evidence that arrived after finalizing, or that a technician deleted: which area.
+          row.action === 'PHOTO_ARRIVED_AFTER_FINALIZING' ||
+          row.action === 'VIDEO_ARRIVED_AFTER_FINALIZING' ||
+          row.action === 'PHOTO_DELETED_BY_TECHNICIAN') &&
         row.metadata &&
         typeof row.metadata === 'object' &&
         !Array.isArray(row.metadata) &&
