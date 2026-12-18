@@ -16,6 +16,9 @@ const hooks = vi.hoisted(() => ({
   useInspection: vi.fn(),
   useInspectionWorkOrder: vi.fn(),
   readNotes: vi.fn(),
+  /** What the list's work orders are at now, as the maintenance app words it. Invented counts. */
+  statuses: [] as Array<{ status: string; count: number }>,
+  useWorkOrderMaintenanceStatuses: () => ({ data: hooks.statuses }),
   useReadWaitingWorkOrderNotes: () => ({ isPending: false, mutate: hooks.readNotes }),
   useDismissWorkOrderDoneReading: () => ({ isPending: false, mutate: vi.fn() }),
 }));
@@ -44,7 +47,7 @@ vi.mock('@/lib/work-order-export/work-order-export', async (importOriginal) => (
   ...exporter,
 }));
 
-const DEFAULTS = { page: 1, q: '' };
+const DEFAULTS = { page: 1, q: '', open: '', un: '', ms: '', sort: '' };
 
 const row = (over: Record<string, unknown> = {}) => ({
   id: 'inspection-1',
@@ -77,6 +80,7 @@ const asked = () => hooks.useInspections.mock.calls.at(-1)![0] as Record<string,
 
 beforeEach(() => {
   hooks.useInspections.mockReset();
+  hooks.statuses = [];
   url.set.mockReset();
   vi.mocked(toast.error).mockReset();
   exporter.fetchWorkOrdersForExport.mockReset();
@@ -287,18 +291,58 @@ describe('each row', () => {
     expect(screen.getAllByText('Not scheduled')).toHaveLength(2);
   });
 
-  it('says in Approval which are not approved yet or have no estimate, and which are ready (2026-11-26)', () => {
+  // The office, 2026-12-18, with the column boxed on a list that read "No estimate" on every row: "remove this".
+  it('has no Approval column: neither its heading nor its tags', () => {
     mount({}, [
       row({ id: 'wo-wait', workOrderNumber: 44901, workOrder: { approved: false, estimate: null, emergency: false } }),
-      row({ id: 'wo-quote', workOrderNumber: 44902, workOrder: { approved: true, estimate: null, emergency: false } }),
       row({ id: 'wo-ready', workOrderNumber: 44903, workOrder: { approved: true, estimate: 240, emergency: false } }),
     ]);
 
-    expect(screen.getByRole('columnheader', { name: 'Approval' })).toBeInTheDocument();
-    expect(screen.getAllByText('Not approved')).toHaveLength(1);
-    // Not approved and not quoted either: both say so, the approval first.
-    expect(screen.getAllByText('No estimate')).toHaveLength(2);
-    expect(screen.getByText('Approved · $240.00')).toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: 'Approval' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Not approved')).not.toBeInTheDocument();
+    expect(screen.queryByText('No estimate')).not.toBeInTheDocument();
+    expect(screen.queryByText('Approved · $240.00')).not.toBeInTheDocument();
+  });
+});
+
+/** The office, 2026-12-18: "add a filter in table like unscheduled ones date sorting, and maintenance status filter". */
+describe('narrowing and ordering the list', () => {
+  it('asks for everything, latest scheduled day first, until something is chosen', () => {
+    mount();
+    expect(asked()).toMatchObject({ source: 'WORK_ORDER', page: 1 });
+    for (const key of ['unassignedOnly', 'maintenanceStatus', 'scheduledOrder', 'receivedOrder', 'finishedNotInJobber'])
+      expect(asked()[key]).toBeUndefined();
+  });
+
+  it('has "Unscheduled": pressed, the list is those still to be done with nobody on them', () => {
+    mount();
+    const button = screen.getByRole('button', { name: 'Unscheduled' });
+    expect(button).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(button);
+    expect(url.set).toHaveBeenLastCalledWith({ un: '1', page: 1 });
+
+    mount({ un: '1' });
+    expect(asked()).toMatchObject({ unassignedOnly: true });
+    expect(screen.getAllByRole('button', { name: 'Unscheduled' }).at(-1)).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it("asks for one maintenance status, in the maintenance app's words, and for the order chosen", () => {
+    hooks.statuses = [{ status: 'Scheduled', count: 61 }];
+    mount({ ms: 'Scheduled', sort: 'received-asc' });
+    expect(asked()).toMatchObject({ maintenanceStatus: 'Scheduled', receivedOrder: 'asc' });
+    expect(asked().scheduledOrder).toBeUndefined();
+
+    mount({ sort: 'scheduled-asc' });
+    expect(asked()).toMatchObject({ scheduledOrder: 'asc' });
+    expect(asked().receivedOrder).toBeUndefined();
+    // An order nobody offers, from an old link, is the list's own.
+    mount({ sort: 'nonsense' });
+    expect(asked().scheduledOrder).toBeUndefined();
+  });
+
+  it('says so, and how to see more, when the filters leave nothing', () => {
+    mount({ ms: 'Scheduled' }, []);
+    expect(screen.getByText('Remove a filter to see more.', { exact: false })).toBeInTheDocument();
   });
 });
 

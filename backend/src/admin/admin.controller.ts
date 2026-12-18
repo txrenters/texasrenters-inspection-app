@@ -706,6 +706,12 @@ export class AdminController {
     return this.service.leases(request.user, id, query);
   }
 
+  @Get('work-orders/maintenance-statuses')
+  @RequirePermissions('inspections:read')
+  workOrderMaintenanceStatuses(@Req() request: AuthenticatedRequest) {
+    return this.service.workOrderMaintenanceStatuses(request.user);
+  }
+
   @Get('inspections')
   @RequirePermissions('inspections:read')
   inspections(@Req() request: AuthenticatedRequest, @Query() query: InspectionListQueryDto) {
