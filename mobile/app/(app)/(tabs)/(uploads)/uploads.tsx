@@ -15,7 +15,7 @@ import {
   WifiIcon,
   WifiOffIcon,
 } from 'lucide-react-native';
-import { FlatList, Pressable, RefreshControl, Text, View } from 'react-native';
+import { Alert, FlatList, Pressable, RefreshControl, Text, View } from 'react-native';
 
 import type { UploadItem } from '@/src/domain/models';
 import { useUploadActions, useUploads } from '@/src/features/queries';
@@ -27,7 +27,7 @@ import { evaluateUploadGate } from '@/src/lib/connectivity';
 import { useNetworkStore } from '@/src/stores/network.store';
 import { usePreferencesStore } from '@/src/stores/preferences.store';
 import { progressBarWidth, progressPercent } from '@/src/utils/upload-progress';
-import { describeUpload } from '@/src/utils/upload-status';
+import { describeUpload, removalWarning } from '@/src/utils/upload-status';
 import { registerIcons } from '@/src/lib/icons';
 import { useThemeColors } from '@/src/lib/theme-colors';
 import { Button } from '@/src/components/ui';
@@ -214,14 +214,19 @@ function UploadRow({
           )}
           {removable ? (
             <Pressable
-              // Destructive and icon-only: the hint spells out the consequence,
-              // because "Remove" next to a trash can is ambiguous about whether
-              // the recording itself is being discarded.
-              accessibilityHint="Removes this item from the upload queue"
-              accessibilityLabel={`Remove ${item.roomName} from the upload queue`}
+              // Destructive and icon-only, and the recording itself is what
+              // goes: it asks first and says so. See `removalWarning`.
+              accessibilityHint="Asks before deleting this unsent recording from the phone"
+              accessibilityLabel={`Delete the unsent recording for ${item.roomName}`}
               accessibilityRole="button"
               className="min-h-11 min-w-11 items-center justify-center rounded-lg bg-destructive/10 p-2 active:scale-[0.98]"
-              onPress={() => actions.remove.mutate(item.id)}
+              onPress={() => {
+                const warning = removalWarning(item);
+                Alert.alert(warning.title, warning.message, [
+                  { text: warning.keep, style: 'cancel' },
+                  { text: warning.remove, style: 'destructive', onPress: () => actions.remove.mutate(item.id) },
+                ]);
+              }}
             >
               <Trash2Icon size={14} className="text-destructive" />
             </Pressable>
