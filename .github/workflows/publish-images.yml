@@ -19,7 +19,50 @@ env:
   REGISTRY: ghcr.io
 
 jobs:
+  # ---------------------------------------------------------------------------
+  # Wait for the tests
+  # ---------------------------------------------------------------------------
+  #
+  # A release's images are built only once CI has passed on the release's
+  # commit. This workflow used to start building the moment a release was
+  # published: 6 of the 8 releases v2.5.364 to v2.5.371 had images on the server
+  # before main's tests had finished, and nothing here would have stopped one
+  # whose tests then failed.
+  #
+  # Releases only. A manual run publishes a one-off tag that production never
+  # deploys, and is how an image is built on purpose from a commit whose CI is
+  # red.
+  #
+  # A release published straight after a merge now waits for that merge's CI,
+  # about twenty minutes. If CI fails, nothing is published and production
+  # stays on the release before: re-run CI, and when it passes re-run this
+  # workflow from the release's run.
+  tested:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    # The script's own limit is 45 minutes; this is the backstop.
+    timeout-minutes: 50
+    permissions:
+      # To read CI's runs, and the one script this job runs.
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+      - name: Wait for CI on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          COMMIT: ${{ github.sha }}
+        run: bash .github/scripts/wait-for-ci.sh
+
   publish:
+    needs: tested
+    # `tested` is skipped on a manual run, and a job whose need was skipped is
+    # skipped too unless it says otherwise. A failed or cancelled wait still
+    # stops it.
+    if: ${{ !cancelled() && (needs.tested.result == 'success' || needs.tested.result == 'skipped') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -114,7 +157,9 @@ jobs:
   # nothing else, and one with an image missing could not be pulled.
   deploy:
     needs: publish
-    if: github.event_name == 'release'
+    # `needs.publish.result` said outright: once a job upstream has an `if` of
+    # its own, the default "everything before succeeded" is not to be leaned on.
+    if: ${{ !cancelled() && github.event_name == 'release' && needs.publish.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       # To ask GitHub for the token, and nothing else: this job reads no code.
