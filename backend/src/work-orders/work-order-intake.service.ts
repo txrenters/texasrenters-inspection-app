@@ -14,6 +14,7 @@ import { ApplicationError } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
 import { workOrderHandoffSchema, type WorkOrderHandoff } from './work-order-handoff.schema';
 import { WorkOrderDoneReaderService } from './work-order-done-reader';
+import { isClosed } from './work-order-maintenance-status';
 import { WorkOrderTriageService } from './work-order-triage.service';
 
 /**
@@ -38,7 +39,6 @@ import { WorkOrderTriageService } from './work-order-triage.service';
 export type WorkOrderIntakeOutcome =
   'created' | 'updated' | 'cancelled' | 'unchanged' | 'ignored_closed';
 
-const CLOSED_STATUSES = new Set(['closed', 'canceled by tenant', 'cancelled', 'canceled']);
 
 @Injectable()
 export class WorkOrderIntakeService {
@@ -383,9 +383,7 @@ export class WorkOrderIntakeService {
   }
 }
 
-export function isClosed(status: string | null | undefined): boolean {
-  return CLOSED_STATUSES.has((status ?? '').trim().toLowerCase());
-}
+export { isClosed };
 
 /** The work order's unique key refused a second visit: Postgres P2002, as Prisma or `insertInspection` report it. */
 function isDuplicateKey(error: unknown): boolean {
