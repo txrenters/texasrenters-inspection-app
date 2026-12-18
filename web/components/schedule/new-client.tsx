@@ -8,6 +8,7 @@ import {
   type ClientAddressInput,
   type ClientTitle,
   type CreatedClientProperty,
+  worthSuggesting,
 } from '@texasrenters/shared';
 import { PlusIcon, SearchIcon, XIcon } from 'lucide-react';
 import { useState, type FormEvent, type ReactNode } from 'react';
@@ -189,6 +190,20 @@ function FindAddress({ typed, onFound }: { typed: string; onFound: (found: Pick<
   const suggested = useAddressSuggestions(line === quiet || paused === quiet ? '' : paused);
   const offered = line === quiet || paused === quiet ? [] : (suggested.data?.suggestions ?? []);
   const active = at < offered.length ? at : -1;
+  /**
+   * Why no list is under the box, said there (the office, 2026-12-18, with
+   * "1111" typed and nothing under it: "where is the auto search?"). A house
+   * number alone is not asked about; and words that were asked about may find
+   * nothing. Not beside what Find or a pick has just said.
+   */
+  const hint =
+    said_ || line === quiet || offered.length || !line.trim()
+      ? null
+      : !worthSuggesting(line)
+        ? 'Suggestions appear once part of the street or a name is typed, for example "1111 Main" or the name of a store.'
+        : paused === line && suggested.isFetched && !suggested.isFetching && !suggested.isPlaceholderData
+          ? 'No suggestions for that. Keep typing, or press Find for a whole address.'
+          : null;
   const look = () => {
     const asked = line.trim();
     if (asked.length < 6 || find.isPending) return;
@@ -278,6 +293,7 @@ function FindAddress({ typed, onFound }: { typed: string; onFound: (found: Pick<
           {said_.words}
         </p>
       ) : null}
+      {hint ? <p className="text-muted-foreground text-xs">{hint}</p> : null}
     </div>
   );
 }
