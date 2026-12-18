@@ -1,6 +1,7 @@
 import type { JobberDayWorkOrder } from '@texasrenters/shared';
 
 import { isFinishedServiceStatus } from './work-order-finished';
+import { maintenanceStatusOf } from './work-order-maintenance-status';
 
 /** The maintenance app's rule for a work order it sent before anyone approved it (tx-maintenance #20). */
 export const SENT_UNAPPROVED = 'sent_unapproved';
@@ -23,6 +24,7 @@ export function workOrderStanding(payload: unknown): JobberDayWorkOrder {
       approved_date?: unknown;
       cost_estimate?: unknown;
       is_emergency?: unknown;
+      status?: unknown;
       service_status?: unknown;
       completed_date?: unknown;
     };
@@ -40,7 +42,8 @@ export function workOrderStanding(payload: unknown): JobberDayWorkOrder {
     // The maintenance app's own mark, and nothing else: nothing here decides what an emergency is.
     emergency: order?.is_emergency === true,
     // The maintenance app's own words for where the work is, and whether they mean it is finished (2026-12-08).
-    serviceStatus,
+    // "Closed" once it has closed the work order, whatever its service status was left at (2026-12-18).
+    serviceStatus: maintenanceStatusOf(order),
     finished: isFinishedServiceStatus(serviceStatus) || (typeof order?.completed_date === 'string' && order.completed_date.length > 0),
   };
 }

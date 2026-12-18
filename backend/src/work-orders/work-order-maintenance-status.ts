@@ -13,7 +13,30 @@ import type { PrismaService } from '../common/prisma.service';
  *
  * Matched without regard to case or the spaces around it: the maintenance app
  * writes "Scheduled" and "SCHEDULED" for the same thing.
+ *
+ * A work order the maintenance app has closed reads by that -- "Closed" -- and
+ * not by the service status it was left at (the office, 2026-12-18, with work
+ * order 44907, closed there and still "New" here: "it is not updated, this one
+ * it says new but in maintenance says close"). The maintenance app keeps two
+ * statuses, the work order's and its service schedule's, and closing the first
+ * leaves the second where it was.
  */
+
+/** The work order statuses that mean the maintenance app is done with it, in lower case. */
+export const CLOSED_WORK_ORDER_STATUSES = ['closed', 'canceled by tenant', 'cancelled', 'canceled'];
+
+export function isClosed(status: string | null | undefined): boolean {
+  return CLOSED_WORK_ORDER_STATUSES.includes((status ?? '').trim().toLowerCase());
+}
+
+/** What the Maintenance status column reads for one hand-off: closed as the maintenance app wrote it, else its service status. */
+export function maintenanceStatusOf(
+  order: { status?: unknown; service_status?: unknown } | null | undefined,
+): string | null {
+  const text = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : null);
+  const status = text(order?.status);
+  return isClosed(status) ? status : text(order?.service_status);
+}
 
 /** More than the list has ever held; the answer goes into one `IN (...)`. */
 const MOST = 5000;
@@ -24,7 +47,11 @@ const MOST_STATUSES = 100;
 const lastHandoffs = (organizationId: string) => Prisma.sql`
   SELECT DISTINCT ON (w."inspectionId")
          w."inspectionId" AS "id",
-         NULLIF(BTRIM(w."payload"->'work_order'->>'service_status'), '') AS "status"
+         CASE
+           WHEN LOWER(BTRIM(w."payload"->'work_order'->>'status')) = ANY(${CLOSED_WORK_ORDER_STATUSES}::text[])
+             THEN BTRIM(w."payload"->'work_order'->>'status')
+           ELSE NULLIF(BTRIM(w."payload"->'work_order'->>'service_status'), '')
+         END AS "status"
     FROM "WorkOrderImport" w
     JOIN "Inspection" i ON i."id" = w."inspectionId" AND i."organizationId" = w."organizationId"
    WHERE w."organizationId" = ${organizationId}::uuid
