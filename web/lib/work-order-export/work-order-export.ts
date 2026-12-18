@@ -23,6 +23,13 @@ export interface WorkOrderExportQuery {
   search?: string;
   /** Only those finished in the maintenance app whose Jobber job nobody completed (2026-12-08). */
   finishedNotInJobber?: boolean;
+  /** Only those still to be done with nobody on them (2026-12-18). */
+  unassignedOnly?: boolean;
+  /** Only those the maintenance app has at this status (2026-12-18). */
+  maintenanceStatus?: string;
+  /** The order the page is in, so the file reads as the list does. */
+  scheduledOrder?: 'asc' | 'desc';
+  receivedOrder?: 'asc' | 'desc';
 }
 
 export const WORK_ORDERS_TITLE = 'Work orders';
@@ -31,7 +38,15 @@ export const WORK_ORDERS_TITLE = 'Work orders';
 export const fetchWorkOrdersForExport = (query: WorkOrderExportQuery, signal?: AbortSignal) =>
   fetchEveryPage<AdminInspection>(
     '/api/v1/admin/inspections',
-    { search: query.search || undefined, source: 'WORK_ORDER', finishedNotInJobber: query.finishedNotInJobber || undefined },
+    {
+      search: query.search || undefined,
+      source: 'WORK_ORDER',
+      finishedNotInJobber: query.finishedNotInJobber || undefined,
+      unassignedOnly: query.unassignedOnly || undefined,
+      maintenanceStatus: query.maintenanceStatus || undefined,
+      scheduledOrder: query.scheduledOrder,
+      receivedOrder: query.receivedOrder,
+    },
     signal,
   );
 

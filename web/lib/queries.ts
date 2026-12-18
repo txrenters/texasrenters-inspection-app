@@ -567,6 +567,18 @@ export const useInspections = (
     placeholderData: keepPreviousData,
     enabled,
   });
+/**
+ * The choices of the Work orders list's Maintenance status filter: what its
+ * work orders are at now, in the maintenance app's words, with how many. One
+ * read of this app's own database as the page opens, kept five minutes.
+ */
+export const useWorkOrderMaintenanceStatuses = () =>
+  useQuery({
+    queryKey: ['admin', 'work-orders', 'maintenance-statuses'],
+    queryFn: ({ signal }) => api<Array<{ status: string; count: number }>>('/api/v1/admin/work-orders/maintenance-statuses', { signal }),
+    staleTime: 5 * 60_000,
+    refetchOnWindowFocus: false,
+  });
 /** Work orders a page of the picker's: enough to fill its list twice over, so a scroll is not a request each row. */
 export const WORK_ORDER_OPTIONS_PAGE = 20;
 /**

@@ -9,7 +9,7 @@ import { toast } from 'sonner';
 import { DataTable, DataTableSkeleton, type Column } from '@/components/data-table';
 import { useConsoleShell } from '@/components/console-shell-context';
 import { ExportMenu, type ExportFormat } from '@/components/export-menu';
-import { ListToolbar } from '@/components/list-toolbar';
+import { ListToolbar, SelectFilter } from '@/components/list-toolbar';
 import { PageHeader } from '@/components/page-header';
 import { Pagination } from '@/components/pagination';
 import { EmptyState, ErrorState } from '@/components/states';
@@ -18,11 +18,11 @@ import { Button } from '@/components/ui/button';
 import { WorkOrderDialog } from '@/components/work-order-dialog';
 import { WorkOrderMatchingActions } from '@/components/work-order-matching-actions';
 import { WorkOrderReportedDoneNote } from '@/components/work-order-reported-done';
-import { EMERGENCY_ROW, EmergencyTag, workOrderGaps, WorkOrderTag } from '@/components/schedule/work-order-tag';
+import { EMERGENCY_ROW, EmergencyTag } from '@/components/schedule/work-order-tag';
 import { businessTimeOfDay } from '@/lib/clock';
 import { EMPTY, formatScheduledDate, humanize } from '@/lib/format';
 import { usePermissions } from '@/lib/auth';
-import { useInspections, useReadWaitingWorkOrderNotes } from '@/lib/queries';
+import { useInspections, useReadWaitingWorkOrderNotes, useWorkOrderMaintenanceStatuses } from '@/lib/queries';
 import { useUrlState } from '@/lib/url-state';
 import { useDebouncedValue } from '@/lib/use-debounced-value';
 import {
@@ -42,8 +42,14 @@ import {
  * docs/integrations/TX_MAINTENANCE_WORK_ORDERS.md). Only those visits are
  * listed: a visit the office created by hand is not a work order. Since
  * 2026-11-26 the maintenance app can send work orders before anyone approved
- * them; the Approval column says which, and those stay off the calendar until
- * approved. Nothing is approved, held or sent from here yet.
+ * them; those stay off the calendar until approved, and the work order's own
+ * window says which. Nothing is approved, held or sent from here yet.
+ *
+ * The table itself has no Approval column since 2026-12-18 (the office, with
+ * the column boxed on a screenshot of a list that read "No estimate" on every
+ * row: "remove this"). In its place the list can be narrowed and ordered:
+ * "add a filter in table like unscheduled ones date sorting, and maintenance
+ * status filter". All three are answered by this app's own database.
  */
 
 type WorkOrderRow = NonNullable<ReturnType<typeof useInspections>['data']>['items'][number];
@@ -51,6 +57,17 @@ type WorkOrderRow = NonNullable<ReturnType<typeof useInspections>['data']>['item
 const PAGE_SIZE = 20;
 /** The filter's name, on its button, over the list and on the export. */
 const FINISHED_FILTER = 'Finished, not done in Jobber';
+/** Still to be done with nobody on it: what the Schedule lists under Unscheduled. */
+const UNSCHEDULED_FILTER = 'Unscheduled';
+/**
+ * The orders the list can be read in. Its own, with nothing chosen, is the
+ * latest scheduled day first.
+ */
+const SORTS = [
+  { value: 'scheduled-asc', label: 'Scheduled: earliest first', query: { scheduledOrder: 'asc' } },
+  { value: 'received-desc', label: 'Received: newest first', query: { receivedOrder: 'desc' } },
+  { value: 'received-asc', label: 'Received: oldest first', query: { receivedOrder: 'asc' } },
+] as const;
 
 const currentTechnician = (row: WorkOrderRow) =>
   (row.assignments ?? []).find((assignment) => assignment.isCurrent)?.technician?.displayName ?? null;
@@ -98,24 +115,6 @@ const columns: Array<Column<WorkOrderRow>> = [
         </div>
       ) : (
         <StatusBadge value={visitStateOf(row)} />
-      ),
-  },
-  {
-    // Where it stands before anyone goes (2026-11-26). A work order not approved
-    // yet is listed here and kept off the calendar until it is.
-    key: 'approval',
-    header: 'Approval',
-    cell: (row) =>
-      row.workOrder ? (
-        workOrderGaps(row.workOrder).length ? (
-          <WorkOrderTag workOrder={row.workOrder} />
-        ) : (
-          <span className="text-success text-xs font-medium">
-            Approved{row.workOrder.estimate !== null ? ` · $${row.workOrder.estimate.toFixed(2)}` : ''}
-          </span>
-        )
-      ) : (
-        <span className="text-muted-foreground text-xs">{EMPTY}</span>
       ),
   },
   {
@@ -259,8 +258,27 @@ function ReadNotesButton({ onDone }: { onDone: () => void }) {
 
 export default function WorkOrdersPage() {
   // `open`: only the work orders finished in the maintenance app whose Jobber job nobody completed (2026-12-08).
-  const [state, setState] = useUrlState({ page: 1, q: '', open: '' });
+  // `un`: only those still to be done with nobody on them. `ms`: one maintenance status. `sort`: one of SORTS.
+  const [state, setState] = useUrlState({ page: 1, q: '', open: '', un: '', ms: '', sort: '' });
   const finishedOnly = state.open === '1';
+  const unscheduledOnly = state.un === '1';
+  const sort = SORTS.find((option) => option.value === state.sort);
+  /** What narrows and orders the list, as the list endpoint takes it: the page and the export ask the same. */
+  const narrowing = {
+    finishedNotInJobber: finishedOnly || undefined,
+    unassignedOnly: unscheduledOnly || undefined,
+    maintenanceStatus: state.ms || undefined,
+    ...sort?.query,
+  };
+  // The choices of the status filter: one read of this app's own hand-offs as the page opens, kept five minutes.
+  const statuses = useWorkOrderMaintenanceStatuses();
+  const statusOptions = useMemo(() => {
+    const options = (statuses.data ?? []).map((entry) => ({ value: entry.status, label: `${entry.status} (${entry.count})` }));
+    // One chosen from a link, or that no work order is at any longer, is still shown as the choice.
+    return state.ms && !options.some((option) => option.value.toLowerCase() === state.ms.toLowerCase())
+      ? [{ value: state.ms, label: state.ms }, ...options]
+      : options;
+  }, [statuses.data, state.ms]);
   const [openId, setOpenId] = useState<string | null>(null);
   const debouncedSearch = useDebouncedValue(state.q);
   const isSearchPending = state.q.trim() !== debouncedSearch.trim();
@@ -271,7 +289,7 @@ export default function WorkOrdersPage() {
     search: debouncedSearch || undefined,
     // The hand-offs and nothing else; newest first is the list's own order.
     source: 'WORK_ORDER',
-    finishedNotInJobber: finishedOnly || undefined,
+    ...narrowing,
   });
   const rows = useMemo(() => inspections.data?.items ?? [], [inspections.data?.items]);
   const total = inspections.data?.total ?? 0;
@@ -286,11 +304,17 @@ export default function WorkOrdersPage() {
    * our own database, nothing billed — and made into the file in the browser.
    */
   const exportList = async (format: ExportFormat) => {
-    const rows = await fetchWorkOrdersForExport({ search: debouncedSearch, finishedNotInJobber: finishedOnly || undefined });
+    const rows = await fetchWorkOrdersForExport({ search: debouncedSearch, ...narrowing });
     if (format === 'csv') return downloadWorkOrdersCsv(rows);
     await downloadWorkOrdersPdf(rows, {
       title: WORK_ORDERS_TITLE,
-      filters: [...(searching ? [`Search: “${debouncedSearch.trim()}”`] : []), ...(finishedOnly ? [FINISHED_FILTER] : [])],
+      filters: [
+        ...(searching ? [`Search: “${debouncedSearch.trim()}”`] : []),
+        ...(finishedOnly ? [FINISHED_FILTER] : []),
+        ...(unscheduledOnly ? [UNSCHEDULED_FILTER] : []),
+        ...(state.ms ? [`Maintenance status: ${state.ms}`] : []),
+        ...(sort ? [sort.label] : []),
+      ],
       printedAt: new Date(),
     });
   };
@@ -304,7 +328,25 @@ export default function WorkOrdersPage() {
       />
 
       <ListToolbar
-        heading={finishedOnly ? FINISHED_FILTER : 'All work orders'}
+        filters={
+          <>
+            <SelectFilter
+              allLabel="All maintenance statuses"
+              label="Maintenance status"
+              onChange={(ms) => setState({ ms, page: 1 })}
+              options={statusOptions}
+              value={statusOptions.find((option) => option.value.toLowerCase() === state.ms.toLowerCase())?.value ?? ''}
+            />
+            <SelectFilter
+              allLabel="Scheduled: latest first"
+              label="Sort"
+              onChange={(next) => setState({ sort: next, page: 1 })}
+              options={SORTS.map(({ value, label }) => ({ value, label }))}
+              value={sort?.value ?? ''}
+            />
+          </>
+        }
+        heading={finishedOnly ? FINISHED_FILTER : unscheduledOnly ? 'Unscheduled work orders' : 'All work orders'}
         onSearch={(q) => setState({ q, page: 1 })}
         pending={isSearchPending}
         resultLabel={total === 1 ? '1 work order' : `${total} work orders`}
@@ -314,6 +356,15 @@ export default function WorkOrdersPage() {
       >
         {/* The work orders somebody finished and nobody closed in Jobber (the office, 2026-12-08). One read of
             this app's own list a press; nothing asks Jobber or the maintenance app. */}
+        {/* Still to be done and nobody on them (2026-12-18): the Schedule's Unscheduled, as a list. */}
+        <Button
+          aria-pressed={unscheduledOnly}
+          onClick={() => setState({ un: unscheduledOnly ? '' : '1', page: 1 })}
+          size="sm"
+          variant={unscheduledOnly ? 'default' : 'outline'}
+        >
+          {UNSCHEDULED_FILTER}
+        </Button>
         <Button
           aria-pressed={finishedOnly}
           onClick={() => setState({ open: finishedOnly ? '' : '1', page: 1 })}
@@ -342,6 +393,12 @@ export default function WorkOrdersPage() {
             description="Every work order the maintenance app has as finished, or whose notes or messages say it is done, is completed in Jobber too, as far as the last sync read."
             icon={HammerIcon}
             title="Nothing finished is still open in Jobber"
+          />
+        ) : unscheduledOnly || state.ms ? (
+          <EmptyState
+            description="No work order matches what the list is narrowed to. Remove a filter to see more."
+            icon={HammerIcon}
+            title="No work orders match"
           />
         ) : searching ? (
           <EmptyState

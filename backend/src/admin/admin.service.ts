@@ -98,6 +98,7 @@ import {
   unassignedWorkOrdersAlreadyDone,
 } from '../work-orders/work-order-finished';
 import { jobberScheduleOf } from '../work-orders/work-order-jobber-schedule';
+import { maintenanceStatusCounts, workOrdersAtMaintenanceStatus } from '../work-orders/work-order-maintenance-status';
 import { workOrderStanding } from '../work-orders/work-order-standing';
 import { workOrderView } from '../work-orders/work-order-view';
 import { OFFICE_NOTE_SELECT, officeNoteView } from './inspection-notes.service';
@@ -1812,6 +1813,11 @@ export class AdminService {
     return this.page(items, total, query);
   }
 
+  /** The choices of the Work orders list's Maintenance status filter: what its work orders are at now, with how many. */
+  workOrderMaintenanceStatuses(user: AuthenticatedUser) {
+    return maintenanceStatusCounts(this.prisma, user.organizationId);
+  }
+
   async inspections(user: AuthenticatedUser, query: InspectionListQueryDto) {
     const quarterAsked = quarterFilter(query.quarter);
     // The Work orders list's "Finished, not done in Jobber" (2026-12-08): the
@@ -1825,8 +1831,13 @@ export class AdminService {
     // own tables, only for that list and its count.
     const doneUnassignedIds =
       query.unassignedOnly === 'true' ? await unassignedWorkOrdersAlreadyDone(this.prisma, user.organizationId) : [];
+    // The Work orders list's Maintenance status filter (2026-12-18): one query of the stored hand-offs, only when asked for.
+    const atStatusIds = query.maintenanceStatus?.trim()
+      ? await workOrdersAtMaintenanceStatus(this.prisma, user.organizationId, query.maintenanceStatus)
+      : null;
     const assignmentFilters: Prisma.InspectionWhereInput[] = [
       ...(finishedIds ? [{ id: { in: finishedIds } }] : []),
+      ...(atStatusIds ? [{ id: { in: atStatusIds } }] : []),
       ...(query.technicianId
         ? [{ assignments: { some: { technicianId: query.technicianId, isCurrent: true } } }]
         : []),
@@ -2004,7 +2015,10 @@ export class AdminService {
         // single day -- the whole of a planned day is one date -- and a page
         // boundary inside such a run is otherwise ordered by nothing at all,
         // so a row can appear on both page 2 and page 3, or on neither.
-        orderBy: [{ scheduledAt: query.scheduledOrder === 'asc' ? 'asc' : 'desc' }, { id: 'asc' }],
+        // By the day it arrived where that is asked for (the Work orders list's Received, 2026-12-18), else by its day.
+        orderBy: query.receivedOrder
+          ? [{ createdAt: query.receivedOrder === 'asc' ? 'asc' : 'desc' }, { id: 'asc' }]
+          : [{ scheduledAt: query.scheduledOrder === 'asc' ? 'asc' : 'desc' }, { id: 'asc' }],
         skip: (query.page - 1) * query.pageSize,
         take: query.pageSize,
       }),
