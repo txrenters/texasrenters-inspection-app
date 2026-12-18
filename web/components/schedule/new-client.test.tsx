@@ -410,6 +410,43 @@ describe('Create client or address', () => {
     expect(posts()[0]!.body).not.toHaveProperty('clientId');
     expect(toasts.success).toEqual(['The address was added to Sample Supply Co']);
   });
+
+  // The office, 2026-12-18, with Jobber's search: an address picked there is "assigned to a client", one already here or a new one.
+  const PICKED = { street1: '100 Sample Store Rd', city: 'Katy', state: 'TX', postalCode: '77449' };
+  const mountPicked = () => wrap(<NewClientFlow onClose={closed} onCreated={created} open place={PICKED} />);
+
+  it('opens on the clients for an address picked in the search, and adds it to the one chosen with nothing typed again', async () => {
+    sent.clients = [{ id: 'client-1', name: 'Sample Supply Co', phone: null, email: null, properties: [{ id: 'place-0', address: '1 First St, Katy, TX 77449' }] }];
+    mountPicked();
+    expect(screen.getByRole('heading', { name: 'Select or create a client' })).toBeTruthy();
+    expect(screen.getByText(/For 100 Sample Store Rd, Katy, TX 77449./)).toBeTruthy();
+    fireEvent.click(await screen.findByText('Sample Supply Co'));
+
+    expect(value('Property street 1')).toBe('100 Sample Store Rd');
+    expect(value('Property ZIP code')).toBe('77449');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(created).toHaveBeenCalledTimes(1));
+    expect(posts()).toHaveLength(1);
+    expect(posts()[0]!.path).toBe('/api/v1/admin/clients/client-1/properties');
+    expect(posts()[0]!.body).toMatchObject({ address: PICKED });
+  });
+
+  it('goes from those clients to "Create new client" with the picked address filled in, and asks nothing about it again', async () => {
+    mountPicked();
+    fireEvent.click(screen.getByRole('button', { name: 'Create new client' }));
+    expect(screen.getByRole('heading', { name: 'New address or client' })).toBeTruthy();
+    expect(value('Find an address')).toBe('100 Sample Store Rd, Katy, TX 77449');
+    expect(value('Property street 1')).toBe('100 Sample Store Rd');
+    expect(value('Property city')).toBe('Katy');
+    type('Company name', 'Sample Supply Co');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(created).toHaveBeenCalledTimes(1));
+    expect(posts()[0]!.path).toBe('/api/v1/admin/clients');
+    expect(posts()[0]!.body).toMatchObject({ companyName: 'Sample Supply Co', address: PICKED });
+    // The line the window opened with is not looked up: it was picked from a list already.
+    expect(suggests()).toEqual([]);
+    expect(finds()).toEqual([]);
+  });
 });
 
 describe('+ Add client', () => {

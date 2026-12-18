@@ -84,35 +84,47 @@ function said(made: CreatedClientProperty, what: string) {
     });
 }
 
-export function NewClientFlow({
-  open,
-  typed = '',
-  onClose,
-  onCreated,
-}: {
-  open: boolean;
+/** An address picked from a list of suggestions, before it is anybody's. */
+export type PickedAddress = Pick<AddressSuggestion, 'street1' | 'city' | 'state' | 'postalCode'>;
+/** It on one line, as the Schedule's search lists it. */
+export const pickedAddressLine = (place: PickedAddress) => oneLine(place);
+
+type FlowProps = {
   /** What was typed in the search that found nothing: the address to look for. */
   typed?: string;
+  /**
+   * An address picked in the Schedule's search, "Assign this address to a
+   * client" (the office, 2026-12-18, with Jobber's windows): the window opens
+   * on the clients to choose one for it, with "Create new client" under them,
+   * and the address is already filled in whichever is taken.
+   */
+  place?: PickedAddress | null;
   onClose: () => void;
   onCreated: (property: AdminProperty) => void;
-}) {
-  const [step, setStep] = useState<Step>('new');
+};
+
+export function NewClientFlow({ open, onClose, ...rest }: FlowProps & { open: boolean }) {
+  return (
+    <Dialog onOpenChange={(next) => (next ? undefined : onClose())} open={open}>
+      {/* Nothing is read or held while it is closed: the Schedule's window opens far more often than this does. */}
+      {open ? <NewClientSteps onClose={onClose} {...rest} /> : null}
+    </Dialog>
+  );
+}
+
+/** Mounted as the window opens, so each opening starts from what it was opened with. */
+function NewClientSteps({ typed = '', place = null, onClose: close, onCreated }: FlowProps) {
+  const [step, setStep] = useState<Step>(place ? 'select' : 'new');
   // Held here, so the address typed is still there when a client already here is chosen for it.
-  const [address, setAddress] = useState(NO_ADDRESS);
-  const close = () => {
-    setStep('new');
-    setAddress(NO_ADDRESS);
-    onClose();
-  };
+  const [address, setAddress] = useState<Address>(place ? { ...NO_ADDRESS, ...place } : NO_ADDRESS);
   const done = (made: CreatedClientProperty, what: string) => {
     said(made, what);
     onCreated(asProperty(made));
     close();
   };
   return (
-    <Dialog onOpenChange={(next) => (next ? undefined : close())} open={open}>
-      {/* Nothing is read or held while it is closed: the Schedule's window opens far more often than this does. */}
-      {!open ? null : step === 'new' ? (
+    <>
+      {step === 'new' ? (
         <NewClient
           address={address}
           onAddress={setAddress}
@@ -125,10 +137,10 @@ export function NewClientFlow({
             close();
           }}
           onSaved={(made) => done(made, made.client ? `${made.client.name} is a client here` : 'The address was saved')}
-          typed={typed}
+          typed={place ? oneLine(place) : typed}
         />
       ) : step === 'select' ? (
-        <SelectClient onBack={() => setStep('new')} onChosen={(client) => setStep({ client })} />
+        <SelectClient forAddress={place ? oneLine(place) : null} onChosen={(client) => setStep({ client })} onNew={() => setStep('new')} />
       ) : (
         <NewAddress
           address={address}
@@ -138,11 +150,21 @@ export function NewClientFlow({
           onSaved={(made) => done(made, `The address was added to ${made.client?.name ?? step.client.name}`)}
         />
       )}
-    </Dialog>
+    </>
   );
 }
 
-function SelectClient({ onBack, onChosen }: { onBack: () => void; onChosen: (client: AppClientSummary) => void }) {
+function SelectClient({
+  forAddress,
+  onNew,
+  onChosen,
+}: {
+  /** The address being given a client, where the window opened on one picked in the search. */
+  forAddress: string | null;
+  /** "Create new client": the form, with the address as it stands. */
+  onNew: () => void;
+  onChosen: (client: AppClientSummary) => void;
+}) {
   const [typed, setTyped] = useState('');
   const search = useDebouncedValue(typed.trim(), 300);
   const clients = useClients(search, true);
@@ -150,8 +172,10 @@ function SelectClient({ onBack, onChosen }: { onBack: () => void; onChosen: (cli
   return (
     <DialogContent className="gap-3 sm:max-w-xl">
       <DialogHeader>
-        <DialogTitle>Select a client</DialogTitle>
-        <DialogDescription>The clients made in this app. Choose the one this address is for.</DialogDescription>
+        <DialogTitle>Select or create a client</DialogTitle>
+        <DialogDescription>
+          {forAddress ? `For ${forAddress}. ` : ''}The clients made in this app: choose the one this address is for, or create a new one.
+        </DialogDescription>
       </DialogHeader>
       <Input aria-label="Select a client" autoFocus onChange={(event) => setTyped(event.target.value)} placeholder="Select a client" value={typed} />
       <ul aria-label="Clients" className="max-h-64 divide-y overflow-y-auto rounded-md border">
@@ -181,9 +205,10 @@ function SelectClient({ onBack, onChosen }: { onBack: () => void; onChosen: (cli
           ))
         )}
       </ul>
-      <DialogFooter>
-        <Button onClick={onBack} type="button" variant="outline">
-          Back
+      <DialogFooter className="sm:justify-start">
+        <Button onClick={onNew} type="button" variant="outline">
+          <PlusIcon aria-hidden />
+          Create new client
         </Button>
       </DialogFooter>
     </DialogContent>
