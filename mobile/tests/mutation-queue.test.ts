@@ -201,3 +201,74 @@ describe('mutation queue, entries let go of', () => {
     expect(result).toEqual({ sent: 1, remaining: 0 });
   });
 });
+
+describe('mutation queue, a sign-in that was not taken', () => {
+  class SignedOut extends Error {}
+  const isSignedOut = (error: unknown) => error instanceof SignedOut;
+
+  it('stops, and keeps every entry with its attempts as they were', async () => {
+    // Read as a refusal, one expired sign-in dropped the whole queue: every
+    // entry behind the first met the same answer and went the same way.
+    await enqueueMutation(note('room-1', 'kitchen'));
+    await enqueueMutation(note('room-2', 'garage'));
+    await enqueueMutation(note('room-3', 'attic'));
+    const tried: string[] = [];
+    const dropped: string[] = [];
+
+    const result = await drainQueue(
+      async (entry) => {
+        tried.push(entry.id);
+        throw new SignedOut();
+      },
+      // Not a connection failure, so without the fourth answer it is a refusal.
+      () => false,
+      () => false,
+      (entry) => void dropped.push(entry.id),
+      isSignedOut,
+    );
+
+    // Asked once, not once an entry: the answer is the same for all of them.
+    expect(tried).toEqual(['room-1']);
+    expect(dropped).toEqual([]);
+    expect(result).toEqual({ sent: 0, remaining: 3 });
+    expect((await readQueue()).map((entry) => [entry.id, entry.attempts])).toEqual([
+      ['room-1', 0],
+      ['room-2', 0],
+      ['room-3', 0],
+    ]);
+  });
+
+  it('keeps what was already sent as sent, and the rest for after signing in', async () => {
+    await enqueueMutation(note('room-1', 'kitchen'));
+    await enqueueMutation(note('room-2', 'garage'));
+    let signedIn = true;
+    const send = async () => {
+      if (!signedIn) throw new SignedOut();
+      // The sign-in runs out between the first send and the second.
+      signedIn = false;
+    };
+
+    expect(await drainQueue(send, () => false, () => false, () => undefined, isSignedOut)).toEqual({ sent: 1, remaining: 1 });
+
+    signedIn = true;
+    expect(await drainQueue(send, () => false, () => false, () => undefined, isSignedOut)).toEqual({ sent: 1, remaining: 0 });
+  });
+
+  it('still drops a real refusal, which is about the entry', async () => {
+    await enqueueMutation(note('room-1', 'kitchen'));
+    const dropped: string[] = [];
+
+    await drainQueue(
+      async () => {
+        throw new Error('That area is gone.');
+      },
+      () => false,
+      () => false,
+      (entry) => void dropped.push(entry.id),
+      isSignedOut,
+    );
+
+    expect(dropped).toEqual(['room-1']);
+    expect(await readQueue()).toEqual([]);
+  });
+});
