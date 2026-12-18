@@ -42,7 +42,9 @@ on:
 #   stacked on. It runs once it is marked ready.
 # Pushes to main are never cancelled: each has a group of its own (its commit),
 # and `cancel-in-progress` is only true for pull requests. Publishing images is
-# a separate workflow, run on a release, and waits on nothing here.
+# a separate workflow, run on a release, and it waits for this one to pass on
+# the release's commit (`tested` in publish-images.yml). It finds this run by
+# this file's name and the `push` event: rename either and change it there.
 concurrency:
   group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
