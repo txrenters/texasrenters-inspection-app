@@ -746,8 +746,10 @@ export class PlanningController {
      * Houston.
      */
     const viaMapbox = this.mapbox.configured ? await this.mapbox.route(waypoints) : null;
+    // Past the month's cap on Mapbox the day keeps its straight lines: Google bills too.
     const drawn =
-      viaMapbox ?? (await this.google.route(waypoints, businessInstant(date, '09:00:00')));
+      viaMapbox ??
+      (this.mapbox.directionsPaused ? null : await this.google.route(waypoints, businessInstant(date, '09:00:00')));
     if (!drawn) return undrawn;
     const source = viaMapbox ? ('MAPBOX_FREE_FLOW' as const) : ('GOOGLE_TRAFFIC_AWARE' as const);
 

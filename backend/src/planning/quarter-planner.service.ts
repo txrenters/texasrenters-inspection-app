@@ -1480,7 +1480,8 @@ export class QuarterPlannerService {
     const mapbox = await this.mapbox.matrix(points);
     const roadTimes = process.env.PLANNING_ROAD_DRIVE_TIMES === 'true';
     const google =
-      mapbox || !roadTimes
+      // Past the month's cap on Mapbox a day is estimated: Google bills too.
+      mapbox || !roadTimes || this.mapbox.matrixPaused
         ? null
         : await this.google.matrix(points, businessInstant(crew.date, DAY_STARTS_AT));
     const measured = mapbox ?? google;

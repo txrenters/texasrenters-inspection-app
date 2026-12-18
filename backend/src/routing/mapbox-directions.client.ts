@@ -1,7 +1,8 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 
 import { ceilingFrom, DailyAllowance, spendFrom } from '../common/daily-allowance';
 
+import { MapboxMonthlyUsage } from './mapbox-monthly-usage';
 import type { GeoPoint, OsrmRoute } from './osrm.client';
 import { parseRouteResponse, toOsrmCoordinates } from './osrm.client';
 
@@ -56,8 +57,9 @@ const REQUEST_TIMEOUT_MS = 10_000;
  *
  * Above the busiest ordinary day so far (24,539, on 27 October). The count is
  * this process's and starts again when it restarts, so it bounds a runaway; it
- * is not an exact meter (see `DailyAllowance`). `MAPBOX_DAILY_MATRIX_ELEMENTS`
- * overrides it.
+ * is not an exact meter (see `DailyAllowance`). The month's own ceiling, which
+ * a restart does not reset, is `MapboxMonthlyUsage`.
+ * `MAPBOX_DAILY_MATRIX_ELEMENTS` overrides it.
  */
 export const DAILY_MATRIX_ELEMENTS = 30_000;
 
@@ -173,6 +175,8 @@ export class MapboxDirectionsClient {
     ceilingFrom('MAPBOX_DAILY_DIRECTIONS_REQUESTS', DAILY_DIRECTIONS_REQUESTS),
   );
 
+  constructor(@Inject(MapboxMonthlyUsage) private readonly month: MapboxMonthlyUsage) {}
+
   /**
    * Absent configuration means Mapbox routing is unavailable and the caller
    * falls back, rather than every request spending ten seconds discovering
@@ -180,6 +184,19 @@ export class MapboxDirectionsClient {
    */
   get configured() {
     return Boolean(process.env.MAPBOX_TOKEN);
+  }
+
+  /**
+   * Whether the month's cap, rather than an outage, is why there is no answer.
+   * A caller with Google behind Mapbox stops here: Google bills as well, and a
+   * cap that only moved the calls to it would not be one.
+   */
+  get matrixPaused() {
+    return this.month.paused('matrix');
+  }
+
+  get directionsPaused() {
+    return this.month.paused('directions');
   }
 
   private token() {
@@ -227,6 +244,7 @@ export class MapboxDirectionsClient {
     const chunks = chunkForRequests(points.length);
     // Every request of the route or none: half a line is worse than a straight one.
     if (!spendFrom(chunks.length, [this.directionsToday], this.logger)) return null;
+    if (!(await this.month.spend('directions', chunks.length))) return null;
     const parts: OsrmRoute[] = [];
     for (const [start, end] of chunks) {
       const coordinates = toOsrmCoordinates(points.slice(start, end));
@@ -269,6 +287,7 @@ export class MapboxDirectionsClient {
       ? [this.matrixToday, this.optionalMatrixToday]
       : [this.matrixToday];
     if (!spendFrom(elements, allowances, this.logger)) return null;
+    if (!(await this.month.spend('matrix', elements))) return null;
     return parseMatrixResponse(
       await this.get(
         `/directions-matrix/v1/mapbox/driving/${toOsrmCoordinates(points)}` +

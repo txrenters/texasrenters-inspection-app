@@ -2,7 +2,7 @@
 
 import 'mapbox-gl/dist/mapbox-gl.css';
 
-import { useEffect, type ReactNode, type RefObject } from 'react';
+import { useEffect, useState, type ReactNode, type RefObject } from 'react';
 import Map, { FullscreenControl, NavigationControl, useMap } from 'react-map-gl/mapbox';
 import { useTheme } from 'next-themes';
 
@@ -17,6 +17,7 @@ import {
 import { MAPBOX_TOKEN, mapboxTokenProblem } from '@/components/mapbox-token';
 import { MapSettings, useMapPreferences, type MapTypeKey } from '@/components/map-settings';
 import { usePermissions } from '@/lib/auth';
+import { countMapLoad, MAPS_PAUSED_FOR_THE_MONTH, mapsPaused } from '@/lib/mapbox-month';
 import { usePropertyLocations, useTechnicianLocations } from '@/lib/queries';
 
 /**
@@ -92,6 +93,21 @@ function MapPitch({ degrees }: { degrees: number }) {
     if (!map) return;
     map.easeTo({ pitch: degrees, duration: 300 });
   }, [map, degrees]);
+
+  return null;
+}
+
+/**
+ * One map load, on the month's count. Mapbox bills a load each time a map is
+ * created, and this is mounted inside the map: once for each one created, and
+ * never for a page showing a reason instead of a map.
+ */
+function CountsMapLoad({ pause }: { pause: (paused: boolean) => void }) {
+  useEffect(() => {
+    void countMapLoad().then((allowed) => {
+      if (!allowed) pause(true);
+    });
+  }, [pause]);
 
   return null;
 }
@@ -208,6 +224,7 @@ export function ConsoleMap({
   const dark = resolvedTheme === 'dark';
   const [preferences, setPreferences] = useMapPreferences();
   const [failure, onError] = useMapFailure();
+  const [paused, setPaused] = useState(mapsPaused);
 
   /**
    * The portfolio and the crew, fetched here only when a page turns them on
@@ -230,6 +247,7 @@ export function ConsoleMap({
   if (tokenProblem) return <MapUnavailable>{tokenProblem}</MapUnavailable>;
   if (failure) return <MapUnavailable>{failure}</MapUnavailable>;
   if (unavailable) return <MapUnavailable>{unavailable}</MapUnavailable>;
+  if (paused) return <MapUnavailable>{MAPS_PAUSED_FOR_THE_MONTH}</MapUnavailable>;
 
   const style = MAP_STYLES[preferences.mapType];
 
@@ -249,6 +267,7 @@ export function ConsoleMap({
         renderWorldCopies={false}
         style={{ width: '100%', height: '100%', borderRadius: '0.5rem' }}
       >
+        <CountsMapLoad pause={setPaused} />
         {/* 45° is the angle a vector basemap has buildings modelled for. */}
         <MapPitch degrees={preferences.tilted ? 45 : 0} />
         <MapFitsItsBox fit={fit} />

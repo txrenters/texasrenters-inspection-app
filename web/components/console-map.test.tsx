@@ -1,4 +1,4 @@
-import { render } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -30,6 +30,11 @@ vi.mock('@/lib/queries', () => ({
   useTechnicianLocations: (enabled: boolean) => useTechnicianLocations(enabled),
   usePropertyLocations: (enabled: boolean) => usePropertyLocations(enabled),
 }));
+// A token, or every map here is the line saying it needs one.
+vi.mock('@/components/mapbox-token', () => ({ MAPBOX_TOKEN: 'pk.test', mapboxTokenProblem: () => null }));
+/** The server's count of the month's map loads: whether the next one fits. */
+const api = vi.fn<(path: string, options: { body: string }) => Promise<{ allowed: boolean }>>();
+vi.mock('@/lib/api', () => ({ api: (path: string, options: { body: string }) => api(path, options) }));
 // No WebGL here, and nothing under test draws: the map is stood in for.
 vi.mock('react-map-gl/mapbox', () => ({
   default: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
@@ -50,6 +55,7 @@ const lastEnabled = (hook: typeof useTechnicianLocations) => hook.mock.calls.at(
 
 beforeEach(() => {
   granted.clear();
+  api.mockReset().mockResolvedValue({ allowed: true });
   useTechnicianLocations.mockClear();
   usePropertyLocations.mockClear();
 });
@@ -119,5 +125,47 @@ describe('the portfolio on a shared map', () => {
     render(<ConsoleMap initialView={VIEW} portfolio={{ properties: [] }} />);
 
     expect(lastEnabled(usePropertyLocations)).toBe(false);
+  });
+});
+
+/**
+ * Mapbox bills a load for every map created, and has no spending cap (the
+ * office, 2026-12-18: "add monthly cap on the mapbox so we will not go beyond
+ * 20$"). Last, because a page told its maps are spent remembers it.
+ */
+describe('the month’s map loads', () => {
+  const body = () => JSON.parse(api.mock.calls.at(-1)![1].body) as unknown;
+
+  it('counts one load for a map, however often the page draws it again', async () => {
+    const { rerender } = render(<ConsoleMap initialView={VIEW}>a</ConsoleMap>);
+    rerender(<ConsoleMap initialView={VIEW}>b</ConsoleMap>);
+
+    await waitFor(() => expect(api).toHaveBeenCalledTimes(1));
+    expect(api.mock.calls[0]![0]).toBe('/api/v1/admin/mapbox-usage');
+    expect(body()).toEqual({ metric: 'map-loads', amount: 1 });
+  });
+
+  it('counts nothing for a page with no map on it', () => {
+    render(<ConsoleMap initialView={VIEW} unavailable="No visit has a day yet." />);
+    expect(api).not.toHaveBeenCalled();
+  });
+
+  it('leaves the map up when the count cannot be sent', async () => {
+    api.mockRejectedValue(new Error('The API did not answer.'));
+    render(<ConsoleMap initialView={VIEW}>the map</ConsoleMap>);
+    await waitFor(() => expect(api).toHaveBeenCalled());
+    expect(screen.getByText('the map')).toBeInTheDocument();
+  });
+
+  it('takes the map down once the month is spent, says why, and opens no other', async () => {
+    api.mockResolvedValue({ allowed: false });
+    const first = render(<ConsoleMap initialView={VIEW}>the map</ConsoleMap>);
+    expect(await screen.findByText(/Maps are paused until next month/)).toBeInTheDocument();
+    expect(screen.queryByText('the map')).not.toBeInTheDocument();
+    first.unmount();
+
+    render(<ConsoleMap initialView={VIEW}>the map</ConsoleMap>);
+    expect(screen.queryByText('the map')).not.toBeInTheDocument();
+    expect(api).toHaveBeenCalledTimes(1);
   });
 });

@@ -7603,3 +7603,18 @@ model JobberClientCreation {
   @@unique([organizationId, propertywareBuildingId])
   @@index([organizationId, createdAt])
 }
+
+/// How much this deployment has asked Mapbox for in one calendar month (the office, 2026-12-18:
+/// "add monthly cap on the mapbox so we will not go beyond 20$"). One row a metric a month, kept
+/// here so a release does not start the count again. No organization: the Mapbox account is the
+/// deployment's. See `mapbox-monthly-usage.ts`.
+model MapboxMonthlyUsage {
+  /// `2026-12`, in UTC, the month Mapbox's own usage page counts in.
+  month     String
+  /// `matrix`, `directions` or `map-loads`.
+  metric    String
+  used      Int      @default(0)
+  updatedAt DateTime @default(now())
+
+  @@id([month, metric])
+}
