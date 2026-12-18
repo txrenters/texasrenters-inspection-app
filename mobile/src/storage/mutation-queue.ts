@@ -141,6 +141,14 @@ export async function recordAttempt(id: string): Promise<QueuedMutation[]> {
  * never stops the drain: the note is worth less than the queue behind it.
  * A refusal is told before the entry goes; one out of attempts, once
  * `recordAttempt` has let it go.
+ *
+ * `isSignedOut` is the fourth answer: the send never reached the route,
+ * because the phone's sign-in was not taken. That says nothing about the
+ * entry, and it is true of every entry behind it too. Read as a refusal, one
+ * expired sign-in dropped the whole queue, each entry with a "not recorded"
+ * note (the project review, 2026-12-18). So the drain stops there, with every
+ * entry and its attempts as they were, and they go once someone has signed in
+ * again.
  */
 export type DroppedBecause = 'refused' | 'gave-up';
 
@@ -150,6 +158,7 @@ export async function drainQueue(
   isWaiting: (error: unknown) => boolean = () => false,
   onDropped: (entry: QueuedMutation, error: unknown, because: DroppedBecause) => Promise<void> | void = () =>
     undefined,
+  isSignedOut: (error: unknown) => boolean = () => false,
 ): Promise<{ sent: number; remaining: number }> {
   const tell = async (entry: QueuedMutation, error: unknown, because: DroppedBecause) => {
     try {
@@ -165,6 +174,7 @@ export async function drainQueue(
       await removeMutation(entry.id, entry.queuedAt);
       sent += 1;
     } catch (error) {
+      if (isSignedOut(error)) break;
       if (isWaiting(error)) continue;
       if (!isRetryable(error)) {
         await tell(entry, error, 'refused');

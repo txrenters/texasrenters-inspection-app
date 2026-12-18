@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { addClientSchema, clientDisplayName, foundAddress, isClientProperty, newClientAddressSchema, newClientSchema } from '../src/contracts/app-client';
+import { addClientSchema, addressSuggestions, clientDisplayName, foundAddress, shortStreet, typedHouseNumber, worthSuggesting, isClientProperty, newClientAddressSchema, newClientSchema } from '../src/contracts/app-client';
 
 /**
  * The "New client" form's rules (the office, 2026-12-17: "add new client an
@@ -88,5 +88,77 @@ describe('what Find made of an address typed on one line', () => {
 
   it('is nothing where the answer is not street, city, state, ZIP', () => {
     expect(foundAddress('1111 Sample Rd Katy', 'KATY, TX')).toBeNull();
+  });
+});
+
+/**
+ * The list under the Address box (the office, 2026-12-18): OpenStreetMap's
+ * places, written as Jobber writes an address in Houston. Invented.
+ */
+describe('what is suggested under the Address box', () => {
+  const place = (properties: Record<string, unknown>) => ({ type: 'Feature', properties });
+  const HOUSE = { housenumber: '1111', street: 'North Sample Road', city: 'Katy', state: 'Texas', postcode: '77449', countrycode: 'US' };
+
+  it('asks about three characters with a letter among them, and not about a house number alone', () => {
+    expect(worthSuggesting('1111')).toBe(false);
+    expect(worthSuggesting(' 1 s ')).toBe(true);
+    expect(worthSuggesting('ab')).toBe(false);
+    expect(worthSuggesting('Sample Supply')).toBe(true);
+  });
+
+  it('writes a street the way the post does, and leaves a street named for a direction alone', () => {
+    expect(shortStreet('North Sample Avenue')).toBe('N Sample Ave');
+    expect(shortStreet('Sample Street West')).toBe('Sample St W');
+    expect(shortStreet('South Sample Houston Parkway East')).toBe('S Sample Houston Pkwy E');
+    expect(shortStreet('North Street')).toBe('North St');
+    expect(shortStreet('Sample Rose Hill Road')).toBe('Sample Rose Hill Rd');
+    expect(shortStreet('Avenue B')).toBe('Avenue B');
+  });
+
+  it('reads a house and a store into the form’s fields, "TX" for Texas', () => {
+    expect(addressSuggestions({ features: [place(HOUSE), place({ ...HOUSE, name: 'Sample Supply Co', housenumber: '200', street: 'Sample Boulevard' })] })).toEqual([
+      { name: null, street1: '1111 N Sample Rd', city: 'Katy', state: 'TX', postalCode: '77449' },
+      { name: 'Sample Supply Co', street1: '200 Sample Blvd', city: 'Katy', state: 'TX', postalCode: '77449' },
+    ]);
+  });
+
+  it('drops what the form could not be whole from, another state, and the same place twice; five at most', () => {
+    const many = Array.from({ length: 9 }, (_, index) => place({ ...HOUSE, housenumber: String(100 + index) }));
+    expect(
+      addressSuggestions({
+        features: [
+          place({ ...HOUSE, housenumber: undefined }),
+          place({ ...HOUSE, street: '' }),
+          place({ ...HOUSE, city: undefined }),
+          place({ ...HOUSE, state: 'Oklahoma' }),
+          place({ ...HOUSE, countrycode: 'MX' }),
+          place(HOUSE),
+          place(HOUSE),
+          null,
+          { properties: 'no' },
+          ...many,
+        ],
+      }).map((found) => found.street1),
+    ).toEqual(['1111 N Sample Rd', '100 N Sample Rd', '101 N Sample Rd', '102 N Sample Rd', '103 N Sample Rd']);
+  });
+
+  // The office, 2026-12-18: "9086 N Point DR" was answered with places that only had "Point" in their names.
+  it('keeps only the places at the house number typed, when one was', () => {
+    expect(typedHouseNumber('9086 N Sample Point DR')).toBe('9086');
+    expect(typedHouseNumber(' 12b Sample St')).toBe('12b');
+    // Still being typed, or not a number at the front: no house is named yet.
+    expect(typedHouseNumber('9086')).toBeNull();
+    expect(typedHouseNumber('9086 ')).toBeNull();
+    expect(typedHouseNumber('Sample Supply 9086')).toBeNull();
+
+    const features = [place({ ...HOUSE, name: 'Sample Point Credit Union', housenumber: '141' }), place({ ...HOUSE, housenumber: '9086' })];
+    expect(addressSuggestions({ features }, '9086').map((found) => found.street1)).toEqual(['9086 N Sample Rd']);
+    expect(addressSuggestions({ features }, null)).toHaveLength(2);
+  });
+
+  it('leaves the ZIP to be typed where the answer has none, and is empty for an answer of another shape', () => {
+    expect(addressSuggestions({ features: [place({ ...HOUSE, postcode: '25826-1' })] })[0]?.postalCode).toBe('');
+    expect(addressSuggestions(null)).toEqual([]);
+    expect(addressSuggestions({ features: 'none' })).toEqual([]);
   });
 });

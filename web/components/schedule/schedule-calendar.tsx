@@ -37,7 +37,7 @@ import {
 import { droppedClock, reorderedVisits } from '@/lib/schedule-drag';
 import { createDraftStore, ScheduleDraftContext } from '@/lib/schedule-draft';
 import { createHoverStore, ScheduleHoverContext } from '@/lib/schedule-hover';
-import { jobberDayQuery } from '@/lib/queries';
+import { jobberDayQuery, useWorkOrderCardDrop } from '@/lib/queries';
 import {
   CALENDAR_VIEWS,
   calendarRows,
@@ -640,6 +640,19 @@ const canDragVisit = (row: JobberDayRow, edits: ReturnType<typeof useScheduleEdi
   !visitDone(row) &&
   row.status !== 'CANCELLED';
 
+/**
+ * A work order only this app has -- assigned here, with no visit in Jobber yet
+ * -- can be picked up too (the office, 2026-12-18, of three such cards: "why i
+ * cant drag the task?", "is there a way we can make them drag ?"). Onto another
+ * technician it is reassigned; onto another day it is moved. Not once it is
+ * started, done or cancelled. It has no place in an Anytime list and no clock
+ * time to be given: those are a Jobber visit's.
+ */
+const canDragHere = (row: JobberDayRow, canCreate: boolean) =>
+  canCreate && Boolean(row.inspectionId) && !row.jobberVisitId && !row.item && Boolean(row.workOrder) && row.status === 'SCHEDULED';
+
+const HERE_MOVED = 'The technician is told, and the change goes to Jobber.';
+
 /** Done in Jobber, or done here. */
 const visitDone = (row: JobberDayRow) => Boolean(row.jobber?.completed) || row.status === 'COMPLETED';
 
@@ -926,7 +939,9 @@ function DayView({
   const [dragging, setDragging] = useState<{ row: JobberDayRow; from: { technicianId: string | null; name: string } } | null>(null);
   /** `at`: on its own Anytime list, how many of the list's other cards the dragged one is under. */
   const [over, setOver] = useState<{ key: string; start: string | null; at?: number } | null>(null);
-  const canDrag = (row: JobberDayRow) => canDragVisit(row, edits, dayMenu.canCreate) || canReorderDone(row, edits, dayMenu.canCreate);
+  const moveHere = useWorkOrderCardDrop();
+  const canDrag = (row: JobberDayRow) =>
+    canDragVisit(row, edits, dayMenu.canCreate) || canReorderDone(row, edits, dayMenu.canCreate) || canDragHere(row, dayMenu.canCreate);
   /**
    * A waiting work order's card dragged here from the AI suggestions or the
    * Unscheduled panel (2026-12-16): let go on a technician's column it is
@@ -944,6 +959,7 @@ function DayView({
             moving:
               dragging?.row.key === row.key ||
               (moveVisit.isPending && moveVisit.variables?.jobberVisitId === row.jobberVisitId) ||
+              (moveHere.isPending && moveHere.variables?.inspectionId === row.inspectionId) ||
               (reorder.isPending && reorder.variables?.visits.some((visit) => visit.jobberVisitId === row.jobberVisitId)),
             onStart: () => setDragging({ row, from }),
             onEnd: () => {
@@ -959,6 +975,22 @@ function DayView({
     const moved = dragging;
     setDragging(null);
     setOver(null);
+    // A work order only here: another technician's column reassigns it. Its own column changes nothing.
+    if (moved && !moved.row.jobberVisitId && moved.row.inspectionId) {
+      if (moved.from.technicianId === to.technicianId) return;
+      if (!to.technicianId) {
+        toast.info('Drop it on a technician', { description: 'A work order is taken off its technician from its own page.' });
+        return;
+      }
+      moveHere.mutate(
+        { inspectionId: moved.row.inspectionId, technicianId: to.technicianId },
+        {
+          onSuccess: () => toast.success(`Moved to ${to.name}`, { description: HERE_MOVED }),
+          onError: (error) => toast.error(error instanceof Error ? error.message : 'The work order could not be moved.'),
+        },
+      );
+      return;
+    }
     if (!moved?.row.jobberVisitId) return;
     // On its own Anytime list: a new place in it, or -- let go where it already was -- nothing read and nothing sent.
     if (moved.from.technicianId === to.technicianId && start === null && !visitStart(moved.row)) {
@@ -1214,15 +1246,17 @@ function pickOnGround(mapDay: string | null, date: string, onPick: (date: string
 function useDayDrag(canCreate: boolean) {
   const edits = useScheduleEdits();
   const moveDay = useJobberVisitDayDrop();
+  const moveHere = useWorkOrderCardDrop();
   const [dragging, setDragging] = useState<{ row: JobberDayRow; from: string } | null>(null);
   const [over, setOver] = useState<{ date: string; start: string | null } | null>(null);
   const dragFrom =
     (from: string): DragOf =>
     (row) =>
-      canDragVisit(row, edits, canCreate)
+      canDragVisit(row, edits, canCreate) || canDragHere(row, canCreate)
         ? {
             moving:
               dragging?.row.key === row.key ||
+              (moveHere.isPending && moveHere.variables?.inspectionId === row.inspectionId) ||
               (moveDay.isPending && moveDay.variables?.jobberVisitId === row.jobberVisitId),
             onStart: () => setDragging({ row, from }),
             onEnd: () => {
@@ -1239,6 +1273,18 @@ function useDayDrag(canCreate: boolean) {
     const moved = dragging;
     setDragging(null);
     setOver(null);
+    // A work order only here: another day moves it, with whoever is on it. It has no clock time to take.
+    if (moved && !moved.row.jobberVisitId && moved.row.inspectionId) {
+      if (moved.from === date) return;
+      moveHere.mutate(
+        { inspectionId: moved.row.inspectionId, date },
+        {
+          onSuccess: () => toast.success(`Moved to ${formatDay(date)}`, { description: HERE_MOVED }),
+          onError: (error) => toast.error(error instanceof Error ? error.message : 'The work order could not be moved.'),
+        },
+      );
+      return;
+    }
     if (!moved?.row.jobberVisitId) return;
     // Let go where it already was: nothing read and nothing sent.
     if (unmoved(moved, date, start)) return;

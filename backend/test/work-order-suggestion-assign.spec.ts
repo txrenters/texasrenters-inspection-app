@@ -92,7 +92,7 @@ describe("a card dragged onto a technician's day", () => {
     return { admin, prisma, suggestions, service: new WorkOrderSuggestionAssignService(suggestions as never, admin as never, prisma as never) };
   };
 
-  it('puts on it the technician and the day it was dropped on, as a drag, and says nothing went to Jobber', async () => {
+  it('puts on it the technician and the day it was dropped on, as a drag, and says nothing went to Jobber where nothing was queued', async () => {
     const { admin, prisma, suggestions, service } = setup();
 
     await expect(service.place(user, WORK_ORDER, TECH, '2026-12-17', NOW)).resolves.toEqual({
@@ -140,6 +140,81 @@ describe("a card dragged onto a technician's day", () => {
 
     await expect(service.place(user, WORK_ORDER, TECH, '2026-12-17', NOW)).resolves.toMatchObject({ sentToJobber: false });
     expect(admin.assignSuggestedWorkOrder.mock.calls[0][4]).toEqual({ workOrderNumber: 9001, placedBy: 'DRAG', approvedWhenPlaced: false });
+  });
+});
+
+// The office, 2026-12-18: "just sync to jobber ... everything we do in inspection app it should also go to jobber".
+describe('what an assignment owes Jobber', () => {
+  const LIVE = {
+    JOBBER_CLIENT_ID: 'client-id',
+    JOBBER_CLIENT_SECRET: 'client-secret',
+    JOBBER_API_VERSION: '2025-01-20',
+    JOBBER_OAUTH_REDIRECT_URI: 'https://backend.example.com/api/v1/integrations/jobber/oauth/callback',
+    JOBBER_SYNC_ENABLED: 'true',
+    JOBBER_BOOKING_ENABLED: 'true',
+    JOBBER_SCHEDULE_EDITS: 'live',
+  };
+  const live = async <T>(run: () => Promise<T>): Promise<T> => {
+    const previous = { ...process.env };
+    Object.assign(process.env, LIVE);
+    try {
+      return await run();
+    } finally {
+      process.env = previous;
+    }
+  };
+  const setup = (jobberJobId: string | null) => {
+    const order = { status: 'SCHEDULED', source: 'WORK_ORDER', scheduledAt: new Date('2026-12-01T00:00:00.000Z'), jobberJobId, jobberVisitId: null };
+    const tx = {
+      inspection: { findFirst: jest.fn().mockResolvedValue(order), update: jest.fn().mockResolvedValue({}) },
+      inspectionAssignment: {
+        findFirst: jest.fn().mockResolvedValue(null),
+        create: jest.fn().mockResolvedValue({ id: 'assignment-1', technician: { id: 'tech-ada' } }),
+      },
+      userProfile: { findFirst: jest.fn().mockResolvedValue({ id: 'tech-ada' }) },
+      auditLog: { create: jest.fn().mockResolvedValue({}) },
+      jobberOutboundTask: { upsert: jest.fn().mockResolvedValue({ id: 'task-1' }) },
+    };
+    const prisma = { ...tx, $transaction: jest.fn((run: (client: typeof tx) => unknown) => run(tx)) };
+    const service = new AdminService(prisma as never, new PresenceService());
+    return { tx, assign: () => live(() => service.assignSuggestedWorkOrder(user, WORK_ORDER, 'tech-ada', '2026-12-11', { confidence: 88 })) };
+  };
+
+  it('queues its Jobber job’s visit in the same transaction, once, and says it was sent', async () => {
+    const { assign, tx } = setup('job-1');
+
+    await expect(assign()).resolves.toMatchObject({ id: 'assignment-1', sentToJobber: true });
+
+    expect(tx.jobberOutboundTask.upsert).toHaveBeenCalledTimes(1);
+    expect(tx.jobberOutboundTask.upsert.mock.calls[0][0].create).toMatchObject({
+      organizationId: user.organizationId,
+      inspectionId: WORK_ORDER,
+      kind: 'WORK_ORDER_VISIT',
+      jobberJobId: 'job-1',
+      createdById: user.id,
+    });
+    expect(tx.auditLog.create.mock.calls[0][0].data.metadata).toMatchObject({ sentToJobber: true, scheduledOn: '2026-12-11' });
+  });
+
+  it('queues nothing for a work order with no Jobber job, and says so', async () => {
+    const { assign, tx } = setup(null);
+
+    await expect(assign()).resolves.toMatchObject({ sentToJobber: false });
+    expect(tx.jobberOutboundTask.upsert).not.toHaveBeenCalled();
+    expect(tx.auditLog.create.mock.calls[0][0].data.metadata).toMatchObject({ sentToJobber: false });
+  });
+
+  it('passes what the assignment said about Jobber on to the card that was dragged', async () => {
+    const admin = {
+      assignSuggestedWorkOrder: jest.fn().mockResolvedValue({ id: 'assignment-1', technician: { id: 'tech-ada', displayName: 'Ada Example' }, sentToJobber: true }),
+      sendWorkOrderToJobber: jest.fn().mockResolvedValue({ inspectionId: WORK_ORDER, queued: true }),
+    };
+    const prisma = { workOrderImport: { findFirst: jest.fn().mockResolvedValue(null) } };
+    const service = new WorkOrderSuggestionAssignService({ list: jest.fn() } as never, admin as never, prisma as never);
+
+    await expect(service.place(user, WORK_ORDER, 'tech-ada', '2026-12-17', new Date('2026-12-16T18:00:00.000Z'))).resolves.toMatchObject({ sentToJobber: true });
+    await expect(service.sendToJobber(user, WORK_ORDER)).resolves.toEqual({ inspectionId: WORK_ORDER, queued: true });
+    expect(admin.sendWorkOrderToJobber).toHaveBeenCalledWith(user, WORK_ORDER);
   });
 });
 
@@ -206,7 +281,7 @@ describe('the assignment it makes', () => {
     });
   });
 
-  it('leaves an audit row saying what was acted on, and that Jobber was not told', async () => {
+  it('leaves an audit row saying what was acted on, and that Jobber was not told where sending is switched off', async () => {
     const { assign, tx } = setup();
 
     await assign();

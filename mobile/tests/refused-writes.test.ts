@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { clearErrorLog, readErrorLog } from '../src/lib/error-log';
 import { drainOfflineWrites, JOB_STOCK_KIND, jobStockEntryId } from '../src/repositories/api/offline-writes';
 import { enqueueMutation, QUEUE_ENTRY_MAX_ATTEMPTS, readQueue } from '../src/storage/mutation-queue';
-import { ApiConnectionError, ApiRefusalError, storeApiRecord } from '../src/storage/offline-record-cache';
+import { ApiConnectionError, ApiRefusalError, SessionExpiredError, storeApiRecord } from '../src/storage/offline-record-cache';
 import { dismissWriteRefusals, readWriteRefusals, type RefusedWrite } from '../src/storage/write-refusals';
 import { refusedWritesSummary } from '../src/utils/refused-writes';
 
@@ -172,6 +172,51 @@ describe('a held write the server refuses', () => {
     await dismissWriteRefusals((await readWriteRefusals()).map((row) => row.id));
 
     expect(await readWriteRefusals()).toEqual([]);
+  });
+});
+
+describe('held writes when the sign-in has run out', () => {
+  // A 401 on the first held write used to be read as the office refusing it,
+  // and then the same for every write behind it: the whole queue deleted, each
+  // with a "not recorded" note, for work nobody had looked at.
+  it('keeps every one of them, writes nothing down and tells the office nothing', async () => {
+    await area('area-1', 'Kitchen');
+    await enqueueMutation({ id: `start:${JOB}`, kind: 'job-start', payload: { inspectionId: JOB, startedAt: '2026-11-30T15:00:00.000Z' } });
+    await enqueueMutation({ id: 'note:area-1', kind: 'room-note', payload: { roomId: 'area-1', note: 'Stain by the sink.' } });
+    await enqueueMutation({ id: 'complete:area-1', kind: 'room-complete', payload: { roomId: 'area-1' } });
+    let asked = 0;
+
+    const result = await drainOfflineWrites(async () => {
+      asked += 1;
+      throw new SessionExpiredError();
+    });
+    await settled();
+
+    expect(asked).toBe(1);
+    expect(result).toEqual({ sent: 0, remaining: 3 });
+    expect((await readQueue()).map((entry) => [entry.id, entry.attempts])).toEqual([
+      [`start:${JOB}`, 0],
+      ['note:area-1', 0],
+      ['complete:area-1', 0],
+    ]);
+    expect(await readWriteRefusals()).toEqual([]);
+    expect(await readErrorLog()).toEqual([]);
+  });
+
+  it('sends them once someone has signed in again', async () => {
+    await enqueueMutation({ id: `start:${JOB}`, kind: 'job-start', payload: { inspectionId: JOB, startedAt: '2026-11-30T15:00:00.000Z' } });
+    await drainOfflineWrites(async () => {
+      throw new SessionExpiredError();
+    });
+    const sent: string[] = [];
+
+    const result = await drainOfflineWrites(async (path) => {
+      sent.push(path);
+      return {};
+    });
+
+    expect(result).toEqual({ sent: 1, remaining: 0 });
+    expect(sent).toEqual([`/api/v1/technician/inspections/${JOB}/start`]);
   });
 });
 

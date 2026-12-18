@@ -1,5 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import type { JobberVisitDetails } from '@texasrenters/shared';
+import { notesWithFiles, type JobberVisitDetails } from '@texasrenters/shared';
 
 import { businessDate } from '../../common/business-day';
 import { ApplicationError } from '../../common/errors';
@@ -27,7 +27,7 @@ const DETAILS_QUERY = `
         assignedUsers(first: 5) { nodes { name { full } } }
         notes(first: 10) {
           totalCount
-          nodes { __typename ... on JobNote { message createdAt } ... on ClientNote { message createdAt } }
+          nodes { __typename ... on JobNote { id message createdAt } ... on ClientNote { message createdAt } }
         }
       }
     }
@@ -53,7 +53,21 @@ const NOTE_FILES_QUERY = `
     }
   }`;
 
+// Who wrote each note, as Jobber's Notes tab names them (the office, 2026-12-18,
+// with the two windows side by side: "make jobber and the inspection app the
+// same as possible"). The name the job's page already reads for its own notes.
+// On its own: a visit this cannot be answered for costs the names, nothing else.
+const NOTE_AUTHORS_QUERY = `
+  query VisitNoteAuthors($ids: [EncodedId!]) {
+    visits(first: 1, filter: { ids: $ids }) {
+      nodes { notes(first: 10) { nodes { __typename ... on JobNote { id createdBy { __typename ... on User { name { full } } } } } } }
+    }
+  }`;
+
 type Strings = string | string[] | null | undefined;
+interface NoteAuthorsNode {
+  notes?: { nodes: { id?: string | null; createdBy?: { name?: { full?: string | null } | null } | null }[] } | null;
+}
 interface DetailsNode {
   id: string;
   title?: string | null;
@@ -68,7 +82,7 @@ interface DetailsNode {
     address?: { street1?: string | null; street2?: string | null; city?: string | null; province?: string | null; postalCode?: string | null } | null;
   } | null;
   assignedUsers?: { nodes: { name?: { full?: string | null } | null }[] } | null;
-  notes?: { totalCount?: number | null; nodes: { message?: string | null; createdAt?: string | null }[] } | null;
+  notes?: { totalCount?: number | null; nodes: { id?: string | null; message?: string | null; createdAt?: string | null }[] } | null;
 }
 interface LineItemsNode {
   lineItems?: {
@@ -94,8 +108,8 @@ const list = (value: Strings) =>
  * One visit's "Visit details", read from Jobber when the office opens it
  * (2026-11-25: "when details is clicked a new modal will pop up like this").
  *
- * Read-only: nothing here writes to Jobber. One open is at most three Jobber
- * queries (the visit, its line items, its notes' files -- Jobber's API is not
+ * Read-only: nothing here writes to Jobber. One open is at most four Jobber
+ * queries (the visit, its line items, its notes' files, its notes' authors -- Jobber's API is not
  * billed, it is rate-limited), the same visit opened again within five minutes is none, and an
  * organization reads no more than DAILY_CEILING a Texas day -- so a page left
  * open, or a click held down, cannot spend the account's rate limit.
@@ -132,10 +146,11 @@ export class JobberVisitDetailsService {
 
     const ask = <T>(query: string) =>
       withTenant(organizationId, () => this.client.request<T>(organizationId, query, { ids: [jobberVisitId] }));
-    const [main, lines, files] = await Promise.allSettled([
+    const [main, lines, files, authors] = await Promise.allSettled([
       ask<{ visits: { nodes: DetailsNode[] } }>(DETAILS_QUERY),
       ask<{ visits: { nodes: LineItemsNode[] } }>(LINE_ITEMS_QUERY),
       ask<{ visits: { nodes: NoteFilesNode[] } }>(NOTE_FILES_QUERY),
+      ask<{ visits: { nodes: NoteAuthorsNode[] } }>(NOTE_AUTHORS_QUERY),
     ]);
     if (main.status === 'rejected') throw main.reason;
     if (lines.status === 'rejected')
@@ -144,6 +159,9 @@ export class JobberVisitDetailsService {
     if (files.status === 'rejected')
       this.logger.warn({ event: 'jobber_visit_note_files_failed', organizationId, message: String(files.reason?.message ?? files.reason) });
 
+    if (authors.status === 'rejected')
+      this.logger.warn({ event: 'jobber_visit_note_authors_failed', organizationId, message: String(authors.reason?.message ?? authors.reason) });
+
     const node = main.value.visits.nodes[0];
     if (!node) throw new ApplicationError(404, 'JOBBER_VISIT_NOT_FOUND', 'Jobber no longer has that visit.');
     const details = toDetails(
@@ -151,6 +169,7 @@ export class JobberVisitDetailsService {
       lines.status === 'fulfilled' ? (lines.value.visits.nodes[0] ?? null) : undefined,
       now,
       files.status === 'fulfilled' ? (files.value.visits.nodes[0] ?? null) : undefined,
+      authors.status === 'fulfilled' ? (authors.value.visits.nodes[0] ?? null) : null,
     );
 
     if (this.remembered.size >= REMEMBERED) this.remembered.delete(this.remembered.keys().next().value!);
@@ -162,14 +181,28 @@ export class JobberVisitDetailsService {
 /**
  * `lines` undefined when the line items could not be read; null when Jobber
  * returned no visit for them. `files` the same, for the notes' attachments.
+ * `authors` null when who wrote the notes could not be read: they are then unnamed.
  */
 export function toDetails(
   node: DetailsNode,
   lines: LineItemsNode | null | undefined,
   now: Date,
   files?: NoteFilesNode | null,
+  authors?: NoteAuthorsNode | null,
 ): JobberVisitDetails {
   const attached = files?.job?.noteAttachments;
+  const authorOf = new Map(
+    (authors?.notes?.nodes ?? []).flatMap((entry) => (entry.id ? [[entry.id, entry.createdBy?.name?.full?.trim() || null] as const] : [])),
+  );
+  // Jobber's own links, over HTTPS, or they are not shown: the browser opens what is here.
+  const noteFiles = (attached?.nodes ?? [])
+    .filter((file): file is typeof file & { url: string } => typeof file.url === 'string' && file.url.startsWith('https://'))
+    .map((file) => ({
+      name: file.fileName?.trim() || null,
+      contentType: file.contentType?.trim() || null,
+      url: file.url,
+      createdAt: file.createdAt ?? null,
+    }));
   const address = node.property?.address;
   const region = [address?.province, address?.postalCode].map((part) => part?.trim()).filter(Boolean).join(' ');
   const cityLine = [address?.city?.trim(), region].filter(Boolean).join(', ');
@@ -199,22 +232,21 @@ export function toDetails(
           url: node.client.jobberWebUri ?? null,
         }
       : null,
-    notes: (node.notes?.nodes ?? [])
-      .filter((note) => note.message?.trim())
-      .map((note) => ({ message: note.message!.trim(), createdAt: note.createdAt ?? null })),
+    // As Jobber's Notes tab: newest first, each with who wrote it and the pictures added with it.
+    // A note that is only pictures is a note all the same; one with neither words nor files is left out.
+    notes: notesWithFiles(
+      (node.notes?.nodes ?? []).map((note) => ({
+        message: note.message?.trim() ?? '',
+        createdAt: note.createdAt ?? null,
+        author: (note.id ? authorOf.get(note.id) : null) ?? null,
+      })),
+      noteFiles,
+    ).filter((note) => note.message || note.files?.length),
     notesTotal: node.notes?.totalCount ?? node.notes?.nodes.length ?? 0,
     noteFiles:
       files === undefined
         ? null
-        : (attached?.nodes ?? [])
-            // Jobber's own link, over HTTPS, or it is not shown: the browser opens what is here.
-            .filter((file): file is typeof file & { url: string } => typeof file.url === 'string' && file.url.startsWith('https://'))
-            .map((file) => ({
-              name: file.fileName?.trim() || null,
-              contentType: file.contentType?.trim() || null,
-              url: file.url,
-              createdAt: file.createdAt ?? null,
-            })),
+        : noteFiles,
     noteFilesTotal: attached?.totalCount ?? attached?.nodes.length ?? 0,
     checklistsToDo: node.incompleteJobFormsCount ?? null,
     lineItems:

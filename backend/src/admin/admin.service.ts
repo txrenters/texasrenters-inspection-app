@@ -152,6 +152,7 @@ import {
   requestVisitPush,
   type VisitEditKind,
 } from '../integrations/jobber/jobber.outbound';
+import { requestWorkOrderVisit, workOrderSendOff } from '../integrations/jobber/work-order-visit-push';
 import { businessDate, businessInstant, movedWindow } from '../common/business-day';
 import { LIVE_RECORDING } from '../media/retire-recording';
 import { PresenceService } from '../realtime/presence.service';
@@ -3525,6 +3526,9 @@ export class AdminService {
     inspectionId: string,
     kind: VisitEditKind,
   ) {
+    // A work order has no visit of its own to edit: its day and its technician go to its Jobber job's visit.
+    if (kind === JobberOutboundKind.VISIT_RESCHEDULE || kind === JobberOutboundKind.VISIT_ASSIGN)
+      return this.pushWorkOrderVisit(tx, user, inspectionId, kind);
     if (!getJobberConfig().pushEditsEnabled) return null;
     return requestVisitPush(tx, {
       organizationId: user.organizationId,
@@ -3532,6 +3536,58 @@ export class AdminService {
       kind,
       requestedById: user.id,
     });
+  }
+
+  /** A work order's change of day or technician, owed to its Jobber job's visit; any other inspection's, to its own. */
+  private async pushWorkOrderVisit(
+    tx: Prisma.TransactionClient,
+    user: AuthenticatedUser,
+    inspectionId: string,
+    kind: VisitEditKind,
+  ) {
+    const queued = await requestWorkOrderVisit(tx, {
+      organizationId: user.organizationId,
+      inspectionId,
+      requestedById: user.id,
+    });
+    if (queued) return queued;
+    if (!getJobberConfig().pushEditsEnabled) return null;
+    return requestVisitPush(tx, {
+      organizationId: user.organizationId,
+      inspectionId,
+      kind,
+      requestedById: user.id,
+    });
+  }
+
+  /**
+   * "Send to Jobber" on a work order that has a technician and a day here and
+   * no visit in Jobber: one assigned before 2026-12-18, when an assignment
+   * stayed in this app, or one Jobber refused. Queues what an assignment now
+   * queues by itself, and says why when it cannot.
+   */
+  async sendWorkOrderToJobber(user: AuthenticatedUser, inspectionId: string) {
+    const off = workOrderSendOff();
+    if (off) throw new ApplicationError(409, 'JOBBER_WORK_ORDER_SEND_OFF', off);
+    await this.prisma.$transaction(async (tx) => {
+      const order = await tx.inspection.findFirst({
+        where: { id: inspectionId, organizationId: user.organizationId },
+        select: { source: true, jobberJobId: true },
+      });
+      if (!order) throw new ApplicationError(404, 'INSPECTION_NOT_FOUND', 'That work order is not here.');
+      if (order.source !== InspectionSource.WORK_ORDER || !order.jobberJobId)
+        throw new ApplicationError(409, 'WORK_ORDER_HAS_NO_JOBBER_JOB', 'This job has no Jobber job to book a visit on.');
+      const queued = await requestWorkOrderVisit(tx, {
+        organizationId: user.organizationId,
+        inspectionId,
+        requestedById: user.id,
+      });
+      if (!queued)
+        throw new ApplicationError(409, 'WORK_ORDER_NOT_OPEN', 'This work order is finished or cancelled, so there is nothing to send.');
+      await this.audit(tx, user, 'WORK_ORDER_SEND_TO_JOBBER_REQUESTED', inspectionId, { jobberJobId: order.jobberJobId });
+    }, ADMIN_TRANSACTION_OPTIONS);
+    await this.cacheInvalidation?.publish({ type: 'inspection.changed', organizationId: user.organizationId });
+    return { inspectionId, queued: true as const };
   }
 
   /**
@@ -3764,6 +3820,9 @@ export class AdminService {
         },
       );
       if (movesJobberVisit) await this.pushVisitEdit(tx, user, id, JobberOutboundKind.VISIT_RESCHEDULE);
+      // A work order's new day goes to its Jobber job's visit (2026-12-18); a no-op for anything else.
+      else if (movesDay && input.status !== 'CANCELLED')
+        await requestWorkOrderVisit(tx, { organizationId: user.organizationId, inspectionId: id, requestedById: user.id });
       if (input.status === 'CANCELLED' && existing.jobberVisitId)
         await this.pushVisitEdit(tx, user, id, JobberOutboundKind.VISIT_CANCEL);
       return updated;
@@ -5361,9 +5420,13 @@ export class AdminService {
    * it, and the audit row carries the suggestion acted on. The technician is
    * told as for any assignment -- the event to their phone and the email.
    *
-   * **Nothing is sent to Jobber.** No VISIT_ASSIGN is queued, whatever
-   * JOBBER_PUSH_EDITS is at: the Jobber job keeps its own schedule and team
-   * until the office says to send them.
+   * **Sent to Jobber** (the office, 2026-12-18: "just sync to jobber ...
+   * everything we do in inspection app it should also go to jobber"; until
+   * then it stayed here, by 2026-12-10's "do not send the assigned to the
+   * jobber first"). The work order's Jobber job gets its visit on this day
+   * with this person, queued in this transaction and sent by the outbound
+   * worker (`requestWorkOrderVisit`). `sentToJobber` is false where it was
+   * not queued: no Jobber job, or sending switched off on this server.
    *
    * Only a work order still scheduled with nobody on it. Somebody put on it
    * in the meantime keeps it, and the caller is told.
@@ -5409,15 +5472,21 @@ export class AdminService {
         how.reason,
       );
       await tx.inspection.update({ where: { id: inspectionId }, data: { scheduledAt } });
+      // Owed to Jobber in the same transaction as the assignment (2026-12-18): its job's visit, on this day, with this person.
+      const queued = await requestWorkOrderVisit(tx, {
+        organizationId: user.organizationId,
+        inspectionId,
+        requestedById: user.id,
+      });
       await this.audit(tx, user, how.action, inspectionId, {
         assignmentId: created.id,
         technicianId,
         scheduledOn: date,
         previousScheduledOn: inspection.scheduledAt.toISOString().slice(0, 10),
-        sentToJobber: false,
+        sentToJobber: Boolean(queued),
         ...metadata,
       });
-      return created;
+      return { ...created, sentToJobber: Boolean(queued) };
     }, ADMIN_TRANSACTION_OPTIONS);
     this.technicianEvents?.publish(technicianId, inspectionId, 'ASSIGNED');
     this.notifyAssignmentByEmail(user.organizationId, inspectionId, technicianId);

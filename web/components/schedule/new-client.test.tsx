@@ -17,6 +17,8 @@ const sent = vi.hoisted(() => ({
   onMap: true,
   refuse: null as string | null,
   found: null as unknown,
+  suggested: [] as unknown[],
+  own: [] as unknown[],
 }));
 const toasts = vi.hoisted(() => ({ success: [] as string[], warning: [] as string[] }));
 vi.mock('@/lib/api', () => ({
@@ -26,6 +28,8 @@ vi.mock('@/lib/api', () => ({
     const body = init.body ? JSON.parse(init.body) : undefined;
     sent.calls.push({ path, method: init.method ?? 'GET', body });
     if (path.includes('/addresses/find')) return { found: sent.found };
+    if (path.includes('/addresses/suggest')) return { suggestions: sent.suggested };
+    if (!init.method && path.includes('/admin/properties?')) return { items: sent.own };
     if (!init.method) return sent.clients;
     if (sent.refuse) throw new Error(sent.refuse);
     const address = body.address ?? { street1: '100 Sample Store Rd', city: 'Katy', state: 'TX', postalCode: '77449' };
@@ -87,6 +91,8 @@ const mount = (typed = '') => wrap(<NewClientFlow onClose={closed} onCreated={cr
 const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 const posts = () => sent.calls.filter((call) => call.method === 'POST');
 const finds = () => sent.calls.filter((call) => call.path.includes('/addresses/find'));
+const suggests = () => sent.calls.filter((call) => call.path.includes('/addresses/suggest'));
+const ownSearches = () => sent.calls.filter((call) => call.path.includes('/admin/properties'));
 const address = () => {
   type('Property street 1', '100 Sample Store Rd');
   type('Property city', 'Katy');
@@ -101,6 +107,8 @@ beforeEach(() => {
   sent.onMap = true;
   sent.refuse = null;
   sent.found = null;
+  sent.suggested = [];
+  sent.own = [];
   toasts.success = [];
   toasts.warning = [];
   created.mockReset();
@@ -136,7 +144,7 @@ describe('Create client or address', () => {
     // What was typed in the search that found nothing is the address to look for.
     mount('1111 n sample rd katy');
     expect(value('Find an address')).toBe('1111 n sample rd katy');
-    // Typing asks nothing: only Find does.
+    // Typing does not press Find: only the button and Enter do.
     type('Find an address', '1111 N Sample Rd katy');
     expect(finds()).toEqual([]);
     type('Property street 2', 'Suite 4');
@@ -165,6 +173,142 @@ describe('Create client or address', () => {
     expect(value('Property street 1')).toBe('');
     // Enter in the Find line looks up; it does not save the form.
     expect(posts()).toEqual([]);
+  });
+
+  // The office, 2026-12-18, with "1111" typed in the Address box: "can you add suggestion in buttom".
+  it('lists places under the Address box once typing has paused, and a pick fills the fields without saving', async () => {
+    sent.suggested = [
+      { name: null, street1: '1111 N Sample Rd', city: 'Katy', state: 'TX', postalCode: '77449' },
+      { name: 'Sample Supply Co', street1: '200 Sample Blvd', city: 'Katy', state: 'TX', postalCode: '' },
+    ];
+    mount();
+    // A house number alone is not asked about, however long it rests -- and the window says what it waits for
+    // (the office, 2026-12-18, with "1111" typed and nothing under it: "where is the auto search?").
+    type('Find an address', '1111');
+    // Said once this app's own addresses have been looked through and have none with it.
+    expect((await screen.findByText(/Suggestions appear once part of the street or a name is typed/)).textContent).toContain('No address here has that.');
+    expect(suggests()).toEqual([]);
+    // Each character is not a request: only where the typing rested is asked about.
+    type('Find an address', '1111 n');
+    type('Find an address', '1111 n s');
+    type('Find an address', '1111 n sa');
+    expect(suggests()).toEqual([]);
+    const list = await screen.findByRole('list', { name: 'Suggested addresses' });
+    // With a list under the box there is nothing to explain.
+    expect(screen.queryByText(/Suggestions appear once/)).toBeNull();
+    expect(screen.queryByText(/No suggestions for that/)).toBeNull();
+    expect(suggests()).toHaveLength(1);
+    expect(suggests()[0]!.path).toContain('address=1111 n sa');
+    expect(list.textContent).toContain('1111 N Sample Rd, Katy, TX 77449');
+    expect(list.textContent).toContain('Sample Supply Co');
+    expect(screen.getByText('© OpenStreetMap contributors')).toBeTruthy();
+
+    type('Property street 2', 'Suite 4');
+    fireEvent.click(screen.getByRole('button', { name: /1111 N Sample Rd/ }));
+    expect([value('Property street 1'), value('Property street 2'), value('Property city'), value('Property state'), value('Property ZIP code')]).toEqual([
+      '1111 N Sample Rd',
+      'Suite 4',
+      'Katy',
+      'TX',
+      '77449',
+    ]);
+    // The line reads what was picked, the list is gone, and that line is not asked about.
+    expect(value('Find an address')).toBe('1111 N Sample Rd, Katy, TX 77449');
+    expect(screen.queryByRole('list', { name: 'Suggested addresses' })).toBeNull();
+    expect(screen.getByRole('status').textContent).toContain('Check it is the right one before saving');
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    expect(suggests()).toHaveLength(1);
+    expect(finds()).toEqual([]);
+    expect(posts()).toEqual([]);
+  });
+
+  it('takes a suggestion with the arrow keys and Enter, and says when its ZIP code is still to type', async () => {
+    sent.suggested = [
+      { name: null, street1: '1111 N Sample Rd', city: 'Katy', state: 'TX', postalCode: '77449' },
+      { name: 'Sample Supply Co', street1: '200 Sample Blvd', city: 'Katy', state: 'TX', postalCode: '' },
+    ];
+    mount();
+    type('Find an address', 'sample supply');
+    await screen.findByRole('list', { name: 'Suggested addresses' });
+    const box = screen.getByLabelText('Find an address');
+    fireEvent.keyDown(box, { key: 'ArrowUp' });
+    expect(screen.getByRole('button', { name: /Sample Supply Co/ }).getAttribute('aria-current')).toBe('true');
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect([value('Property street 1'), value('Property city'), value('Property ZIP code')]).toEqual(['200 Sample Blvd', 'Katy', '']);
+    expect(screen.getByRole('status').textContent).toContain('without a ZIP code');
+    // Enter took the suggestion: it neither pressed Find nor saved.
+    expect(finds()).toEqual([]);
+    expect(posts()).toEqual([]);
+  });
+
+  it('says so when the words typed find nothing, once they have been asked about, and not before', async () => {
+    mount();
+    type('Find an address', 'zzz nowhere');
+    expect(screen.queryByText(/No suggestions for that/)).toBeNull();
+    expect(await screen.findByText('No suggestions for that. Keep typing, or press Find for a whole address.')).toBeTruthy();
+    expect(suggests()).toHaveLength(1);
+    // An empty box says nothing.
+    type('Find an address', '');
+    expect(screen.queryByText(/No suggestions for that|Suggestions appear once/)).toBeNull();
+  });
+
+  // The office, 2026-12-18: "if we have address in propertyware we will use it not only openstreet okay ?"
+  it('lists the addresses already here first, by a house number alone too, and takes one as the place: nothing is made', async () => {
+    const home = {
+      id: 'home-1',
+      externalId: 'pw-1',
+      name: '1111 Sample Ridge Dr',
+      addressLine1: '1111 Sample Ridge Dr',
+      addressLine2: null,
+      city: 'Katy',
+      state: 'TX',
+      postalCode: '77449',
+      sourceSystem: 'propertyware',
+      appClientId: null,
+      isActive: true,
+    };
+    sent.own = [home, { ...home, id: 'place-9', name: 'Sample Supply Co', addressLine1: '1111 Sample Store Rd', sourceSystem: 'client', externalId: 'client-address-9' }];
+    sent.suggested = [{ name: null, street1: '1111 N Sample Rd', city: 'Katy', state: 'TX', postalCode: '77449' }];
+    mount();
+    // A house number alone finds the homes here, and asks OpenStreetMap nothing.
+    type('Find an address', '1111');
+    const list = await screen.findByRole('list', { name: 'Suggested addresses' });
+    expect(ownSearches()).toHaveLength(1);
+    expect(ownSearches()[0]!.path).toContain('search=1111');
+    expect(suggests()).toEqual([]);
+    expect(list.textContent).toContain('1111 Sample Ridge Dr, Katy, TX 77449');
+    expect(list.textContent).toContain('Already here: from Propertyware');
+    expect(list.textContent).toContain('Sample Supply Co');
+    expect(list.textContent).toContain('Already here: saved in this app');
+    // None of this list is OpenStreetMap's, so it carries no credit.
+    expect(screen.queryByText('© OpenStreetMap contributors')).toBeNull();
+
+    // With a street begun, the homes here lead and OpenStreetMap's follow.
+    type('Find an address', '1111 s');
+    await waitFor(() => expect(suggests()).toHaveLength(1));
+    const rows = () => Array.from(screen.getByRole('list', { name: 'Suggested addresses' }).querySelectorAll('button')).map((row) => row.textContent ?? '');
+    await waitFor(() => expect(rows()).toHaveLength(3));
+    expect(rows()[0]).toContain('1111 Sample Ridge Dr');
+    expect(rows()[2]).toContain('1111 N Sample Rd');
+    expect(screen.getByText('© OpenStreetMap contributors')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /1111 Sample Ridge Dr/ }));
+    expect(created).toHaveBeenCalledTimes(1);
+    expect(created.mock.calls[0]![0]).toMatchObject({ id: 'home-1', sourceSystem: 'propertyware' });
+    expect(closed).toHaveBeenCalled();
+    expect(toasts.success).toEqual(['That address is already here']);
+    // It was already a place: nothing was made, here or anywhere.
+    expect(posts()).toEqual([]);
+  });
+
+  it('suggests nothing for what the window opened with, until it is changed', async () => {
+    sent.suggested = [{ name: null, street1: '1111 N Sample Rd', city: 'Katy', state: 'TX', postalCode: '77449' }];
+    mount('1111 n sample rd katy');
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    expect(sent.calls).toEqual([]);
+    type('Find an address', '1111 n sample rd kat');
+    await screen.findByRole('list', { name: 'Suggested addresses' });
+    expect(suggests()).toHaveLength(1);
   });
 
   it('saves the client with the address when one is named', async () => {

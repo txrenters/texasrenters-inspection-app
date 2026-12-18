@@ -440,6 +440,46 @@ export function useAssignSuggestedWorkOrder() {
     },
   });
 }
+/**
+ * A work order's card that only this app has, dragged on the Schedule
+ * (2026-12-18: "is there a way we can make them drag?"): onto another
+ * technician it is reassigned, onto another day it is moved. The two requests
+ * the work order's own page makes -- no new endpoint -- and each queues the
+ * change for its Jobber job. One request a drop.
+ */
+export function useWorkOrderCardDrop() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ inspectionId, technicianId, date }: { inspectionId: string; technicianId?: string; date?: string }) => {
+      if (technicianId)
+        await api(`/api/v1/admin/inspections/${inspectionId}/reassign`, {
+          method: 'POST',
+          body: JSON.stringify({ technicianId, reason: 'Dragged on the Schedule', idempotencyKey: crypto.randomUUID() }),
+        });
+      else if (date)
+        await api(`/api/v1/admin/inspections/${inspectionId}`, { method: 'PATCH', body: JSON.stringify({ scheduledAt: date }) });
+      return { inspectionId };
+    },
+    onSuccess: () => {
+      void verifyAffectedQueries(client, [keys.inspectionsRoot, keys.assignmentsRoot, keys.dashboard, ['admin', 'jobber', 'day']]);
+    },
+  });
+}
+/**
+ * "Send to Jobber" on a work order that has a technician and a day here and no
+ * visit in Jobber (2026-12-18). One request, which queues the send; the day is
+ * read again so the card says it is on its way.
+ */
+export function useSendWorkOrderToJobber() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (inspectionId: string) =>
+      api<{ inspectionId: string; queued: true }>(`/api/v1/admin/work-order-matching/waiting/${inspectionId}/send-to-jobber`, { method: 'POST' }),
+    onSuccess: () => {
+      void verifyAffectedQueries(client, [['admin', 'jobber', 'day']]);
+    },
+  });
+}
 /** What a work order's notes or messages saying it is done changes: the lists, the counts and the suggestions. */
 const DONE_READING_AFFECTS = [
   keys.inspectionsRoot,

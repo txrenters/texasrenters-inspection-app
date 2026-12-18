@@ -3,6 +3,7 @@ import {
   InspectionSource,
   InspectionStatus,
   JobberConnectionStatus,
+  JobberOutboundKind,
   JobberOutboundStatus,
   JobberVisitImportStatus,
   UserRole,
@@ -32,6 +33,9 @@ import { ScheduleItemService } from './schedule-item.service';
  * the day, the Jobber visits the sync stored for it, and the people. Nothing
  * here calls Jobber.
  */
+/** Owed to Jobber and not gone yet. */
+const WAITING = new Set<JobberOutboundStatus>([JobberOutboundStatus.PENDING, JobberOutboundStatus.FAILED]);
+
 @Injectable()
 export class JobberDayService {
   constructor(
@@ -78,9 +82,16 @@ export class JobberDayService {
             where: { isCurrent: true },
             select: { technician: { select: { id: true, displayName: true, email: true } } },
           },
+          jobberJobId: true,
+          // What is still owed to Jobber, and a work order's send however it ended (2026-12-18).
           jobberOutboundTasks: {
-            where: { status: { in: [JobberOutboundStatus.PENDING, JobberOutboundStatus.FAILED] } },
-            select: { kind: true },
+            where: {
+              OR: [
+                { status: { in: [JobberOutboundStatus.PENDING, JobberOutboundStatus.FAILED] } },
+                { kind: JobberOutboundKind.WORK_ORDER_VISIT },
+              ],
+            },
+            select: { kind: true, status: true, lastError: true, sentAt: true },
           },
           // Its job, and every live kind of work in it -- the companions this
           // read leaves out too -- so the Schedule draws one card a job.
@@ -178,7 +189,9 @@ export class JobberDayService {
           row.propertywareBuilding?.addressLine1 ?? row.propertywareBuilding?.name ?? 'Property snapshot',
         buildingId: row.propertywareBuildingId,
         technician: row.assignments[0]?.technician ?? null,
-        waitingKinds: row.jobberOutboundTasks.map((task) => task.kind),
+        waitingKinds: row.jobberOutboundTasks.filter((task) => WAITING.has(task.status)).map((task) => task.kind),
+        jobberSend: row.jobberOutboundTasks.find((task) => task.kind === JobberOutboundKind.WORK_ORDER_VISIT) ?? null,
+        hasJobberJob: row.source === InspectionSource.WORK_ORDER && Boolean(row.jobberJobId),
         job: row.job
           ? {
               id: row.job.id,

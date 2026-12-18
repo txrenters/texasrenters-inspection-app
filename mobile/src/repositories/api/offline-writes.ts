@@ -1,4 +1,4 @@
-import { ApiConnectionError, ApiRefusalError, peekApiRecord } from '../../storage/offline-record-cache';
+import { ApiConnectionError, ApiRefusalError, SessionExpiredError, peekApiRecord } from '../../storage/offline-record-cache';
 import { reportDroppedWrites, type DroppedWrite } from '../../lib/work-reports';
 import { roomRecordingStillUploading } from '../../media/room-recording-upload';
 import { flushRoomSnapshotsNow } from '../../media/room-snapshot-flush';
@@ -664,6 +664,13 @@ const isWorthReplaying = (error: unknown) => error instanceof ApiConnectionError
  */
 const isWaiting = (error: unknown) => error instanceof RecordingStillUploadingError;
 
+/**
+ * The phone's sign-in was not taken, so nothing held was even looked at: the
+ * drain stops and keeps all of it (`drainQueue`). The next request any screen
+ * makes sends the technician to sign in, and the queue goes after that.
+ */
+const isSignedOut = (error: unknown) => error instanceof SessionExpiredError;
+
 /** Kinds with a refusal record and a screen of their own: see each sender above. */
 const KEPT_ELSEWHERE = new Set([JOB_STOCK_KIND, TRUCK_COUNT_KIND, TRUCK_ASK_KIND]);
 
@@ -796,6 +803,7 @@ export function drainOfflineWrites(send: Sender) {
           if (STOCK_KINDS.has(entry.kind)) stockMoved = true;
           dropped.push(await noteDroppedWrite(entry, error, because));
         },
+        isSignedOut,
       );
     } finally {
       // Once, after the pass: a job Jobber closed is one report, not forty.

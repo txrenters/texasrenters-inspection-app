@@ -22,6 +22,7 @@ import { PrismaService } from '../common/prisma.service';
 import { withSystemTenant } from '../database/tenant-context';
 import { isTbpEnrolled } from '../integrations/propertyware/propertyware.tenant-report';
 import { mostCommon } from '../planning/group-template.service';
+import { AddressSuggestionsClient } from './address-suggestions.client';
 import { GOOGLE_GEOCODE_SOURCE, GoogleGeocodingClient } from './google-geocoding.client';
 import { propertyPosition } from './property-position';
 import { leftBenefitPackage, SERVICE_SWITCHES_SELECT } from './property-service-status';
@@ -195,7 +196,8 @@ export class PropertyGeocodingService {
    * "Find" on the New client form (2026-12-17): an address typed on one line,
    * read by the Census geocoder into street, city, state and ZIP. The office
    * asked for a free way, so this is Census alone -- never Google -- once per
-   * press of Find, and never while typing. It writes nothing.
+   * press of Find. It writes nothing. (What is suggested while typing is
+   * `suggestAddresses`, another service.)
    *
    * `null` is "nothing matched"; `undefined` is "could not ask" (the day's
    * allowance is spent, or Census is down), which says nothing about the address.
@@ -207,6 +209,25 @@ export class PropertyGeocodingService {
     const answer = await this.geocodeWithCensus(line);
     if (answer === UNAVAILABLE) return undefined;
     return answer?.matchedAddress ? foundAddress(line, answer.matchedAddress) : null;
+  }
+
+  /**
+   * A whole address OpenStreetMap does not hold, read by Census as Find reads
+   * one (2026-12-18: "9086 N Point DR", a home in Beach City, was answered with
+   * places that had "Point" in their names). Texas only, as the list is.
+   */
+  private readonly suggestions = new AddressSuggestionsClient(undefined, async (typed) => {
+    const answer = await this.geocodeWithCensus(typed);
+    if (answer === UNAVAILABLE) return undefined;
+    const found = answer?.matchedAddress ? foundAddress(typed, answer.matchedAddress) : null;
+    return found && found.state === 'TX'
+      ? { name: null, street1: found.street1, city: found.city, state: found.state, postalCode: found.postalCode }
+      : null;
+  });
+
+  /** The list under the Address box, as it is typed: OpenStreetMap's, then Census for a whole address it lacks. Free, capped a day. Writes nothing. */
+  suggestAddresses(typed: string) {
+    return this.suggestions.suggest(typed);
   }
 
   /** The keyless fallback, and the only geocoder this used to have. */

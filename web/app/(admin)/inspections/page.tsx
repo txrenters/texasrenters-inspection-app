@@ -146,6 +146,8 @@ const JOBBER_WORDS: Record<JobberDayState, { words: string; tone: 'muted' | 'war
   DAY_DIFFERS: { words: 'Day differs', tone: 'warning' },
   TECHNICIAN_DIFFERS: { words: 'Technician differs', tone: 'warning' },
   NOT_IN_JOBBER: { words: 'Not booked', tone: 'warning' },
+  NOT_SENT_TO_JOBBER: { words: 'Not sent to Jobber', tone: 'destructive' },
+  SENDING_TO_JOBBER: { words: 'Going to Jobber', tone: 'muted' },
   ONLY_IN_JOBBER: { words: 'Only in Jobber', tone: 'warning' },
   DONE_HERE: { words: 'Still open in Jobber', tone: 'warning' },
   DONE_IN_JOBBER: { words: 'Done in Jobber', tone: 'warning' },

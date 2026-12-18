@@ -8,6 +8,7 @@
  */
 
 import type { JobberScheduleEdits, JobberVisitPendingChange } from './jobber-visit-change.js';
+import type { JobberNote } from './jobber-job.js';
 import type { ScheduleDayItem } from './schedule-item.js';
 
 /**
@@ -29,8 +30,16 @@ export type JobberDayState =
   | 'TIME_DIFFERS'
   /** Different person on it (only when Jobber names anybody). */
   | 'TECHNICIAN_DIFFERS'
+  /**
+   * A work order's day and technician were sent to Jobber and refused, or
+   * could not be sent (2026-12-18): the one way a work order assigned here is
+   * not in Jobber. `differences` carries the reason.
+   */
+  | 'NOT_SENT_TO_JOBBER'
   /** An inspection here with no Jobber visit linked. */
   | 'NOT_IN_JOBBER'
+  /** A work order's day and technician are on their way to Jobber, or just went: nothing to do. */
+  | 'SENDING_TO_JOBBER'
   /** A visit named as an inspection in Jobber that did not become one here. */
   | 'ONLY_IN_JOBBER'
   | 'MATCHES';
@@ -85,6 +94,11 @@ export interface JobberDayRow {
   waitingToSend: boolean;
   /** Why a Jobber-only visit did not become an inspection, in the sync's words. */
   importNote: string | null;
+  /**
+   * A work order with a Jobber job and no visit there, and nothing on its way:
+   * "Send to Jobber" is offered (2026-12-18). Absent or false for anything else.
+   */
+  canSendToJobber?: boolean;
   /**
    * The job the inspection was booked in (2026-11-20), so the Schedule draws
    * one card a job. Absent or null for a visit booked before jobs, or one only
@@ -314,7 +328,12 @@ export interface JobberVisitDetails {
   job: { id?: string | null; number: string | null; title: string | null; url: string | null } | null;
   team: string[];
   client: { name: string | null; phones: string[]; emails: string[]; url: string | null } | null;
-  notes: { message: string; createdAt: string | null }[];
+  /**
+   * As Jobber's Notes tab lists them (2026-12-18: "make jobber and the
+   * inspection app the same as possible"): newest first, each with who wrote
+   * it and the files added with it. A note of pictures alone has no words.
+   */
+  notes: JobberNote[];
   notesTotal: number;
   /**
    * The pictures, videos and other files attached to the job's notes

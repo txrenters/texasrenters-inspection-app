@@ -96,7 +96,7 @@ describe('a waiting card dragged onto the calendar', () => {
     const asked = await screen.findByRole('alertdialog');
     expect(asked.textContent).toContain('Put Zoe Park on it');
     expect(asked.textContent).toContain('12 Sample St · WO#9001');
-    expect(asked.textContent).toContain('nothing is sent to Jobber');
+    expect(asked.textContent).toContain('Jobber is sent the day and');
     // Not who the matcher picked: the question says who that was.
     expect(asked.textContent).toContain('The matcher suggested Ada Lane');
     expect(sent.calls).toEqual([]);

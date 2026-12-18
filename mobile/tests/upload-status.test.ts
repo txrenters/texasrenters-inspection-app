@@ -5,6 +5,7 @@ import {
   formatBytes,
   formatTransferred,
   preferFresher,
+  removalWarning,
 } from '../src/utils/upload-status';
 
 const item = (patch: Partial<UploadItem> = {}): UploadItem =>
@@ -162,5 +163,32 @@ describe('where a recording actually is', () => {
     // A server id means the record came back from the API, which it only can
     // once the recording reached it.
     expect(describeRecordingLocation('9f3c1e88-4b21-4d0a-9a77-2b6d0c5e1f44')).toBe('uploaded');
+  });
+});
+
+describe('the bin on a recording that has not been sent', () => {
+  // One tap used to take a walkthrough out of the queue with no question, and
+  // the launch sweep then deleted its file as one the server already had.
+  it('says the office never gets it, and names the room', () => {
+    const warning = removalWarning(item({ roomName: 'Kitchen' }));
+    expect(warning.title).toBe('Delete this recording?');
+    expect(warning.message).toContain('Kitchen has not been sent to the office yet');
+    expect(warning.message).toContain('the office never gets it');
+    expect(warning.message).toContain('cannot be undone');
+  });
+
+  it('says so when part of it already went', () => {
+    // Half sent is still not sent: Cloudflare holds a session, not a video.
+    expect(removalWarning(item({ uploadedBytes: 4_000_000 })).message).toContain('has only been sent in part');
+  });
+
+  it('keeps the safe answer and the destructive one apart', () => {
+    const warning = removalWarning(item());
+    expect(warning.keep).toBe('Keep it');
+    expect(warning.remove).toBe('Delete recording');
+  });
+
+  it('still reads as a sentence for a recording with no room name', () => {
+    expect(removalWarning(item({ roomName: ' ' })).message).toMatch(/^This recording has not been sent/);
   });
 });
