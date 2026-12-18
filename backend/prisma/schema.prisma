@@ -3665,6 +3665,14 @@ model JobberOutboundTask {
   /// Its own column because the note is sent before the completion: a retry
   /// after the completion failed must not post the same note a second time.
   servicesNoteSentAt DateTime?
+  /// When Jobber was asked to make this task's job and has not been heard
+  /// from since: written before `jobCreate` is sent, cleared when Jobber
+  /// answers either way. Still set on the next attempt, it means Jobber may
+  /// have made the job, so Jobber is asked for it before it is asked to make
+  /// another (`jobber-create-once.ts`).
+  jobCreateUnansweredAt DateTime?
+  /// The same for `visitCreate`.
+  visitCreateUnansweredAt DateTime?
   /// The title of the job a VISIT_CREATE books its visit on: "Zone 1 - Q3 2026
   /// Tenant Benefit Package". The office's jobs carry no address; the visit
   /// does. Null for every other kind.

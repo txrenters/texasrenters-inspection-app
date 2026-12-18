@@ -365,6 +365,8 @@ describe('Jobber told a visit was unscheduled in the console', () => {
     const prisma = {
       jobberOutboundTask: {
         findMany: jest.fn().mockResolvedValue([unscheduleTask]),
+        // Read for whether an earlier 'make a visit' went unanswered: here, none did.
+        findUnique: jest.fn().mockResolvedValue({ jobCreateUnansweredAt: null, visitCreateUnansweredAt: null }),
         update: jest.fn().mockResolvedValue({}),
       },
       tbpQuarterPlanStop: {

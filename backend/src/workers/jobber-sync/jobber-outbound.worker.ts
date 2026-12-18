@@ -26,6 +26,7 @@ import { PrismaService } from '../../common/prisma.service';
 import { JobberClient } from '../../integrations/jobber/jobber.client';
 import { jobberUserIdForEmail, linkedJobberProperty } from '../../integrations/jobber/jobber.booking';
 import { getJobberConfig } from '../../integrations/jobber/jobber.config';
+import { CREATE_OUTCOME_UNCLEAR, createOnce, type MadeKind } from '../../integrations/jobber/jobber-create-once';
 import { JobberError } from '../../integrations/jobber/jobber.errors';
 import { JOB_TITLE_QUERY, jobEditMutation } from '../../integrations/jobber/jobber.job-title';
 import { VISIT_EDIT_KINDS } from '../../integrations/jobber/jobber.outbound';
@@ -65,6 +66,8 @@ const BATCH_SIZE = 25;
 /** Failures a retry cannot fix, abandoned at once rather than after six tries. */
 const PERMANENT_FAILURES = new Set([
   'JOBBER_BOOKING_CANCELLED',
+  // Jobber may have made it and cannot say which, or whether: a person looks, nothing is sent again.
+  CREATE_OUTCOME_UNCLEAR,
   'JOBBER_EDIT_INSPECTION_MISSING',
   // Jobber's schema has no rename of a job this app can send: asking again changes nothing.
   'JOBBER_JOB_EDIT_UNAVAILABLE',
@@ -163,6 +166,9 @@ export class JobberOutboundWorker {
           sentAt: new Date(),
           attempts: task.attempts + 1,
           lastError: null,
+          // Everything it made is kept by now: nothing is left to look for.
+          jobCreateUnansweredAt: null,
+          visitCreateUnansweredAt: null,
         });
         if (this.took(marked)) await this.settleRequests(task, { sent: true });
         result.sent += 1;
@@ -821,6 +827,104 @@ export class JobberOutboundWorker {
   }
 
   /**
+   * The job a booking's visit goes on: made, unless an earlier attempt's
+   * request went unanswered and Jobber made it then (`jobber-create-once.ts`).
+   * Its id is kept, and the mark cleared, in one write.
+   */
+  private async makeJobOnce(
+    organizationId: string,
+    taskId: string,
+    booking: { jobberPropertyId: string; jobTitle: string },
+  ): Promise<string> {
+    const id = await this.makeOnce(organizationId, taskId, 'job', booking.jobberPropertyId, booking.jobTitle, async () => {
+      const created = await this.client.request<{
+        jobCreate: JobberUserErrors & { job?: { id: string } | null };
+      }>(organizationId, JOB_CREATE_MUTATION, {
+        input: {
+          propertyId: booking.jobberPropertyId,
+          title: booking.jobTitle,
+          invoicing: TBP_JOB_INVOICING,
+        },
+      });
+      this.assertNoUserErrors(created.jobCreate);
+      const made = created.jobCreate.job?.id;
+      if (!made) throw new JobberError('Jobber created no job.', 'JOBBER_JOB_NOT_CREATED', 502);
+      return made;
+    });
+    await this.prisma.jobberOutboundTask.update({
+      where: { id: taskId },
+      data: { jobberJobId: id, jobCreateUnansweredAt: null },
+    });
+    return id;
+  }
+
+  /**
+   * One visit on a job, made unless Jobber already made it for this task. The
+   * mark stays until the task is sent: a visit made and then not kept here --
+   * the write after it failing -- is found on the next attempt, not made twice.
+   */
+  private makeVisitOnce(
+    organizationId: string,
+    taskId: string,
+    jobId: string,
+    visit: { title: string | null; instructions: string | null; schedule?: Record<string, unknown> },
+  ): Promise<string> {
+    return this.makeOnce(organizationId, taskId, 'visit', jobId, visit.title, async () => {
+      const booked = await this.client.request<{
+        visitCreate: JobberUserErrors & { createdVisits?: { id: string }[] | null };
+      }>(organizationId, VISIT_CREATE_MUTATION, { jobId, input: { visits: [visit] } });
+      this.assertNoUserErrors(booked.visitCreate);
+      const made = booked.visitCreate.createdVisits?.[0]?.id;
+      if (!made) throw new JobberError('Jobber created no visit.', 'JOBBER_VISIT_NOT_CREATED', 502);
+      return made;
+    });
+  }
+
+  private async makeOnce(
+    organizationId: string,
+    taskId: string,
+    what: MadeKind,
+    parentId: string,
+    title: string | null,
+    create: () => Promise<string>,
+  ): Promise<string> {
+    const column = what === 'job' ? 'jobCreateUnansweredAt' : 'visitCreateUnansweredAt';
+    const task = await this.prisma.jobberOutboundTask.findUnique({
+      where: { id: taskId },
+      select: { jobCreateUnansweredAt: true, visitCreateUnansweredAt: true },
+    });
+    const made = await createOnce({
+      what,
+      parentId,
+      title,
+      unansweredAt: task?.[column] ?? null,
+      ask: (query, variables) => this.client.request(organizationId, query, variables),
+      known: (ids) => this.somebodys(organizationId, taskId, what, ids),
+      create,
+      mark: (at) => this.prisma.jobberOutboundTask.update({ where: { id: taskId }, data: { [column]: at } }),
+    });
+    if (made.found)
+      this.logger.warn({ event: 'jobber_create_found_not_made', organizationId, taskId, what, jobberId: made.id });
+    return made.id;
+  }
+
+  /** Which of these Jobber jobs or visits are already another record's here. */
+  private async somebodys(organizationId: string, taskId: string, what: MadeKind, ids: string[]): Promise<string[]> {
+    const column = what === 'job' ? 'jobberJobId' : 'jobberVisitId';
+    const held = { organizationId, [column]: { in: ids } };
+    const select = { jobberJobId: true, jobberVisitId: true };
+    const rows = await Promise.all([
+      this.prisma.jobberOutboundTask.findMany({ where: { ...held, id: { not: taskId } }, select }),
+      this.prisma.inspection.findMany({ where: held, select }),
+      this.prisma.tbpQuarterPlanStop.findMany({ where: held, select }),
+      this.prisma.scheduleJobberJob.findMany({ where: held, select }),
+      // A visit the sync has met and given to no inspection is nobody's yet.
+      this.prisma.jobberVisitImport.findMany({ where: { ...held, inspectionId: { not: null } }, select }),
+    ]);
+    return rows.flat().flatMap((row) => (row[column] ? [row[column]] : []));
+  }
+
+  /**
    * Creates the job and a visit with no day on it.
    *
    * The same two mutations as a booked visit, with the schedule left off: a
@@ -849,39 +953,14 @@ export class JobberOutboundWorker {
     // it a failure between the two mutations leaves an orphan job behind.
     let jobId = existing?.jobberJobId ?? null;
     if (!jobId) {
-      const created = await this.client.request<{
-        jobCreate: JobberUserErrors & { job?: { id: string } | null };
-      }>(organizationId, JOB_CREATE_MUTATION, {
-        input: {
-          propertyId: booking.jobberPropertyId,
-          title: booking.jobTitle,
-          invoicing: TBP_JOB_INVOICING,
-        },
-      });
-      this.assertNoUserErrors(created.jobCreate);
-      jobId = created.jobCreate.job?.id ?? null;
-      if (!jobId) throw new JobberError('Jobber created no job.', 'JOBBER_JOB_NOT_CREATED', 502);
-      await this.prisma.jobberOutboundTask.update({ where: { id: taskId }, data: { jobberJobId: jobId } });
+      jobId = await this.makeJobOnce(organizationId, taskId, booking);
     }
 
-    const booked = await this.client.request<{
-      visitCreate: JobberUserErrors & { createdVisits?: { id: string }[] | null };
-    }>(organizationId, VISIT_CREATE_MUTATION, {
-      jobId,
-      input: {
-        visits: [
-          {
-            title: booking.visitTitle,
-            instructions: booking.instructions,
-            // No schedule: this is the whole point of the kind.
-          },
-        ],
-      },
+    const visitId = await this.makeVisitOnce(organizationId, taskId, jobId, {
+      title: booking.visitTitle,
+      instructions: booking.instructions,
+      // No schedule: this is the whole point of the kind.
     });
-    this.assertNoUserErrors(booked.visitCreate);
-
-    const visitId = booked.visitCreate.createdVisits?.[0]?.id;
-    if (!visitId) throw new JobberError('Jobber created no visit.', 'JOBBER_VISIT_NOT_CREATED', 502);
 
     await this.prisma.$transaction(async (tx) => {
       await tx.jobberOutboundTask.update({ where: { id: taskId }, data: { jobberVisitId: visitId, jobberJobId: jobId } });
@@ -934,57 +1013,27 @@ export class JobberOutboundWorker {
     // the two mutations leaves an orphan job behind on every retry.
     let jobId = existing?.jobberJobId ?? null;
     if (!jobId) {
-      const created = await this.client.request<{
-        jobCreate: JobberUserErrors & { job?: { id: string } | null };
-      }>(organizationId, JOB_CREATE_MUTATION, {
-        input: {
-          propertyId: booking.jobberPropertyId,
-          title: booking.jobTitle,
-          invoicing: TBP_JOB_INVOICING,
-        },
-      });
-      this.assertNoUserErrors(created.jobCreate);
-      jobId = created.jobCreate.job?.id ?? null;
-      if (!jobId)
-        throw new JobberError('Jobber created no job.', 'JOBBER_JOB_NOT_CREATED', 502);
-      await this.prisma.jobberOutboundTask.update({
-        where: { id: taskId },
-        data: { jobberJobId: jobId },
-      });
+      jobId = await this.makeJobOnce(organizationId, taskId, booking);
     }
 
     const date = booking.date;
-    const booked = await this.client.request<{
-      visitCreate: JobberUserErrors & { createdVisits?: { id: string }[] | null };
-    }>(organizationId, VISIT_CREATE_MUTATION, {
-      jobId,
-      input: {
-        visits: [
-          {
-            title: booking.visitTitle,
-            instructions: booking.instructions,
-            schedule: {
-              // Date and timezone without a time: the visit is booked for a
-              // whole day, which is exactly what `Inspection.scheduledAt`
-              // (`@db.Date`) means. Inventing a clock time would put an
-              // arrival promise on the technician's calendar that nothing here
-              // can keep.
-              startAt: { date, timezone: VISIT_TIMEZONE },
-              endAt: { date, timezone: VISIT_TIMEZONE },
-              // Nobody is notified by Jobber: the plan tells the office about a
-              // quarter, and this app already tells a technician they are assigned.
-              notifyTeam: false,
-              ...(booking.teamMemberIds.length ? { teamMemberIdsToAssign: booking.teamMemberIds } : {}),
-            },
-          },
-        ],
+    const visitId = await this.makeVisitOnce(organizationId, taskId, jobId, {
+      title: booking.visitTitle,
+      instructions: booking.instructions,
+      schedule: {
+        // Date and timezone without a time: the visit is booked for a
+        // whole day, which is exactly what `Inspection.scheduledAt`
+        // (`@db.Date`) means. Inventing a clock time would put an
+        // arrival promise on the technician's calendar that nothing here
+        // can keep.
+        startAt: { date, timezone: VISIT_TIMEZONE },
+        endAt: { date, timezone: VISIT_TIMEZONE },
+        // Nobody is notified by Jobber: the plan tells the office about a
+        // quarter, and this app already tells a technician they are assigned.
+        notifyTeam: false,
+        ...(booking.teamMemberIds.length ? { teamMemberIdsToAssign: booking.teamMemberIds } : {}),
       },
     });
-    this.assertNoUserErrors(booked.visitCreate);
-
-    const visitId = booked.visitCreate.createdVisits?.[0]?.id;
-    if (!visitId)
-      throw new JobberError('Jobber created no visit.', 'JOBBER_VISIT_NOT_CREATED', 502);
 
     await this.claimVisit(organizationId, taskId, inspectionId, visitId, jobId);
   }
@@ -1310,7 +1359,7 @@ export class JobberOutboundWorker {
    */
   private async unscheduleVisit(
     organizationId: string,
-    task: { tbpStopId: string; jobberVisitId: string | null; jobberJobId: string | null },
+    task: { id: string; tbpStopId: string; jobberVisitId: string | null; jobberJobId: string | null },
   ) {
     const dated = task.jobberVisitId;
     const jobId = task.jobberJobId;
@@ -1325,15 +1374,10 @@ export class JobberOutboundWorker {
     // The visit with no day, unless an earlier attempt -- or the office in
     // Jobber, scheduling it since -- already gave the stop one.
     if (!stop.jobberVisitId || stop.jobberVisitId === dated) {
-      const booked = await this.client.request<{
-        visitCreate: JobberUserErrors & { createdVisits?: { id: string }[] | null };
-      }>(organizationId, VISIT_CREATE_MUTATION, {
-        jobId,
-        input: { visits: [{ title: stop.visitTitle, instructions: stop.visitDetails }] },
+      const visitId = await this.makeVisitOnce(organizationId, task.id, jobId, {
+        title: stop.visitTitle,
+        instructions: stop.visitDetails,
       });
-      this.assertNoUserErrors(booked.visitCreate);
-      const visitId = booked.visitCreate.createdVisits?.[0]?.id;
-      if (!visitId) throw new JobberError('Jobber created no visit.', 'JOBBER_VISIT_NOT_CREATED', 502);
       await this.prisma.tbpQuarterPlanStop.update({
         where: { id: task.tbpStopId },
         data: { jobberVisitId: visitId, jobberJobId: jobId },
