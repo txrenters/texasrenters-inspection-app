@@ -166,3 +166,26 @@ export function preferFresher(local: UploadItem | undefined, incoming: UploadIte
   if (local.progress > incoming.progress && incoming.status !== 'COMPLETED') return local;
   return incoming;
 }
+
+/**
+ * What the bin on an unsent recording says before it does anything.
+ *
+ * It used to act on the tap, with a hint that read "Removes this item from the
+ * upload queue". But a recording that leaves the queue is one the launch sweep
+ * takes for sent (`releasedRecordings`): a day after it was filmed its file is
+ * deleted, and nothing puts it back in the queue. So one tap on a walkthrough
+ * still waiting for signal threw the only copy away, under a line on the same
+ * row saying "Saved on this device until the upload finishes" (the project
+ * review, 2026-12-18). The bin now asks, and says what it costs.
+ */
+export function removalWarning(item: Pick<UploadItem, 'roomName' | 'uploadedBytes'>) {
+  const room = item.roomName.trim() || 'This recording';
+  const sent =
+    (item.uploadedBytes ?? 0) > 0 ? 'has only been sent in part' : 'has not been sent to the office yet';
+  return {
+    title: 'Delete this recording?',
+    message: `${room} ${sent}. Removing it deletes the video from this phone and the office never gets it. This cannot be undone.`,
+    keep: 'Keep it',
+    remove: 'Delete recording',
+  };
+}
