@@ -337,13 +337,13 @@ describe('assigning from a suggestion', () => {
     expect(card(/34 Example Ave - Occupied/)).not.toHaveTextContent(/Suggested/);
   });
 
-  it('asks before assigning, says nothing goes to Jobber, and names only the work order to the server', async () => {
+  it('asks before assigning, says Jobber is sent it too, and names only the work order to the server', async () => {
     state.suggestions = [suggestion({})];
     const popup = openRepair();
     expect(popup.getByRole('heading', { name: 'Suggested' })).toBeInTheDocument();
     fireEvent.click(popup.getByRole('button', { name: 'Assign as suggested' }));
     expect(state.assigned).toEqual([]);
-    expect(popup.getByText(/Put Ada Lane on it for Dec 11, 2026\? In this app only: nothing is sent to Jobber\./)).toBeInTheDocument();
+    expect(popup.getByText(/Put Ada Lane on it for Dec 11, 2026\? They are told, and Jobber is sent the day and the technician\./)).toBeInTheDocument();
     fireEvent.click(popup.getByRole('button', { name: 'Assign' }));
     await waitFor(() => expect(state.assigned).toEqual(['repair-1']));
     // The popup is put away once it is done.
@@ -372,7 +372,7 @@ describe('assigning from a suggestion', () => {
     mount();
     fireEvent.click(screen.getByRole('button', { name: 'Assign 2 suggested' }));
     expect(state.assigned).toEqual([]);
-    expect(screen.getByText(/these 2 work orders.*nothing is sent to Jobber/)).toBeInTheDocument();
+    expect(screen.getByText(/these 2 work orders.*Jobber is sent the day and the technician/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Assign all' }));
     await waitFor(() => expect(state.assigned).toEqual(['occupied-1']));
   });

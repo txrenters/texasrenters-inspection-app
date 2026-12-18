@@ -158,6 +158,8 @@ function sync({
   rows = [stored('v-1')],
   current = null as string | null,
   moveFails = null as Error | null,
+  /** Work orders whose day and technician, set here, are still owed to Jobber (2026-12-18). */
+  owed = [] as string[],
 } = {}) {
   const tx = {
     inspection: {
@@ -187,6 +189,7 @@ function sync({
     },
     userProfile: { findMany: jest.fn().mockResolvedValue([MOSES, AMY]) },
     jobberVisitImport: { findMany: jest.fn().mockResolvedValue(rows), updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    jobberOutboundTask: { findMany: jest.fn().mockResolvedValue(owed.map((inspectionId) => ({ inspectionId }))) },
     $transaction: jest.fn((work: (client: typeof tx) => Promise<unknown>) => work(tx)),
   };
   const cacheInvalidation = { publish: jest.fn().mockResolvedValue(undefined) };
@@ -300,6 +303,24 @@ describe('a work order nobody has started, with its job booked in Jobber', () =>
 
     await run();
 
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(tx.auditLog.create).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ assigned: 0, rescheduled: 0, completedFromJobber: 0 });
+    expect(cacheInvalidation.publish).not.toHaveBeenCalled();
+  });
+
+  // The office, 2026-12-18: "everything we do in inspection app it should also go to jobber".
+  it('is left as it was set here while that is still owed to Jobber: Jobber’s older copy does not put it back', async () => {
+    // Jobber's visit still names Moses on Dec 8; here the office has just put somebody else on another day.
+    const { tx, prisma, result, cacheInvalidation, run } = sync({ owed: ['wo-1'] });
+
+    await run();
+
+    expect(prisma.jobberOutboundTask.findMany.mock.calls[0]![0].where).toMatchObject({
+      kind: 'WORK_ORDER_VISIT',
+      status: { in: ['PENDING', 'FAILED'] },
+      inspectionId: { in: ['wo-1'] },
+    });
     expect(prisma.$transaction).not.toHaveBeenCalled();
     expect(tx.auditLog.create).not.toHaveBeenCalled();
     expect(result).toMatchObject({ assigned: 0, rescheduled: 0, completedFromJobber: 0 });

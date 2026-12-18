@@ -11,6 +11,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { isWorkOrderVisit } from '@/components/work-order-dialog';
+import { sentToJobberWords } from '@/lib/jobber-day';
 import { usePermissions } from '@/lib/auth';
 import { formatScheduledDate } from '@/lib/format';
 import { typeTitle, typeTone } from '@/lib/inspection-type-tone';
@@ -204,19 +205,22 @@ export function UnassignedPanel({
     setCardId(null);
     let done = 0;
     let failed = 0;
+    let sent = 0;
     // One at a time: each is its own decision on the server, and one refused does not stop the rest.
     for (const item of ready) {
       try {
-        await assignSuggested.mutateAsync(item.inspectionId);
+        const assigned = await assignSuggested.mutateAsync(item.inspectionId);
         done += 1;
+        if (assigned.sentToJobber) sent += 1;
       } catch {
         failed += 1;
       }
     }
     setBulk('idle');
     const words = `${done} work ${done === 1 ? 'order' : 'orders'} assigned`;
-    if (failed) toast.error(`${words}, ${failed} not`, { description: 'Those are still listed. Nothing was sent to Jobber.' });
-    else toast.success(words, { description: 'In this app only. Nothing was sent to Jobber.' });
+    const jobber = !done ? '' : sent === done ? sentToJobberWords(true) : sent ? `${sent} of them are being sent to Jobber; the others have no Jobber job.` : sentToJobberWords(false);
+    if (failed) toast.error(`${words}, ${failed} not`, { description: `Those are still listed. ${jobber}`.trim() });
+    else toast.success(words, { description: jobber });
   };
 
   return (
@@ -266,7 +270,7 @@ export function UnassignedPanel({
               <p>
                 {bulk === 'running'
                   ? 'Assigning…'
-                  : `Put the suggested technician on ${ready.length === 1 ? 'this work order' : `these ${ready.length} work orders`}, on the day suggested? In this app only: nothing is sent to Jobber.`}
+                  : `Put the suggested technician on ${ready.length === 1 ? 'this work order' : `these ${ready.length} work orders`}, on the day suggested? Each technician is told, and Jobber is sent the day and the technician.`}
               </p>
               {bulk === 'asking' ? (
                 <div className="mt-1.5 flex gap-1.5">

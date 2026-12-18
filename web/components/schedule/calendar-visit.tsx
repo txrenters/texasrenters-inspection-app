@@ -2,6 +2,7 @@
 
 import type { JobberDayRow } from '@texasrenters/shared';
 import { CheckIcon, SirenIcon } from 'lucide-react';
+import { toast } from 'sonner';
 import Link from 'next/link';
 import { useRef, useState, type CSSProperties } from 'react';
 
@@ -12,6 +13,7 @@ import { businessTimeOfDay } from '@/lib/clock';
 import { formatScheduledDate, humanize } from '@/lib/format';
 import { typeTitle, typeTone } from '@/lib/inspection-type-tone';
 import { JOBBER_DAY_LABEL, isOneSided, jobberDayTone } from '@/lib/jobber-day';
+import { useSendWorkOrderToJobber } from '@/lib/queries';
 import { statusGroup, visitName, visitStart, weekdayOf } from '@/lib/schedule-calendar';
 import { useHoverStore } from '@/lib/schedule-hover';
 import { cn } from '@/lib/utils';
@@ -336,6 +338,7 @@ export function CalendarVisit({
               <Link href={`/jobs/${row.job.id}`}>Open job</Link>
             </Button>
           ) : null}
+          {row.inspectionId && row.canSendToJobber ? <SendToJobber inspectionId={row.inspectionId} /> : null}
           {row.inspectionId ? (
             <Button asChild size="sm">
               <Link href={`/inspections/${row.inspectionId}`}>Open inspection</Link>
@@ -368,3 +371,30 @@ export function CalendarVisit({
   );
 }
 
+
+/**
+ * "Send to Jobber" on a work order with a technician and a day here and no
+ * visit in Jobber (the office, 2026-12-18: "not booked in jobber should be not
+ * like that because we are syncingn unless there is an sync error"): one
+ * assigned while assignments stayed in this app, or one Jobber refused. A
+ * press queues it; the card then says it is on its way.
+ */
+function SendToJobber({ inspectionId }: { inspectionId: string }) {
+  const send = useSendWorkOrderToJobber();
+  return (
+    <Button
+      disabled={send.isPending}
+      onClick={() =>
+        send.mutate(inspectionId, {
+          onSuccess: () => toast.success('Being sent to Jobber', { description: 'Its Jobber job gets this day and technician in a moment.' }),
+          onError: (error) => toast.error(error instanceof Error ? error.message : 'It could not be sent to Jobber.'),
+        })
+      }
+      size="sm"
+      type="button"
+      variant="outline"
+    >
+      {send.isPending ? 'Sending…' : 'Send to Jobber'}
+    </Button>
+  );
+}

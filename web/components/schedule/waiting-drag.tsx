@@ -14,6 +14,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
+import { sentToJobberWords } from '@/lib/jobber-day';
 import { api } from '@/lib/api';
 import { usePermissions } from '@/lib/auth';
 import { businessToday } from '@/lib/clock';
@@ -31,8 +32,8 @@ import { formatDay } from '@/lib/format';
  *
  * A drop assigns nothing by itself: it asks first, as "Assign as suggested"
  * does, because the technician is told the moment it is done. Then it is one
- * request, to this app only -- nothing is sent to Jobber, and no AI or map
- * provider is asked anything.
+ * request to this app, which queues the day and the technician for Jobber
+ * (2026-12-18) -- no AI or map provider is asked anything.
  *
  * Only for somebody who may assign. A work order not approved yet is dragged
  * as any other (the office, 2026-12-16: "doesnt matter if approve or not"):
@@ -205,8 +206,8 @@ export function WaitingDragProvider({ children }: { children: ReactNode }) {
                 Put {asking.person.name} on it for {formatDay(asking.date, 'long')}?
               </AlertDialogTitle>
               <AlertDialogDescription>
-                {asking.work.title}. {asking.person.name} is told, as for any assignment. In this app only: nothing is sent to
-                Jobber.
+                {asking.work.title}. {asking.person.name} is told, as for any assignment, and Jobber is sent the day and
+                the technician.
                 {asking.work.unapproved ? ' This work order is not approved yet, and putting somebody on it does not approve it.' : ''}
                 {differs ? ` The matcher suggested ${differs.technician.name} on ${formatDay(differs.date, 'long')}.` : ''}
               </AlertDialogDescription>
@@ -223,7 +224,7 @@ export function WaitingDragProvider({ children }: { children: ReactNode }) {
                     {
                       onSuccess: (done) =>
                         toast.success(`${done.technician.name} is on it for ${formatDay(done.date, 'long')}`, {
-                          description: 'In this app only. Nothing was sent to Jobber.',
+                          description: sentToJobberWords(done.sentToJobber),
                         }),
                       onError: (error) =>
                         toast.error(error instanceof Error ? error.message : 'It could not be put on the schedule.', {

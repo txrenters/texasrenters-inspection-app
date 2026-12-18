@@ -20,7 +20,8 @@ export interface DayRead {
 export type PreviousMismatch = Pick<JobberMismatch, 'key' | 'state' | 'since'>;
 
 function mismatchOf(row: JobberDayRow, date: string): Omit<JobberMismatch, 'since'> | null {
-  if (row.state === 'MATCHES') return null;
+  // On its way to Jobber is not a difference between the two: nothing is asked of anybody.
+  if (row.state === 'MATCHES' || row.state === 'SENDING_TO_JOBBER') return null;
   return {
     key: row.key,
     date,

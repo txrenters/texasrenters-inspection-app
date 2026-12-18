@@ -3611,6 +3611,12 @@ enum JobberOutboundKind {
   /// so nobody in Jobber books what the completion note said "needs to be
   /// rescheduled". Carries the request, not the inspection.
   RESCHEDULE_DISMISSED_NOTE
+  /// A work order given a technician and a day here (2026-12-18): the visit of
+  /// its Jobber job -- the one the maintenance app made -- is put on that day
+  /// with that person, or made when the job has none still to do. Re-armed when
+  /// the day or the technician changes here again; the worker reads the work
+  /// order when it sends. `jobberVisitId` is the visit it used, once it has.
+  WORK_ORDER_VISIT
 }
 
 enum JobberOutboundStatus {

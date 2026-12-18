@@ -29,6 +29,14 @@ import { getJobberConfig } from '../../integrations/jobber/jobber.config';
 import { JobberError } from '../../integrations/jobber/jobber.errors';
 import { JOB_TITLE_QUERY, jobEditMutation } from '../../integrations/jobber/jobber.job-title';
 import { VISIT_EDIT_KINDS } from '../../integrations/jobber/jobber.outbound';
+import { guardAllows } from '../../integrations/jobber/schedule-jobber-job.service';
+import {
+  WORK_ORDER_GUARDED,
+  WORK_ORDER_JOB_VISITS_QUERY,
+  visitForWorkOrder,
+  workOrderSendOff,
+  type JobVisitNode,
+} from '../../integrations/jobber/work-order-visit-push';
 import { rescheduleDismissedNote, rescheduleRequestedNote } from '../../integrations/jobber/jobber.reschedule-note';
 import { jobberServicesNote } from '../../integrations/jobber/jobber.services-note';
 import { settleRescheduleRequests } from '../../common/reschedule-requests';
@@ -61,6 +69,10 @@ const PERMANENT_FAILURES = new Set([
   // Jobber's schema has no rename of a job this app can send: asking again changes nothing.
   'JOBBER_JOB_EDIT_UNAVAILABLE',
   'JOBBER_NOTE_UNSENDABLE',
+  // The live test names who may be sent; a retry would be refused the same.
+  'JOBBER_SCHEDULE_EDITS_GUARDED',
+  'JOBBER_WORK_ORDER_JOB_GONE',
+  'JOBBER_WORK_ORDER_NO_JOB',
   'JOBBER_TBP_ZONE_NOT_IN_PACKAGE',
 ]);
 
@@ -327,6 +339,8 @@ export class JobberOutboundWorker {
         ? []
         : [JobberOutboundKind.TBP_VISIT_CREATE, JobberOutboundKind.TBP_JOB_UNSCHEDULED]),
       ...(this.config.bookingEnabled ? [] : [JobberOutboundKind.VISIT_CREATE]),
+      // A work order's day and technician: the Schedule's own switches, as a job sent from it.
+      ...(workOrderSendOff(this.config) ? [JobberOutboundKind.WORK_ORDER_VISIT] : []),
       ...(this.config.pushEditsEnabled ? [] : VISIT_EDIT_KINDS),
       // A reschedule request's notes are the console writing to a visit's job,
       // like its edits: they wait for the same switch.
@@ -387,6 +401,7 @@ export class JobberOutboundWorker {
     if (task.kind === JobberOutboundKind.TBP_VISIT_CREATE)
       return this.bookVisit(organizationId, task.id, inspectionId);
     if (task.kind === JobberOutboundKind.VISIT_CREATE) return this.bookInspectionVisit(organizationId, inspectionTask);
+    if (task.kind === JobberOutboundKind.WORK_ORDER_VISIT) return this.pushWorkOrderVisit(organizationId, inspectionTask);
     if (task.kind === JobberOutboundKind.VISIT_RESCHEDULE) return this.pushSchedule(organizationId, inspectionTask);
     if (task.kind === JobberOutboundKind.VISIT_ASSIGN) return this.pushAssignment(organizationId, inspectionTask);
     if (task.kind === JobberOutboundKind.VISIT_EDIT) return this.pushVisitText(organizationId, inspectionTask);
@@ -1047,6 +1062,132 @@ export class JobberOutboundWorker {
       { visitId, input: { assignedUserIds: jobberUserId ? [jobberUserId] : [] } },
     );
     this.assertNoUserErrors(response.visitEditAssignedUsers);
+  }
+
+  /**
+   * Puts a work order's day and technician on its Jobber job's visit
+   * (2026-12-18; see `work-order-visit-push.ts`).
+   *
+   * The job is read from Jobber first: the visit to use is most often the one
+   * with no day, which the sync never stores. A visit still to do is moved to
+   * the day and given the person; a job with none gets a visit. The visit used
+   * is written on the task the moment it is known, so a retry after a failure
+   * half way edits that visit and never makes a second.
+   *
+   * Nobody is put on it when Jobber has no user with the technician's email --
+   * the day still goes -- as for any assignment sent from here. While the live
+   * test names people, only their work is sent; anything else is refused with
+   * the reason, for the card.
+   *
+   * A work order finished or cancelled since it was queued is owed nothing.
+   *
+   * Calls to Jobber a send: one read, then two edits or one create. Not a
+   * billed provider. Nobody is notified by Jobber: this app told the
+   * technician when they were assigned.
+   */
+  private async pushWorkOrderVisit(
+    organizationId: string,
+    task: { id: string; inspectionId: string; jobberVisitId: string | null; jobberJobId: string | null; createdById: string | null },
+  ) {
+    const order = await this.prisma.inspection.findFirst({
+      where: { id: task.inspectionId, organizationId },
+      select: {
+        source: true,
+        status: true,
+        scheduledAt: true,
+        scheduledStartAt: true,
+        scheduledEndAt: true,
+        jobberJobId: true,
+        assignments: { where: { isCurrent: true }, select: { technician: { select: { email: true } } } },
+      },
+    });
+    if (!order)
+      throw new JobberError('The work order this is for no longer exists.', 'JOBBER_EDIT_INSPECTION_MISSING', 404);
+    if (
+      order.source !== InspectionSource.WORK_ORDER ||
+      order.status === InspectionStatus.CANCELLED ||
+      DONE_INSPECTION_STATUSES.includes(order.status)
+    )
+      return;
+    const jobId = order.jobberJobId ?? task.jobberJobId;
+    if (!jobId) throw new JobberError('This work order has no Jobber job to book on.', 'JOBBER_WORK_ORDER_NO_JOB', 422);
+
+    const technician = order.assignments[0]?.technician ?? null;
+    const jobberUserId = technician ? await jobberUserIdForEmail(this.prisma, organizationId, technician.email) : null;
+    if (!guardAllows(this.config.scheduleEditsLiveOnly, technician ? { jobberUserId, email: technician.email } : null))
+      throw new JobberError(WORK_ORDER_GUARDED, 'JOBBER_SCHEDULE_EDITS_GUARDED', 409);
+
+    const read = await this.client.request<{
+      job?: { title?: string | null; visits?: { nodes?: JobVisitNode[] | null } | null } | null;
+    }>(organizationId, WORK_ORDER_JOB_VISITS_QUERY, { id: jobId });
+    if (!read.job)
+      throw new JobberError("Jobber no longer has this work order's job.", 'JOBBER_WORK_ORDER_JOB_GONE', 404);
+
+    const day = order.scheduledAt.toISOString().slice(0, 10);
+    const timed = Boolean(order.scheduledStartAt && order.scheduledEndAt);
+    const at = (instant: Date | null) =>
+      timed && instant
+        ? { date: businessDate(instant), time: businessClockTime(instant), timezone: VISIT_TIMEZONE }
+        : { date: day, timezone: VISIT_TIMEZONE };
+    const refusedBy = (payload: JobberUserErrors | null | undefined) => {
+      const said = payload?.userErrors?.[0]?.message;
+      if (said) throw new JobberError(`Jobber refused it: ${said.slice(0, 200)}`, 'JOBBER_USER_ERROR', 422);
+    };
+
+    const visit = visitForWorkOrder(read.job.visits?.nodes ?? [], task.jobberVisitId);
+    let visitId = visit?.id ?? null;
+    if (visitId) {
+      // Written first: whatever fails after, the next try is about this visit.
+      if (visitId !== task.jobberVisitId)
+        await this.prisma.jobberOutboundTask.update({ where: { id: task.id }, data: { jobberVisitId: visitId, jobberJobId: jobId } });
+      const moved = await this.client.request<{ visitEditSchedule: JobberUserErrors }>(
+        organizationId,
+        VISIT_EDIT_SCHEDULE_MUTATION,
+        { id: visitId, input: { startAt: at(order.scheduledStartAt), endAt: at(order.scheduledEndAt) } },
+      );
+      refusedBy(moved.visitEditSchedule);
+      const assigned = await this.client.request<{ visitEditAssignedUsers: JobberUserErrors }>(
+        organizationId,
+        VISIT_EDIT_ASSIGNED_USERS_MUTATION,
+        { visitId, input: { assignedUserIds: jobberUserId ? [jobberUserId] : [] } },
+      );
+      refusedBy(assigned.visitEditAssignedUsers);
+    } else {
+      const made = await this.client.request<{
+        visitCreate: JobberUserErrors & { createdVisits?: { id: string }[] | null };
+      }>(organizationId, VISIT_CREATE_MUTATION, {
+        jobId,
+        input: {
+          visits: [
+            {
+              // The job's own title, as a visit the office adds in Jobber is named.
+              title: read.job.title?.trim() || 'Maintenance work order',
+              schedule: {
+                startAt: at(order.scheduledStartAt),
+                endAt: at(order.scheduledEndAt),
+                notifyTeam: false,
+                ...(jobberUserId ? { teamMemberIdsToAssign: [jobberUserId] } : {}),
+              },
+            },
+          ],
+        },
+      });
+      refusedBy(made.visitCreate);
+      visitId = made.visitCreate.createdVisits?.[0]?.id ?? null;
+      if (!visitId) throw new JobberError('Jobber made no visit.', 'JOBBER_VISIT_NOT_CREATED', 502);
+      await this.prisma.jobberOutboundTask.update({ where: { id: task.id }, data: { jobberVisitId: visitId, jobberJobId: jobId } });
+    }
+
+    await this.prisma.auditLog.create({
+      data: {
+        organizationId,
+        actorUserId: task.createdById,
+        action: 'WORK_ORDER_SENT_TO_JOBBER',
+        entityType: 'Inspection',
+        entityId: task.inspectionId,
+        metadata: { jobberJobId: jobId, jobberVisitId: visitId, madeVisit: !visit, scheduledOn: day, jobberUserId },
+      },
+    });
   }
 
   /** Writes the inspection's visit title and Details onto the visit. */

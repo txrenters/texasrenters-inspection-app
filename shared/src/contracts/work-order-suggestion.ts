@@ -60,15 +60,17 @@ export interface WorkOrderSuggestion {
 
 /**
  * What pressing Assign on a suggestion did (2026-12-10): the work order now
- * has that technician on that day, in this app. `sentToJobber` is always
- * false for now -- the office asked that the assignment not go to Jobber yet.
+ * has that technician on that day, in this app. `sentToJobber` says whether
+ * its Jobber job's visit was queued for the same day and person (2026-12-18:
+ * "everything we do in inspection app it should also go to jobber"); false
+ * where the work order has no Jobber job, or sending is switched off.
  */
 export interface WorkOrderSuggestionAssigned {
   inspectionId: string;
   technician: { id: string; name: string };
   /** The Texas day it was put on, `YYYY-MM-DD`. */
   date: string;
-  sentToJobber: false;
+  sentToJobber: boolean;
 }
 
 export interface WorkOrderSuggestionList {
