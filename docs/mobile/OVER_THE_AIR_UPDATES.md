@@ -11,6 +11,51 @@ npm run update --workspace @texasrenters/mobile -- --message "what changed"
 That publishes the current JavaScript bundle to the `production` channel. Apps
 pick it up on next launch.
 
+## Try it on one phone first: the `ota-test` channel
+
+An update to `production` reaches every technician at their next launch. The
+`ota-test` channel reaches only the phones that carry the test build, so a
+change is seen on one phone before it is seen on all of them. It is the same
+arrangement the TEXRA agent app uses.
+
+The test build is the production app in every respect but its channel: the
+`otatest` profile in `eas.json` extends `production-apk`, so it has the same
+package, the same runtime and the same server. **There is no test server.** It
+signs in to the live API with a real account, and an inspection recorded on it
+is a real inspection. Android only: an iPhone has no test channel, and gets the
+change with everyone else.
+
+One time, for each tester's phone:
+
+```bash
+npm run build:ota-test --workspace @texasrenters/mobile
+```
+
+Install the APK it links to over the app already on the phone. The package is
+the same, so it replaces the store app and keeps its sign-in.
+
+Then, for every change to the phone app:
+
+1. Publish the branch to the test channel:
+   `npm run update:ota-test --workspace @texasrenters/mobile -- --message "what changed"`
+2. The tester opens the app twice (the first launch downloads, the second runs
+   it) and tries the change.
+3. On their word, merge, then publish to `production` with the command at the
+   top of this page.
+
+Three limits to keep in mind:
+
+- A change the phone needs from the server is not held back by this. The server
+  goes live with its release, so it has to be released first and has to keep
+  working for the app the technicians still run.
+- The test build stays on its runtime like any other. When `runtimeVersion`
+  changes, build `otatest` again.
+- A phone with the test build takes no `production` updates. It sees what was
+  last published to `ota-test`, so publish there whenever `production` moves.
+
+`npm run update:check:ota-test --workspace @texasrenters/mobile` lists what the
+test channel holds.
+
 ## What an update can and cannot carry
 
 An update ships the JavaScript bundle and assets. It cannot ship native code,
