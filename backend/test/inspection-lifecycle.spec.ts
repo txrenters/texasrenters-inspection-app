@@ -686,10 +686,21 @@ describe('evidence behind a finalized inspection survives a reopen', () => {
         findFirst: jest.fn().mockResolvedValue({
           id: 'photo-1',
           storageKey: 'k',
-          inspectionArea: { inspection: { status, finalizedAt } },
+          inspectionId: 'inspection-1',
+          inspectionAreaId: 'area-1',
+          captureType: 'AREA_OVERVIEW',
+          capturedAt: new Date('2026-07-30T15:00:00.000Z'),
+          sha256: null,
+          findingId: null,
+          checklistItemId: null,
+          metadata: null,
+          inspectionArea: { inspection: { status, finalizedAt }, propertyArea: { name: 'Kitchen' } },
         }),
         delete: jest.fn().mockResolvedValue({}),
       },
+      // A deletion is written down in the same transaction it happens in.
+      auditLog: { create: jest.fn().mockResolvedValue({}) },
+      $transaction: jest.fn((work: unknown[]) => Promise.all(work)),
     };
   }
 

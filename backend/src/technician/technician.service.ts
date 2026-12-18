@@ -3400,6 +3400,7 @@ export class TechnicianService {
             select: {
               organizationId: true,
               propertyId: true,
+              finalizedAt: true,
               propertywareBuilding: { select: { addressLine1: true } },
             },
           },
@@ -3472,6 +3473,14 @@ export class TechnicianService {
         await this.mediaStorage.delete(storageKey).catch(() => undefined);
         throw error;
       }
+      if (area.inspection.finalizedAt)
+        await this.noteLateEvidence(user, 'VIDEO_ARRIVED_AFTER_FINALIZING', area.inspectionId, {
+          inspectionMediaId: record.id,
+          inspectionAreaId: area.id,
+          areaName: area.propertyArea?.name ?? null,
+          label: record.label,
+          finalizedAt: area.inspection.finalizedAt.toISOString(),
+        });
       // Transcribe/analyze independently; the area's completion is unaffected.
       this.mediaProcessing.queue(record.id, user.organizationId);
       this.notifyInspectionChanged(user, area.inspectionId);
@@ -3516,7 +3525,7 @@ export class TechnicianService {
           propertyAreaId: true,
           // Decides where a tagged checklist item is stored, below; and no
           // photograph of it can have been taken before it existed.
-          inspection: { select: { inspectionType: true, createdAt: true } },
+          inspection: { select: { inspectionType: true, createdAt: true, finalizedAt: true } },
           // A job's service area holds photographs its checklist points at.
           propertyArea: { select: { name: true } },
         },
@@ -3651,10 +3660,57 @@ export class TechnicianService {
         }
         throw error;
       }
+      if (area.inspection.finalizedAt)
+        await this.noteLateEvidence(user, 'PHOTO_ARRIVED_AFTER_FINALIZING', area.inspectionId, {
+          inspectionPhotoId: id,
+          inspectionAreaId: area.id,
+          areaName: area.propertyArea?.name ?? null,
+          captureType: dto.captureType,
+          sha256,
+          capturedAt: captureTime.capturedAt.toISOString(),
+          finalizedAt: area.inspection.finalizedAt.toISOString(),
+        });
       await attachToChecklist();
       return this.mapPhoto(record);
     } finally {
       if (file) await rm(file.path, { force: true }).catch(() => undefined);
+    }
+  }
+
+  /**
+   * Evidence that reached a finalized inspection, written where the office
+   * reads what happened to it (the project review, 2026-12-18).
+   *
+   * It is never refused: a photograph taken on the visit and still queued on
+   * the phone when the office finalized is evidence of that visit, and
+   * refusing it strands it on the handset. But it used to join a closed
+   * report -- one that may already have been shared -- with nothing anywhere
+   * saying it had not been there when the report was signed off. Now the
+   * inspection's Recent activity says so, with the area and, for a
+   * photograph, the fingerprint of the file as it arrived.
+   *
+   * Best effort, after the evidence is stored: a note that cannot be written
+   * is logged, and never the reason a photograph is lost.
+   */
+  private async noteLateEvidence(
+    user: AuthenticatedUser,
+    action: 'PHOTO_ARRIVED_AFTER_FINALIZING' | 'VIDEO_ARRIVED_AFTER_FINALIZING',
+    inspectionId: string,
+    metadata: Prisma.InputJsonObject,
+  ) {
+    try {
+      await this.prisma.auditLog.create({
+        data: {
+          organizationId: user.organizationId,
+          actorUserId: user.id,
+          action,
+          entityType: 'Inspection',
+          entityId: inspectionId,
+          metadata: { ...metadata, afterFinalization: true },
+        },
+      });
+    } catch (error) {
+      this.logger.error({ event: 'late_evidence_note_failed', action, inspectionId, error: error instanceof Error ? error.message : String(error) });
     }
   }
 
@@ -3752,8 +3808,19 @@ export class TechnicianService {
       select: {
         id: true,
         storageKey: true,
+        inspectionId: true,
+        inspectionAreaId: true,
+        captureType: true,
+        capturedAt: true,
+        sha256: true,
+        findingId: true,
+        checklistItemId: true,
+        metadata: true,
         inspectionArea: {
-          select: { inspection: { select: { status: true, finalizedAt: true } } },
+          select: {
+            inspection: { select: { status: true, finalizedAt: true } },
+            propertyArea: { select: { name: true } },
+          },
         },
       },
     });
@@ -3776,7 +3843,37 @@ export class TechnicianService {
         'INSPECTION_FINALIZED',
         'Photos cannot be deleted after the inspection is finalized.',
       );
-    await this.prisma.inspectionPhoto.delete({ where: { id: photoId } });
+    // The row and its file are gone for good after this, so what was deleted,
+    // by whom and from which area is written down with it -- in one
+    // transaction: there is no deletion without its record (the project
+    // review, 2026-12-18: evidence could be removed with no trace at all).
+    const source =
+      photo.metadata && typeof photo.metadata === 'object' && !Array.isArray(photo.metadata)
+        ? photo.metadata.captureSource
+        : undefined;
+    await this.prisma.$transaction([
+      this.prisma.inspectionPhoto.delete({ where: { id: photoId } }),
+      this.prisma.auditLog.create({
+        data: {
+          organizationId: user.organizationId,
+          actorUserId: user.id,
+          action: 'PHOTO_DELETED_BY_TECHNICIAN',
+          entityType: 'Inspection',
+          entityId: photo.inspectionId,
+          metadata: {
+            inspectionPhotoId: photo.id,
+            inspectionAreaId: photo.inspectionAreaId,
+            areaName: photo.inspectionArea.propertyArea?.name ?? null,
+            captureType: photo.captureType,
+            capturedAt: photo.capturedAt.toISOString(),
+            sha256: photo.sha256,
+            findingId: photo.findingId,
+            checklistItemId: photo.checklistItemId,
+            captureSource: typeof source === 'string' ? source : null,
+          },
+        },
+      }),
+    ]);
     await this.mediaStorage.delete(photo.storageKey).catch(() => undefined);
     return { deleted: true };
   }
