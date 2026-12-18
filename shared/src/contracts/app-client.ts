@@ -153,6 +153,105 @@ export function foundAddress(typed: string, matched: string): FoundAddress | nul
   return { street1: own.startsWith(`${number} `) ? own : titleCase(street), city: titleCase(city), state, postalCode, matched };
 }
 
+/**
+ * One line of the list under the Address box (the office, 2026-12-18, with
+ * "1111" typed: "can you add suggestion in buttom"): an address OpenStreetMap
+ * holds, written as Jobber and the post write one in Houston -- "1111
+ * Westheimer Rd", "TX" -- so a place picked from it reads as the same place
+ * does in Jobber and Propertyware. `name` is the store's, where it is one.
+ */
+export interface AddressSuggestion {
+  name: string | null;
+  street1: string;
+  city: string;
+  state: string;
+  /** Empty where OpenStreetMap has none: it is typed. */
+  postalCode: string;
+}
+
+/**
+ * Whether what is typed is worth asking about: three characters, a letter
+ * among them. A house number alone ("1111") names thousands of houses and
+ * OpenStreetMap answers it with county roads.
+ */
+export const worthSuggesting = (typed: string) => {
+  const line = typed.replace(/\s+/g, ' ').trim();
+  return line.length >= 3 && /[a-z]/i.test(line);
+};
+
+/** The post's short street endings, for the words OpenStreetMap spells out. */
+const STREET_ENDINGS: Record<string, string> = {
+  avenue: 'Ave',
+  boulevard: 'Blvd',
+  circle: 'Cir',
+  court: 'Ct',
+  drive: 'Dr',
+  expressway: 'Expy',
+  freeway: 'Fwy',
+  highway: 'Hwy',
+  lane: 'Ln',
+  parkway: 'Pkwy',
+  place: 'Pl',
+  road: 'Rd',
+  square: 'Sq',
+  street: 'St',
+  terrace: 'Ter',
+  trail: 'Trl',
+};
+const DIRECTIONS: Record<string, string> = { north: 'N', south: 'S', east: 'E', west: 'W' };
+
+/**
+ * "North Main Avenue" as "N Main Ave", "Main Street West" as "Main St W". A
+ * direction is shortened only where a name stands beside it: "North Street"
+ * is a street called North, and stays.
+ */
+export function shortStreet(street: string): string {
+  const words = street.replace(/\s+/g, ' ').trim().split(' ');
+  const last = words.length - 1;
+  const after = last >= 2 ? DIRECTIONS[words[last]!.toLowerCase()] : undefined;
+  if (after) words[last] = after;
+  const ending = after ? last - 1 : last;
+  const short = ending >= 1 ? STREET_ENDINGS[words[ending]!.toLowerCase()] : undefined;
+  if (short) words[ending] = short;
+  const before = ending >= 2 ? DIRECTIONS[words[0]!.toLowerCase()] : undefined;
+  if (before) words[0] = before;
+  return words.join(' ');
+}
+
+const text = (value: unknown) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, 120) : '');
+
+/**
+ * Reads Photon's answer (OpenStreetMap, GeoJSON) without trusting any of it.
+ * Kept: a place in Texas with a house number, a street and a city -- what the
+ * form needs to be whole -- once each, five at most.
+ */
+export function addressSuggestions(body: unknown): AddressSuggestion[] {
+  const features = (body as { features?: unknown } | null)?.features;
+  if (!Array.isArray(features)) return [];
+  const seen = new Set<string>();
+  const kept: AddressSuggestion[] = [];
+  for (const feature of features) {
+    const place = (feature as { properties?: Record<string, unknown> } | null)?.properties;
+    if (!place || typeof place !== 'object') continue;
+    const [number, street, city] = [text(place.housenumber), text(place.street), text(place.city)];
+    if (!number || !street || !city || text(place.countrycode).toUpperCase() !== 'US' || text(place.state) !== 'Texas') continue;
+    const zip = text(place.postcode);
+    const suggestion = {
+      name: text(place.name) || null,
+      street1: `${number} ${shortStreet(street)}`,
+      city,
+      state: 'TX',
+      postalCode: /^\d{5}$/.test(zip) ? zip : '',
+    };
+    const key = `${suggestion.name ?? ''}|${suggestion.street1}|${suggestion.city}`.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    kept.push(suggestion);
+    if (kept.length === 5) break;
+  }
+  return kept;
+}
+
 /** Another address for a client already here. */
 export const newClientAddressSchema = z.object({ requestKey: z.string().uuid(), address: clientAddressSchema });
 export type NewClientAddressInput = z.input<typeof newClientAddressSchema>;

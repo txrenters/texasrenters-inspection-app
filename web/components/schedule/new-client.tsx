@@ -2,6 +2,7 @@
 
 import {
   CLIENT_TITLES,
+  type AddressSuggestion,
   type AdminProperty,
   type AppClientSummary,
   type ClientAddressInput,
@@ -18,7 +19,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { useAddClientAddress, useAddClientToAddress, useClients, useCreateClient, useFindAddress } from '@/lib/clients';
+import { useAddClientAddress, useAddClientToAddress, useAddressSuggestions, useClients, useCreateClient, useFindAddress } from '@/lib/clients';
 import { useDebouncedValue } from '@/lib/use-debounced-value';
 
 /**
@@ -27,9 +28,11 @@ import { useDebouncedValue } from '@/lib/use-debounced-value';
  * jobber works?"), address first: "it is like finding a address first, then
  * there is address and without client, then we can add client".
  *
- * The window opens on the address. "Find" reads one typed on a single line
- * into its street, city, state and ZIP with the free Census geocoder -- once
- * a press, never while typing -- and what it found is shown to be checked. A
+ * The window opens on the address. As it is typed, places OpenStreetMap holds
+ * are listed under the box to pick from (the office, 2026-12-18: "can you add
+ * suggestion in buttom"). "Find" reads one typed on a single line into its
+ * street, city, state and ZIP with the free Census geocoder, once a press, and
+ * what it found is shown to be checked. A
  * client's details are optional: with none the address is saved by itself,
  * and "+ Add client" gives it one later.
  *
@@ -45,6 +48,10 @@ const COUNTRIES = ['United States', 'Canada', 'Mexico'];
 /** Radix's Select has no empty value: this one stands for Jobber's "No title". */
 const NO_TITLE = 'none';
 const HEADING = 'text-heading mb-1 text-sm font-semibold';
+/** How long typing rests before the list under the Address box is asked for. */
+const SUGGEST_AFTER_MS = 350;
+/** A suggestion on one line, as Jobber writes an address. */
+const oneLine = (place: AddressSuggestion) => `${place.street1}, ${place.city}, ${place.state} ${place.postalCode}`.trim();
 
 /** The place as the Schedule's window holds a property it has chosen. */
 const asProperty = (made: CreatedClientProperty): AdminProperty => made.property;
@@ -159,18 +166,34 @@ function SelectClient({ onBack, onChosen }: { onBack: () => void; onChosen: (cli
 }
 
 /**
- * "Find": the address typed on one line, read into the fields below it. One
- * request a press, to this app, which asks the free Census geocoder. Street 2
- * and the country are left as they are: Census knows neither a suite nor one.
+ * The Address box. Two ways to fill the fields below it:
+ *
+ * The list under it, as it is typed -- places OpenStreetMap holds, asked of
+ * this app once typing has paused and only for words worth asking about. One
+ * is picked with the pointer, or the arrow keys and Enter. Nothing is listed
+ * for what the window opened with or for a line a pick just wrote, until it
+ * is changed.
+ *
+ * "Find": the address typed on one line, read into the fields. One request a
+ * press, to this app, which asks the free Census geocoder. Street 2 and the
+ * country are left as they are: neither service knows a suite.
  */
 function FindAddress({ typed, onFound }: { typed: string; onFound: (found: Pick<Address, 'street1' | 'city' | 'state' | 'postalCode'>) => void }) {
   const find = useFindAddress();
   const [line, setLine] = useState(typed);
   const [said_, setSaid] = useState<{ tone: 'found' | 'none'; words: string } | null>(null);
+  /** The line nothing is suggested for. */
+  const [quiet, setQuiet] = useState(typed);
+  const [at, setAt] = useState(-1);
+  const paused = useDebouncedValue(line, SUGGEST_AFTER_MS);
+  const suggested = useAddressSuggestions(line === quiet || paused === quiet ? '' : paused);
+  const offered = line === quiet || paused === quiet ? [] : (suggested.data?.suggestions ?? []);
+  const active = at < offered.length ? at : -1;
   const look = () => {
     const asked = line.trim();
     if (asked.length < 6 || find.isPending) return;
     setSaid(null);
+    setQuiet(line);
     find.mutate(asked, {
       onSuccess: ({ found }) => {
         if (!found) {
@@ -183,19 +206,41 @@ function FindAddress({ typed, onFound }: { typed: string; onFound: (found: Pick<
       onError: (error) => setSaid({ tone: 'none', words: error.message }),
     });
   };
+  const pick = (suggestion: AddressSuggestion) => {
+    const written = oneLine(suggestion);
+    onFound({ street1: suggestion.street1, city: suggestion.city, state: suggestion.state, postalCode: suggestion.postalCode });
+    setLine(written);
+    setQuiet(written);
+    setAt(-1);
+    setSaid({
+      tone: 'found',
+      words: suggestion.postalCode ? 'Filled in below. Check it is the right one before saving.' : 'Filled in below, without a ZIP code: type it, and check the address before saving.',
+    });
+  };
   return (
     <div className="space-y-1">
-      <div className="flex gap-2">
+      <div className="relative flex gap-2">
         <Input
           aria-label="Find an address"
           autoComplete="off"
           autoFocus
-          onChange={(event) => setLine(event.target.value)}
+          onChange={(event) => {
+            setLine(event.target.value);
+            setAt(-1);
+          }}
           onKeyDown={(event) => {
-            // Enter looks the address up; it does not save the form around it.
+            if (offered.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+              event.preventDefault();
+              const step = event.key === 'ArrowDown' ? 1 : -1;
+              setAt(active < 0 ? (step > 0 ? 0 : offered.length - 1) : (active + step + offered.length) % offered.length);
+              return;
+            }
+            // Enter takes the suggestion the arrows are on, else looks the address up; it does not save the form around it.
             if (event.key !== 'Enter') return;
             event.preventDefault();
-            look();
+            const chosen = offered[active];
+            if (chosen) pick(chosen);
+            else look();
           }}
           placeholder="Type the address: number, street, and city or ZIP"
           value={line}
@@ -204,6 +249,29 @@ function FindAddress({ typed, onFound }: { typed: string; onFound: (found: Pick<
           <SearchIcon aria-hidden />
           {find.isPending ? 'Finding…' : 'Find'}
         </Button>
+        {offered.length ? (
+          <div className="bg-popover text-popover-foreground border-border absolute top-full right-0 left-0 z-50 mt-1 rounded-md border py-1 text-sm shadow-md">
+            <ul aria-label="Suggested addresses">
+              {offered.map((suggestion, index) => (
+                <li key={`${suggestion.name ?? ''}|${oneLine(suggestion)}`}>
+                  <button
+                    aria-current={index === active ? 'true' : undefined}
+                    className={`hover:bg-accent block w-full px-3 py-1.5 text-left ${index === active ? 'bg-accent' : ''}`}
+                    // The box keeps the caret: a press here is a pick, not a move away from it.
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => pick(suggestion)}
+                    type="button"
+                  >
+                    {suggestion.name ? <span className="text-heading block font-medium">{suggestion.name}</span> : null}
+                    <span className={suggestion.name ? 'text-muted-foreground block text-xs' : 'block'}>{oneLine(suggestion)}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            {/* A condition of using the data, as the map's own credit is. */}
+            <p className="text-muted-foreground px-3 pt-1 text-[11px]">© OpenStreetMap contributors</p>
+          </div>
+        ) : null}
       </div>
       {said_ ? (
         <p className={said_.tone === 'found' ? 'text-muted-foreground text-xs' : 'text-destructive text-xs'} role="status">

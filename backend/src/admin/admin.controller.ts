@@ -316,6 +316,16 @@ export class AdminController {
       throw new ApplicationError(503, 'ADDRESS_FIND_UNAVAILABLE', 'The address service could not be asked just now. Type the address in the fields below.');
     return { found };
   }
+  /**
+   * The list under the Address box while it is typed: places OpenStreetMap
+   * holds, free, remembered for ten minutes and capped a day. Empty when it
+   * cannot be asked -- the form is typed as before. Writes nothing.
+   */
+  @Get('addresses/suggest')
+  @RequirePermissions('inspections:manage')
+  async suggestAddresses(@Query('address') address?: string) {
+    return { suggestions: await this.propertyGeocoding.suggestAddresses(typeof address === 'string' ? address : '') };
+  }
   /** "+ Add client": a client for an address made here that has none yet. */
   @Post('properties/:propertyId/client')
   @RequirePermissions('inspections:manage')
