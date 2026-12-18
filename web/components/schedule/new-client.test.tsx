@@ -178,8 +178,10 @@ describe('Create client or address', () => {
       { name: 'Sample Supply Co', street1: '200 Sample Blvd', city: 'Katy', state: 'TX', postalCode: '' },
     ];
     mount();
-    // A house number alone is not asked about, however long it rests.
+    // A house number alone is not asked about, however long it rests -- and the window says what it waits for
+    // (the office, 2026-12-18, with "1111" typed and nothing under it: "where is the auto search?").
     type('Find an address', '1111');
+    expect(screen.getByText(/Suggestions appear once part of the street or a name is typed/)).toBeTruthy();
     await new Promise((resolve) => setTimeout(resolve, 450));
     expect(suggests()).toEqual([]);
     // Each character is not a request: only where the typing rested is asked about.
@@ -188,6 +190,9 @@ describe('Create client or address', () => {
     type('Find an address', '1111 n sa');
     expect(suggests()).toEqual([]);
     const list = await screen.findByRole('list', { name: 'Suggested addresses' });
+    // With a list under the box there is nothing to explain.
+    expect(screen.queryByText(/Suggestions appear once/)).toBeNull();
+    expect(screen.queryByText(/No suggestions for that/)).toBeNull();
     expect(suggests()).toHaveLength(1);
     expect(suggests()[0]!.path).toContain('address=1111 n sa');
     expect(list.textContent).toContain('1111 N Sample Rd, Katy, TX 77449');
@@ -230,6 +235,17 @@ describe('Create client or address', () => {
     // Enter took the suggestion: it neither pressed Find nor saved.
     expect(finds()).toEqual([]);
     expect(posts()).toEqual([]);
+  });
+
+  it('says so when the words typed find nothing, once they have been asked about, and not before', async () => {
+    mount();
+    type('Find an address', 'zzz nowhere');
+    expect(screen.queryByText(/No suggestions for that/)).toBeNull();
+    expect(await screen.findByText('No suggestions for that. Keep typing, or press Find for a whole address.')).toBeTruthy();
+    expect(suggests()).toHaveLength(1);
+    // An empty box says nothing.
+    type('Find an address', '');
+    expect(screen.queryByText(/No suggestions for that|Suggestions appear once/)).toBeNull();
   });
 
   it('suggests nothing for what the window opened with, until it is changed', async () => {
