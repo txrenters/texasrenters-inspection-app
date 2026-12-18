@@ -256,7 +256,8 @@ export class RouteService {
       const matrix = await this.mapbox.matrix(points);
       if (matrix) return matrix.durations;
     }
-    if (this.google.configured) {
+    // Not when it is the month's cap that Mapbox stopped at: Google bills too.
+    if (this.google.configured && !this.mapbox.matrixPaused) {
       const matrix = await this.google.matrix(points, new Date());
       if (matrix) return matrix.durations;
       // Falling through rather than failing: a quota or an outage should drop
@@ -289,7 +290,7 @@ export class RouteService {
       const drive = await this.mapbox.route(points);
       if (drive) return { drive, source: 'MAPBOX_FREE_FLOW' };
     }
-    if (this.google.configured) {
+    if (this.google.configured && !this.mapbox.directionsPaused) {
       const drive = await this.google.route(points);
       if (drive) return { drive, source: 'GOOGLE_TRAFFIC' };
     }

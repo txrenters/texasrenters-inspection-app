@@ -4,6 +4,7 @@ import { createAllowance } from '@/lib/daily-allowance';
 
 import {
   createRouteStore,
+  ROUTES_PAUSED_FOR_THE_MONTH,
   ROUTES_PAUSED_FOR_TODAY,
   decodePolyline,
   directionsUrl,
@@ -181,6 +182,34 @@ describe('the route cache', () => {
     expect(calls).toHaveLength(1);
     // The map draws straight lines for it, as for any route Mapbox could not give.
     expect(created.view(routeKey(two))).toEqual({ status: 'error', message: ROUTES_PAUSED_FOR_TODAY });
+  });
+
+  it('takes each route from everybody’s month first, and asks Mapbox for none once it is spent', async () => {
+    const taken: number[] = [];
+    const { created, calls } = store({ month: async (requests) => taken.push(requests) < 2 });
+    const other: LngLat[] = [
+      [-95.35, 29.75],
+      [-95.34, 29.74],
+    ];
+
+    await created.ensure(routeKey(STOPS), STOPS);
+    await expect(created.ensure(routeKey(other), other)).rejects.toThrow(ROUTES_PAUSED_FOR_THE_MONTH);
+    // Answered from memory, the first is not counted again, nor is the refused one asked again.
+    await created.ensure(routeKey(STOPS), STOPS);
+    await expect(created.ensure(routeKey(other), other)).rejects.toThrow(ROUTES_PAUSED_FOR_THE_MONTH);
+
+    expect(taken).toEqual([1, 1]);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('asks Mapbox for nothing it could not count', async () => {
+    const { created, calls } = store({
+      month: async () => {
+        throw new Error('The API did not answer.');
+      },
+    });
+    await expect(created.ensure(routeKey(STOPS), STOPS)).rejects.toThrow('The API did not answer.');
+    expect(calls).toHaveLength(0);
   });
 
   it('asks once for the same stops in the same order, and answers from memory after', async () => {

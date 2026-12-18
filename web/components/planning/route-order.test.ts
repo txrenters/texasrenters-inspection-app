@@ -258,6 +258,32 @@ describe('drive times from Mapbox', () => {
     expect(told).toBe(1);
   });
 
+  /** The month is everybody's, and what it is told is what Mapbox bills: 4 for two stops, then 2n for each one more. */
+  it('takes what it will be billed for from the month, and orders by straight lines once that is spent', async () => {
+    const urls: string[] = [];
+    const billed = { elements: 0 };
+    const taken: number[] = [];
+    const told: string[] = [];
+    const source = createMatrixSource({
+      token: 'pk.test',
+      sleep: async () => undefined,
+      fetch: fakeMatrix(urls, billed),
+      month: async (elements) => taken.push(elements) < 3,
+      onAllowanceReached: (spent) => told.push(spent),
+    });
+    const day = Array.from({ length: 5 }, (_, index) => [-95.4 + index / 100, 29.7 + index / 200] as LngLat);
+
+    await source.durations(day.slice(0, 2));
+    await source.durations(day.slice(0, 3));
+    const asked = urls.length;
+    expect(billed.elements).toBe(taken[0]! + taken[1]!);
+
+    expect(await source.durations(day.slice(0, 4))).toEqual(straightLineDurations(day.slice(0, 4)));
+    await source.durations(day);
+    expect(urls).toHaveLength(asked);
+    expect(told).toEqual(['month']);
+  });
+
   it('refuses more than 25 stops without asking', async () => {
     const source = createMatrixSource({
       token: 'pk.test',

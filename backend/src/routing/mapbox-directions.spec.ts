@@ -7,6 +7,7 @@ import {
   stitch,
   MAX_COORDINATES,
 } from './mapbox-directions.client';
+import type { MapboxMonthlyUsage } from './mapbox-monthly-usage';
 import type { OsrmRoute } from './osrm.client';
 
 /**
@@ -202,9 +203,14 @@ describe('asking Mapbox within the day', () => {
     Array.from({ length: count }, (_, index) => ({ latitude: 29.8, longitude: -95.4 + index / 1000 }));
   let fetchMock: jest.Mock;
   let warn: jest.SpyInstance;
+  /** The month's meter (its own spec): always room, unless a test says otherwise. */
+  let spendMonth: jest.Mock;
+  let month: MapboxMonthlyUsage;
 
   beforeEach(() => {
     process.env.MAPBOX_TOKEN = 'pk.test';
+    spendMonth = jest.fn().mockResolvedValue(true);
+    month = { spend: spendMonth } as unknown as MapboxMonthlyUsage;
     fetchMock = jest.fn().mockImplementation((url: string) => {
       const count = (url.split('/driving/')[1] ?? '').split('?')[0]!.split(';').length;
       const body = url.includes('/directions-matrix/')
@@ -227,7 +233,7 @@ describe('asking Mapbox within the day', () => {
 
   it('stops asking for matrices once the day’s elements are spent, and says so once', async () => {
     process.env.MAPBOX_DAILY_MATRIX_ELEMENTS = '250';
-    const mapbox = new MapboxDirectionsClient();
+    const mapbox = new MapboxDirectionsClient(month);
 
     // Eleven points are 121 elements: two fit in 250, a third does not.
     expect(await mapbox.matrix(points(11))).not.toBeNull();
@@ -248,7 +254,7 @@ describe('asking Mapbox within the day', () => {
    */
   it('stops a suggestion at its own ceiling while a plan still gets its matrix', async () => {
     process.env.MAPBOX_DAILY_OPTIONAL_MATRIX_ELEMENTS = '100';
-    const mapbox = new MapboxDirectionsClient();
+    const mapbox = new MapboxDirectionsClient(month);
 
     expect(await mapbox.matrix(points(10), { optional: true })).not.toBeNull();
     expect(await mapbox.matrix(points(10), { optional: true })).toBeNull();
@@ -261,7 +267,7 @@ describe('asking Mapbox within the day', () => {
   it('counts a refused suggestion against nothing', async () => {
     process.env.MAPBOX_DAILY_MATRIX_ELEMENTS = '100';
     process.env.MAPBOX_DAILY_OPTIONAL_MATRIX_ELEMENTS = '0';
-    const mapbox = new MapboxDirectionsClient();
+    const mapbox = new MapboxDirectionsClient(month);
 
     expect(await mapbox.matrix(points(10), { optional: true })).toBeNull();
     // All hundred still there for the plan.
@@ -270,7 +276,7 @@ describe('asking Mapbox within the day', () => {
 
   it('asks for a whole route or none of it', async () => {
     process.env.MAPBOX_DAILY_DIRECTIONS_REQUESTS = '1';
-    const mapbox = new MapboxDirectionsClient();
+    const mapbox = new MapboxDirectionsClient(month);
 
     // Thirty points are two requests; one is allowed, so neither is made.
     expect(await mapbox.route(points(30))).toBeNull();
@@ -279,11 +285,29 @@ describe('asking Mapbox within the day', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('takes exactly what Mapbox will bill from the month, and asks for nothing once it is spent', async () => {
+    const mapbox = new MapboxDirectionsClient(month);
+
+    await mapbox.matrix(points(13));
+    await mapbox.route(points(30));
+    expect(spendMonth.mock.calls).toEqual([
+      ['matrix', 169],
+      ['directions', 2],
+    ]);
+    // One matrix, and the thirty points' two requests.
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+
+    spendMonth.mockResolvedValue(false);
+    expect(await mapbox.matrix(points(13))).toBeNull();
+    expect(await mapbox.route(points(30))).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
   /** An empty line in the env file is not a ceiling of zero, which would switch Mapbox off. */
   it('reads an empty or unreadable setting as the default', async () => {
     process.env.MAPBOX_DAILY_MATRIX_ELEMENTS = '';
     process.env.MAPBOX_DAILY_OPTIONAL_MATRIX_ELEMENTS = 'lots';
-    const mapbox = new MapboxDirectionsClient();
+    const mapbox = new MapboxDirectionsClient(month);
 
     expect(await mapbox.matrix(points(25), { optional: true })).not.toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(1);
