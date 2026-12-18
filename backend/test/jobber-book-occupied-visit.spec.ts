@@ -205,6 +205,8 @@ describe('booking a console-created occupied inspection in Jobber', () => {
         // A benefit-package visit with no day waits on the same switch.
         JobberOutboundKind.TBP_JOB_UNSCHEDULED,
         JobberOutboundKind.VISIT_CREATE,
+        // A work order's day and technician (2026-12-18) wait on the Schedule's switches, booking among them.
+        JobberOutboundKind.WORK_ORDER_VISIT,
         // Console edits follow booking when their own switch is unset.
         JobberOutboundKind.VISIT_RESCHEDULE,
         JobberOutboundKind.VISIT_ASSIGN,
@@ -224,6 +226,24 @@ describe('booking a console-created occupied inspection in Jobber', () => {
   it('asks for every kind when both switches are on', async () => {
     const { worker, prisma } = build({
       environment: { JOBBER_BOOKING_ENABLED: 'true', JOBBER_TBP_WRITE_ENABLED: 'true' },
+    });
+    prisma.jobberOutboundTask.findMany.mockResolvedValue([]);
+
+    await worker.run('org-1');
+    // All but a work order's day and technician, which wait for the Schedule to be live as well.
+    expect(prisma.jobberOutboundTask.findMany.mock.calls[0][0].where.kind).toEqual({
+      notIn: [JobberOutboundKind.WORK_ORDER_VISIT],
+    });
+  });
+
+  it('asks for a work order’s day and technician too once the Schedule is live and the sync is on', async () => {
+    const { worker, prisma } = build({
+      environment: {
+        JOBBER_BOOKING_ENABLED: 'true',
+        JOBBER_TBP_WRITE_ENABLED: 'true',
+        JOBBER_SYNC_ENABLED: 'true',
+        JOBBER_SCHEDULE_EDITS: 'live',
+      },
     });
     prisma.jobberOutboundTask.findMany.mockResolvedValue([]);
 
