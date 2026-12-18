@@ -326,6 +326,42 @@ describe('the active template', () => {
   });
 });
 
+/** The office, 2026-12-19: two templates were archived and there was no way back to them. */
+describe('an archived template, brought back', () => {
+  it('only stops being archived: no group is written, and it is not made the active one', async () => {
+    const { service, templateUpdateMany, templateUpdate, groupCreateMany, groupDeleteMany, auditCreate } = build();
+
+    const restored = await service.unarchive(user, TEMPLATE);
+
+    expect(templateUpdateMany.mock.calls).toEqual([
+      [{ where: { id: TEMPLATE, organizationId: ORG, archivedAt: { not: null } }, data: { archivedAt: null } }],
+    ]);
+    expect(templateUpdate).not.toHaveBeenCalled();
+    expect(groupCreateMany).not.toHaveBeenCalled();
+    expect(groupDeleteMany).not.toHaveBeenCalled();
+    expect(restored.id).toBe(TEMPLATE);
+    expect(auditCreate.mock.calls[0][0].data).toMatchObject({
+      action: 'TBP_GROUP_TEMPLATE_UNARCHIVED',
+      organizationId: ORG,
+      entityId: TEMPLATE,
+    });
+  });
+
+  it('answers with the template, and audits nothing, when somebody else already brought it back', async () => {
+    const { service, auditCreate } = build({ claimed: 0 });
+
+    await expect(service.unarchive(user, TEMPLATE)).resolves.toMatchObject({ id: TEMPLATE });
+    expect(auditCreate).not.toHaveBeenCalled();
+  });
+
+  it('is not found in another organization', async () => {
+    const { service, auditCreate } = build({ claimed: 0, current: null });
+
+    await expect(service.unarchive(user, TEMPLATE)).rejects.toMatchObject({ code: 'TEMPLATE_NOT_FOUND' });
+    expect(auditCreate).not.toHaveBeenCalled();
+  });
+});
+
 describe('a template, read', () => {
   it('names every member by address, so a property no longer in the package can be named', async () => {
     const findFirst = jest.fn().mockResolvedValue({

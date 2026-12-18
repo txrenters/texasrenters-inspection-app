@@ -9,7 +9,7 @@ import {
   type PackageChangeGroup,
 } from '@texasrenters/shared';
 import { useQueryClient } from '@tanstack/react-query';
-import { ArchiveIcon, CalendarSyncIcon, EllipsisIcon, PlusIcon, ShapesIcon, StarIcon } from 'lucide-react';
+import { ArchiveIcon, ArchiveRestoreIcon, CalendarSyncIcon, EllipsisIcon, PlusIcon, ShapesIcon, StarIcon } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
@@ -35,7 +35,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -59,6 +65,7 @@ import {
 import { useUrlState } from '@/lib/url-state';
 import { cn } from '@/lib/utils';
 
+import { ArchivedTemplatesDialog } from './archived-templates-dialog';
 import {
   DEFAULT_MAP_DISPLAY,
   GroupFilePicker,
@@ -165,18 +172,26 @@ export function GroupMakerView() {
   }, [made, notBooked.data, url.notBooked]);
   const listed = templates.data;
   const usable = useMemo(() => (listed ?? []).filter((template) => !template.archivedAt), [listed]);
-  /** The one in the address, else the active one, else the newest. */
+  const archived = useMemo(() => (listed ?? []).filter((template) => template.archivedAt), [listed]);
+  const [editor, setEditor] = useState<Editor | null>(null);
+  /**
+   * The one in the address, else the one already open, else the active one,
+   * else the newest. The one already open before the newest: unarchiving a
+   * template makes it the newest, and it took the place of the one somebody
+   * was working on (2026-12-19).
+   */
   const openId =
     url.template && (!listed || usable.some((template) => template.id === url.template))
       ? url.template
-      : (usable.find((template) => template.isActive) ?? usable[0])?.id ?? null;
+      : (usable.find((template) => template.id === editor?.templateId) ??
+          usable.find((template) => template.isActive) ??
+          usable[0])?.id ?? null;
   const open = usable.find((template) => template.id === openId) ?? null;
   const detail = useGroupTemplate(openId);
 
   const [display, setDisplay] = useState<MapDisplay>(DEFAULT_MAP_DISPLAY);
   const zones = useMemo(() => (display.zones && made ? zoneTerritories(made.rows) : []), [display.zones, made]);
 
-  const [editor, setEditor] = useState<Editor | null>(null);
   const [status, setStatus] = useState<SyncStatus>({ kind: 'saved' });
   const [editors, setEditors] = useState<GroupTemplateEditor[]>([]);
 
@@ -366,7 +381,8 @@ export function GroupMakerView() {
     onPresence: setEditors,
     onJoined: (revision) => engine.current?.resyncFrom(revision),
     onReplaced: (event) => {
-      void client.invalidateQueries({ queryKey: planningKeys.groupTemplates });
+      // The list alone, as after this person's own change: never the open template's billed package changes.
+      void client.invalidateQueries({ queryKey: planningKeys.groupTemplates, exact: true });
       if (event.reason === 'ARCHIVED') {
         toast.info(`${event.by.name} archived this template`, { description: 'It is no longer offered when a quarter is built.' });
         engine.current?.close();
@@ -427,6 +443,8 @@ export function GroupMakerView() {
   const [regrouping, setRegrouping] = useState(false);
   const [regroupPending, setRegroupPending] = useState(false);
   const [archiving, setArchiving] = useState(false);
+  // The archived templates, to bring one back (2026-12-19).
+  const [showingArchived, setShowingArchived] = useState(false);
 
   const create = async (name: string, from: StartFrom, loaded: LoadedGroupFile | null) => {
     if (!made) return;
@@ -546,16 +564,29 @@ export function GroupMakerView() {
   const archive = () => {
     if (!editor) return;
     mutations.archive.mutate(editor.templateId, {
-      onSuccess: (archived) => {
+      onSuccess: (template) => {
         setArchiving(false);
         engine.current?.close();
         setEditor(null);
         setUrl({ template: '' });
-        toast.success(`${archived.name} archived`, {
-          description: 'Quarters built from it keep their days; it is no longer offered for a new build.',
+        toast.success(`${template.name} archived`, {
+          description: 'Quarters built from it keep their days. To bring it back: More, then Archived templates.',
         });
       },
       onError: (error) => toast.error('The template was not archived', { description: error.message }),
+    });
+  };
+
+  const unarchive = (id: string) => {
+    mutations.unarchive.mutate(id, {
+      onSuccess: (template) => {
+        // Left open while there are more to bring back.
+        if (archived.length <= 1) setShowingArchived(false);
+        toast.success(`${template.name} is back`, {
+          description: 'It can be opened here and chosen for a quarter again, with every group as it was.',
+        });
+      },
+      onError: (error) => toast.error('The template was not unarchived', { description: error.message }),
     });
   };
 
@@ -663,6 +694,16 @@ export function GroupMakerView() {
     />
   );
 
+  const archivedDialog = (
+    <ArchivedTemplatesDialog
+      onOpenChange={setShowingArchived}
+      onUnarchive={unarchive}
+      open={showingArchived}
+      pendingId={mutations.unarchive.isPending ? (mutations.unarchive.variables ?? null) : null}
+      templates={archived}
+    />
+  );
+
   if (!usable.length)
     return (
       <div className="grid gap-4">
@@ -673,13 +714,22 @@ export function GroupMakerView() {
           title="No groupings yet"
         >
           {canChange ? (
-            <Button onClick={() => setCreating(true)}>
-              <PlusIcon />
-              New template
-            </Button>
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button onClick={() => setCreating(true)}>
+                <PlusIcon />
+                New template
+              </Button>
+              {archived.length ? (
+                <Button onClick={() => setShowingArchived(true)} variant="outline">
+                  <ArchiveRestoreIcon />
+                  Archived templates ({archived.length})
+                </Button>
+              ) : null}
+            </div>
           ) : null}
         </EmptyState>
         {newDialog}
+        {archivedDialog}
       </div>
     );
 
@@ -795,6 +845,11 @@ export function GroupMakerView() {
                   <ArchiveIcon />
                   Archive…
                 </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={() => setShowingArchived(true)}>
+                  <ArchiveRestoreIcon />
+                  Archived templates ({archived.length})
+                </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           ) : null}
@@ -873,6 +928,7 @@ export function GroupMakerView() {
       )}
 
       {newDialog}
+      {archivedDialog}
 
       <AlertDialog onOpenChange={setArchiving} open={archiving}>
         <AlertDialogContent>
@@ -881,7 +937,7 @@ export function GroupMakerView() {
             <AlertDialogDescription>
               It is no longer offered when a quarter is built, and stops being the active template. A quarter already
               built from it keeps its days; rebuilding that quarter asks for another grouping. Anyone else with it
-              open is told.
+              open is told. You can bring it back from Archived templates, in More.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

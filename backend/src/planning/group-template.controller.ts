@@ -81,6 +81,14 @@ export class GroupTemplateController {
     return this.templates.archive(request.user, id);
   }
 
+  /** An archived template back among the ones a quarter can be built from (2026-12-19). */
+  @Post('group-templates/:id/unarchive')
+  @RequirePermissions('planning:publish')
+  @HttpCode(200)
+  unarchive(@Req() request: AuthenticatedRequest, @Param('id', ParseUUIDPipe) id: string) {
+    return this.templates.unarchive(request.user, id);
+  }
+
   /**
    * A groups file's rows, matched to properties by address, to start a
    * template from the file. Nothing is kept: the file is read in the browser,

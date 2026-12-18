@@ -395,7 +395,7 @@ export class GroupTemplateService {
         });
         if (!current) throw notFound();
         if (current.archivedAt)
-          throw new ApplicationError(409, 'TEMPLATE_ARCHIVED', 'This template is archived. Copy it into a new one to change it.');
+          throw new ApplicationError(409, 'TEMPLATE_ARCHIVED', 'This template is archived. Unarchive it to change it.');
         throw new ApplicationError(
           409,
           'TEMPLATE_CHANGED',
@@ -557,6 +557,22 @@ export class GroupTemplateService {
     const detail = await this.get(organizationId, id);
     this.live?.publishReplaced({ templateId: id, revision: detail.revision, reason: 'ARCHIVED', by: byOf(user) });
     return detail;
+  }
+
+  /**
+   * Bring an archived template back, every group as it was (the office,
+   * 2026-12-19: "unarchive it back cause we need to use it"). It does not come
+   * back as the active one even if it was: another may have been chosen since,
+   * and which one new quarters are built from is the office's to say.
+   */
+  async unarchive(user: AuthenticatedUser, id: string) {
+    const organizationId = user.organizationId;
+    const restored = await this.prisma.tbpGroupTemplate.updateMany({
+      where: { id, organizationId, archivedAt: { not: null } },
+      data: { archivedAt: null },
+    });
+    if (restored.count === 1) await this.audit(user, 'TBP_GROUP_TEMPLATE_UNARCHIVED', id, {});
+    return this.get(organizationId, id);
   }
 
   /**

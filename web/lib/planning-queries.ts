@@ -664,7 +664,9 @@ export function useGroupTemplateMutations() {
         ? list.map((entry) => (entry.id === summary.id ? summary : entry))
         : [summary, ...(list ?? [])],
     );
-    void client.invalidateQueries({ queryKey: planningKeys.groupTemplates });
+    // The list alone. Every template's own key begins with the list's, so without `exact` this also
+    // read the open template's package changes again, and Mapbox bills each of those reads (2026-12-19).
+    void client.invalidateQueries({ queryKey: planningKeys.groupTemplates, exact: true });
   };
   return {
     create: useMutation({
@@ -683,6 +685,10 @@ export function useGroupTemplateMutations() {
     }),
     archive: useMutation({
       mutationFn: (id: string) => send<GroupTemplateDetail>(`/group-templates/${id}/archive`, 'POST'),
+      onSuccess: saved,
+    }),
+    unarchive: useMutation({
+      mutationFn: (id: string) => send<GroupTemplateDetail>(`/group-templates/${id}/unarchive`, 'POST'),
       onSuccess: saved,
     }),
     match: useMutation({
