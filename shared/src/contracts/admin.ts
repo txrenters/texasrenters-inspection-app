@@ -558,8 +558,8 @@ export interface BookedWithInspection {
 export interface WorkOrderReportedDone {
   /** The sentence, word for word as it stands in the note or the summary. */
   quote: string;
-  /** Where it is: one of the work order's notes, or the summary of its messages. */
-  source: 'NOTE' | 'MESSAGES';
+  /** Where it is: one of the work order's notes, the summary of its messages, or a note on its Jobber job. */
+  source: 'NOTE' | 'MESSAGES' | 'JOBBER';
   /** The note's date, or when the summary was written; ISO. */
   saidOn: string | null;
 }

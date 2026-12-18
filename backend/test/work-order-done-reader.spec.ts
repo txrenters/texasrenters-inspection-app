@@ -132,6 +132,41 @@ describe('doneText', () => {
   });
 });
 
+describe("the notes on a work order's Jobber job", () => {
+  const JOB_NOTE = { message: 'Job completed', createdAt: '2026-12-18T20:05:00.000Z' };
+
+  it('are read beside the maintenance app’s, and alone are enough to read', () => {
+    const text = doneText(handoff(), [JOB_NOTE]);
+    expect(text).toContain("Technician's job note (2026-12-18): Job completed");
+    // No Jobber notes: the text, and so the stored reading's hash, is what it was before.
+    expect(doneText(handoff([{ body: 'Parts ordered' }]), [])).toBe(doneText(handoff([{ body: 'Parts ordered' }])));
+  });
+
+  it('carry a done reading whose sentence is theirs, with the note’s date', () => {
+    expect(parseDoneReading('{"done": true, "quote": "Job completed"}', handoff(), [JOB_NOTE])).toEqual({
+      done: true,
+      quote: 'Job completed',
+      source: 'JOBBER',
+      saidOn: new Date('2026-12-18T20:05:00.000Z'),
+    });
+    // Not in any note: thrown away, as before.
+    expect(parseDoneReading('{"done": true, "quote": "Job completed"}', handoff(), [])).toBeNull();
+  });
+
+  it('are kept on the reading, and a later hand-off without them is read with the ones kept, at no new AI call', async () => {
+    const fetchMock = aiAnswers('{"done": true, "quote": "Job completed"}');
+    const { service, row } = harness();
+
+    await service.read({ organizationId: ORGANIZATION }, VISIT, handoff(), [JOB_NOTE]);
+    expect(row()).toMatchObject({ outcome: WorkOrderDoneOutcome.DONE, quoteSource: 'JOBBER', jobberNotes: [JOB_NOTE] });
+
+    // The maintenance app sends the same work order again: same text, the same reading.
+    await service.read(machine, VISIT, handoff());
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(row()).toMatchObject({ outcome: WorkOrderDoneOutcome.DONE, jobberNotes: [JOB_NOTE] });
+  });
+});
+
 describe('parseDoneReading', () => {
   const work = handoff([{ body: DONE_NOTE, date: '2026-12-02T18:00:00.000Z' }], 'The tenant asked when someone is coming.');
 

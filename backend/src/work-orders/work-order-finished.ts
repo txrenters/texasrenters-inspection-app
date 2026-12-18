@@ -62,7 +62,7 @@ export function reportedDoneOf(
   if (!reading || reading.outcome !== WorkOrderDoneOutcome.DONE || reading.dismissedAt || !reading.quote) return null;
   return {
     quote: reading.quote,
-    source: reading.quoteSource === 'MESSAGES' ? 'MESSAGES' : 'NOTE',
+    source: reading.quoteSource === 'MESSAGES' ? 'MESSAGES' : reading.quoteSource === 'JOBBER' ? 'JOBBER' : 'NOTE',
     saidOn: reading.saidOn?.toISOString() ?? null,
   };
 }
