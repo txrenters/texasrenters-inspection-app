@@ -1,7 +1,9 @@
 'use client';
 
+import { worthSuggesting } from '@texasrenters/shared';
 import type {
   AddClientInput,
+  AddressSuggestion,
   AppClient,
   AppClientSummary,
   CreatedClientProperty,
@@ -93,7 +95,27 @@ export const useAddClientToAddress = () => {
 };
 
 /**
- * "Find": one request a press, never while typing. The server asks the free
+ * The list under the Address box. Asked once typing has paused (the caller
+ * passes what was typed after the pause) and only for words worth asking
+ * about; the same words are not asked again for five minutes. The server asks
+ * OpenStreetMap, free and capped a day, and answers empty when it cannot.
+ */
+export const useAddressSuggestions = (typed: string) => {
+  const address = typed.replace(/\s+/g, ' ').trim();
+  return useQuery({
+    queryKey: ['address-suggestions', address.toLowerCase()],
+    queryFn: () => api<{ suggestions: AddressSuggestion[] }>(`/api/v1/admin/addresses/suggest${queryString({ address })}`),
+    enabled: worthSuggesting(address),
+    // The list stays while the next words are asked about, rather than blinking away.
+    placeholderData: (previous) => previous,
+    staleTime: 5 * 60_000,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+};
+
+/**
+ * "Find": one request a press. The server asks the free
  * Census geocoder and writes nothing; `found` is null where nothing matched.
  */
 export const useFindAddress = () =>
