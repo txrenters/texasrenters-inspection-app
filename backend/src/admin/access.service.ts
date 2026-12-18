@@ -116,6 +116,7 @@ export class AccessService {
   async createRole(user: AuthenticatedUser, input: CreateRoleDto) {
     const name = input.name.trim();
     const permissions = this.sanitizePermissions(input.permissions);
+    this.assertWithinOwnAccess(user, permissions);
     try {
       const role = await this.prisma.role.create({
         data: {
@@ -142,13 +143,21 @@ export class AccessService {
   }
 
   async updateRole(user: AuthenticatedUser, id: string, input: UpdateRoleDto) {
-    await this.requireRole(user, id);
+    const existing = await this.requireRole(user, id);
     await this.assertRoleNotAssignedToActor(user, id);
     const data: Prisma.RoleUpdateInput = {};
     if (input.name !== undefined) data.name = input.name.trim();
     if (input.description !== undefined) data.description = input.description.trim() || null;
-    if (input.permissions !== undefined)
-      data.permissions = this.sanitizePermissions(input.permissions);
+    if (input.permissions !== undefined) {
+      const permissions = this.sanitizePermissions(input.permissions);
+      // Only what is being added: a role that already reaches further than the
+      // caller can still be renamed, or have a permission taken away.
+      this.assertWithinOwnAccess(
+        user,
+        permissions.filter((key) => !existing.permissions.includes(key)),
+      );
+      data.permissions = permissions;
+    }
     try {
       const role = await this.prisma.role.update({
         where: { id },
@@ -495,7 +504,13 @@ export class AccessService {
       );
     const target = await this.requireUser(user, id);
     this.assertNotSystemAdmin(target);
-    const roleIds = await this.validateRoleIds(user, input.roleIds);
+    // Roles the person already holds may stay: only a role being added is held
+    // to the caller's own access.
+    const roleIds = await this.validateRoleIds(
+      user,
+      input.roleIds,
+      target.roleAssignments.map((assignment) => assignment.role.id),
+    );
     await this.prisma.$transaction(async (tx) => {
       await tx.userRoleAssignment.deleteMany({
         where: { organizationId: user.organizationId, userProfileId: id },
@@ -537,12 +552,16 @@ export class AccessService {
   }
 
   /** Ensures every requested custom role exists and belongs to the acting org. */
-  private async validateRoleIds(user: AuthenticatedUser, roleIds: string[]) {
+  private async validateRoleIds(
+    user: AuthenticatedUser,
+    roleIds: string[],
+    alreadyHeld: readonly string[] = [],
+  ) {
     const unique = [...new Set(roleIds)];
     if (!unique.length) return [];
     const found = await this.prisma.role.findMany({
       where: { id: { in: unique }, organizationId: user.organizationId },
-      select: { id: true },
+      select: { id: true, permissions: true },
     });
     if (found.length !== unique.length)
       throw new ApplicationError(
@@ -550,7 +569,32 @@ export class AccessService {
         'INVALID_ROLE_ASSIGNMENT',
         'One or more selected roles do not exist in this organization.',
       );
+    this.assertWithinOwnAccess(
+      user,
+      found.filter((role) => !alreadyHeld.includes(role.id)).flatMap((role) => role.permissions),
+    );
     return unique;
+  }
+
+  /**
+   * Nobody hands out access they do not hold themselves.
+   *
+   * `users:manage` let its holder give anyone any role, and `roles:manage` let
+   * its holder put any permission in a role, so either one was a way to every
+   * permission in the catalog: make an account, give it the strongest role,
+   * sign in as it. A system administrator is not held to this; theirs is the
+   * access everything else is handed down from.
+   */
+  private assertWithinOwnAccess(user: AuthenticatedUser, permissions: readonly string[]) {
+    if (user.roles.some((role) => String(role) === UserRole.SYSTEM_ADMIN)) return;
+    const own = new Set<string>(user.permissions);
+    const beyond = [...new Set(permissions)].filter((key) => !own.has(key));
+    if (beyond.length)
+      throw new ApplicationError(
+        403,
+        'ACCESS_BEYOND_OWN',
+        `You cannot give access you do not have yourself: ${beyond.sort().join(', ')}.`,
+      );
   }
 
   private sanitizePermissions(permissions: string[]) {
@@ -560,7 +604,7 @@ export class AccessService {
   private async requireRole(user: AuthenticatedUser, id: string) {
     const role = await this.prisma.role.findFirst({
       where: { id, organizationId: user.organizationId },
-      select: { id: true, name: true },
+      select: { id: true, name: true, permissions: true },
     });
     if (!role) throw new ApplicationError(404, 'ROLE_NOT_FOUND', 'Role was not found.');
     return role;

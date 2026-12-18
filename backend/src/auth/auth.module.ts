@@ -3,6 +3,7 @@ import { Module } from '@nestjs/common';
 import { DatabaseModule } from '../database/database.module';
 import { MailModule } from '../mail/mail.module';
 import { RequiredPasswordAuthGuard } from '../common/auth';
+import { AuthThrottleGuard } from './auth-throttle';
 import { AuthController } from './auth.controller';
 import { LocalIdentityProvider } from './local-identity.provider';
 import { PasswordResetService } from './password-reset.service';
@@ -35,6 +36,7 @@ import { TokenService } from './token.service';
     SessionService,
     TokenService,
     RequiredPasswordAuthGuard,
+    AuthThrottleGuard,
     PortalClient,
     PortalLogoutTokenVerifier,
     { provide: PortalStore, useClass: RedisPortalStore },

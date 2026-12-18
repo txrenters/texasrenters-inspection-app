@@ -24,11 +24,20 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ message: 'A valid request body is required.' }, { status: 400 });
   }
 
+  // The API counts sign-in tries per caller. Called from here it would see this
+  // server as the one caller behind every console sign-in, and one person's
+  // wrong guesses would use up everybody's tries: so it is told who asked.
+  const forwardedFor = request.headers.get('x-forwarded-for');
+
   let upstream: Response;
   try {
     upstream = await fetch(`${apiBaseUrl()}/api/v1/auth/login`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'ngrok-skip-browser-warning': 'true' },
+      headers: {
+        'content-type': 'application/json',
+        'ngrok-skip-browser-warning': 'true',
+        ...(forwardedFor ? { 'x-forwarded-for': forwardedFor } : {}),
+      },
       // `console`: only the technician app is held to one signed-in device. A
       // coordinator who is a technician too must never be refused here, or made
       // to sign their phone out (the office, 2026-09-17).
@@ -47,7 +56,15 @@ export async function POST(request: NextRequest) {
     // through keeps it that way rather than inventing a more specific one here.
     return NextResponse.json(
       { message: body?.message ?? 'That email address and password do not match an active account.' },
-      { status: upstream.status === 401 ? 401 : 502 },
+      // 429 is the API saying "too many tries": passed on as itself, with how
+      // long to wait, so it is not shown as a fault of this server.
+      {
+        status: upstream.status === 401 || upstream.status === 429 ? upstream.status : 502,
+        headers:
+          upstream.status === 429 && upstream.headers.get('retry-after')
+            ? { 'retry-after': upstream.headers.get('retry-after') as string }
+            : undefined,
+      },
     );
   }
 
