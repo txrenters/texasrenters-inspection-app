@@ -20,6 +20,7 @@ import { z } from 'zod';
 
 import { MAPBOX_TOKEN } from '@/components/mapbox-token';
 import { BROWSER_DIRECTIONS_A_DAY, createAllowance, type Allowance } from '@/lib/daily-allowance';
+import { takeFromMapboxMonth } from '@/lib/mapbox-month';
 
 import { hashText } from './manual-grouping';
 
@@ -293,11 +294,20 @@ export interface RouteStoreOptions {
    * for any route Mapbox could not give.
    */
   allowance?: Allowance;
+  /**
+   * Takes requests from everybody's month, which the server counts; false when
+   * it is spent. Asked after the day's, and once a route, like the request.
+   */
+  month?: (requests: number) => Promise<boolean>;
 }
 
 /** Why a route was not asked for: today's allowance is spent. */
 export const ROUTES_PAUSED_FOR_TODAY =
   'Road routes are paused for the rest of today in this browser, to keep the Mapbox bill down. Straight lines are shown.';
+
+/** The same, for the month's cap that every browser and the server share. */
+export const ROUTES_PAUSED_FOR_THE_MONTH =
+  'Road routes are paused until next month, to keep the Mapbox bill down. Straight lines are shown.';
 
 export interface RouteStore {
   /** What is known of a route: cached, being fetched, failed -- or undefined, not yet asked. */
@@ -405,6 +415,7 @@ export function createRouteStore(options: RouteStoreOptions): RouteStore {
       // One request per chunk of 25 stops, counted before any is sent.
       if (options.allowance && !options.allowance.fits(chunks.length)) throw new Error(ROUTES_PAUSED_FOR_TODAY);
       options.allowance?.spend(chunks.length);
+      if (options.month && !(await options.month(chunks.length))) throw new Error(ROUTES_PAUSED_FOR_THE_MONTH);
       const parts: RoadRoute[] = [];
       for (const chunk of chunks) parts.push(await request(chunk));
       const route = mergeRoutes(parts);
@@ -471,6 +482,7 @@ export function getRouteStore(): RouteStore {
     fetch: (url) => fetch(url),
     storage,
     allowance: createAllowance('mapbox-directions-requests', BROWSER_DIRECTIONS_A_DAY, { storage }),
+    month: (requests) => takeFromMapboxMonth('directions', requests),
   });
   return shared;
 }

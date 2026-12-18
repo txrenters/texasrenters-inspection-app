@@ -2,6 +2,8 @@ import { Module } from '@nestjs/common';
 
 import { GoogleRoutesClient } from './google-routes.client';
 import { MapboxDirectionsClient } from './mapbox-directions.client';
+import { MapboxMonthlyUsage } from './mapbox-monthly-usage';
+import { MapboxUsageController } from './mapbox-usage.controller';
 import { MapTilesClient } from './map-tiles.client';
 import { OsrmClient } from './osrm.client';
 import { RouteService } from './route.service';
@@ -26,7 +28,8 @@ import { RouteService } from './route.service';
  * authenticated against it.
  */
 @Module({
-  providers: [GoogleRoutesClient, MapboxDirectionsClient, MapTilesClient, OsrmClient, RouteService],
+  controllers: [MapboxUsageController],
+  providers: [GoogleRoutesClient, MapboxDirectionsClient, MapboxMonthlyUsage, MapTilesClient, OsrmClient, RouteService],
   exports: [GoogleRoutesClient, MapboxDirectionsClient, MapTilesClient, OsrmClient, RouteService],
 })
 export class RoutingModule {}
