@@ -103,7 +103,13 @@ export class PlanDayMoveService {
       // Refused, before anything changes, when it is a Jobber visit and the console's edits are not sent to Jobber.
       await this.admin.updateInspection(user, stop.inspectionId, { scheduledAt: to.date });
     } else {
-      await this.edits.edit(user, stopId, { scheduledOn: to.date, assignedTechnicianId: to.technicianId });
+      // Its two days are measured once, by `optimizeDays` below, and not here first.
+      await this.edits.edit(
+        user,
+        stopId,
+        { scheduledOn: to.date, assignedTechnicianId: to.technicianId },
+        { measureDays: false },
+      );
     }
 
     const days = await this.planner.optimizeDays(organizationId, planId, from ? [from, to] : [to]);
