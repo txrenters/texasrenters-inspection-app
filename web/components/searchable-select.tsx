@@ -29,6 +29,11 @@ export type SearchableSelectOption = {
    * never showing it.
    */
   badge?: string;
+  /**
+   * A line under the label, in the list only: what choosing this one does,
+   * where that is not choosing it -- "Assign this address to a client".
+   */
+  detail?: string;
 };
 
 /**
@@ -240,7 +245,14 @@ export function SearchableSelect({
                     aria-hidden
                     className={cn('size-4', option.value === value ? 'opacity-100' : 'opacity-0')}
                   />
-                  <span className={labelClass}>{option.label}</span>
+                  {option.detail ? (
+                    <span className="min-w-0">
+                      <span className={cn('block', labelClass)}>{option.label}</span>
+                      <span className="text-muted-foreground block text-xs">{option.detail}</span>
+                    </span>
+                  ) : (
+                    <span className={labelClass}>{option.label}</span>
+                  )}
                   {option.badge ? (
                     <Badge className="shrink-0" variant="warning">
                       {option.badge}

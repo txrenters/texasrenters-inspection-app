@@ -4,7 +4,9 @@ import {
   SCHEDULE_JOB_INSPECTION_KINDS,
   isClientProperty,
   scheduleItemCreateSchema,
+  typedHouseNumber,
   visitAccessFields,
+  worthSuggesting,
   workOrderJobberInstructions,
   workOrderJobberTitle,
   type AdminProperty,
@@ -47,7 +49,7 @@ import { usePendingWorkOrder } from '@/lib/pending-work-order';
 import { useScheduleEdits } from '@/lib/jobber-visit-changes';
 import { propertyOptionLabel } from '@/lib/property-label';
 import { api } from '@/lib/api';
-import { useCreateFromJobberAddress, useJobberAddresses } from '@/lib/clients';
+import { useAddressSuggestions, useCreateFromJobberAddress, useJobberAddresses } from '@/lib/clients';
 import { keys, usePropertyOptions, useUnits, useWorkOrderOptions } from '@/lib/queries';
 import { useDraftPlace } from '@/lib/schedule-draft';
 import { useCreateScheduleItem, useScheduleAssignees } from '@/lib/schedule-items';
@@ -61,7 +63,7 @@ import {
 } from '@/lib/schedule-jobber-jobs';
 import { useDebouncedValue } from '@/lib/use-debounced-value';
 
-import { AddClientDialog, NewClientFlow } from './new-client';
+import { AddClientDialog, NewClientFlow, pickedAddressLine, type PickedAddress } from './new-client';
 import { cn } from '@/lib/utils';
 
 import { COMING_NEXT } from './edit-visit-dialog';
@@ -759,6 +761,10 @@ function JobForm({
 
 /** A choice in the search that is an address saved in Jobber, not a place here yet. */
 const FROM_JOBBER = 'jobber:';
+/** A choice in the search that is an address nobody has yet: "Assign this address to a client". */
+const TO_ASSIGN = 'assign:';
+/** Fewer places here than this matching what was typed, and addresses from outside are listed under them. */
+const FEW_PLACES = 3;
 
 /** Jobber's "Search client or address": this app's properties, by name, address or city, read a page at a time. */
 function ClientPicker({
@@ -783,10 +789,24 @@ function ClientPicker({
   canCreate?: boolean;
 }) {
   const [search, setSearch] = useState('');
-  // The window to make an address in, and what was typed in the search when it was asked for.
-  const [creating, setCreating] = useState<string | null>(null);
+  // The window to make an address in: what was typed in the search when it was asked for, or the address picked there.
+  const [creating, setCreating] = useState<{ typed: string; place: PickedAddress | null } | null>(null);
   const [adding, setAdding] = useState(false);
   const properties = usePropertyOptions('', search);
+  const found = properties.data?.pages[0]?.items?.length ?? 0;
+  /**
+   * Jobber's "Assign this address to a client" (the office, 2026-12-18, with
+   * Jobber's search listing addresses under "1111 Gray St"): addresses that
+   * are nobody's yet, listed under the places already here. Asked only for
+   * what reads as an address -- a house number, then part of a street -- and
+   * only once this app's own places have been looked through and few match,
+   * so a search by a name or for a home already here asks nothing outside.
+   * The search has already waited for typing to pause; the server remembers
+   * its answers and has a ceiling a day, and both services it asks are free.
+   */
+  const lookedThrough = Boolean(properties.data) && !properties.isFetching && found < FEW_PLACES;
+  const asked = canCreate && lookedThrough && typedHouseNumber(search) && worthSuggesting(search) ? search : '';
+  const suggested = useAddressSuggestions(asked);
   // Addresses saved in Jobber that are not a place here yet (2026-12-17): this app's copy, not Jobber.
   const jobber = useJobberAddresses(search, canCreate);
   const fromJobber = useCreateFromJobberAddress();
@@ -812,7 +832,22 @@ function ClientPicker({
       })),
     [jobber.data],
   );
+  const places = useMemo(() => {
+    if (!asked) return [];
+    // Not one already listed above as a place here.
+    const here = new Set(records.map((item) => (item.addressLine1 ?? '').trim().toLowerCase()));
+    return (suggested.data?.suggestions ?? []).filter((place) => !here.has(place.street1.trim().toLowerCase()));
+  }, [asked, records, suggested.data?.suggestions]);
+  const placeOptions = useMemo(
+    () => places.map((place, index) => ({ value: `${TO_ASSIGN}${index}`, label: pickedAddressLine(place), detail: 'Assign this address to a client' })),
+    [places],
+  );
   const choose = (next: string) => {
+    if (next.startsWith(TO_ASSIGN)) {
+      const place = places[Number(next.slice(TO_ASSIGN.length))];
+      if (place) setCreating({ typed: '', place: { street1: place.street1, city: place.city, state: place.state, postalCode: place.postalCode } });
+      return;
+    }
     if (!next.startsWith(FROM_JOBBER)) {
       onChange(next, records.find((item) => item.id === next) ?? null);
       return;
@@ -837,14 +872,14 @@ function ClientPicker({
       <SearchableSelect
       ariaLabel={ariaLabel}
       clearLabel={clearLabel}
-      footerAction={canCreate ? { label: 'Create client or address', onSelect: setCreating } : undefined}
+      footerAction={canCreate ? { label: 'Create client or address', onSelect: (typed) => setCreating({ typed, place: null }) } : undefined}
       hasMore={Boolean(properties.hasNextPage)}
       id={id}
       loadingMore={properties.isFetchingNextPage}
       onChange={choose}
       onLoadMore={() => void properties.fetchNextPage()}
       onSearch={setSearch}
-      options={jobberOptions.length ? [...options, ...jobberOptions] : options}
+      options={jobberOptions.length || placeOptions.length ? [...options, ...jobberOptions, ...placeOptions] : options}
       optionsLabel="Property options"
       placeholder={placeholder}
       searchPlaceholder="Search name, address, or city…"
@@ -867,7 +902,8 @@ function ClientPicker({
           onClose={() => setCreating(null)}
           onCreated={(property) => onChange(property.id, property)}
           open={creating !== null}
-          typed={creating ?? ''}
+          place={creating?.place}
+          typed={creating?.typed ?? ''}
         />
       ) : null}
       {clientless ? (

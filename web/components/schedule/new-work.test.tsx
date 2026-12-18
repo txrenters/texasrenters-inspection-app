@@ -48,6 +48,8 @@ const server = vi.hoisted(() => ({
   catalog: { items: [] as unknown[], canSend: true, reason: null as string | null },
   /** Addresses saved in Jobber that are not a place here yet, as this app's copy has them. Invented. */
   jobberAddresses: [] as unknown[],
+  /** Addresses nobody has yet, as the free services would suggest them. Invented. */
+  suggested: [] as unknown[],
 }));
 
 vi.mock('@/lib/api', async (original) => ({
@@ -70,6 +72,7 @@ vi.mock('@/lib/api', async (original) => ({
     // "Create client or address": the clients made here, and a new one with its address. Invented.
     if (path.endsWith('/admin/clients') && method === 'GET') return [];
     if (path.includes('/admin/jobber-addresses')) return server.jobberAddresses;
+    if (path.includes('/admin/addresses/suggest')) return { suggestions: server.suggested };
     if (path.endsWith('/clients/from-jobber'))
       return {
         client: { id: 'client-2', name: 'Sample Depot' },
@@ -206,6 +209,7 @@ beforeEach(() => {
   forgetPhotos();
   server.refuse = null;
   server.jobberAddresses = [];
+  server.suggested = [];
   holding.order = null;
   holding.clear.mockReset();
   server.propertyId = 'p1';
@@ -601,6 +605,32 @@ describe('the ground of a column', () => {
     ]);
     // Read from this app's copy: nothing was asked of Jobber's own routes for it.
     expect(calls.made.some((call) => call.path.includes('/admin/jobber-addresses?search=sample'))).toBe(true);
+  });
+
+  /** The office, 2026-12-18, with Jobber's search under "1111 Gray St": "it will say assign this address to a client". */
+  it('lists an address nobody has yet under the search as "Assign this address to a client", and choosing it opens the clients with it filled in', async () => {
+    server.suggested = [{ name: null, street1: '300 Sample Elm St', city: 'Testville', state: 'TX', postalCode: '00000' }];
+    mountGround('live');
+    const window_ = await openOn('Job');
+    fireEvent.click(within(window_).getByRole('combobox', { name: 'Client or address' }));
+    const box = await screen.findByPlaceholderText('Search name, address, or city…');
+    // A name asks nothing outside: only what reads as an address does.
+    fireEvent.change(box, { target: { value: 'sample depot' } });
+    await waitFor(() => expect(calls.made.some((call) => call.path.includes('/admin/jobber-addresses?search=sample'))).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(calls.made.some((call) => call.path.includes('/addresses/suggest'))).toBe(false);
+
+    fireEvent.change(box, { target: { value: '300 sample elm' } });
+    const option = await screen.findByRole('option', { name: /300 Sample Elm St, Testville, TX 00000/ });
+    expect(option.textContent).toContain('Assign this address to a client');
+    expect(calls.made.filter((call) => call.path.includes('/addresses/suggest'))).toHaveLength(1);
+    fireEvent.click(option);
+
+    expect(await screen.findByRole('heading', { name: 'Select or create a client' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Create new client' }));
+    expect((screen.getByLabelText('Property street 1') as HTMLInputElement).value).toBe('300 Sample Elm St');
+    expect((screen.getByLabelText('Property city') as HTMLInputElement).value).toBe('Testville');
+    expect(writes()).toEqual([]);
   });
 
   it('saves here while the server cannot send to Jobber, once Send to Jobber is unticked', async () => {
