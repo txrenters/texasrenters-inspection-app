@@ -114,7 +114,7 @@ const TEMPLATE = {
   updatedBy: null,
 };
 
-const mutation = () => ({ mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false });
+const mutation = () => ({ mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false, variables: undefined as unknown });
 let mutations: Record<string, ReturnType<typeof mutation>>;
 /** Refresh on the package panel: the only read of it after the template opens. */
 const refetchChanges = vi.fn();
@@ -170,7 +170,7 @@ function mount({
     data: { ...TEMPLATE, groups: templateGroups },
   });
   hooks.postGroupTemplateOps.mockResolvedValue({ revision: 5 });
-  mutations = { create: mutation(), save: mutation(), setActive: mutation(), archive: mutation(), match: mutation() };
+  mutations = { create: mutation(), save: mutation(), setActive: mutation(), archive: mutation(), unarchive: mutation(), match: mutation() };
   hooks.useGroupTemplateMutations.mockReturnValue(mutations);
   return render(
     <QueryClientProvider client={new QueryClient()}>
@@ -267,10 +267,87 @@ describe('the Group maker', () => {
     mount();
 
     fireEvent.pointerDown(screen.getByRole('button', { name: 'More' }), { button: 0, pointerId: 1, pointerType: 'mouse' });
-    fireEvent.click(screen.getByRole('menuitem', { name: /Archive/ }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /^Archive…/ }));
 
     expect(screen.getByRole('alertdialog')).toBeTruthy();
     expect(mutations.archive!.mutate).not.toHaveBeenCalled();
+  });
+
+  /** The office, 2026-12-19: "there's no archive where we can see the archive ones". */
+  describe('archived templates', () => {
+    const OPEN = { ...TEMPLATE, groupCount: 1, propertyCount: 2 };
+    const Q4 = { ...TEMPLATE, id: 'archived-q4', name: 'Q4 2026', archivedAt: '2026-12-18T18:32:42.987Z', groupCount: 46, propertyCount: 404 };
+    // 02:10 UTC on the 19th is still the evening of the 18th in Texas.
+    const Q1 = { ...TEMPLATE, id: 'archived-q1', name: 'Q1 2027', archivedAt: '2026-12-19T02:10:00.000Z', groupCount: 47, propertyCount: 405 };
+    const showArchived = () => {
+      fireEvent.pointerDown(screen.getByRole('button', { name: 'More' }), { button: 0, pointerId: 1, pointerType: 'mouse' });
+      fireEvent.click(screen.getByRole('menuitem', { name: /Archived templates/ }));
+      return screen.getByRole('dialog');
+    };
+
+    it('are listed from More, the last one archived first, with their size and the Texas day', () => {
+      mount({ templates: [OPEN, Q4, Q1] });
+
+      const dialog = showArchived();
+
+      expect(within(dialog).getAllByRole('listitem').map((row) => row.querySelector('p')!.textContent)).toEqual(['Q1 2027', 'Q4 2026']);
+      expect(within(dialog).getByText(/47 groups · 405 properties · archived Dec 18, 2026/)).toBeTruthy();
+      expect(within(dialog).queryByText('Outside in')).toBeNull();
+    });
+
+    it('come back with Unarchive, the list staying open while there are more', () => {
+      mount({ templates: [OPEN, Q4, Q1] });
+
+      const dialog = showArchived();
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Unarchive Q4 2026' }));
+
+      const [id, { onSuccess }] = mutations.unarchive!.mutate.mock.calls[0]!;
+      expect(id).toBe('archived-q4');
+      act(() => onSuccess({ ...Q4, archivedAt: null }));
+      expect(screen.getByRole('dialog')).toBeTruthy();
+    });
+
+    it('close the list once the last one is back', async () => {
+      mount({ templates: [OPEN, Q4] });
+
+      fireEvent.click(within(showArchived()).getByRole('button', { name: 'Unarchive Q4 2026' }));
+      act(() => mutations.unarchive!.mutate.mock.calls[0]![1].onSuccess({ ...Q4, archivedAt: null }));
+
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    });
+
+    it('says so when there are none', () => {
+      mount();
+
+      expect(within(showArchived()).getByText('No template is archived.')).toBeTruthy();
+    });
+
+    it('can be reached when every template is archived', () => {
+      mount({ templates: [Q4, Q1] });
+
+      fireEvent.click(screen.getByRole('button', { name: 'Archived templates (2)' }));
+
+      expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Unarchive Q1 2027' })).toBeTruthy();
+    });
+
+    /**
+     * One brought back is the newest change, and with none active and none in
+     * the address the newest is what the page opens: it took the place of the
+     * template somebody was working on.
+     */
+    it('do not take the place of the open template when they come back', () => {
+      const view = mount({ templates: [OPEN, Q4] });
+      expect(hooks.useGroupTemplate).toHaveBeenLastCalledWith(TEMPLATE_ID);
+
+      hooks.useGroupTemplates.mockReturnValue({ isLoading: false, data: [{ ...Q4, archivedAt: null }, OPEN] });
+      view.rerender(
+        <QueryClientProvider client={new QueryClient()}>
+          <GroupMakerView />
+        </QueryClientProvider>,
+      );
+
+      expect(hooks.useGroupTemplate).toHaveBeenLastCalledWith(TEMPLATE_ID);
+    });
   });
 
   describe('benefit package changes (2026-10-15)', () => {
