@@ -6,8 +6,8 @@ import type { Request } from 'express';
 
 import {
   ApiAuthGuard,
+  PermissionsGuard,
   RequirePermissions,
-  RolesGuard,
   verifyAccessToken,
   type AuthenticatedRequest,
 } from '../common/auth';
@@ -77,10 +77,16 @@ export class ClientErrorsController {
    * `system:manage` rather than a tenant permission, and not scoped to one
    * organization, because an unauthenticated report belongs to none — the rows
    * this exists to show would be invisible under a tenant scope.
+   *
+   * `PermissionsGuard` is what reads `@RequirePermissions`. Both reads sat
+   * behind `RolesGuard`, which reads `@Roles` and lets a route with none
+   * through, so any signed-in account could read the log (the project review,
+   * 2026-12-18). `test/client-errors-access.spec.ts` holds every controller to
+   * this.
    */
   @Get()
   @ApiBearerAuth()
-  @UseGuards(ApiAuthGuard, RolesGuard)
+  @UseGuards(ApiAuthGuard, PermissionsGuard)
   @RequirePermissions('system:manage')
   list(
     @Req() _request: AuthenticatedRequest,
@@ -101,7 +107,7 @@ export class ClientErrorsController {
 
   @Get('summary')
   @ApiBearerAuth()
-  @UseGuards(ApiAuthGuard, RolesGuard)
+  @UseGuards(ApiAuthGuard, PermissionsGuard)
   @RequirePermissions('system:manage')
   summary() {
     return this.service.summary();

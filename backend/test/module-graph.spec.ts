@@ -23,6 +23,7 @@ import { MediaModule } from '../src/media/media.module';
 import { GroupTemplateChangesService } from '../src/planning/group-template-changes.service';
 import { LeaseInspectionService } from '../src/planning/lease-inspections.service';
 import { MapboxDirectionsClient } from '../src/routing/mapbox-directions.client';
+import { MapboxMonthlyUsage } from '../src/routing/mapbox-monthly-usage';
 import { PlanningModule } from '../src/planning/planning.module';
 import { TbpPublishService } from '../src/planning/tbp-publish.service';
 import { TbpStopEditService } from '../src/planning/tbp-stop-edit.service';
@@ -77,6 +78,8 @@ describe('the planning module', () => {
     // Who left the package and who joined, timed on the road (2026-10-15).
     const changes = moduleRef.get(GroupTemplateChangesService) as unknown as { mapbox?: unknown };
     expect(changes.mapbox).toBeInstanceOf(MapboxDirectionsClient);
+    // And the month's cap behind it (2026-12-18).
+    expect((changes.mapbox as { month?: unknown }).month).toBeInstanceOf(MapboxMonthlyUsage);
   });
 });
 
