@@ -8,6 +8,7 @@ import {
   type ClientAddressInput,
   type ClientTitle,
   type CreatedClientProperty,
+  isClientProperty,
   worthSuggesting,
 } from '@texasrenters/shared';
 import { PlusIcon, SearchIcon, XIcon } from 'lucide-react';
@@ -20,7 +21,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { useAddClientAddress, useAddClientToAddress, useAddressSuggestions, useClients, useCreateClient, useFindAddress } from '@/lib/clients';
+import { useAddClientAddress, useAddClientToAddress, useAddressSuggestions, useClients, useCreateClient, useFindAddress, useOwnAddresses, ownWorthAsking } from '@/lib/clients';
 import { useDebouncedValue } from '@/lib/use-debounced-value';
 
 /**
@@ -49,10 +50,27 @@ const COUNTRIES = ['United States', 'Canada', 'Mexico'];
 /** Radix's Select has no empty value: this one stands for Jobber's "No title". */
 const NO_TITLE = 'none';
 const HEADING = 'text-heading mb-1 text-sm font-semibold';
+/** One line of the list under the Address box: a place already here, or one OpenStreetMap holds. */
+type Offered = { kind: 'here'; property: AdminProperty } | { kind: 'osm'; suggestion: AddressSuggestion };
+/** How many of this app's own addresses lead the list. */
+const OWN_SHOWN = 5;
+const NUMBER_ALONE = 'Suggestions appear once part of the street or a name is typed, for example "1111 Main" or the name of a store.';
+/** An address already here, as the form's fields hold one. */
+const ownPlace = (property: AdminProperty) => ({
+  street1: property.addressLine1 ?? '',
+  city: property.city ?? '',
+  state: property.state ?? '',
+  postalCode: property.postalCode ?? '',
+});
+/** Its name, where that says more than its street does. */
+const ownName = (property: AdminProperty) => {
+  const name = property.name?.trim();
+  return name && name.toLowerCase() !== (property.addressLine1 ?? '').trim().toLowerCase() ? name : null;
+};
 /** How long typing rests before the list under the Address box is asked for. */
 const SUGGEST_AFTER_MS = 350;
 /** A suggestion on one line, as Jobber writes an address. */
-const oneLine = (place: AddressSuggestion) => `${place.street1}, ${place.city}, ${place.state} ${place.postalCode}`.trim();
+const oneLine = (place: Pick<AddressSuggestion, 'street1' | 'city' | 'state' | 'postalCode'>) => `${place.street1}, ${place.city}, ${place.state} ${place.postalCode}`.trim();
 
 /** The place as the Schedule's window holds a property it has chosen. */
 const asProperty = (made: CreatedClientProperty): AdminProperty => made.property;
@@ -100,6 +118,12 @@ export function NewClientFlow({
           onAddress={setAddress}
           onCancel={close}
           onExisting={() => setStep('select')}
+          onProperty={(property) => {
+            // Already a place here (2026-12-18: "if we have address in propertyware we will use it"): nothing is made or sent.
+            toast.success('That address is already here', { description: 'It is used as it is. Nothing was made.' });
+            onCreated(property);
+            close();
+          }}
           onSaved={(made) => done(made, made.client ? `${made.client.name} is a client here` : 'The address was saved')}
           typed={typed}
         />
@@ -169,17 +193,33 @@ function SelectClient({ onBack, onChosen }: { onBack: () => void; onChosen: (cli
 /**
  * The Address box. Two ways to fill the fields below it:
  *
- * The list under it, as it is typed -- places OpenStreetMap holds, asked of
- * this app once typing has paused and only for words worth asking about. One
- * is picked with the pointer, or the arrow keys and Enter. Nothing is listed
- * for what the window opened with or for a line a pick just wrote, until it
- * is changed.
+ * The list under it, as it is typed. First the addresses this app already
+ * holds -- the homes from Propertyware and the ones saved here (the office,
+ * 2026-12-18: "if we have address in propertyware we will use it not only
+ * openstreet") -- found by any part of them, a house number alone included,
+ * from this app's own database. Then places OpenStreetMap holds, asked only
+ * for words worth asking about. Both once typing has paused. One is picked
+ * with the pointer, or the arrow keys and Enter. Nothing is listed for what
+ * the window opened with or for a line a pick just wrote, until it is changed.
+ *
+ * An address already here is not made a second time: where the window is
+ * choosing a place for a job (`onExisting`), picking one takes that place as
+ * it is. Elsewhere it fills the fields, as any pick does.
  *
  * "Find": the address typed on one line, read into the fields. One request a
  * press, to this app, which asks the free Census geocoder. Street 2 and the
  * country are left as they are: neither service knows a suite.
  */
-function FindAddress({ typed, onFound }: { typed: string; onFound: (found: Pick<Address, 'street1' | 'city' | 'state' | 'postalCode'>) => void }) {
+function FindAddress({
+  typed,
+  onFound,
+  onExisting,
+}: {
+  typed: string;
+  onFound: (found: Pick<Address, 'street1' | 'city' | 'state' | 'postalCode'>) => void;
+  /** Taken as it is, in place of making it again. */
+  onExisting?: (property: AdminProperty) => void;
+}) {
   const find = useFindAddress();
   const [line, setLine] = useState(typed);
   const [said_, setSaid] = useState<{ tone: 'found' | 'none'; words: string } | null>(null);
@@ -187,29 +227,44 @@ function FindAddress({ typed, onFound }: { typed: string; onFound: (found: Pick<
   const [quiet, setQuiet] = useState(typed);
   const [at, setAt] = useState(-1);
   const paused = useDebouncedValue(line, SUGGEST_AFTER_MS);
-  const suggested = useAddressSuggestions(line === quiet || paused === quiet ? '' : paused);
-  const offered = line === quiet || paused === quiet ? [] : (suggested.data?.suggestions ?? []);
+  const asked = line === quiet || paused === quiet ? '' : paused;
+  const here = useOwnAddresses(asked);
+  const suggested = useAddressSuggestions(asked);
+  const offered: Offered[] = asked
+    ? [
+        ...(here.data?.items ?? []).slice(0, OWN_SHOWN).map((property) => ({ kind: 'here' as const, property })),
+        ...(suggested.data?.suggestions ?? []).map((suggestion) => ({ kind: 'osm' as const, suggestion })),
+      ]
+    : [];
+  const fromOsm = offered.some((entry) => entry.kind === 'osm');
   const active = at < offered.length ? at : -1;
+  const settled = (query: { isFetched: boolean; isFetching: boolean; isPlaceholderData: boolean }) =>
+    query.isFetched && !query.isFetching && !query.isPlaceholderData;
   /**
    * Why no list is under the box, said there (the office, 2026-12-18, with
-   * "1111" typed and nothing under it: "where is the auto search?"). A house
-   * number alone is not asked about; and words that were asked about may find
-   * nothing. Not beside what Find or a pick has just said.
+   * "1111" typed and nothing under it: "where is the auto search?"). Only
+   * once this app's own addresses have been looked through and have none: a
+   * house number alone is not asked of OpenStreetMap, and words that were
+   * asked about may find nothing. Not beside what Find or a pick has just said.
    */
   const hint =
-    said_ || line === quiet || offered.length || !line.trim()
+    said_ || line === quiet || !line.trim() || offered.length
       ? null
-      : !worthSuggesting(line)
-        ? 'Suggestions appear once part of the street or a name is typed, for example "1111 Main" or the name of a store.'
-        : paused === line && suggested.isFetched && !suggested.isFetching && !suggested.isPlaceholderData
-          ? 'No suggestions for that. Keep typing, or press Find for a whole address.'
-          : null;
+      : !ownWorthAsking(line)
+        ? NUMBER_ALONE
+        : !asked || paused !== line || !settled(here)
+          ? null
+          : !worthSuggesting(line)
+            ? `No address here has that. ${NUMBER_ALONE}`
+            : settled(suggested)
+              ? 'No suggestions for that. Keep typing, or press Find for a whole address.'
+              : null;
   const look = () => {
-    const asked = line.trim();
-    if (asked.length < 6 || find.isPending) return;
+    const wanted = line.trim();
+    if (wanted.length < 6 || find.isPending) return;
     setSaid(null);
     setQuiet(line);
-    find.mutate(asked, {
+    find.mutate(wanted, {
       onSuccess: ({ found }) => {
         if (!found) {
           setSaid({ tone: 'none', words: 'No address was found for that. Give the house number, the street, and the city or ZIP, or type it in the fields below.' });
@@ -221,16 +276,29 @@ function FindAddress({ typed, onFound }: { typed: string; onFound: (found: Pick<
       onError: (error) => setSaid({ tone: 'none', words: error.message }),
     });
   };
-  const pick = (suggestion: AddressSuggestion) => {
-    const written = oneLine(suggestion);
-    onFound({ street1: suggestion.street1, city: suggestion.city, state: suggestion.state, postalCode: suggestion.postalCode });
+  const filled = (place: { street1: string; city: string; state: string; postalCode: string }, words: string) => {
+    const written = `${place.street1}, ${place.city}, ${place.state} ${place.postalCode}`.trim();
+    onFound(place);
     setLine(written);
     setQuiet(written);
     setAt(-1);
-    setSaid({
-      tone: 'found',
-      words: suggestion.postalCode ? 'Filled in below. Check it is the right one before saving.' : 'Filled in below, without a ZIP code: type it, and check the address before saving.',
-    });
+    setSaid({ tone: 'found', words });
+  };
+  const pick = (entry: Offered) => {
+    if (entry.kind === 'osm') {
+      const { suggestion } = entry;
+      filled(
+        suggestion,
+        suggestion.postalCode ? 'Filled in below. Check it is the right one before saving.' : 'Filled in below, without a ZIP code: type it, and check the address before saving.',
+      );
+      return;
+    }
+    // Already a place here: it is used as it is, where the window is choosing one.
+    if (onExisting) {
+      onExisting(entry.property);
+      return;
+    }
+    filled(ownPlace(entry.property), 'Filled in below from an address already here. Check it before saving.');
   };
   return (
     <div className="space-y-1">
@@ -267,24 +335,34 @@ function FindAddress({ typed, onFound }: { typed: string; onFound: (found: Pick<
         {offered.length ? (
           <div className="bg-popover text-popover-foreground border-border absolute top-full right-0 left-0 z-50 mt-1 rounded-md border py-1 text-sm shadow-md">
             <ul aria-label="Suggested addresses">
-              {offered.map((suggestion, index) => (
-                <li key={`${suggestion.name ?? ''}|${oneLine(suggestion)}`}>
-                  <button
-                    aria-current={index === active ? 'true' : undefined}
-                    className={`hover:bg-accent block w-full px-3 py-1.5 text-left ${index === active ? 'bg-accent' : ''}`}
-                    // The box keeps the caret: a press here is a pick, not a move away from it.
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => pick(suggestion)}
-                    type="button"
-                  >
-                    {suggestion.name ? <span className="text-heading block font-medium">{suggestion.name}</span> : null}
-                    <span className={suggestion.name ? 'text-muted-foreground block text-xs' : 'block'}>{oneLine(suggestion)}</span>
-                  </button>
-                </li>
-              ))}
+              {offered.map((entry, index) => {
+                const own = entry.kind === 'here' ? entry.property : null;
+                const name = own ? ownName(own) : entry.kind === 'osm' ? entry.suggestion.name : null;
+                const where = own ? oneLine(ownPlace(own)) : entry.kind === 'osm' ? oneLine(entry.suggestion) : '';
+                return (
+                  <li key={own ? `here|${own.id}` : `osm|${name ?? ''}|${where}`}>
+                    <button
+                      aria-current={index === active ? 'true' : undefined}
+                      className={`hover:bg-accent block w-full px-3 py-1.5 text-left ${index === active ? 'bg-accent' : ''}`}
+                      // The box keeps the caret: a press here is a pick, not a move away from it.
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => pick(entry)}
+                      type="button"
+                    >
+                      {name ? <span className="text-heading block font-medium">{name}</span> : null}
+                      <span className={name ? 'text-muted-foreground block text-xs' : 'block'}>{where}</span>
+                      {own ? (
+                        <span className="text-muted-foreground block text-[11px]">
+                          {isClientProperty(own) ? 'Already here: saved in this app' : 'Already here: from Propertyware'}
+                        </span>
+                      ) : null}
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
-            {/* A condition of using the data, as the map's own credit is. */}
-            <p className="text-muted-foreground px-3 pt-1 text-[11px]">© OpenStreetMap contributors</p>
+            {/* A condition of using the data, as the map's own credit is: only where some of the list is OpenStreetMap's. */}
+            {fromOsm ? <p className="text-muted-foreground px-3 pt-1 text-[11px]">© OpenStreetMap contributors</p> : null}
           </div>
         ) : null}
       </div>
@@ -467,12 +545,15 @@ function NewClient({
   address,
   onAddress,
   onExisting,
+  onProperty,
   onCancel,
   onSaved,
 }: {
   typed: string;
   address: Address;
   onAddress: (next: Address) => void;
+  /** An address already here, picked from the list under the box: the place, with nothing made. */
+  onProperty: (property: AdminProperty) => void;
   onExisting: () => void;
   onCancel: () => void;
   onSaved: (made: CreatedClientProperty) => void;
@@ -504,7 +585,7 @@ function NewClient({
       <form className="space-y-3" noValidate onSubmit={save}>
         <section className="space-y-2">
           <h3 className={HEADING}>Address</h3>
-          <FindAddress onFound={(found) => onAddress({ ...address, ...found })} typed={typed} />
+          <FindAddress onExisting={onProperty} onFound={(found) => onAddress({ ...address, ...found })} typed={typed} />
           <AddressFields legend="" name="Property" onChange={onAddress} value={address} />
         </section>
         <section className="space-y-2">

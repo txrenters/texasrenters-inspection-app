@@ -211,9 +211,21 @@ export class PropertyGeocodingService {
     return answer?.matchedAddress ? foundAddress(line, answer.matchedAddress) : null;
   }
 
-  private readonly suggestions = new AddressSuggestionsClient();
+  /**
+   * A whole address OpenStreetMap does not hold, read by Census as Find reads
+   * one (2026-12-18: "9086 N Point DR", a home in Beach City, was answered with
+   * places that had "Point" in their names). Texas only, as the list is.
+   */
+  private readonly suggestions = new AddressSuggestionsClient(undefined, async (typed) => {
+    const answer = await this.geocodeWithCensus(typed);
+    if (answer === UNAVAILABLE) return undefined;
+    const found = answer?.matchedAddress ? foundAddress(typed, answer.matchedAddress) : null;
+    return found && found.state === 'TX'
+      ? { name: null, street1: found.street1, city: found.city, state: found.state, postalCode: found.postalCode }
+      : null;
+  });
 
-  /** The list under the Address box, as it is typed: OpenStreetMap's, free, capped a day. Writes nothing. */
+  /** The list under the Address box, as it is typed: OpenStreetMap's, then Census for a whole address it lacks. Free, capped a day. Writes nothing. */
   suggestAddresses(typed: string) {
     return this.suggestions.suggest(typed);
   }

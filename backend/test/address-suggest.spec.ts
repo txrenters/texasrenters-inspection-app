@@ -93,11 +93,90 @@ describe('address suggestions', () => {
     process.env.ADDRESS_SUGGEST_DAILY_LOOKUPS = '2';
     answer(photon(HOUSE));
     const client = new AddressSuggestionsClient();
-    await client.suggest('100 Sample');
-    await client.suggest('200 Sample');
-    await expect(client.suggest('300 Sample')).resolves.toEqual([]);
-    await expect(client.suggest('100 sample')).resolves.toHaveLength(1);
+    await client.suggest('Sample One');
+    await client.suggest('Sample Two');
+    await expect(client.suggest('Sample Three')).resolves.toEqual([]);
+    await expect(client.suggest('sample one')).resolves.toHaveLength(1);
     expect(asked).toHaveLength(2);
+  });
+
+  // The office, 2026-12-18, with "9086 N Point DR" typed and a credit union, a school and a church under it.
+  it('answers a line that begins with a house number only with places at that number', async () => {
+    answer(
+      photon(
+        { ...HOUSE, name: 'Sample Point Credit Union', housenumber: '141', street: 'North Sample Drive', city: 'Lumberton' },
+        { ...HOUSE, housenumber: '9086', street: 'North Sample Point Drive', city: 'Beach City', postcode: '77523' },
+      ),
+    );
+    const client = new AddressSuggestionsClient();
+    await expect(client.suggest('9086 N Sample Point DR')).resolves.toEqual([
+      { name: null, street1: '9086 N Sample Point Dr', city: 'Beach City', state: 'TX', postalCode: '77523' },
+    ]);
+    // A name typed with no number in front still finds the place by its name.
+    await expect(client.suggest('Sample Point Credit')).resolves.toHaveLength(2);
+  });
+
+  describe('a home OpenStreetMap does not hold', () => {
+    const CENSUS = { name: null, street1: '9086 N Sample Point Dr', city: 'Beach City', state: 'TX', postalCode: '77523' };
+    const other = { ...HOUSE, name: 'Sample Point Credit Union', housenumber: '141' };
+    const realWhole = process.env.ADDRESS_SUGGEST_CENSUS_DAILY_LOOKUPS;
+    afterEach(() => {
+      if (realWhole === undefined) delete process.env.ADDRESS_SUGGEST_CENSUS_DAILY_LOOKUPS;
+      else process.env.ADDRESS_SUGGEST_CENSUS_DAILY_LOOKUPS = realWhole;
+    });
+
+    it('is read by Census as a whole address once a city or a ZIP looks typed, as it was typed, and remembered', async () => {
+      answer(photon(other));
+      const whole = jest.fn().mockResolvedValue(CENSUS);
+      const client = new AddressSuggestionsClient(undefined, whole);
+
+      // A number and a street alone: Census reads an address by its city or ZIP, and is not asked.
+      await expect(client.suggest('9086 N Sample')).resolves.toEqual([]);
+      expect(whole).not.toHaveBeenCalled();
+
+      await expect(client.suggest('9086 N Sample Point Dr  Beach City')).resolves.toEqual([CENSUS]);
+      expect(whole).toHaveBeenCalledTimes(1);
+      // Its capitals kept: the street is saved as the office wrote it.
+      expect(whole).toHaveBeenCalledWith('9086 N Sample Point Dr Beach City');
+      await expect(client.suggest('9086 n sample point dr beach city')).resolves.toEqual([CENSUS]);
+      expect(whole).toHaveBeenCalledTimes(1);
+      expect(asked).toHaveLength(2);
+    });
+
+    it('is not asked of Census where OpenStreetMap has the house, or where no house number was typed', async () => {
+      answer(photon({ ...HOUSE, housenumber: '9086' }));
+      const whole = jest.fn().mockResolvedValue(CENSUS);
+      const client = new AddressSuggestionsClient(undefined, whole);
+      await expect(client.suggest('9086 N Sample Rd Katy')).resolves.toHaveLength(1);
+      answer(photon());
+      await expect(client.suggest('Sample Supply Store Katy')).resolves.toEqual([]);
+      expect(whole).not.toHaveBeenCalled();
+    });
+
+    it('is empty and asked again when Census could not be asked, and empty for good when it has no such address', async () => {
+      answer(photon(other));
+      const whole = jest.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('down')).mockResolvedValue(null);
+      const client = new AddressSuggestionsClient(undefined, whole);
+      const typed = '9086 N Sample Point Dr Beach City';
+      await expect(client.suggest(typed)).resolves.toEqual([]);
+      await expect(client.suggest(typed)).resolves.toEqual([]);
+      await expect(client.suggest(typed)).resolves.toEqual([]);
+      expect(whole).toHaveBeenCalledTimes(3);
+      // "No such address" is an answer: it is not asked again.
+      await expect(client.suggest(typed)).resolves.toEqual([]);
+      expect(whole).toHaveBeenCalledTimes(3);
+    });
+
+    it('still asks Census when OpenStreetMap is down, and stops at a ceiling of its own', async () => {
+      process.env.ADDRESS_SUGGEST_CENSUS_DAILY_LOOKUPS = '2';
+      answer(new Error('down'));
+      const whole = jest.fn().mockResolvedValue(CENSUS);
+      const client = new AddressSuggestionsClient(undefined, whole);
+      await expect(client.suggest('9086 N Sample Point Dr Beach City')).resolves.toEqual([CENSUS]);
+      await expect(client.suggest('9087 N Sample Point Dr Beach City')).resolves.toEqual([CENSUS]);
+      await expect(client.suggest('9088 N Sample Point Dr Beach City')).resolves.toEqual([]);
+      expect(whole).toHaveBeenCalledTimes(2);
+    });
   });
 
   /**
