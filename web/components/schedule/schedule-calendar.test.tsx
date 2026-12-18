@@ -16,7 +16,10 @@ const asked = vi.hoisted(() => ({ dates: [] as string[], days: {} as Record<stri
 const lists = vi.hoisted(() => ({ calls: [] as unknown[] }));
 // What Visit details asked Jobber for: only ever while its window is open.
 const details = vi.hoisted(() => ({ asked: [] as string[] }));
-vi.mock('@/lib/queries', () => ({
+vi.mock('@/lib/queries', async () => ({
+  // The real ones: a work order's card dragged or sent (2026-12-18) asks through the faked `api` below.
+  useWorkOrderCardDrop: (await vi.importActual<Record<string, unknown>>('@/lib/queries')).useWorkOrderCardDrop,
+  useSendWorkOrderToJobber: (await vi.importActual<Record<string, unknown>>('@/lib/queries')).useSendWorkOrderToJobber,
   useJobberVisitDetails: (jobberVisitId: string, enabled: boolean) => {
     if (enabled) details.asked.push(jobberVisitId);
     return {
@@ -915,6 +918,45 @@ describe('a card dragged to another column', () => {
     expect(sent.calls.filter((call) => call.method === 'GET').map((call) => call.path.split('/day/')[1])).toEqual(['people', 'visits/v-9/editable']);
   });
 
+  // The office, 2026-12-18, of three work orders assigned here with no visit in Jobber: "is there a way we can make them drag ?"
+  it('a work order only here goes to the technician it is dropped on, by one reassignment, and stays put on its own column or on nobody', async () => {
+    const today = asked.days['2026-11-04'] as { rows: JobberDayRow[] };
+    today.rows.push(
+      row({
+        inspectionId: 'insp-wo',
+        property: '7 Order Way',
+        inspectionType: 'MAINTENANCE',
+        state: 'NOT_IN_JOBBER',
+        differences: ['Not booked in Jobber'],
+        workOrder: { approved: true, estimate: null, emergency: false },
+      } as Partial<JobberDayRow>),
+    );
+    // Whatever the Schedule's own switch is at: this is the work order's reassignment, not a Jobber visit's edit.
+    switchOn('off');
+    mount();
+    const card = await screen.findByRole('button', { name: /7 Order Way/ });
+    expect(card.getAttribute('draggable')).toBe('true');
+    // An inspection only here that is not a work order stays where it is.
+    expect(screen.getByRole('button', { name: /12 Elm Ct/ }).getAttribute('draggable')).toBeNull();
+
+    // Its own column, then Unassigned: nothing is sent.
+    fireEvent.dragStart(card, data());
+    fireEvent.drop(document.querySelector('[data-drop-anytime="tech-a"]')!, data());
+    fireEvent.dragStart(card, data());
+    fireEvent.drop(document.querySelector('[data-drop-anytime="nobody"]')!, data());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(writes()).toEqual([]);
+
+    fireEvent.dragStart(card, data());
+    fireEvent.drop(document.querySelector('[data-drop-anytime="tech-z"]')!, data());
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0]).toMatchObject({
+      path: '/api/v1/admin/inspections/insp-wo/reassign',
+      method: 'POST',
+      body: { technicianId: 'tech-z', reason: 'Dragged on the Schedule' },
+    });
+  });
+
   it('sends nothing when it is let go in its own column, and takes it off everyone on Unassigned', async () => {
     switchOn('test');
     mount();
@@ -925,7 +967,7 @@ describe('a card dragged to another column', () => {
     expect(sent.calls).toEqual([]);
 
     fireEvent.dragStart(card, data());
-    fireEvent.drop(document.querySelector('[data-drop-anytime="unassigned"], [data-drop-anytime="nobody"], [data-drop-anytime=""]') ?? document.querySelectorAll('[data-drop-anytime]')[0]!, data());
+    fireEvent.drop(document.querySelector('[data-drop-anytime="nobody"], [data-drop-anytime="nobody"], [data-drop-anytime=""]') ?? document.querySelectorAll('[data-drop-anytime]')[0]!, data());
     await waitFor(() => expect(writes()).toHaveLength(1));
     expect(writes()[0]!.body).toEqual({ jobberUserIds: [] });
   });
