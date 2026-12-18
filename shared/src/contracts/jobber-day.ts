@@ -8,6 +8,7 @@
  */
 
 import type { JobberScheduleEdits, JobberVisitPendingChange } from './jobber-visit-change.js';
+import type { JobberNote } from './jobber-job.js';
 import type { ScheduleDayItem } from './schedule-item.js';
 
 /**
@@ -327,7 +328,12 @@ export interface JobberVisitDetails {
   job: { id?: string | null; number: string | null; title: string | null; url: string | null } | null;
   team: string[];
   client: { name: string | null; phones: string[]; emails: string[]; url: string | null } | null;
-  notes: { message: string; createdAt: string | null }[];
+  /**
+   * As Jobber's Notes tab lists them (2026-12-18: "make jobber and the
+   * inspection app the same as possible"): newest first, each with who wrote
+   * it and the files added with it. A note of pictures alone has no words.
+   */
+  notes: JobberNote[];
   notesTotal: number;
   /**
    * The pictures, videos and other files attached to the job's notes

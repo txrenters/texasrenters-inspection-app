@@ -26,6 +26,7 @@ import {
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { businessTimeOfDay } from '@/lib/clock';
+import { JobberNotes } from '@/components/jobs/jobber-notes';
 import { formatScheduledDate } from '@/lib/format';
 import {
   useJobberVisitChange,
@@ -630,24 +631,29 @@ export function VisitDetailsDialog({
               )}
             </TabsContent>
             <TabsContent className="space-y-3 pt-3" value="notes">
-              {visit?.notes.length ? (
-                visit.notes.map((note, index) => (
-                  <div className="rounded-md border px-3 py-2" key={index}>
-                    <p className="whitespace-pre-line">{note.message}</p>
-                    {note.createdAt ? (
-                      <p className="text-muted-foreground mt-1 text-xs">{formatScheduledDate(note.createdAt.slice(0, 10))}</p>
-                    ) : null}
-                  </div>
-                ))
+              {/* As Jobber's own Notes tab (2026-12-18, the two windows side by side: "make jobber and the
+                  inspection app the same as possible"): newest first, who wrote each and when in Texas time,
+                  and each note's own pictures in a row. Read only here: a note is written and changed in Jobber. */}
+              {visit ? (
+                <JobberNotes
+                  cards
+                  empty="No notes"
+                  filesUnread={visit.noteFiles === null}
+                  inJobber={(words) =>
+                    visit.job?.url ? (
+                      <a className="text-primary underline" href={visit.job.url} rel="noreferrer" target="_blank">
+                        {words}
+                      </a>
+                    ) : null
+                  }
+                  most={8}
+                  notes={visit.notes}
+                  // A note of pictures alone is one of Jobber's count, and is shown: it is not one still to see.
+                  total={visit.notesTotal - visit.notes.filter((note) => !note.message).length}
+                />
               ) : (
                 <p className="text-muted-foreground">{query.isPending ? 'Reading Jobber…' : 'No notes'}</p>
               )}
-              {visit && visit.notesTotal > visit.notes.length ? (
-                <p className="text-muted-foreground text-xs">
-                  {visit.notesTotal - visit.notes.length} more in Jobber
-                </p>
-              ) : null}
-              {visit ? <NoteFiles files={visit.noteFiles} total={visit.noteFilesTotal ?? 0} /> : null}
             </TabsContent>
             <TabsContent className="pt-3" value="checklists">
               <p className="text-muted-foreground">
