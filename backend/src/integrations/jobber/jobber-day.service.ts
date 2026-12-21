@@ -33,6 +33,15 @@ import { ScheduleItemService } from './schedule-item.service';
  * the day, the Jobber visits the sync stored for it, and the people. Nothing
  * here calls Jobber.
  */
+/** "5941 South Loop E, Houston, TX 77033": a building's address on one line, or null with no street. */
+export function wholeAddress(
+  building: { addressLine1: string | null; city: string | null; state: string | null; postalCode: string | null } | null,
+): string | null {
+  if (!building?.addressLine1?.trim()) return null;
+  const region = [building.state, building.postalCode].filter(Boolean).join(' ');
+  return [building.addressLine1.trim(), building.city, region].filter(Boolean).join(', ');
+}
+
 /** Owed to Jobber and not gone yet. */
 const WAITING = new Set<JobberOutboundStatus>([JobberOutboundStatus.PENDING, JobberOutboundStatus.FAILED]);
 
@@ -77,7 +86,9 @@ export class JobberDayService {
             select: { payload: true },
           },
           propertywareBuildingId: true,
-          propertywareBuilding: { select: { name: true, addressLine1: true } },
+          propertywareBuilding: { select: { name: true, addressLine1: true, city: true, state: true, postalCode: true } },
+          // The office's notes: what the visit's popup shows when Jobber has no visit for it (2026-12-21).
+          internalNotes: true,
           assignments: {
             where: { isCurrent: true },
             select: { technician: { select: { id: true, displayName: true, email: true } } },
@@ -188,6 +199,8 @@ export class JobberDayService {
         property:
           row.propertywareBuilding?.addressLine1 ?? row.propertywareBuilding?.name ?? 'Property snapshot',
         buildingId: row.propertywareBuildingId,
+        details: row.internalNotes?.trim() || null,
+        address: wholeAddress(row.propertywareBuilding),
         technician: row.assignments[0]?.technician ?? null,
         waitingKinds: row.jobberOutboundTasks.filter((task) => WAITING.has(task.status)).map((task) => task.kind),
         jobberSend: row.jobberOutboundTasks.find((task) => task.kind === JobberOutboundKind.WORK_ORDER_VISIT) ?? null,

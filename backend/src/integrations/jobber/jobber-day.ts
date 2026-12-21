@@ -53,6 +53,9 @@ export interface DayInspection {
   workOrder?: JobberDayWorkOrder | null;
   /** Its building, for the map. */
   buildingId?: string | null;
+  /** The office's notes and the property's whole address: its popup, when Jobber has no visit for it. */
+  details?: string | null;
+  address?: string | null;
 }
 
 export interface StoredJobberVisit {
@@ -347,6 +350,8 @@ export function compareJobberDay(input: DayInput): JobberDayComparison {
       here: {
         startAt: inspection.scheduledStartAt?.toISOString() ?? null,
         technician: inspection.technician?.displayName ?? null,
+        details: inspection.details ?? null,
+        address: inspection.address ?? null,
       },
       jobber: payload
         ? {

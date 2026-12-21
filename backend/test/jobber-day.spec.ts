@@ -1,3 +1,4 @@
+import { wholeAddress } from '../src/integrations/jobber/jobber-day.service';
 import { workOrderStanding } from '../src/work-orders/work-order-standing';
 import {
   compareJobberDay,
@@ -506,5 +507,38 @@ describe('a work order and the Jobber visit it follows (2026-12-04)', () => {
     expect(result.otherWork).toEqual([]);
     expect(result.rows[0]).toMatchObject({ state: 'DAY_DIFFERS', inspectionId: 'wo-1', jobberVisitId: 'v-wo' });
     expect(result.rows[0].differences[0]).toBe('Here on Thu, Oct 8, Jobber on this day');
+  });
+});
+
+/**
+ * The office, 2026-12-21: "i want all pop up to be the same we cant rely on
+ * jobber since we are trying to remove it". A visit Jobber does not have draws
+ * the popup a Jobber visit does, from what this app itself holds.
+ */
+describe("what this app knows of a visit, for its popup (2026-12-21)", () => {
+  it('carries the office’s notes and the whole address on a visit Jobber does not have', () => {
+    const [row] = day({
+      inspections: [
+        inspection({ jobberVisitId: null, details: 'Water is not getting hot', address: '12 Sample St, Houston, TX 77002' }),
+      ],
+      visits: [],
+    }).rows;
+
+    expect(row.jobber).toBeNull();
+    expect(row.here).toMatchObject({ details: 'Water is not getting hot', address: '12 Sample St, Houston, TX 77002' });
+  });
+
+  it('says null, not nothing, for a visit with neither', () => {
+    const [row] = day({ inspections: [inspection({ jobberVisitId: null })], visits: [] }).rows;
+    expect(row.here).toMatchObject({ details: null, address: null });
+  });
+
+  it('writes a building’s address on one line, and none with no street', () => {
+    expect(wholeAddress({ addressLine1: ' 12 Sample St ', city: 'Houston', state: 'TX', postalCode: '77002' })).toBe(
+      '12 Sample St, Houston, TX 77002',
+    );
+    expect(wholeAddress({ addressLine1: '12 Sample St', city: null, state: null, postalCode: null })).toBe('12 Sample St');
+    expect(wholeAddress({ addressLine1: null, city: 'Houston', state: 'TX', postalCode: '77002' })).toBeNull();
+    expect(wholeAddress(null)).toBeNull();
   });
 });
