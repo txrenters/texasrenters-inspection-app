@@ -28,7 +28,7 @@ import { useAppVisitActions } from '@/lib/app-visit-actions';
 import { BUSINESS_TIME_ZONE, businessTimeOfDay } from '@/lib/clock';
 import { formatScheduledDate } from '@/lib/format';
 
-import { appVisitTitle, TechnicianPicker } from './app-visit-popup';
+import { appVisitTitle, TechnicianPicker, VisitOnFile } from './app-visit-popup';
 import { COMING_NEXT } from './edit-visit-dialog';
 import { PersonDisc } from './person-disc';
 
@@ -198,8 +198,13 @@ function AppVisitDetailsDialog({
             </TabsList>
             <TabsContent className="space-y-4 pt-3" value="info">
               <section>
+                <h3 className="font-semibold">Details</h3>
+                <p className="mt-1 max-h-56 overflow-y-auto pr-2 whitespace-pre-line">{row.here?.details?.trim() || 'No details'}</p>
+                {open ? <VisitOnFile inspectionId={row.inspectionId} /> : null}
+              </section>
+              <section className="border-t pt-3">
                 <h3 className="font-semibold">Instructions</h3>
-                <p className="mt-1 max-h-56 overflow-y-auto pr-2 whitespace-pre-line">{row.here?.details?.trim() || 'No instructions'}</p>
+                <p className="mt-1 max-h-56 overflow-y-auto pr-2 whitespace-pre-line">{row.here?.instructions?.trim() || 'No instructions'}</p>
               </section>
               <div className="grid gap-4 border-t pt-3 sm:grid-cols-3">
                 <section>
@@ -318,10 +323,10 @@ function AppVisitEditDialog({
 }
 
 function AppVisitEditForm({ row, date, person, onDone }: { row: JobberDayRow; date: string; person: string | null; onDone: () => void }) {
-  const { edit, team } = useAppVisitActions();
+  const { edit, team, instructions } = useAppVisitActions();
   const inspectionId = row.inspectionId ?? '';
   const before = {
-    notes: row.here?.details ?? '',
+    notes: row.here?.instructions ?? '',
     start: clockOf(row.here?.startAt),
     end: clockOf(row.here?.endAt),
     technicianId: row.technicianId,
@@ -347,16 +352,17 @@ function AppVisitEditForm({ row, date, person, onDone }: { row: JobberDayRow; da
     }
     const changes = {
       ...(day && day !== date ? { scheduledAt: day } : {}),
-      ...(notes.trim() !== before.notes.trim() ? { internalNotes: notes.trim() } : {}),
       ...(hoursChanged ? (anytime ? { anytime: true } : { startTime: start!, endTime: end! }) : {}),
     };
     const teamChanged = (onIt?.technicianId ?? null) !== before.technicianId;
-    if (!inspectionId || (!Object.keys(changes).length && !teamChanged)) return onDone();
+    const notesChanged = notes.trim() !== before.notes.trim();
+    if (!inspectionId || (!Object.keys(changes).length && !teamChanged && !notesChanged)) return onDone();
 
     setSaving(true);
     try {
       // One at a time: each is its own change, and a refusal names the one refused.
       if (Object.keys(changes).length) await edit.mutateAsync({ inspectionId, ...changes });
+      if (notesChanged) await instructions.mutateAsync({ inspectionId, instructions: notes.trim() });
       if (teamChanged)
         await team.mutateAsync({ inspectionId, technicianId: onIt?.technicianId ?? null, assigned: Boolean(before.technicianId) });
       onDone();
@@ -400,11 +406,19 @@ function AppVisitEditForm({ row, date, person, onDone }: { row: JobberDayRow; da
               <Textarea
                 className="max-h-48 min-h-20"
                 id="app-visit-notes"
-                maxLength={2000}
+                maxLength={10000}
                 onChange={(event) => setNotes(event.target.value)}
+                placeholder="Written by the office for this visit"
                 value={notes}
               />
             </div>
+            <section aria-label="Details">
+              <h3 className="font-semibold">Details</h3>
+              <p className="text-muted-foreground mt-1 max-h-40 overflow-y-auto pr-2 whitespace-pre-line">
+                {row.here?.details?.trim() || 'No details'}
+              </p>
+              <VisitOnFile inspectionId={row.inspectionId} />
+            </section>
           </div>
           <section>
             <h3 className="font-semibold">Job details</h3>

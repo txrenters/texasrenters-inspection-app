@@ -1231,8 +1231,6 @@ export class JobberOutboundWorker {
             {
               // The job's own title, as a visit the office adds in Jobber is named.
               title: read.job.title?.trim() || 'Maintenance work order',
-              // A job made here just now: what the work is goes on its visit, as the maintenance app's jobs carry it.
-              ...(madeJob?.instructions ? { instructions: madeJob.instructions } : {}),
               schedule: {
                 startAt: at(order.scheduledStartAt),
                 endAt: at(order.scheduledEndAt),
@@ -1287,7 +1285,7 @@ export class JobberOutboundWorker {
       propertywareBuilding: { name: string | null; addressLine1: string | null } | null;
       workOrderImports: { payload: unknown }[];
     },
-  ): Promise<{ jobId: string; instructions: string | null }> {
+  ): Promise<{ jobId: string }> {
     // Read field by field, not through the hand-off's whole schema: a hand-off stored before a
     // field was added still names its work order.
     const wo = ((order.workOrderImports[0]?.payload ?? {}) as { work_order?: Record<string, unknown> }).work_order ?? {};
@@ -1319,7 +1317,8 @@ export class JobberOutboundWorker {
         metadata: { jobberJobId: jobId, jobberPropertyId: link.jobberPropertyId, title },
       },
     });
-    return { jobId, instructions: words(wo.description)?.slice(0, 4000) ?? null };
+    // No instructions go with it: those are the office's to write (2026-12-21).
+    return { jobId };
   }
 
   /** Writes the inspection's visit title and Details onto the visit. */

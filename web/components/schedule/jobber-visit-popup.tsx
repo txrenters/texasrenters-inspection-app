@@ -38,6 +38,7 @@ import { jobberClientHref, jobberJobHref } from '@/lib/jobber-jobs';
 import { useJobberVisitDetails } from '@/lib/queries';
 import { cn } from '@/lib/utils';
 
+import { VisitOnFile } from './app-visit-popup';
 import { EditVisitDialog } from './edit-visit-dialog';
 import { PersonDisc } from './person-disc';
 import { keptOnScreen } from './popup-placement';
@@ -204,7 +205,14 @@ export function JobberVisitPopup({
               ) : null}
             </p>
             {/* Cut short as Jobber's is; the whole of it is under Details. */}
-            {jobber.details ? <p className="text-muted-foreground mt-1 line-clamp-3 whitespace-pre-line">{jobber.details}</p> : null}
+            {/* A work order's Details are what the maintenance app said the work is, with the tenant's contact and the
+                codes on file (2026-12-21); Jobber's instructions stay the visit's instructions, in Visit details. */}
+            {(row.workOrder ? row.here?.details : null) ?? jobber.details ? (
+              <p className="text-muted-foreground mt-1 line-clamp-3 whitespace-pre-line">
+                {(row.workOrder ? row.here?.details : null) ?? jobber.details}
+              </p>
+            ) : null}
+            {row.workOrder && row.inspectionId ? <VisitOnFile inspectionId={row.inspectionId} /> : null}
           </section>
         ) : null}
         <section>
