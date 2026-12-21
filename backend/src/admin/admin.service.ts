@@ -3593,8 +3593,8 @@ export class AdminService {
         select: { source: true, jobberJobId: true },
       });
       if (!order) throw new ApplicationError(404, 'INSPECTION_NOT_FOUND', 'That work order is not here.');
-      if (order.source !== InspectionSource.WORK_ORDER || !order.jobberJobId)
-        throw new ApplicationError(409, 'WORK_ORDER_HAS_NO_JOBBER_JOB', 'This job has no Jobber job to book a visit on.');
+      if (order.source !== InspectionSource.WORK_ORDER)
+        throw new ApplicationError(409, 'NOT_A_WORK_ORDER', 'Only a work order is sent to Jobber from here.');
       const queued = await requestWorkOrderVisit(tx, {
         organizationId: user.organizationId,
         inspectionId,
