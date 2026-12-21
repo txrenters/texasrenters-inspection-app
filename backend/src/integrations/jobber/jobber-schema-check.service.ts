@@ -20,8 +20,8 @@ export const SCHEMA_CHECK_INPUTS = [
   'TaskSortInput',
 ] as const;
 export const SCHEMA_CHECK_TYPES = ['Visit', 'Job', 'JobNote', 'Client', 'ClientNote', 'TimeSheetEntry', 'Expense', 'JobCosting', 'Task'] as const;
-/** Mutations worth reading for a way to give a visit a new place in the day, or to tick a task (2026-12-21). */
-const MUTATION_WORDS = /visit|schedul|order|sort|position|route|assign|task/i;
+/** Mutations worth reading for a way to give a visit a new place in the day. */
+const MUTATION_WORDS = /visit|schedul|order|sort|position|route|assign/i;
 /** One reading is kept this long: the schema does not change by the minute. */
 const KEEP_MS = 60 * 60_000;
 
