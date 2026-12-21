@@ -647,11 +647,17 @@ const canDragVisit = (row: JobberDayRow, edits: ReturnType<typeof useScheduleEdi
  * technician it is reassigned; onto another day it is moved. Not once it is
  * started, done or cancelled. It has no place in an Anytime list and no clock
  * time to be given: those are a Jobber visit's.
+ *
+ * Any visit only this app has, not a work order alone (the office, 2026-12-21,
+ * of a job made here: "when in app or not in jobber i cant drag it!"). One
+ * nobody is on is given to the technician it is dropped on.
  */
 const canDragHere = (row: JobberDayRow, canCreate: boolean) =>
-  canCreate && Boolean(row.inspectionId) && !row.jobberVisitId && !row.item && Boolean(row.workOrder) && row.status === 'SCHEDULED';
+  canCreate && Boolean(row.inspectionId) && !row.jobberVisitId && !row.item && row.status === 'SCHEDULED';
 
-const HERE_MOVED = 'The technician is told, and the change goes to Jobber.';
+/** What a drop of a visit only here says: a work order's change is owed to its Jobber job, anything else is this app's alone. */
+const hereMoved = (row: JobberDayRow) =>
+  row.workOrder ? 'The technician is told, and the change goes to Jobber.' : 'The technician is told. Saved in this app.';
 
 /** Done in Jobber, or done here. */
 const visitDone = (row: JobberDayRow) => Boolean(row.jobber?.completed) || row.status === 'COMPLETED';
@@ -983,9 +989,9 @@ function DayView({
         return;
       }
       moveHere.mutate(
-        { inspectionId: moved.row.inspectionId, technicianId: to.technicianId },
+        { inspectionId: moved.row.inspectionId, technicianId: to.technicianId, unassigned: !moved.from.technicianId },
         {
-          onSuccess: () => toast.success(`Moved to ${to.name}`, { description: HERE_MOVED }),
+          onSuccess: () => toast.success(`Moved to ${to.name}`, { description: hereMoved(moved.row) }),
           onError: (error) => toast.error(error instanceof Error ? error.message : 'The work order could not be moved.'),
         },
       );
@@ -1279,7 +1285,7 @@ function useDayDrag(canCreate: boolean) {
       moveHere.mutate(
         { inspectionId: moved.row.inspectionId, date },
         {
-          onSuccess: () => toast.success(`Moved to ${formatDay(date)}`, { description: HERE_MOVED }),
+          onSuccess: () => toast.success(`Moved to ${formatDay(date)}`, { description: hereMoved(moved.row) }),
           onError: (error) => toast.error(error instanceof Error ? error.message : 'The work order could not be moved.'),
         },
       );

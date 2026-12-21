@@ -53,9 +53,22 @@ export function useAppVisitActions() {
           : post(inspectionId, 'reopen', { reason: 'Completed was unticked on the Schedule' }),
       onSuccess,
     }),
-    /** Edit visit: its day and the office's notes. */
+    /** Edit visit: its day, its hours or Anytime, and the office's notes; Delete cancels it. */
     edit: useMutation({
-      mutationFn: ({ inspectionId, ...changes }: { inspectionId: string; scheduledAt?: string; internalNotes?: string }) =>
+      mutationFn: ({
+        inspectionId,
+        ...changes
+      }: {
+        inspectionId: string;
+        scheduledAt?: string;
+        internalNotes?: string;
+        /** Texas clock times, "09:00": both or neither. */
+        startTime?: string;
+        endTime?: string;
+        anytime?: boolean;
+        status?: 'CANCELLED';
+        cancellationReason?: string;
+      }) =>
         api(`/api/v1/admin/inspections/${encodeURIComponent(inspectionId)}`, { method: 'PATCH', body: JSON.stringify(changes) }),
       onSuccess,
     }),

@@ -226,3 +226,82 @@ describe('console changes to a Jobber visit, when they are not pushed', () => {
     ).rejects.toMatchObject({ status: 409, code: 'JOBBER_EDITS_OFF' });
   });
 });
+
+// The office, 2026-12-21, shown Edit visit for a visit Jobber does not have, with a day and
+// nothing else: "if we remove jobber it should be the same as jobber ui".
+describe('the hours of a visit only this app has', () => {
+  const own = (overrides: Record<string, unknown> = {}) => existing({ jobberVisitId: null, ...overrides });
+  const written = (tx: ReturnType<typeof build>['tx']) => tx.inspection.update.mock.calls[0][0].data;
+
+  it('are saved as Texas clock times on the day it is on', async () => {
+    const { service, tx } = build(own({ scheduledStartAt: null, scheduledEndAt: null }));
+
+    await service.updateInspection(user, 'inspection-1', { startTime: '13:00', endTime: '14:30' });
+
+    // 1:00 to 2:30 p.m. in Texas (CDT) on the 2nd.
+    expect(written(tx).scheduledStartAt).toEqual(new Date('2026-10-02T18:00:00.000Z'));
+    expect(written(tx).scheduledEndAt).toEqual(new Date('2026-10-02T19:30:00.000Z'));
+    expect(tx.jobberOutboundTask.upsert).not.toHaveBeenCalled();
+  });
+
+  it('go on the new day when the day moves with them', async () => {
+    const { service, tx } = build(own());
+
+    await service.updateInspection(user, 'inspection-1', {
+      scheduledAt: '2026-10-09T00:00:00.000Z',
+      startTime: '08:00',
+      endTime: '09:00',
+    });
+
+    expect(written(tx).scheduledStartAt).toEqual(new Date('2026-10-09T13:00:00.000Z'));
+    expect(written(tx).scheduledEndAt).toEqual(new Date('2026-10-09T14:00:00.000Z'));
+  });
+
+  it('are cleared by Anytime', async () => {
+    const { service, tx } = build(own());
+
+    await service.updateInspection(user, 'inspection-1', { anytime: true });
+
+    expect(written(tx)).toMatchObject({ scheduledStartAt: null, scheduledEndAt: null });
+  });
+
+  it('go with the visit to a new day when only the day is moved', async () => {
+    const { service, tx } = build(own());
+
+    await service.updateInspection(user, 'inspection-1', { scheduledAt: '2026-10-09T00:00:00.000Z' });
+
+    expect(written(tx).scheduledStartAt).toEqual(new Date('2026-10-09T14:00:00.000Z'));
+    expect(written(tx).scheduledEndAt).toEqual(new Date('2026-10-09T15:30:00.000Z'));
+  });
+
+  it('are left alone by a save that names none', async () => {
+    const { service, tx } = build(own());
+
+    await service.updateInspection(user, 'inspection-1', { internalNotes: 'Call first' });
+
+    expect(written(tx)).not.toHaveProperty('scheduledStartAt');
+    expect(written(tx)).not.toHaveProperty('scheduledEndAt');
+  });
+
+  it('are refused with one time missing, or an end not after the start', async () => {
+    const { service, tx } = build(own());
+
+    await expect(service.updateInspection(user, 'inspection-1', { startTime: '09:00' })).rejects.toMatchObject({
+      status: 422,
+      code: 'VISIT_HOURS_INCOMPLETE',
+    });
+    await expect(
+      service.updateInspection(user, 'inspection-1', { startTime: '09:00', endTime: '09:00' }),
+    ).rejects.toMatchObject({ status: 422, code: 'VISIT_HOURS_BACKWARDS' });
+    expect(tx.inspection.update).not.toHaveBeenCalled();
+  });
+
+  it('are refused for a visit Jobber holds: those are changed through its own Edit visit', async () => {
+    const { service, tx } = build(existing());
+
+    await expect(
+      service.updateInspection(user, 'inspection-1', { startTime: '09:00', endTime: '10:00' }),
+    ).rejects.toMatchObject({ status: 409, code: 'HOURS_IN_JOBBER' });
+    expect(tx.inspection.update).not.toHaveBeenCalled();
+  });
+});

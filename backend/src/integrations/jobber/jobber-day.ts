@@ -30,6 +30,7 @@ export interface DayInspection {
   status: string;
   inspectionType: string;
   scheduledStartAt: Date | null;
+  scheduledEndAt?: Date | null;
   jobberVisitId: string | null;
   /**
    * Walked again on a reservice the sync booked from Jobber: with no visit of
@@ -352,6 +353,7 @@ export function compareJobberDay(input: DayInput): JobberDayComparison {
         technician: inspection.technician?.displayName ?? null,
         details: inspection.details ?? null,
         address: inspection.address ?? null,
+        endAt: inspection.scheduledEndAt?.toISOString() ?? null,
       },
       jobber: payload
         ? {

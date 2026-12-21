@@ -18,12 +18,9 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { Textarea } from '@/components/ui/textarea';
 import { useAppVisitActions } from '@/lib/app-visit-actions';
 import { formatScheduledDate } from '@/lib/format';
 import { jobberDayQuery } from '@/lib/queries';
@@ -32,10 +29,6 @@ import { PersonDisc } from './person-disc';
 
 /** The title a visit only this app has goes by: its job's, else its property. */
 export const appVisitTitle = (row: JobberDayRow) => row.job?.title?.trim() || row.property;
-
-/** Where Details goes: the job's page, which is laid out as Jobber's, else the inspection's. */
-export const appVisitHref = (row: JobberDayRow) =>
-  row.job ? `/jobs/${row.job.id}` : row.inspectionId ? `/inspections/${row.inspectionId}` : null;
 
 /** Said when Find a time is pressed: it is not built for any visit yet. */
 export const FIND_A_TIME_NOT_YET = 'Find a time is not in this app yet.';
@@ -46,7 +39,10 @@ export const FIND_A_TIME_NOT_YET = 'Find a time is not in this app yet.';
  * since we are trying to remove it"): the handle and close, the title,
  * "Visit", Completed, Details, Team with its add and remove, Location, Start,
  * and ··· / Find a time / Edit / Details. It was a smaller one that said how
- * the visit stood against Jobber and little else.
+ * the visit stood against Jobber and little else. Edit and Details open the
+ * two windows a Jobber visit's do (`app-visit-windows.tsx`): Details went to
+ * the inspection's page (2026-12-21: "it should be like this", of Jobber's
+ * Visit details).
  *
  * Everything in it is this app's own and is saved here: who is on it, its day
  * and notes, and whether it is completed. One person is on a visit here, where
@@ -62,6 +58,7 @@ export function AppVisitPopup({
   onClose,
   onHandle,
   onEdit,
+  onDetails,
   more,
   note,
   kinds,
@@ -76,6 +73,8 @@ export function AppVisitPopup({
   onHandle: (event: ReactPointerEvent<HTMLElement>) => void;
   /** Edit was pressed: the window is drawn outside the popup, which closes. */
   onEdit: () => void;
+  /** Details was pressed: Visit details, drawn outside the popup as Edit visit is. */
+  onDetails: () => void;
   /** The app's other ways on from this visit, under ···. */
   more?: ReactNode;
   /** The kinds of work in it, in words: "HVAC, Occupied". Jobber's title says the kind; a visit here says it under Details. */
@@ -87,7 +86,6 @@ export function AppVisitPopup({
   const actions = useAppVisitActions();
   const [notice, setNotice] = useState(false);
   const [confirming, setConfirming] = useState(false);
-  const href = appVisitHref(row);
   const failed = actions.team.error ?? actions.completed.error;
   const busy = actions.team.isPending || actions.completed.isPending;
 
@@ -210,15 +208,9 @@ export function AppVisitPopup({
         <Button className="px-2.5" onClick={onEdit} size="sm" variant="outline">
           Edit
         </Button>
-        {href ? (
-          <Button asChild className="px-2.5" size="sm">
-            <Link href={href}>Details</Link>
-          </Button>
-        ) : (
-          <Button className="px-2.5" disabled size="sm">
-            Details
-          </Button>
-        )}
+        <Button className="px-2.5" onClick={onDetails} size="sm">
+          Details
+        </Button>
       </div>
       <AlertDialog onOpenChange={setConfirming} open={confirming}>
         <AlertDialogContent>
@@ -245,16 +237,19 @@ export function AppVisitPopup({
  * them, with a tick beside whoever is on the visit. Read from the day the
  * Schedule already holds, so opening it asks the server nothing.
  */
-function TechnicianPicker({
+export function TechnicianPicker({
   date,
   selected,
   onPick,
   disabled,
+  label = 'Add a technician',
 }: {
   date: string;
   selected: string | null;
-  onPick: (technicianId: string) => void;
+  onPick: (technicianId: string, name: string) => void;
   disabled?: boolean;
+  /** What the + is called: Jobber's Edit visit names it "Assign team members". */
+  label?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
@@ -272,7 +267,7 @@ function TechnicianPicker({
     >
       <PopoverTrigger asChild disabled={disabled}>
         <button
-          aria-label="Add a technician"
+          aria-label={label}
           className="text-primary hover:bg-muted inline-flex size-7 items-center justify-center rounded-md border disabled:opacity-50"
           type="button"
         >
@@ -294,7 +289,7 @@ function TechnicianPicker({
                 className="hover:bg-muted flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm"
                 onClick={() => {
                   setOpen(false);
-                  if (one.technicianId !== selected) onPick(one.technicianId);
+                  if (one.technicianId !== selected) onPick(one.technicianId, one.name);
                 }}
                 type="button"
               >
@@ -307,92 +302,5 @@ function TechnicianPicker({
         </ul>
       </PopoverContent>
     </Popover>
-  );
-}
-
-/**
- * "Edit visit" for a visit only this app has: its day and the office's notes,
- * saved here. The clock times, the title and a second person are Jobber's
- * fields that this app does not keep for its own visits yet.
- */
-export function AppVisitEditDialog({
-  row,
-  date,
-  open,
-  onOpenChange,
-  onCloseAutoFocus,
-}: {
-  row: JobberDayRow;
-  date: string;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  onCloseAutoFocus?: (event: Event) => void;
-}) {
-  return (
-    <Dialog onOpenChange={onOpenChange} open={open}>
-      <DialogContent className="flex max-h-[90vh] w-[32rem] max-w-[calc(100vw-2rem)] flex-col gap-0 overflow-hidden p-0" onCloseAutoFocus={onCloseAutoFocus}>
-        <div className="shrink-0 border-b px-5 py-4">
-          <DialogTitle className="text-heading text-xl">Edit visit</DialogTitle>
-        </div>
-        {/* Mounted as it opens, so it starts from the visit and not from what was typed last. */}
-        {open ? <AppVisitEditForm date={date} onDone={() => onOpenChange(false)} row={row} /> : null}
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function AppVisitEditForm({ row, date, onDone }: { row: JobberDayRow; date: string; onDone: () => void }) {
-  const { edit } = useAppVisitActions();
-  const before = row.here?.details ?? '';
-  const [day, setDay] = useState(date);
-  const [notes, setNotes] = useState(before);
-  const changes = {
-    ...(day && day !== date ? { scheduledAt: day } : {}),
-    ...(notes.trim() !== before.trim() ? { internalNotes: notes.trim() } : {}),
-  };
-
-  return (
-    <form
-      className="flex min-h-0 flex-1 flex-col text-sm"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (!row.inspectionId || !Object.keys(changes).length) return onDone();
-        edit.mutate({ inspectionId: row.inspectionId, ...changes }, { onSuccess: onDone });
-      }}
-    >
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
-        <div>
-          <p className="text-heading font-semibold">{appVisitTitle(row)}</p>
-          {row.here?.address ? <p className="text-muted-foreground">{row.here.address}</p> : null}
-        </div>
-        <div className="space-y-1">
-          <Label htmlFor="app-visit-day">Day</Label>
-          <Input id="app-visit-day" onChange={(event) => setDay(event.target.value)} required type="date" value={day} />
-        </div>
-        <div className="space-y-1">
-          <Label htmlFor="app-visit-notes">Instructions</Label>
-          <Textarea
-            className="max-h-48 min-h-24"
-            id="app-visit-notes"
-            maxLength={2000}
-            onChange={(event) => setNotes(event.target.value)}
-            value={notes}
-          />
-        </div>
-        {edit.isError ? (
-          <p className="text-destructive" role="alert">
-            {edit.error instanceof Error ? edit.error.message : 'The change could not be saved.'}
-          </p>
-        ) : null}
-      </div>
-      <div className="flex shrink-0 justify-end gap-2 border-t px-5 py-3">
-        <Button onClick={onDone} type="button" variant="outline">
-          Cancel
-        </Button>
-        <Button disabled={edit.isPending} type="submit">
-          {edit.isPending ? 'Saving…' : 'Save'}
-        </Button>
-      </div>
-    </form>
   );
 }

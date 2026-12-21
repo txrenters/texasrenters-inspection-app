@@ -1,0 +1,562 @@
+'use client';
+
+import type { JobberDayRow } from '@texasrenters/shared';
+import { CalendarIcon, ChevronRightIcon, EllipsisIcon, MapPinIcon, XIcon } from 'lucide-react';
+import Link from 'next/link';
+import { useState } from 'react';
+
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { DatePicker } from '@/components/ui/date-picker';
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Textarea } from '@/components/ui/textarea';
+import { useAppVisitActions } from '@/lib/app-visit-actions';
+import { BUSINESS_TIME_ZONE, businessTimeOfDay } from '@/lib/clock';
+import { formatScheduledDate } from '@/lib/format';
+
+import { appVisitTitle, TechnicianPicker } from './app-visit-popup';
+import { COMING_NEXT } from './edit-visit-dialog';
+import { PersonDisc } from './person-disc';
+
+/** A visit's windows, opened from its popup: the same two a Jobber visit has. */
+export type AppVisitWindow = 'details' | 'edit';
+
+/** Said where Jobber's window has something this app does not keep for its own visits yet. */
+export const NOT_KEPT_HERE_YET = 'Not in this app yet';
+
+/** "14:30": the Texas clock time of an instant, as a time field takes it. */
+export const clockOf = (instant: string | null | undefined): string | null =>
+  instant
+    ? new Intl.DateTimeFormat('en-GB', { timeZone: BUSINESS_TIME_ZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(
+        new Date(instant),
+      )
+    : null;
+
+/**
+ * Visit details and Edit visit for a visit only this app has (the office,
+ * 2026-12-21, shown Details going to the inspection's page and Edit opening a
+ * day and a box of notes: "we are cloning the jobber!!!!!!" and, of Jobber's
+ * Visit details, "it should be like this"). They are the windows a Jobber
+ * visit has, laid out the same, so the Schedule reads the same once Jobber is
+ * gone; what they show and save is this app's own record of the visit.
+ */
+export function AppVisitWindows({
+  row,
+  date,
+  done,
+  person,
+  shown,
+  onShown,
+  onCloseAutoFocus,
+}: {
+  row: JobberDayRow;
+  date: string;
+  done: boolean;
+  /** Who is on it, by name; null for nobody. */
+  person: string | null;
+  shown: AppVisitWindow | null;
+  onShown: (shown: AppVisitWindow | null) => void;
+  /** Where the keyboard goes when a window closes: the popup it was opened from is gone by then. */
+  onCloseAutoFocus?: (event: Event) => void;
+}) {
+  return (
+    <>
+      <AppVisitDetailsDialog
+        date={date}
+        done={done}
+        onCloseAutoFocus={onCloseAutoFocus}
+        onEdit={() => onShown('edit')}
+        onOpenChange={(open) => onShown(open ? 'details' : null)}
+        open={shown === 'details'}
+        person={person}
+        row={row}
+      />
+      <AppVisitEditDialog
+        date={date}
+        onCloseAutoFocus={onCloseAutoFocus}
+        onOpenChange={(open) => onShown(open ? 'edit' : null)}
+        open={shown === 'edit'}
+        person={person}
+        row={row}
+      />
+    </>
+  );
+}
+
+/**
+ * Jobber's "Visit details" window, for a visit Jobber does not have: the title
+ * and address, the day and Directions, Mark Complete and More Actions, then
+ * Info, Client, Notes and Checklists. Drawn from the day the Schedule already
+ * holds, so opening it asks the server nothing.
+ */
+function AppVisitDetailsDialog({
+  row,
+  date,
+  done,
+  person,
+  open,
+  onOpenChange,
+  onEdit,
+  onCloseAutoFocus,
+}: {
+  row: JobberDayRow;
+  date: string;
+  done: boolean;
+  person: string | null;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onEdit: () => void;
+  onCloseAutoFocus?: (event: Event) => void;
+}) {
+  const { completed } = useAppVisitActions();
+  const [confirming, setConfirming] = useState(false);
+  const inspectionId = row.inspectionId ?? '';
+  const title = appVisitTitle(row);
+  const address = row.here?.address ?? null;
+  const time = businessTimeOfDay(row.here?.startAt ?? null);
+  const directions = address ? `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(address)}` : null;
+
+  return (
+    <Dialog onOpenChange={onOpenChange} open={open}>
+      <DialogContent
+        className="top-[5vh] flex max-h-[90vh] w-[40rem] max-w-[calc(100vw-2rem)] translate-y-0 flex-col gap-0 overflow-hidden p-0 sm:max-w-[40rem]"
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
+        <div className="shrink-0 border-b px-5 py-4">
+          <DialogTitle className="text-heading text-xl">Visit details</DialogTitle>
+        </div>
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4 text-sm [scrollbar-gutter:stable]">
+          <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_12rem]">
+            <div>
+              <p className="text-heading text-base leading-snug font-semibold">{title}</p>
+              <div className="mt-2">{address ? <p>{address}</p> : title !== row.property ? <p>{row.property}</p> : null}</div>
+            </div>
+            <div className="space-y-2">
+              <p className="flex items-center gap-2 font-semibold">
+                <CalendarIcon className="size-4" />
+                {formatScheduledDate(date)} {time ?? 'Anytime'}
+              </p>
+              {directions ? (
+                <a className="flex items-center gap-2 font-semibold" href={directions} rel="noreferrer" target="_blank">
+                  <MapPinIcon className="text-primary size-4" />
+                  Directions
+                </a>
+              ) : null}
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <Button disabled={done || completed.isPending} onClick={() => setConfirming(true)}>
+              {done ? 'Completed' : 'Mark Complete'}
+            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button className="text-primary" variant="outline">
+                  <EllipsisIcon className="size-4" />
+                  More Actions
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={onEdit}>Edit</DropdownMenuItem>
+                {row.job ? (
+                  <DropdownMenuItem asChild>
+                    <Link href={`/jobs/${row.job.id}`}>Open the job</Link>
+                  </DropdownMenuItem>
+                ) : null}
+                {row.inspectionId ? (
+                  <DropdownMenuItem asChild>
+                    <Link href={`/inspections/${row.inspectionId}`}>Open inspection</Link>
+                  </DropdownMenuItem>
+                ) : null}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+          {completed.isError ? (
+            <p className="text-destructive text-sm" role="alert">
+              {completed.error instanceof Error ? completed.error.message : 'The change could not be saved.'}
+            </p>
+          ) : null}
+          <Tabs defaultValue="info">
+            <TabsList>
+              <TabsTrigger value="info">Info</TabsTrigger>
+              <TabsTrigger value="client">Client</TabsTrigger>
+              <TabsTrigger value="notes">Notes</TabsTrigger>
+              <TabsTrigger value="checklists">Checklists</TabsTrigger>
+            </TabsList>
+            <TabsContent className="space-y-4 pt-3" value="info">
+              <section>
+                <h3 className="font-semibold">Instructions</h3>
+                <p className="mt-1 max-h-56 overflow-y-auto pr-2 whitespace-pre-line">{row.here?.details?.trim() || 'No instructions'}</p>
+              </section>
+              <div className="grid gap-4 border-t pt-3 sm:grid-cols-3">
+                <section>
+                  <h3 className="font-semibold">Job</h3>
+                  {row.job ? (
+                    <div className="mt-1">
+                      <Link className="text-primary flex items-center justify-between underline underline-offset-2" href={`/jobs/${row.job.id}`}>
+                        Job # {row.job.number}
+                        <ChevronRightIcon className="size-4" />
+                      </Link>
+                      <p className="text-muted-foreground mt-0.5">{title}</p>
+                    </div>
+                  ) : (
+                    <p className="text-muted-foreground mt-1">No job</p>
+                  )}
+                </section>
+                <section>
+                  <h3 className="font-semibold">Team</h3>
+                  <div className="mt-1 flex flex-wrap gap-1.5">
+                    {person ? (
+                      <span className="bg-muted rounded-full px-2 py-0.5 text-xs font-medium">{person}</span>
+                    ) : (
+                      <span className="text-muted-foreground">Nobody yet</span>
+                    )}
+                  </div>
+                </section>
+                <section>
+                  <h3 className="font-semibold">Reminders</h3>
+                  <p className="text-muted-foreground mt-1 italic">{NOT_KEPT_HERE_YET}</p>
+                </section>
+              </div>
+              <section className="border-t pt-3">
+                <p className="text-muted-foreground italic">No line items</p>
+              </section>
+            </TabsContent>
+            <TabsContent className="space-y-2 pt-3" value="client">
+              <p className="text-heading font-semibold">{row.property}</p>
+              {address ? <p>{address}</p> : null}
+              {row.buildingId ? (
+                <Link className="text-primary underline" href={`/properties/${row.buildingId}`}>
+                  Open the property
+                </Link>
+              ) : null}
+            </TabsContent>
+            <TabsContent className="space-y-2 pt-3" value="notes">
+              <p className="text-muted-foreground">Notes on a visit are kept on its own page.</p>
+              {row.inspectionId ? (
+                <Link className="text-primary underline" href={`/inspections/${row.inspectionId}`}>
+                  Open its notes
+                </Link>
+              ) : null}
+            </TabsContent>
+            <TabsContent className="pt-3" value="checklists">
+              <p className="text-muted-foreground">No checklists to fill in</p>
+            </TabsContent>
+          </Tabs>
+        </div>
+      </DialogContent>
+      <AlertDialog onOpenChange={setConfirming} open={confirming}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Mark this visit completed?</AlertDialogTitle>
+            <AlertDialogDescription>
+              It is closed by hand, without the review. The technician no longer sees it as work to do.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={() => completed.mutate({ inspectionId, completed: true })}>Mark completed</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </Dialog>
+  );
+}
+
+/**
+ * Jobber's "Edit visit" window, for a visit Jobber does not have: the title
+ * and instructions beside the job's details, the days and times or Anytime,
+ * the team, then Delete, Cancel and Save -- each where Jobber has it.
+ *
+ * Saved here, through the requests the visit's own page makes. What this app
+ * does not keep for its own visits is drawn in its place and says so: a title
+ * of its own (it goes by its job's or its property's), a second day, a second
+ * person, and no day at all -- a visit here is on a day.
+ */
+function AppVisitEditDialog({
+  row,
+  date,
+  person,
+  open,
+  onOpenChange,
+  onCloseAutoFocus,
+}: {
+  row: JobberDayRow;
+  date: string;
+  person: string | null;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onCloseAutoFocus?: (event: Event) => void;
+}) {
+  return (
+    <Dialog onOpenChange={onOpenChange} open={open}>
+      <DialogContent
+        className="flex max-h-[90vh] w-[46rem] max-w-[calc(100vw-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[46rem]"
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
+        <div className="shrink-0 border-b px-5 py-4">
+          <DialogTitle className="text-heading text-xl">Edit visit</DialogTitle>
+        </div>
+        {/* Mounted as it opens, so it starts from the visit and not from what was typed last. */}
+        {open ? <AppVisitEditForm date={date} onDone={() => onOpenChange(false)} person={person} row={row} /> : null}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function AppVisitEditForm({ row, date, person, onDone }: { row: JobberDayRow; date: string; person: string | null; onDone: () => void }) {
+  const { edit, team } = useAppVisitActions();
+  const inspectionId = row.inspectionId ?? '';
+  const before = {
+    notes: row.here?.details ?? '',
+    start: clockOf(row.here?.startAt),
+    end: clockOf(row.here?.endAt),
+    technicianId: row.technicianId,
+  };
+  const [day, setDay] = useState(date);
+  const [notes, setNotes] = useState(before.notes);
+  const [start, setStart] = useState(before.start);
+  const [end, setEnd] = useState(before.end);
+  const [onIt, setOnIt] = useState<{ technicianId: string; name: string } | null>(
+    before.technicianId ? { technicianId: before.technicianId, name: person ?? 'Assigned' } : null,
+  );
+  const [problem, setProblem] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const anytime = start === null && end === null;
+
+  const save = async () => {
+    setProblem(null);
+    const hoursChanged = start !== before.start || end !== before.end;
+    if (hoursChanged && !anytime) {
+      if (!start || !end) return setProblem('Give both a start time and an end time, or tick Anytime.');
+      if (end <= start) return setProblem('The end time has to be after the start time.');
+    }
+    const changes = {
+      ...(day && day !== date ? { scheduledAt: day } : {}),
+      ...(notes.trim() !== before.notes.trim() ? { internalNotes: notes.trim() } : {}),
+      ...(hoursChanged ? (anytime ? { anytime: true } : { startTime: start!, endTime: end! }) : {}),
+    };
+    const teamChanged = (onIt?.technicianId ?? null) !== before.technicianId;
+    if (!inspectionId || (!Object.keys(changes).length && !teamChanged)) return onDone();
+
+    setSaving(true);
+    try {
+      // One at a time: each is its own change, and a refusal names the one refused.
+      if (Object.keys(changes).length) await edit.mutateAsync({ inspectionId, ...changes });
+      if (teamChanged)
+        await team.mutateAsync({ inspectionId, technicianId: onIt?.technicianId ?? null, assigned: Boolean(before.technicianId) });
+      onDone();
+    } catch (error) {
+      setProblem(error instanceof Error ? error.message : 'The change could not be saved.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const remove = async () => {
+    setProblem(null);
+    setSaving(true);
+    try {
+      await edit.mutateAsync({ inspectionId, status: 'CANCELLED', cancellationReason: 'Deleted on the Schedule' });
+      onDone();
+    } catch (error) {
+      setProblem(error instanceof Error ? error.message : 'The visit could not be deleted.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <form
+      className="flex min-h-0 flex-1 flex-col text-sm"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void save();
+      }}
+    >
+      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">
+        <div className="grid gap-5 sm:grid-cols-[minmax(0,1fr)_13rem]">
+          <div className="space-y-2">
+            <div className="space-y-1">
+              <Label htmlFor="app-visit-title">Title</Label>
+              <Input disabled id="app-visit-title" readOnly title="A visit here goes by its job's title, or its property" value={appVisitTitle(row)} />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="app-visit-notes">Instructions</Label>
+              <Textarea
+                className="max-h-48 min-h-20"
+                id="app-visit-notes"
+                maxLength={2000}
+                onChange={(event) => setNotes(event.target.value)}
+                value={notes}
+              />
+            </div>
+          </div>
+          <section>
+            <h3 className="font-semibold">Job details</h3>
+            <dl className="mt-1 grid grid-cols-[4rem_minmax(0,1fr)] gap-x-2 gap-y-1">
+              <dt className="text-muted-foreground">Job #</dt>
+              <dd>{row.job?.number ?? '—'}</dd>
+              <dt className="text-muted-foreground">Client</dt>
+              <dd>{row.property}</dd>
+              <dt className="text-muted-foreground">Address</dt>
+              <dd>{row.here?.address ?? '—'}</dd>
+            </dl>
+          </section>
+        </div>
+
+        <div className="grid gap-5 sm:grid-cols-[minmax(0,5fr)_minmax(0,3fr)_minmax(0,2fr)]">
+          <section className="space-y-2">
+            <h3 className="font-semibold">Schedule</h3>
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1">
+                <Label htmlFor="app-visit-start-date">Start date</Label>
+                <DatePicker format="short" id="app-visit-start-date" onChange={(next) => next && setDay(next)} value={day} />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="app-visit-end-date">End date</Label>
+                {/* A visit here is on one day: its end is its start. */}
+                <DatePicker disabled format="short" id="app-visit-end-date" onChange={() => undefined} value={day} />
+              </div>
+            </div>
+            <label className="text-muted-foreground flex w-fit items-center gap-2">
+              <Checkbox checked={false} disabled />
+              Schedule later
+            </label>
+            <p className="text-muted-foreground text-xs">A visit here has to be on a day: take the technician off it to leave it waiting.</p>
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1">
+                <Label htmlFor="app-visit-start-time">Start time</Label>
+                <Input
+                  disabled={anytime}
+                  id="app-visit-start-time"
+                  onChange={(event) => setStart(event.target.value || null)}
+                  type="time"
+                  value={start ?? ''}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="app-visit-end-time">End time</Label>
+                <Input
+                  disabled={anytime}
+                  id="app-visit-end-time"
+                  onChange={(event) => setEnd(event.target.value || null)}
+                  type="time"
+                  value={end ?? ''}
+                />
+              </div>
+            </div>
+            <label className="flex w-fit cursor-pointer items-center gap-2">
+              <Checkbox
+                checked={anytime}
+                onCheckedChange={(ticked) => {
+                  setStart(ticked === true ? null : '09:00');
+                  setEnd(ticked === true ? null : '10:00');
+                }}
+              />
+              Anytime
+            </label>
+          </section>
+
+          <section className="space-y-2">
+            <h3 className="font-semibold">Team</h3>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <TechnicianPicker
+                date={date}
+                label="Assign team members"
+                onPick={(technicianId, name) => setOnIt({ technicianId, name })}
+                selected={onIt?.technicianId ?? null}
+              />
+              {onIt ? (
+                <span className="bg-muted flex min-w-0 items-center gap-1.5 rounded-full py-0.5 pr-1 pl-0.5">
+                  <PersonDisc name={onIt.name} />
+                  <span className="truncate">{onIt.name}</span>
+                  <button
+                    aria-label={`Remove ${onIt.name}`}
+                    className="text-muted-foreground hover:text-heading rounded-full p-0.5"
+                    onClick={() => setOnIt(null)}
+                    type="button"
+                  >
+                    <XIcon className="size-3.5" />
+                  </button>
+                </span>
+              ) : (
+                <span className="text-muted-foreground">Nobody yet</span>
+              )}
+            </div>
+            <label className="text-muted-foreground flex w-fit items-start gap-2" title={COMING_NEXT}>
+              <Checkbox checked={false} className="mt-0.5" disabled />
+              <span>
+                Email team when assigned <span className="text-xs italic">({COMING_NEXT})</span>
+              </span>
+            </label>
+            <p className="text-muted-foreground">
+              Team reminder <span className="text-xs italic">({COMING_NEXT})</span>
+            </p>
+          </section>
+
+          <section className="space-y-2">
+            <h3 className="font-semibold">Checklists</h3>
+            <p className="text-muted-foreground italic">{COMING_NEXT}</p>
+          </section>
+        </div>
+
+        <section className="rounded-md border px-4 py-3">
+          <h3 className="font-semibold">Line items</h3>
+          <p className="text-muted-foreground mt-1 italic">{COMING_NEXT}</p>
+        </section>
+      </div>
+
+      <div className="shrink-0 space-y-3 border-t px-5 py-3">
+        <p className="bg-muted rounded-md px-3 py-2 text-xs" role="note">
+          Saved in this app. Jobber does not have this visit.
+        </p>
+        {problem ? (
+          <p className="text-destructive text-sm" role="alert">
+            {problem}
+          </p>
+        ) : null}
+        <div className="flex items-center gap-2">
+          <Button disabled={saving} onClick={() => setConfirmDelete(true)} type="button" variant="destructive">
+            Delete
+          </Button>
+          <Button className="ml-auto" disabled={saving} onClick={onDone} type="button" variant="outline">
+            Cancel
+          </Button>
+          <Button disabled={saving} type="submit">
+            {saving ? 'Saving…' : 'Save'}
+          </Button>
+        </div>
+      </div>
+
+      <AlertDialog onOpenChange={setConfirmDelete} open={confirmDelete}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete this visit?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {appVisitTitle(row)}. It is cancelled here and leaves the calendar and the technician’s phone. Its record is kept.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep it</AlertDialogCancel>
+            <AlertDialogAction onClick={() => void remove()}>Delete the visit</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </form>
+  );
+}
