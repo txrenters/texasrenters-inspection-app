@@ -1460,16 +1460,37 @@ describe('a task’s popup', () => {
     expect(screen.getByText('Sam Outside')).toBeTruthy();
     expect(screen.getByText('100 Example Fwy, Ste 1, Houston, Texas 77000')).toBeTruthy();
     expect(screen.getByText('Anytime')).toBeTruthy();
-    expect(screen.getByText('Not completed in Jobber')).toBeTruthy();
+    expect(screen.getByRole('checkbox', { name: 'Completed' }).getAttribute('aria-checked')).toBe('false');
   });
 
-  it("cannot tick or delete one of Jobber's tasks, and sends nothing", () => {
-    mountPopup(jobberTask({ completed: true }));
-    expect(screen.getByText('Completed in Jobber')).toBeTruthy();
-    expect(screen.queryByRole('checkbox')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
-    expect(screen.getByRole('note').textContent).toContain('change it in Jobber');
+  // The office, 2026-12-21, with Jobber's own popup and its Completed tick: "add complete task on inspection app under task".
+  it("ticks one of Jobber's tasks Completed with one request, naming it by Jobber's id, and asks nothing on opening", async () => {
+    mountPopup(jobberTask());
     expect(calls.made).toEqual([]);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Completed' }));
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0]).toEqual({
+      path: '/api/v1/admin/integrations/jobber/day/tasks/complete',
+      method: 'POST',
+      body: { jobberTaskId: 'task-keys', completed: true },
+    });
+  });
+
+  it("unticks one Jobber has as completed, and cannot delete it", async () => {
+    mountPopup(jobberTask({ completed: true }));
+    expect(screen.getByRole('checkbox', { name: 'Completed' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+    expect(screen.getByRole('note').textContent).toContain('Completed is sent to Jobber');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Completed' }));
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0]!.body).toEqual({ jobberTaskId: 'task-keys', completed: false });
+  });
+
+  it("says what Jobber said when it does not take the tick", async () => {
+    server.refuse = 'Jobber did not take it: the task is locked.';
+    mountPopup(jobberTask());
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Completed' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('the task is locked');
   });
 
   it("puts one of Jobber's tasks in the column of the technician it is for", () => {
