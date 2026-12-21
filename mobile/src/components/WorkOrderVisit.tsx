@@ -12,6 +12,7 @@ import {
   MoreHorizontalIcon,
   PhoneIcon,
   PlayCircleIcon,
+  UsersIcon,
 } from 'lucide-react-native';
 import { MAX_VISIT_NOTE } from '@texasrenters/shared';
 import { Alert, Linking, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
@@ -23,7 +24,7 @@ import { NoAccessSheet } from '@/src/components/NoAccessSheet';
 import { RefusedWritesCard } from '@/src/components/RefusedWritesCard';
 import { Button } from '@/src/components/ui';
 import type { Inspection } from '@/src/domain/models';
-import { useInspectionActions } from '@/src/features/queries';
+import { useCurrentUser, useInspectionActions } from '@/src/features/queries';
 import { useSecondNow } from '@/src/features/useSecondNow';
 import { registerIcons } from '@/src/lib/icons';
 import { useThemeColors } from '@/src/lib/theme-colors';
@@ -37,6 +38,7 @@ import { startAheadWarning } from '@/src/utils/start-ahead';
 import { formatVisitDay, formatVisitWindow } from '@/src/utils/visit-window';
 import {
   directionsUrl,
+  mailingAddress,
   onMyWayUrl,
   postalLine,
   workOrderContacts,
@@ -54,10 +56,13 @@ registerIcons(
   MoreHorizontalIcon,
   PhoneIcon,
   PlayCircleIcon,
+  UsersIcon,
 );
 
 const KIND: Record<string, string> = { MAINTENANCE: 'Maintenance', PEST_CONTROL: 'Pest control' };
 const TABS = ['Visit', 'Details', 'Notes'] as const;
+/** On a part of Jobber's visit this app has nowhere to keep yet; the Schedule's Edit visit says the same. */
+const COMING_NEXT = 'Coming next';
 type Tab = (typeof TABS)[number];
 
 /** One block of a tab: a heading over what it holds, ruled off from the next as Jobber's are. */
@@ -103,6 +108,8 @@ export function WorkOrderVisit({
 }) {
   const id = item.id;
   const actions = useInspectionActions(id);
+  // A technician is only ever shown the visits they are on.
+  const me = useCurrentUser();
   const theme = useThemeColors();
   const [tab, setTab] = useState<Tab>('Visit');
   const [noAccessOpen, setNoAccessOpen] = useState(false);
@@ -212,7 +219,10 @@ export function WorkOrderVisit({
 
         <View className="gap-4 px-5 pb-4 pt-4">
           <View className="gap-1">
-            <Text className="text-2xl font-bold text-foreground">Visit for {item.property.address}</Text>
+            {/* The whole address, not the street alone (the office, 2026-12-21). */}
+            <Text className="text-2xl font-bold text-foreground">
+              Visit for {mailingAddress(item.property.address, item.property.cityStateZip)}
+            </Text>
             <Text className="text-base font-semibold text-primary">
               {item.visitTitle?.trim() || KIND[item.type] || 'Work order'}
               {number ? ` · Work order #${number}` : ''}
@@ -364,6 +374,28 @@ export function WorkOrderVisit({
                 {instructions || 'The office has written no instructions for this visit.'}
               </Text>
             </Section>
+            {/*
+              Jobber's next two blocks, in their places (the office, 2026-12-21: "where is the
+              checklist, product/service and schedule and team?"). A work order has nowhere to keep
+              a checklist or line items in this app yet, so they say so rather than take an answer
+              that would be lost.
+            */}
+            <Section title="Checklists">
+              <View className="gap-0.5">
+                <Text className="text-sm font-semibold text-foreground">{KIND[item.type] ?? 'Work order'}</Text>
+                <Text className="text-sm text-muted-foreground">{COMING_NEXT}</Text>
+              </View>
+            </Section>
+            <Section title="Product / Service">
+              <View className="flex-row items-center justify-between">
+                <Text className="text-sm font-semibold text-foreground">Line items</Text>
+                <Text className="text-sm text-muted-foreground">{COMING_NEXT}</Text>
+              </View>
+              <View className="flex-row items-center justify-between">
+                <Text className="text-sm font-semibold text-foreground">Subtotal</Text>
+                <Text className="text-sm font-semibold text-foreground">$0.00</Text>
+              </View>
+            </Section>
             <Section title="Schedule">
               <View className="flex-row items-center gap-3">
                 <CalendarIcon size={18} className="text-muted-foreground" />
@@ -371,6 +403,13 @@ export function WorkOrderVisit({
                   {formatVisitDay(item.scheduledAt)}
                   {formatVisitWindow(item) ? ` · ${formatVisitWindow(item)}` : ''}
                 </Text>
+              </View>
+              <View className="flex-row items-start gap-3 border-t border-border pt-3">
+                <UsersIcon size={18} className="mt-0.5 text-muted-foreground" />
+                <View className="min-w-0 flex-1">
+                  <Text className="text-sm font-semibold text-foreground">Team</Text>
+                  <Text className="text-sm text-muted-foreground">{me.data?.name?.trim() || 'You'}</Text>
+                </View>
               </View>
             </Section>
             {/* What was taken from the truck for it; nothing where the office keeps no truck for this technician. */}
