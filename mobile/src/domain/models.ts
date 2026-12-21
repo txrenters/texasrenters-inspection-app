@@ -236,7 +236,11 @@ export interface Inspection {
    * already answered. Absent on a job nobody has ticked.
    */
   servicesReport?: VisitServicesReport;
-  property: Pick<Property, 'id' | 'address' | 'cityStateZip' | 'imageTone'>;
+  property: Pick<Property, 'id' | 'address' | 'cityStateZip' | 'imageTone'> & {
+    /** Where it is on the map; absent when nobody has placed the property. */
+    latitude?: number;
+    longitude?: number;
+  };
   progress: { completed: number; total: number; hasFailedUpload: boolean };
   updatedAt?: string;
   __sync?: EntitySyncMetadata;

@@ -283,7 +283,12 @@ const inspectionSchema = z.object({
   // What the technician has ticked so far. Absent on a job with nothing ticked,
   // and on a job cached before the checklist moved to the front.
   servicesReport: servicesReportSchema.nullish().transform((value) => value ?? undefined),
-  property: propertySchema.pick({ id: true, address: true, cityStateZip: true, imageTone: true }),
+  property: propertySchema.pick({ id: true, address: true, cityStateZip: true, imageTone: true }).extend({
+    // Where the property is, for Home's map (2026-12-21). Absent from a server
+    // older than that and null for a property nobody has placed: both are no pin.
+    latitude: z.number().nullish().transform((value) => value ?? undefined),
+    longitude: z.number().nullish().transform((value) => value ?? undefined),
+  }),
   progress: z.object({
     completed: z.number(),
     total: z.number(),
