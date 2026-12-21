@@ -459,6 +459,10 @@ const technicianInspectionSummarySelect = {
       city: true,
       state: true,
       postalCode: true,
+      // Where it is, for the one pin on Home's map (2026-12-21). Already
+      // geocoded for the routes; reading it here asks no provider anything.
+      latitude: true,
+      longitude: true,
     },
   },
   areas: {
@@ -490,6 +494,9 @@ const technicianInspectionContextSelect = {
       city: true,
       state: true,
       postalCode: true,
+      // As the summary reads them: one job opened is the same job in the list.
+      latitude: true,
+      longitude: true,
     },
   },
   areas: {
@@ -4415,6 +4422,10 @@ export class TechnicianService {
         .filter(Boolean)
         .join(', '),
       imageTone: 'navy' as const,
+      // Null for a property nobody has placed on a map yet; the phone then
+      // draws no pin rather than one in the wrong place.
+      latitude: property?.latitude == null ? null : Number(property.latitude),
+      longitude: property?.longitude == null ? null : Number(property.longitude),
     };
   }
 

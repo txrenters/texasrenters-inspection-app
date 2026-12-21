@@ -106,6 +106,36 @@ describe('technician mobile data boundary', () => {
     expect(countRequest.where.scheduledAt.lt).toEqual(expect.any(Date));
   });
 
+  /**
+   * Home's map pins a visit (2026-12-21), so each job in the list says where
+   * its property is: read from the building, where the routes already put it,
+   * never asked of a provider here.
+   */
+  it('sends each job’s place on the map, and none for a property nobody has placed', async () => {
+    const prisma = {
+      inspection: {
+        groupBy: jest.fn().mockResolvedValue([]),
+        count: jest.fn().mockResolvedValue(0),
+        findMany: jest.fn().mockResolvedValue([]),
+      },
+      inspectionMedia: { count: jest.fn().mockResolvedValue(0) },
+    };
+    const service = new TechnicianService(prisma as never, {} as never, {} as never, mediaProcessingDouble());
+
+    await service.dashboard(technician);
+    const [queueRequest] = prisma.inspection.findMany.mock.calls[0];
+    expect(queueRequest.select.propertywareBuilding.select).toMatchObject({ latitude: true, longitude: true });
+
+    const building = { id: 'b', name: 'Demo', addressLine1: '123 Demo Street', city: 'Houston', state: 'TX', postalCode: '77002' };
+    const summary = (place: object) =>
+      (service as never as { mapPropertySummary(property: object): { latitude: unknown; longitude: unknown } })
+        .mapPropertySummary({ ...building, ...place });
+    // Prisma hands a Decimal over; the phone reads numbers.
+    expect(summary({ latitude: { toString: () => '29.760400' }, longitude: { toString: () => '-95.369800' } }))
+      .toMatchObject({ latitude: 29.7604, longitude: -95.3698 });
+    expect(summary({ latitude: null, longitude: null })).toMatchObject({ latitude: null, longitude: null });
+  });
+
   it('returns an empty first-time workspace and scopes inspection reads to current assignments', async () => {
     const prisma = {
       inspection: {
