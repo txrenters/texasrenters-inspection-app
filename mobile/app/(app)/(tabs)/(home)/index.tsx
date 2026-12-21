@@ -1,4 +1,5 @@
 import { router } from 'expo-router';
+import { useEffect } from 'react';
 import {
   CheckCircle2Icon,
   ChevronRightIcon,
@@ -22,6 +23,8 @@ import { HomeEmptyState } from '@/src/components/HomeEmptyState';
 import { DayRouteSummary } from '@/src/components/DayRouteSummary';
 import { MyTruckCard } from '@/src/components/MyTruckCard';
 import { UpcomingVisits } from '@/src/components/UpcomingVisits';
+import { saveTimerVisits } from '@/src/location/location-timer';
+import { timerVisitsOf } from '@/src/utils/location-timer';
 import { upcomingVisits } from '@/src/utils/next-visit';
 import { TruckCountCard } from '@/src/components/TruckCountCard';
 import { DayTasks } from '@/src/components/TaskRow';
@@ -94,6 +97,13 @@ export default function HomeScreen() {
   const completed = dashboard.data?.recent ?? [];
   // What Home swipes through under its map: the job started, then what is assigned.
   const upcoming = upcomingVisits(inProgress, assigned);
+  // The work orders the location timer watches (2026-12-21), kept where the
+  // recording task can read them with the app closed. Written when the list
+  // changes, and never emptied by a list that has not loaded.
+  const watched = dashboard.data ? JSON.stringify(timerVisitsOf(upcoming)) : null;
+  useEffect(() => {
+    if (watched !== null) void saveTimerVisits(JSON.parse(watched) as ReturnType<typeof timerVisitsOf>);
+  }, [watched]);
   // Only meaningful once the dashboard has answered: mid-load every count is
   // zero, which would flash the welcome screen at an established technician on
   // every cold start.

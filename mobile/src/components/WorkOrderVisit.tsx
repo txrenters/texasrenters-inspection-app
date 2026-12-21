@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useIsFocused } from '@react-navigation/native';
 import { useQueryClient } from '@tanstack/react-query';
 import * as Haptics from 'expo-haptics';
@@ -29,6 +29,7 @@ import { queryKeys, useCurrentUser, useInspectionActions } from '@/src/features/
 import { useSecondNow } from '@/src/features/useSecondNow';
 import { registerIcons } from '@/src/lib/icons';
 import { lastPlace } from '@/src/location/last-place';
+import { onLocationTimerChange } from '@/src/location/location-timer';
 import { repositories } from '@/src/repositories';
 import { useThemeColors } from '@/src/lib/theme-colors';
 import { INSPECTION_STATUS_TONE_CLASS, inspectionStatusPresentation } from '@/src/utils/inspection-status';
@@ -136,6 +137,9 @@ export function WorkOrderVisit({
   const open = item.status === 'SCHEDULED' || item.status === 'IN_PROGRESS';
   const running = item.status === 'IN_PROGRESS' && !item.submittedAt;
   const focused = useIsFocused();
+  // The location timer started, resumed or paused this visit: read it again, so the screen says so.
+  const reread = pull.onRefresh;
+  useEffect(() => onLocationTimerChange((visitId) => (visitId === id ? reread() : undefined)), [id, reread]);
   const paused = running && visitIsPaused(item.pauses);
   // A paused clock stands still, so nothing redraws it.
   const now = useSecondNow(running && focused && !paused);
