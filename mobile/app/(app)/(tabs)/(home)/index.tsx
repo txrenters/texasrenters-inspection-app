@@ -25,6 +25,8 @@ import { InspectionListSkeleton } from '@/src/components/ui/Skeleton';
 import { HomeEmptyState } from '@/src/components/HomeEmptyState';
 import { DayRouteSummary } from '@/src/components/DayRouteSummary';
 import { MyTruckCard } from '@/src/components/MyTruckCard';
+import { NextVisitMap } from '@/src/components/NextVisitMap';
+import { nextVisitStop } from '@/src/utils/next-visit';
 import { TruckCountCard } from '@/src/components/TruckCountCard';
 import { DayTasks } from '@/src/components/TaskRow';
 import { LocationNoticeCard } from '@/src/components/LocationNoticeCard';
@@ -143,6 +145,10 @@ export default function HomeScreen() {
   const assigned = assignments.filter((item) => item.status === 'SCHEDULED');
   const inProgress = assignments.filter((item) => item.status === 'IN_PROGRESS');
   const completed = dashboard.data?.recent ?? [];
+  const nextStop = nextVisitStop(
+    dayRoute.data,
+    inProgress.map((item) => item.id),
+  );
   // Only meaningful once the dashboard has answered: mid-load every count is
   // zero, which would flash the welcome screen at an established technician on
   // every cold start.
@@ -194,6 +200,12 @@ export default function HomeScreen() {
           </Text>
         </View>
 
+        {/* The next visit on a map, as Jobber's home has it (2026-12-21): one pin, nothing at all without a visit. */}
+        <NextVisitMap
+          className="mx-5 mt-3"
+          onOpen={(inspectionId) => router.push(`/inspections/${inspectionId}`)}
+          stop={nextStop}
+        />
         {/* The office cannot see this phone on the map (2026-12-09): nothing at all when it can, or outside office hours. */}
         <LocationNoticeCard className="mx-5 mt-3" now={now} />
         {/* What the office asked for on a job already done (2026-12-12): nothing at all when it is waiting on nothing. */}
