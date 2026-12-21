@@ -56,6 +56,8 @@ export interface DayInspection {
   buildingId?: string | null;
   /** The office's notes and the property's whole address: its popup, when Jobber has no visit for it. */
   details?: string | null;
+  /** The instructions the office wrote for the visit. */
+  instructions?: string | null;
   address?: string | null;
 }
 
@@ -352,6 +354,7 @@ export function compareJobberDay(input: DayInput): JobberDayComparison {
         startAt: inspection.scheduledStartAt?.toISOString() ?? null,
         technician: inspection.technician?.displayName ?? null,
         details: inspection.details ?? null,
+        instructions: inspection.instructions ?? null,
         address: inspection.address ?? null,
         endAt: inspection.scheduledEndAt?.toISOString() ?? null,
       },

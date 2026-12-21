@@ -57,3 +57,26 @@ export const useScheduleItemAction = () => {
     onSuccess: refresh,
   });
 };
+
+/** A Jobber task's id on the Schedule is Jobber's own behind this. */
+const JOBBER_TASK = 'jobber-task:';
+
+/**
+ * Completed ticked or unticked on one of Jobber's own tasks (2026-12-21). The
+ * one thing here that reaches Jobber: one mutation on the click, none on a
+ * read. Its day is read again once Jobber has taken it.
+ */
+export const useJobberTaskComplete = () => {
+  const refresh = useRefreshDays();
+  return useMutation({
+    mutationFn: (request: { id: string; completed: boolean }) =>
+      api<{ completed: boolean; sent: boolean }>(`${JOBBER}/day/tasks/complete`, {
+        method: 'POST',
+        body: JSON.stringify({
+          jobberTaskId: request.id.startsWith(JOBBER_TASK) ? request.id.slice(JOBBER_TASK.length) : request.id,
+          completed: request.completed,
+        }),
+      }),
+    onSuccess: refresh,
+  });
+};

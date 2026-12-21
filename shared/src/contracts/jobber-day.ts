@@ -193,8 +193,16 @@ export interface JobberDayTechnician {
  * popup as one it has, from these. Absent on a day read before they were carried.
  */
 export interface JobberDayHereExtras {
-  /** The office's notes on the visit: what its popup shows under Details. */
+  /**
+   * What its popup shows under Details: for a work order, the description the
+   * maintenance app sent with it; for anything else, the office's notes on the
+   * visit (the office, 2026-12-21: "for details - this is the description form
+   * the maintenance db ... for instruction leave it empty the office will give
+   * instruction manually").
+   */
   details?: string | null;
+  /** The instructions the office wrote for the visit. Empty until somebody writes them. */
+  instructions?: string | null;
   /** The property's whole address, as the popup's Location. */
   address?: string | null;
   /** ISO instant its hours end, with `startAt`: what Edit visit opens with. Null for Anytime. */
