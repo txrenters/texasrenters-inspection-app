@@ -238,6 +238,31 @@ describe('what a change is refused for', () => {
     expect(prisma.jobberVisitChange.upsert).not.toHaveBeenCalled();
   });
 
+  // The office, 2026-12-21, of the Edit visit window's Schedule later: "when click, it should go to unscheduled
+  // card section". The sync deletes an inspection whose visit Jobber has on no day, so an inspection's visit is
+  // not unscheduled from here (the office chose "other visits only").
+  it('will not take the day off a visit that is an inspection here, and still moves it to another day', async () => {
+    const later = { startDate: '2026-12-01', endDate: '2026-12-01', startTime: null, endTime: null, later: true };
+    const { service, prisma } = serviceSetup({
+      visit: { inspectionId: 'inspection-1', status: 'IMPORTED', payload: payload() },
+    });
+    await expect(service.request(user(), VISIT, 'SCHEDULE', later)).rejects.toMatchObject({
+      status: 409,
+      code: 'JOBBER_VISIT_IS_AN_INSPECTION',
+    });
+    expect(prisma.jobberVisitChange.upsert).not.toHaveBeenCalled();
+    await expect(service.request(user(), VISIT, 'SCHEDULE', { ...later, later: false })).resolves.toMatchObject({ kind: 'SCHEDULE' });
+  });
+
+  it('takes the day off any other visit, one a work order follows too', async () => {
+    const later = { startDate: '2026-12-01', endDate: '2026-12-01', startTime: null, endTime: null, later: true };
+    const { service, prisma } = serviceSetup({
+      visit: { inspectionId: 'work-order-1', status: 'SKIPPED_NOT_SYNCED', payload: payload() },
+    });
+    await expect(service.request(user(), VISIT, 'SCHEDULE', later)).resolves.toMatchObject({ kind: 'SCHEDULE' });
+    expect(prisma.jobberVisitChange.upsert.mock.calls[0][0].create.value).toMatchObject({ later: true });
+  });
+
   // A work order follows a visit it is not (2026-12-04): the office could delete
   // that visit before the work order followed it, and still can.
   it('deletes a visit a work order follows, and offers Delete for it', async () => {
@@ -456,12 +481,14 @@ describe('the guard on a first live test (JOBBER_SCHEDULE_EDITS_LIVE_ONLY)', () 
 
 /* ------------------------------------------------------------------ worker */
 
-function workerSetup(due: Array<Record<string, unknown>>) {
+function workerSetup(due: Array<Record<string, unknown>>, readBack: Record<string, unknown> | null = null) {
   const prisma: Record<string, any> = {
     jobberVisitChange: {
       findMany: jest.fn().mockResolvedValue(due),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
+    // The visit as the sync stored it when it was read back after a send.
+    jobberVisitImport: { findFirst: jest.fn().mockResolvedValue(readBack ? { payload: readBack } : null) },
     auditLog: { create: jest.fn().mockResolvedValue({}) },
   };
   const client = { request: jest.fn().mockResolvedValue({}) };
@@ -542,6 +569,47 @@ describe('the worker that sends to Jobber', () => {
         startAt: { date: '2026-12-03', timezone: 'America/Chicago' },
         endAt: { date: '2026-12-05', timezone: 'America/Chicago' },
       },
+    });
+  });
+
+  // Schedule later (2026-12-21). Jobber's VisitEditScheduleInput is `startAt` and `endAt`, both optional, as its
+  // schema read that day; whether a null clears the day is not in a schema, so the visit read back is what says.
+  describe('Schedule later', () => {
+    const later = { startDate: '2026-12-01', endDate: '2026-12-01', startTime: null, endTime: null, later: true };
+
+    it('sends Jobber no start and no end, reads the visit back once, and marks it sent when Jobber has it on no day', async () => {
+      switches('live');
+      const { worker, client, sync, prisma } = workerSetup([row({ kind: 'SCHEDULE', value: later })], payload({ startAt: null, endAt: null }));
+      sync.syncVisit.mockResolvedValue({ visitsSeen: 1 });
+      expect(await worker.run(ORG)).toMatchObject({ sent: 1, failed: 0, abandoned: 0 });
+      expect(client.request.mock.calls[0][2]).toEqual({ id: VISIT, input: { startAt: null, endAt: null } });
+      expect(client.request).toHaveBeenCalledTimes(1);
+      expect(sync.syncVisit).toHaveBeenCalledTimes(1);
+      expect(prisma.jobberVisitChange.updateMany.mock.calls[0][0].data).toMatchObject({ status: 'SENT' });
+    });
+
+    it('gives up, and says so, when Jobber took the change and kept the visit on its day', async () => {
+      switches('live');
+      const { worker, prisma, client } = workerSetup([row({ kind: 'SCHEDULE', value: later })], payload());
+      const sync = (worker as any).sync as { syncVisit: jest.Mock };
+      sync.syncVisit.mockResolvedValue({ visitsSeen: 1 });
+      expect(await worker.run(ORG)).toMatchObject({ sent: 0, abandoned: 1 });
+      const data = prisma.jobberVisitChange.updateMany.mock.calls[0][0].data;
+      expect(data.status).toBe('ABANDONED');
+      expect(data.lastError).toMatch(/kept the visit on its day/);
+      // Not sent again: another try would be answered the same.
+      expect(client.request).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not judge a visit it could not read back', async () => {
+      switches('live');
+      const unreadable = workerSetup([row({ kind: 'SCHEDULE', value: later })], payload());
+      unreadable.sync.syncVisit.mockRejectedValue(new Error('Jobber is unreachable'));
+      expect(await unreadable.worker.run(ORG)).toMatchObject({ sent: 1, abandoned: 0 });
+
+      const gone = workerSetup([row({ kind: 'SCHEDULE', value: later })], payload());
+      gone.sync.syncVisit.mockResolvedValue({ visitsSeen: 0 });
+      expect(await gone.worker.run(ORG)).toMatchObject({ sent: 1, abandoned: 0 });
     });
   });
 
@@ -646,6 +714,18 @@ describe("the office's changes laid over Jobber's copy", () => {
     expect(laid.allDay).toBe(false);
     expect(laid.completedAt).toBe('2026-12-01T15:00:00.000Z');
     expect(scheduleOf(laid)).toEqual({ startDate: '2026-12-03', endDate: '2026-12-03', startTime: '09:00', endTime: '10:30' });
+  });
+
+  it('shows a visit the office took the day off as having none, and reads one Jobber has on no day as Schedule later', () => {
+    const laid = layChanges(
+      payload() as never,
+      [change('SCHEDULE', { startDate: '2026-12-01', endDate: '2026-12-01', startTime: null, endTime: null, later: true })],
+      people,
+    );
+    expect(laid.startAt).toBeNull();
+    expect(laid.endAt).toBeNull();
+    // The window opens on today's date with the box ticked: unticking it gives the visit that day.
+    expect(scheduleOf(laid, '2026-12-21')).toEqual({ startDate: '2026-12-21', endDate: '2026-12-21', startTime: null, endTime: null, later: true });
   });
 
   it('reads a whole-day visit as Anytime', () => {

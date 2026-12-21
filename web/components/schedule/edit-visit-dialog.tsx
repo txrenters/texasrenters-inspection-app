@@ -34,6 +34,7 @@ import {
   useScheduleEdits,
   type JobberVisitChangeRequest,
 } from '@/lib/jobber-visit-changes';
+import { cn } from '@/lib/utils';
 
 import { PersonDisc } from './person-disc';
 import { TeamPicker } from './team-picker';
@@ -50,8 +51,14 @@ export const editsNote = (mode: 'test' | 'live') =>
 /**
  * Jobber's "Edit visit" window (2026-12-01): the title and instructions, the
  * days and times or Anytime, and the team, then Delete, Cancel and Save.
- * Checklists, line items, Schedule later, the email to the team and the
- * reminder are drawn where Jobber has them and marked as coming next.
+ * Checklists, line items, the email to the team and the reminder are drawn
+ * where Jobber has them and marked as coming next.
+ *
+ * Schedule later (the office, 2026-12-21: "when click, it should go to
+ * unscheduled card section") takes the visit off its day, as Jobber's does:
+ * it leaves the calendar as it is saved and is a card in Unscheduled once
+ * Jobber has it on no day and somebody is on it. Not for a visit that is an
+ * inspection here: the sync deletes an inspection Jobber has on no day.
  *
  * Save sends only what was changed, one kind at a time. Where it goes is the
  * server's: this app only in test, this app and Jobber once live.
@@ -113,6 +120,7 @@ function EditVisitForm({ visit, row, onDone }: { visit: JobberVisitEditable; row
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const anytime = schedule.startTime === null && schedule.endTime === null;
+  const later = schedule.later === true;
 
   const teamIds = team.map((person) => person.jobberUserId);
   const textChanged = title !== visit.title || instructions !== visit.instructions;
@@ -207,6 +215,7 @@ function EditVisitForm({ visit, row, onDone }: { visit: JobberVisitEditable; row
             <div className="space-y-1">
               <Label htmlFor="visit-start-date">Start date</Label>
               <DatePicker
+                disabled={later}
                 format="short"
                 id="visit-start-date"
                 onChange={(startDate) =>
@@ -219,6 +228,7 @@ function EditVisitForm({ visit, row, onDone }: { visit: JobberVisitEditable; row
             <div className="space-y-1">
               <Label htmlFor="visit-end-date">End date</Label>
               <DatePicker
+                disabled={later}
                 format="short"
                 id="visit-end-date"
                 min={schedule.startDate}
@@ -227,17 +237,35 @@ function EditVisitForm({ visit, row, onDone }: { visit: JobberVisitEditable; row
               />
             </div>
           </div>
-          <label className="text-muted-foreground flex w-fit items-start gap-2" title={COMING_NEXT}>
-            <Checkbox checked={false} className="mt-0.5" disabled />
-            <span>
-              Schedule later <span className="text-xs italic">({COMING_NEXT})</span>
-            </span>
+          <label className={cn('flex w-fit items-center gap-2', visit.inspectionId ? 'text-muted-foreground' : 'cursor-pointer')}>
+            <Checkbox
+              checked={later}
+              disabled={Boolean(visit.inspectionId)}
+              // Absent, not false, when unticked: the schedule then reads as it did, and nothing is saved for it.
+              onCheckedChange={(ticked) =>
+                setSchedule((now) => {
+                  const next = { ...now };
+                  delete next.later;
+                  return ticked === true ? { ...next, later: true } : next;
+                })
+              }
+            />
+            Schedule later
           </label>
+          {visit.inspectionId ? (
+            <p className="text-muted-foreground text-xs">An inspection has to be on a day: move it to another day instead.</p>
+          ) : later ? (
+            <p className="text-muted-foreground text-xs" role="status">
+              {mode === 'test'
+                ? 'Test: it leaves the calendar in this app only.'
+                : 'It leaves the calendar, and is in Unscheduled once Jobber has taken it off its day.'}
+            </p>
+          ) : null}
           <div className="grid grid-cols-2 gap-2">
             <div className="space-y-1">
               <Label htmlFor="visit-start-time">Start time</Label>
               <Input
-                disabled={anytime}
+                disabled={anytime || later}
                 id="visit-start-time"
                 onChange={(event) => setSchedule((now) => ({ ...now, startTime: event.target.value || null }))}
                 type="time"
@@ -247,7 +275,7 @@ function EditVisitForm({ visit, row, onDone }: { visit: JobberVisitEditable; row
             <div className="space-y-1">
               <Label htmlFor="visit-end-time">End time</Label>
               <Input
-                disabled={anytime}
+                disabled={anytime || later}
                 id="visit-end-time"
                 onChange={(event) => setSchedule((now) => ({ ...now, endTime: event.target.value || null }))}
                 type="time"
@@ -258,6 +286,7 @@ function EditVisitForm({ visit, row, onDone }: { visit: JobberVisitEditable; row
           <label className="flex w-fit cursor-pointer items-center gap-2">
             <Checkbox
               checked={anytime}
+              disabled={later}
               onCheckedChange={(ticked) =>
                 setSchedule((now) =>
                   ticked === true

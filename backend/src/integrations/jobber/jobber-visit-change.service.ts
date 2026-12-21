@@ -55,6 +55,14 @@ export class JobberVisitChangeService {
         'JOBBER_VISIT_IS_AN_INSPECTION',
         'This visit is an inspection here. Cancel the inspection from its own page instead.',
       );
+    // The sync deletes an inspection whose visit Jobber has on no day (2026-10-07), so a tick of Schedule
+    // later would delete one. The office chose, 2026-12-21: it is for other visits only.
+    if (kind === 'SCHEDULE' && value.later === true && visit.inspectionId)
+      throw new ApplicationError(
+        409,
+        'JOBBER_VISIT_IS_AN_INSPECTION',
+        'This visit is an inspection here, and an inspection has to be on a day. Move it to another day, or cancel it from its own page.',
+      );
     if (kind === 'COMPLETE' && value.completed === false && mode === JobberVisitChangeMode.LIVE)
       throw new ApplicationError(409, 'JOBBER_VISIT_REOPEN_IN_JOBBER', 'Open a completed visit again in Jobber.');
     let nextTeam: Array<{ id: string; email: string | null }> | null = null;

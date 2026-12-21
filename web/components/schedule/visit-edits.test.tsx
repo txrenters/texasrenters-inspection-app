@@ -296,6 +296,56 @@ describe('Edit visit', () => {
     expect(writes()[0]).toEqual({ path: `${JOBBER}/day/visits/v-1`, method: 'DELETE', body: undefined });
   });
 
+  // The office, 2026-12-21, with the Edit visit window: "for schedule later, i think when click, it should go to
+  // unscheduled card section".
+  describe('Schedule later', () => {
+    const later = (window_: HTMLElement) => within(window_).getByRole('checkbox', { name: /Schedule later/ });
+
+    it('takes the visit off its day with one request, and puts the days and times out of reach while ticked', async () => {
+      const window_ = await open();
+      expect(later(window_).getAttribute('aria-checked')).toBe('false');
+      fireEvent.click(later(window_));
+      expect(later(window_).getAttribute('aria-checked')).toBe('true');
+      expect((within(window_).getByRole('checkbox', { name: 'Anytime' }) as HTMLButtonElement).disabled).toBe(true);
+      // In test it only leaves the calendar here; live, the note names Unscheduled.
+      expect(within(window_).getByRole('status').textContent).toContain('leaves the calendar');
+
+      fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(writes()).toHaveLength(1));
+      expect(writes()[0]).toEqual({
+        path: `${JOBBER}/day/visits/v-1/schedule`,
+        method: 'PUT',
+        body: { startDate: '2026-12-01', endDate: '2026-12-01', startTime: null, endTime: null, later: true },
+      });
+    });
+
+    it('saves nothing for a tick taken back', async () => {
+      const window_ = await open();
+      fireEvent.click(later(window_));
+      fireEvent.click(later(window_));
+      fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit visit' })).toBeNull());
+      expect(writes()).toHaveLength(0);
+    });
+
+    it('opens ticked on a visit Jobber has on no day, and unticked gives it the day shown', async () => {
+      server.editable = editable({ schedule: { startDate: '2026-12-21', endDate: '2026-12-21', startTime: null, endTime: null, later: true } });
+      const window_ = await open();
+      expect(later(window_).getAttribute('aria-checked')).toBe('true');
+      fireEvent.click(later(window_));
+      fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(writes()).toHaveLength(1));
+      expect(writes()[0]!.body).toEqual({ startDate: '2026-12-21', endDate: '2026-12-21', startTime: null, endTime: null });
+    });
+
+    it('is not offered for a visit that is an inspection here, and says why', async () => {
+      server.editable = editable({ inspectionId: 'insp-1' });
+      const window_ = await open();
+      expect((later(window_) as HTMLButtonElement).disabled).toBe(true);
+      expect(within(window_).getByText(/An inspection has to be on a day/)).toBeTruthy();
+    });
+  });
+
   it('offers no Delete for a visit that is an inspection here', async () => {
     server.editable = editable({ inspectionId: 'insp-1' });
     const window_ = await open();
