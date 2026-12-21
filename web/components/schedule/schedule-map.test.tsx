@@ -363,6 +363,24 @@ describe('the card the pointer is on in the calendar (2026-12-01)', () => {
     expect(container.querySelector('[data-hover-mark]')).toBeNull();
   });
 
+  // The office, 2026-12-21: "when cursor is point to card in section unscheduled and ai ... highlight and point
+  // the map icon, no need to zoom the pin, just add animation on pin".
+  it('marks the pin of a waiting card with its own words and a ring that beats, and moves the map nowhere', () => {
+    const store = createHoverStore();
+    const { container } = render(<ScheduleHoverContext.Provider value={store}>{mapOf()}</ScheduleHoverContext.Provider>);
+
+    act(() => store.set({ key: 'suggestion:insp-1', buildingId: 'b-2', date: '', time: null, done: false, label: 'Suggested Mon 21', waiting: true }));
+    expect(container.querySelector('[data-hover-mark]')?.getAttribute('data-hover-mark')).toBe('b-2');
+    expect(container.querySelector('[data-hover-beat]')).not.toBeNull();
+    expect(screen.getByText('Suggested Mon 21')).toBeTruthy();
+    expect(seen.routesRead).toBe(0);
+
+    // A calendar card's mark is as it was: still, with its day and time.
+    act(() => store.set({ key: 'row-1|2026-11-02', buildingId: 'b-2', date: '2026-11-02', time: null, done: false }));
+    expect(container.querySelector('[data-hover-beat]')).toBeNull();
+    expect(screen.getByText('Mon 2 Anytime')).toBeTruthy();
+  });
+
   it('marks nothing for a property with no place, and reads no route for a hover', () => {
     const store = createHoverStore();
     const { container } = render(<ScheduleHoverContext.Provider value={store}>{mapOf()}</ScheduleHoverContext.Provider>);
