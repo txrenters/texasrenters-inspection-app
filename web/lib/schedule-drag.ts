@@ -54,7 +54,10 @@ export function movedTeam(team: readonly string[], from: string | null, to: stri
  * no clock time; on an hour it starts then and lasts as long as it did, or an
  * hour if it had no time. Its days are not changed. Null when nothing changes.
  */
-export function movedSchedule(schedule: JobberVisitSchedule, start: string | null): JobberVisitSchedule | null {
+export function movedSchedule(given: JobberVisitSchedule, start: string | null): JobberVisitSchedule | null {
+  const schedule = onADay(given);
+  // One that was on no day is on one now, whatever its time: that is a change.
+  if (schedule !== given && (start === null ? schedule.startTime === null : schedule.startTime === start)) return schedule;
   if (start === null) return schedule.startTime === null ? null : { ...schedule, startTime: null, endTime: null };
   if (schedule.startTime === start) return null;
   const sameDay = schedule.startDate === schedule.endDate;
@@ -81,11 +84,24 @@ const daysBetween = (from: string, to: string) =>
  * the Month view -- `start` is left out and the clock time stays as it was.
  * Null when nothing changes.
  */
-export function movedToDay(schedule: JobberVisitSchedule, day: string, start?: string | null): JobberVisitSchedule | null {
+export function movedToDay(given: JobberVisitSchedule, day: string, start?: string | null): JobberVisitSchedule | null {
+  const schedule = onADay(given);
   const length = Math.max(daysBetween(schedule.startDate, schedule.endDate), 0);
   const onDay = schedule.startDate === day ? schedule : { ...schedule, startDate: day, endDate: shiftDay(day, length) };
   const next = (start === undefined ? null : movedSchedule(onDay, start)) ?? onDay;
-  return next === schedule ? null : next;
+  return next === given ? null : next;
+}
+
+/**
+ * A visit dropped on a day or an hour is on a day: "Schedule later"
+ * (2026-12-21) does not ride along with the days it was beside. The same
+ * schedule back when it was not ticked.
+ */
+function onADay(schedule: JobberVisitSchedule): JobberVisitSchedule {
+  if (!schedule.later) return schedule;
+  const dated = { ...schedule };
+  delete dated.later;
+  return dated;
 }
 
 /**
