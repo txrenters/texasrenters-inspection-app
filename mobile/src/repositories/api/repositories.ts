@@ -286,6 +286,11 @@ const inspectionSchema = z.object({
     .object({ number: z.number().nullable(), description: z.string().nullable() })
     .nullish()
     .transform((value) => value ?? undefined),
+  // A work order visit's pauses (2026-12-21). Absent from an older server and on every other kind of visit.
+  pauses: z
+    .array(z.object({ startedAt: z.string(), endedAt: z.string().nullable() }))
+    .nullish()
+    .transform((value) => value ?? undefined),
   // What the technician has ticked so far. Absent on a job with nothing ticked,
   // and on a job cached before the checklist moved to the front.
   servicesReport: servicesReportSchema.nullish().transform((value) => value ?? undefined),
@@ -1156,6 +1161,23 @@ export class ApiInspectionRepository implements InspectionRepository {
       await this.patchCachedInspection(id, { status: 'TECHNICIAN_SUBMITTED' });
       throw error;
     }
+  }
+  /**
+   * A press on a work order visit's clock (2026-12-21).
+   *
+   * Not held for later when there is no connection: the time of a pause is the
+   * server's, and one sent an hour late would take the wrong hour out of the
+   * visit. The technician is told and presses again.
+   */
+  async visitClock(
+    id: string,
+    press: { kind: 'START' | 'PAUSE' | 'RESUME' | 'COMPLETE'; latitude?: number; longitude?: number; accuracyMeters?: number },
+  ) {
+    const answer = z
+      .object({ pauses: z.array(z.object({ startedAt: z.string(), endedAt: z.string().nullable() })) })
+      .parse(await writeJson(`/api/v1/technician/inspections/${encodeURIComponent(id)}/clock`, 'POST', press));
+    await this.patchCachedInspection(id, { pauses: answer.pauses });
+    return answer.pauses;
   }
   /** Keeps the cached job and the cached context in step, as `start` does. */
   private async storeInspection(id: string, inspection: Inspection) {

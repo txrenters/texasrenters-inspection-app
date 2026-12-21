@@ -1,15 +1,16 @@
 import { useMemo, useState } from 'react';
 import { useIsFocused } from '@react-navigation/native';
+import { useQueryClient } from '@tanstack/react-query';
 import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
 import {
   AlertTriangleIcon,
   CalendarIcon,
   CheckCircle2Icon,
-  ClockIcon,
   MapPinIcon,
   MessageSquareIcon,
   MoreHorizontalIcon,
+  PauseIcon,
   PhoneIcon,
   PlayCircleIcon,
   UsersIcon,
@@ -24,12 +25,14 @@ import { NoAccessSheet } from '@/src/components/NoAccessSheet';
 import { RefusedWritesCard } from '@/src/components/RefusedWritesCard';
 import { Button } from '@/src/components/ui';
 import type { Inspection } from '@/src/domain/models';
-import { useCurrentUser, useInspectionActions } from '@/src/features/queries';
+import { queryKeys, useCurrentUser, useInspectionActions } from '@/src/features/queries';
 import { useSecondNow } from '@/src/features/useSecondNow';
 import { registerIcons } from '@/src/lib/icons';
+import { lastPlace } from '@/src/location/last-place';
+import { repositories } from '@/src/repositories';
 import { useThemeColors } from '@/src/lib/theme-colors';
 import { INSPECTION_STATUS_TONE_CLASS, inspectionStatusPresentation } from '@/src/utils/inspection-status';
-import { formatTimer, formatWorked, jobElapsed } from '@/src/utils/job-clock';
+import { formatTimer, formatWorked } from '@/src/utils/job-clock';
 import { texasToday } from '@/src/utils/job-day';
 import { isJobRemoved } from '@/src/utils/job-removed';
 import { withJobNote } from '@/src/utils/job-tasks';
@@ -41,19 +44,21 @@ import {
   mailingAddress,
   onMyWayUrl,
   postalLine,
+  visitIsPaused,
   workOrderContacts,
   workOrderDetails,
   workOrderNumber,
+  workedMs,
 } from '@/src/utils/work-order-visit';
 
 registerIcons(
   AlertTriangleIcon,
   CalendarIcon,
   CheckCircle2Icon,
-  ClockIcon,
   MapPinIcon,
   MessageSquareIcon,
   MoreHorizontalIcon,
+  PauseIcon,
   PhoneIcon,
   PlayCircleIcon,
   UsersIcon,
@@ -91,6 +96,13 @@ function Section({ title, children }: { title: string; children: React.ReactNode
  * untouched: this one is only reached for a maintenance or pest control work
  * order.
  *
+ * The clock can be paused (2026-12-21: "can we add pause in time?"): the
+ * started timer is the Pause button, and a paused one is Resume. The time
+ * shown, and the time a completed visit "took", is working time -- the pauses
+ * are left out. Each press is kept on the server with its own time, and with
+ * where the phone last knew it was when it has that; so is where the visit
+ * was started and ended.
+ *
  * Built a piece at a time ("brick by brick"): Jobber's checklists, line items
  * and camera are not here yet, and nothing is required before Complete Visit.
  * Starting and completing are the requests every job makes, so the server's
@@ -118,12 +130,16 @@ export function WorkOrderVisit({
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [finishing, setFinishing] = useState(false);
+  const [clockBusy, setClockBusy] = useState(false);
+  const client = useQueryClient();
 
   const open = item.status === 'SCHEDULED' || item.status === 'IN_PROGRESS';
   const running = item.status === 'IN_PROGRESS' && !item.submittedAt;
   const focused = useIsFocused();
-  const now = useSecondNow(running && focused);
-  const elapsed = jobElapsed(item, now);
+  const paused = running && visitIsPaused(item.pauses);
+  // A paused clock stands still, so nothing redraws it.
+  const now = useSecondNow(running && focused && !paused);
+  const elapsed = workedMs(item, now);
   const status = inspectionStatusPresentation(item.status);
 
   const number = item.workOrder?.number ?? workOrderNumber(item.propertyNotes);
@@ -135,10 +151,36 @@ export function WorkOrderVisit({
   const directions = () => void Linking.openURL(directionsUrl(item.property.address, item.property.cityStateZip));
   const noteDraft = note ?? item.servicesReport?.notes ?? '';
 
+  /** A press on the visit's clock, with the phone's last place when it has one. The pauses come back as they now stand. */
+  const clock = async (kind: 'START' | 'PAUSE' | 'RESUME' | 'COMPLETE') => {
+    const place = await lastPlace();
+    const pauses = await repositories.inspections.visitClock(id, { kind, ...place });
+    client.setQueryData<Inspection>(queryKeys.inspection(id), (current) => (current ? { ...current, pauses } : current));
+  };
+  const togglePause = async () => {
+    if (clockBusy) return;
+    setClockBusy(true);
+    void Haptics.selectionAsync().catch(() => undefined);
+    try {
+      await clock(paused ? 'RESUME' : 'PAUSE');
+    } catch (failure) {
+      if (isJobRemoved(failure)) onRemoved();
+      else
+        Alert.alert(
+          paused ? 'The visit did not resume' : 'The visit did not pause',
+          'It needs a connection, so the time is the right one. Check the signal and press again.',
+        );
+    } finally {
+      setClockBusy(false);
+    }
+  };
+
   const startNow = () => {
     if (actions.start.isPending) return;
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined);
     actions.start.mutate(new Date().toISOString(), {
+      // Where the visit was started. Never in the way of the start: a phone with no place, or no signal, starts all the same.
+      onSuccess: () => void clock('START').catch(() => undefined),
       onError: (failure) => {
         // Held on the phone is started: it is sent when it can.
         if (failure instanceof Error && failure.name === 'QueuedOfflineError') return;
@@ -174,6 +216,8 @@ export function WorkOrderVisit({
     setFinishing(true);
     try {
       if (item.status === 'SCHEDULED') await actions.start.mutateAsync(new Date().toISOString());
+      // Where it was ended, sent first: the server takes it only while the visit is in progress.
+      await clock('COMPLETE').catch(() => undefined);
       await actions.complete.mutateAsync({ servicesReport: withJobNote(item.servicesReport, noteDraft) ?? undefined });
       setCompleting(false);
       setNote(null);
@@ -281,16 +325,38 @@ export function WorkOrderVisit({
           {open ? (
             <View className="flex-row gap-2">
               {running ? (
-                // Started: the button is the time tracker, to the second.
-                <View
-                  accessibilityLabel={`Timer running, ${formatWorked((elapsed ?? 0) / 60_000)} so far`}
-                  className="min-h-12 flex-1 flex-row items-center justify-center gap-2 rounded-xl bg-chart-2/15"
+                // Started: the button is the time tracker, to the second, and a press pauses or resumes it.
+                <Pressable
+                  accessibilityHint={paused ? 'Starts the timer again' : 'Stops the timer until you resume'}
+                  accessibilityLabel={
+                    paused
+                      ? `Paused at ${formatWorked((elapsed ?? 0) / 60_000)}. Resume`
+                      : `Timer running, ${formatWorked((elapsed ?? 0) / 60_000)} so far. Pause`
+                  }
+                  accessibilityRole="button"
+                  className={`min-h-12 flex-1 flex-row items-center justify-center gap-2 rounded-xl active:opacity-70 ${
+                    paused ? 'bg-chart-4/15' : 'bg-chart-2/15'
+                  } ${clockBusy ? 'opacity-60' : ''}`}
+                  disabled={clockBusy}
+                  onPress={() => void togglePause()}
                 >
-                  <ClockIcon size={18} className="text-chart-2" />
-                  <Text className="text-base font-bold text-chart-2" style={{ fontVariant: ['tabular-nums'] }}>
-                    {formatTimer(elapsed ?? 0)}
-                  </Text>
-                </View>
+                  {paused ? (
+                    <PlayCircleIcon size={18} className="text-chart-4" />
+                  ) : (
+                    <PauseIcon size={18} className="text-chart-2" />
+                  )}
+                  <View className="items-start">
+                    <Text
+                      className={`text-base font-bold ${paused ? 'text-chart-4' : 'text-chart-2'}`}
+                      style={{ fontVariant: ['tabular-nums'] }}
+                    >
+                      {formatTimer(elapsed ?? 0)}
+                    </Text>
+                    <Text className={`text-[11px] font-semibold ${paused ? 'text-chart-4' : 'text-chart-2'}`}>
+                      {paused ? 'Paused · tap to resume' : 'Tap to pause'}
+                    </Text>
+                  </View>
+                </Pressable>
               ) : (
                 <Pressable
                   accessibilityLabel="Start Visit"

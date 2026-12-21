@@ -1,4 +1,5 @@
 import type { JobFile } from '@/src/domain/models';
+import { visitIsPaused, workedMs } from '@/src/utils/work-order-visit';
 import { dialable, directionsUrl, mailingAddress, onMyWayUrl, postalLine, workOrderContacts, workOrderDetails, workOrderNumber } from '@/src/utils/work-order-visit';
 
 /**
@@ -95,5 +96,36 @@ describe('On my way', () => {
     const url = onMyWayUrl('5550100000', '12 Sample St');
     expect(url.startsWith('sms:5550100000?body=')).toBe(true);
     expect(decodeURIComponent(url.split('body=')[1] ?? '')).toContain('on my way to 12 Sample St.');
+  });
+});
+
+// The office, 2026-12-21: "can we add pause in time?" -- working time only.
+describe('the time a visit was worked', () => {
+  const at = (time: string) => `2026-12-21T${time}:00.000Z`;
+  const now = new Date(at('17:00')).getTime();
+
+  it('is its start to now less the pauses, and stands still while paused', () => {
+    const pauses = [
+      { startedAt: at('15:30'), endedAt: at('16:00') },
+      { startedAt: at('16:30'), endedAt: null },
+    ];
+    // 15:00 to 17:00 is two hours; half an hour was paused, and the last half hour still is.
+    expect(workedMs({ startedAt: at('15:00'), pauses }, now)).toBe(60 * 60_000);
+    expect(workedMs({ startedAt: at('15:00'), pauses }, now + 10 * 60_000)).toBe(60 * 60_000);
+    expect(visitIsPaused(pauses)).toBe(true);
+    expect(visitIsPaused(pauses.slice(0, 1))).toBe(false);
+    expect(visitIsPaused(undefined)).toBe(false);
+  });
+
+  it('ends an open pause at the end of a visit completed while paused', () => {
+    expect(
+      workedMs({ startedAt: at('15:00'), submittedAt: at('16:00'), pauses: [{ startedAt: at('15:45'), endedAt: null }] }, now),
+    ).toBe(45 * 60_000);
+  });
+
+  it('is the whole of it with no pauses, nothing before a start, and never below zero', () => {
+    expect(workedMs({ startedAt: at('15:00') }, now)).toBe(2 * 60 * 60_000);
+    expect(workedMs({}, now)).toBeNull();
+    expect(workedMs({ startedAt: at('18:00') }, now)).toBe(0);
   });
 });

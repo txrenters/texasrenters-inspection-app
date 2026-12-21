@@ -235,6 +235,11 @@ export interface Inspection {
    */
   workOrder?: { number: number | null; description: string | null };
   /**
+   * A work order visit's pauses (2026-12-21): each Pause to the Resume after
+   * it, with no end while it is still paused. Working time leaves them out.
+   */
+  pauses?: { startedAt: string; endedAt: string | null }[];
+  /**
    * The job's checklist as it has been answered so far.
    *
    * Saved as each task is ticked rather than written once at submission, so a

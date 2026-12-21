@@ -127,3 +127,37 @@ export function onMyWayUrl(dial: string, address: string): string {
   const words = `Hello, this is your Texas Renters maintenance technician. I am on my way to ${address.trim()}.`;
   return `sms:${dial}?body=${encodeURIComponent(words)}`;
 }
+
+/** A pause in a work order's visit: Pause to the Resume after it; no end while it is still paused. */
+export interface VisitPauseSpan {
+  startedAt: string;
+  endedAt: string | null;
+}
+
+/** Whether the visit's clock is stopped right now. */
+export function visitIsPaused(pauses: readonly VisitPauseSpan[] | undefined): boolean {
+  return (pauses ?? []).some((pause) => pause.endedAt === null);
+}
+
+/**
+ * How long a visit has been worked (the office, 2026-12-21: "can we add pause
+ * in time?" -- "Working time only"): its start to its end, or to now while it
+ * runs, less every pause in between. A pause still open ends at the visit's
+ * end, or at now. Null for a visit nobody has started; never below zero.
+ */
+export function workedMs(
+  visit: { startedAt?: string | null; submittedAt?: string | null; pauses?: readonly VisitPauseSpan[] },
+  now: number = Date.now(),
+): number | null {
+  const started = visit.startedAt ? new Date(visit.startedAt).getTime() : Number.NaN;
+  if (Number.isNaN(started)) return null;
+  const submitted = visit.submittedAt ? new Date(visit.submittedAt).getTime() : Number.NaN;
+  const end = Number.isNaN(submitted) ? now : submitted;
+  let paused = 0;
+  for (const pause of visit.pauses ?? []) {
+    const from = Math.max(started, new Date(pause.startedAt).getTime());
+    const until = Math.min(end, pause.endedAt ? new Date(pause.endedAt).getTime() : end);
+    if (Number.isFinite(from) && Number.isFinite(until) && until > from) paused += until - from;
+  }
+  return Math.max(0, end - started - paused);
+}

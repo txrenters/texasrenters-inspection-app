@@ -314,6 +314,9 @@ export class MockInspectionRepository implements InspectionRepository {
   async couldNotAccess(id: string, _reason?: string) {
     return this.get(id);
   }
+  async visitClock() {
+    return [];
+  }
   async rooms(inspectionId: string) {
     await mockDelay();
     ensureMockAvailable();
