@@ -99,6 +99,15 @@ export const workOrderHandoffSchema = z.object({
       }),
     )
     .max(20),
+  /**
+   * None of the in-house crews is on the work order any more: staff gave it
+   * to an outside vendor after it was handed over (the office, 2026-12-21,
+   * with work order 44843). Sent once, as the last word on it, until a crew
+   * of ours is put back. Said outright rather than read from `vendors`: a
+   * work order with one of ours and a skip-listed company on it is not ours
+   * either. Optional: an older sender never says it.
+   */
+  withdrawn: z.boolean().optional(),
   /** The Notes tab, oldest first. Optional: older senders do not carry it. */
   notes: z
     .array(
