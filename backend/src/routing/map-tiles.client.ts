@@ -1,7 +1,7 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 
 import { ceilingFrom, DailyAllowance, spendFrom } from '../common/daily-allowance';
-import { MapTilesMonthlyUsage } from './map-tiles-monthly-usage';
+import { GOOGLE_TILES_METRIC, MAPBOX_TILES_METRIC, MapTilesMonthlyUsage } from './map-tiles-monthly-usage';
 
 /**
  * Google's Map Tiles API, proxied so the phone never holds a key.
@@ -37,6 +37,44 @@ const REQUEST_TIMEOUT_MS = 10_000;
 const SESSION_URL = 'https://tile.googleapis.com/v1/createSession';
 const TILE_URL = 'https://tile.googleapis.com/v1/2dtiles';
 const VIEWPORT_URL = 'https://tile.googleapis.com/tile/v1/viewport';
+const MAPBOX_STYLES_URL = 'https://api.mapbox.com/styles/v1/mapbox';
+
+/**
+ * Who draws the tiles.
+ *
+ * Mapbox when the server holds a Mapbox token, which it does wherever the
+ * console's maps and routes work; Google otherwise. The office asked to try
+ * another provider on 2026-12-21, when Google answered every session with 404
+ * (its Map Tiles API was never switched on for the project) and the phone's new
+ * Home map drew its pin on nothing. Mapbox needs no session and nothing
+ * switched on, gives 200,000 static tiles free a month against Google's
+ * 100,000, and is the map the office already looks at in the console.
+ * `MAP_TILES_PROVIDER=google` or `=mapbox` chooses outright.
+ */
+export type MapTileProvider = 'google' | 'mapbox';
+
+function mapboxToken(): string {
+  return process.env.MAPBOX_TOKEN?.trim() ?? '';
+}
+
+export function mapTileProvider(): MapTileProvider {
+  const chosen = process.env.MAP_TILES_PROVIDER?.trim().toLowerCase();
+  if (chosen === 'google' || chosen === 'mapbox') return chosen;
+  return mapboxToken() ? 'mapbox' : 'google';
+}
+
+/**
+ * Mapbox's own styles, by the map asked for. Traffic is not drawn: it is a
+ * second style, and nothing that is switched on asks for it.
+ */
+function mapboxStyle(options: { mapType: string; theme: string }): string {
+  if (options.mapType === 'satellite') return 'satellite-streets-v12';
+  if (options.mapType === 'terrain') return 'outdoors-v12';
+  return options.theme === 'dark' ? 'dark-v11' : 'streets-v12';
+}
+
+/** What Mapbox requires be shown with its tiles. */
+export const MAPBOX_MAP_ATTRIBUTION = '© Mapbox © OpenStreetMap';
 
 /** What kind of map. `roadmap` is the only one a `styles` array applies to. */
 export type MapTileType = 'roadmap' | 'satellite' | 'terrain';
@@ -233,7 +271,7 @@ export class MapTilesClient {
 
   /** Absent configuration means the map is unavailable, and the caller says so. */
   get configured() {
-    return Boolean(apiKey());
+    return Boolean(mapTileProvider() === 'mapbox' ? mapboxToken() : apiKey());
   }
 
   /**
@@ -302,13 +340,14 @@ export class MapTilesClient {
    */
   async tile(z: number, x: number, y: number, options: MapTileOptions): Promise<MapTileResponse | null> {
     if (!isTileInRange(z, x, y)) return null;
+    if (mapTileProvider() === 'mapbox') return this.mapboxTile(z, x, y, options);
 
     const session = await this.session(options);
     if (!session) return null;
     // Counted when asked, the day first: Google bills the request, answered
     // or not, and a day that is spent must not take from the month.
     if (!spendFrom(1, [this.tilesToday], this.logger)) return null;
-    if (!(await this.month.spend(1))) return null;
+    if (!(await this.month.spend(1, GOOGLE_TILES_METRIC))) return null;
 
     try {
       const response = await fetch(
@@ -340,6 +379,47 @@ export class MapTilesClient {
   }
 
   /**
+   * One tile from Mapbox's Static Tiles API: no session, the token in the query.
+   *
+   * Held to the same day and month as Google's, on a meter of its own, and for
+   * the same reason: each tile is a billed request past what is free. `256` with
+   * `@2x` is the 256-point tile the phone's grid is laid out in, drawn sharp,
+   * and one request.
+   */
+  private async mapboxTile(z: number, x: number, y: number, options: MapTileOptions): Promise<MapTileResponse | null> {
+    const token = mapboxToken();
+    if (!token) return null;
+    if (!spendFrom(1, [this.tilesToday], this.logger)) return null;
+    if (!(await this.month.spend(1, MAPBOX_TILES_METRIC))) return null;
+
+    try {
+      const response = await fetch(
+        `${MAPBOX_STYLES_URL}/${mapboxStyle(options)}/tiles/256/${z}/${x}/${y}@2x?access_token=${encodeURIComponent(token)}`,
+        { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS), headers: { accept: 'image/*' } },
+      );
+      if (!response.ok) {
+        // The status only: the URL carries the token, and the coordinates say
+        // where a technician is looking.
+        this.logger.warn({ event: 'map_tile_http_error', provider: 'mapbox', status: response.status, zoom: z });
+        return null;
+      }
+      return {
+        bytes: Buffer.from(await response.arrayBuffer()),
+        contentType: response.headers.get('content-type') ?? 'image/jpeg',
+        cacheControl: response.headers.get('cache-control'),
+        etag: response.headers.get('etag'),
+      };
+    } catch (error) {
+      this.logger.warn({
+        event: 'map_tile_request_failed',
+        provider: 'mapbox',
+        message: error instanceof Error ? error.message : String(error),
+      });
+      return null;
+    }
+  }
+
+  /**
    * Who the map data belongs to, for the line the screen is required to show.
    *
    * Never null: attribution that is missing is worse than attribution that is
@@ -350,6 +430,8 @@ export class MapTilesClient {
     options: MapTileOptions,
     viewport: Partial<typeof DEFAULT_VIEWPORT> = {},
   ): Promise<string> {
+    // Mapbox's is one fixed line, and asking nobody for it costs nothing.
+    if (mapTileProvider() === 'mapbox') return MAPBOX_MAP_ATTRIBUTION;
     const session = await this.session(options);
     if (!session) return FALLBACK_MAP_ATTRIBUTION;
 
