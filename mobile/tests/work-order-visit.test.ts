@@ -1,5 +1,5 @@
 import type { JobFile } from '@/src/domain/models';
-import { dialable, directionsUrl, onMyWayUrl, workOrderContacts, workOrderDetails, workOrderNumber } from '@/src/utils/work-order-visit';
+import { dialable, directionsUrl, mailingAddress, onMyWayUrl, postalLine, workOrderContacts, workOrderDetails, workOrderNumber } from '@/src/utils/work-order-visit';
 
 /**
  * A work order's own visit screen (the office, 2026-12-21): its number and who
@@ -69,6 +69,10 @@ describe('directions', () => {
     expect(directionsUrl('12 Sample St', 'Porter, TX 77365')).toBe(
       'https://www.google.com/maps/dir/?api=1&destination=12%20Sample%20St%2C%20Porter%2C%20TX%2077365',
     );
+    // As the server writes it, with our own unit label after the street.
+    expect(mailingAddress('10 Sample Ct · Unit 2', 'The Woodlands, TX, 77354-4164')).toBe('10 Sample Ct, The Woodlands, TX 77354-4164');
+    expect(postalLine('The Woodlands, TX, 77354')).toBe('The Woodlands, TX 77354');
+    expect(postalLine(null)).toBe('');
     expect(directionsUrl('12 Sample St', null)).toContain('destination=12%20Sample%20St');
   });
 });

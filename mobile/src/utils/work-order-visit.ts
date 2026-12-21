@@ -81,10 +81,28 @@ export function workOrderContacts(file: JobFile | undefined, notes: string | nul
   }));
 }
 
-/** The phone's own maps app, on the address: nothing of ours is asked, and nothing is billed. */
+/** "The Woodlands, TX, 77354-4164" as an envelope has it: "The Woodlands, TX 77354-4164". */
+export function postalLine(cityStateZip: string | null | undefined): string {
+  return (cityStateZip ?? '').trim().replace(/,\s*(\d{5}(?:-\d{4})?)$/, ' $1');
+}
+
+/**
+ * The whole address on one line, as a maps app reads it best: street, city,
+ * state and zip. The unit the app writes after the street ("12 Sample St ·
+ * Unit 2") is left out: it is our own label, and a maps search stumbles on it.
+ */
+export function mailingAddress(address: string, cityStateZip?: string | null): string {
+  const street = address.split('·')[0]?.trim() ?? '';
+  return [street, postalLine(cityStateZip)].filter(Boolean).join(', ');
+}
+
+/**
+ * The phone's own maps app, on the whole address (the office, 2026-12-21,
+ * after Directions seemed to look up the street alone: "it would be nice if
+ * zipcode included"). Nothing of ours is asked, and nothing is billed.
+ */
 export function directionsUrl(address: string, cityStateZip?: string | null): string {
-  const destination = [address, cityStateZip].map((part) => part?.trim()).filter(Boolean).join(', ');
-  return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(destination)}`;
+  return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(mailingAddress(address, cityStateZip))}`;
 }
 
 /**

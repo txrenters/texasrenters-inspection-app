@@ -38,6 +38,7 @@ import { formatVisitDay, formatVisitWindow } from '@/src/utils/visit-window';
 import {
   directionsUrl,
   onMyWayUrl,
+  postalLine,
   workOrderContacts,
   workOrderDetails,
   workOrderNumber,
@@ -225,7 +226,7 @@ export function WorkOrderVisit({
                 {item.property.address}
                 {item.unitName ? ` · ${item.unitName}` : ''}
               </Text>
-              <Text className="text-sm text-foreground">{item.property.cityStateZip}</Text>
+              <Text className="text-sm text-foreground">{postalLine(item.property.cityStateZip)}</Text>
             </View>
             <View className={`rounded-full px-3 py-1 ${INSPECTION_STATUS_TONE_CLASS[status.tone].bg}`}>
               <Text className={`text-xs font-semibold ${INSPECTION_STATUS_TONE_CLASS[status.tone].text}`}>{status.label}</Text>
