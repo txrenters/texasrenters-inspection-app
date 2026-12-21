@@ -7613,7 +7613,8 @@ model JobberClientCreation {
 model MapboxMonthlyUsage {
   /// `2026-12`, in UTC, the month Mapbox's own usage page counts in.
   month     String
-  /// `matrix`, `directions` or `map-loads`.
+  /// `matrix`, `directions` or `map-loads`; and `google-map-tiles`, the
+  /// phone map's Google tiles, metered here too (2026-12-21).
   metric    String
   used      Int      @default(0)
   updatedAt DateTime @default(now())

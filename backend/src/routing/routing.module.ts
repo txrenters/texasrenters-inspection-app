@@ -5,6 +5,7 @@ import { MapboxDirectionsClient } from './mapbox-directions.client';
 import { MapboxMonthlyUsage } from './mapbox-monthly-usage';
 import { MapboxUsageController } from './mapbox-usage.controller';
 import { MapTilesClient } from './map-tiles.client';
+import { MapTilesMonthlyUsage } from './map-tiles-monthly-usage';
 import { OsrmClient } from './osrm.client';
 import { RouteService } from './route.service';
 
@@ -29,7 +30,7 @@ import { RouteService } from './route.service';
  */
 @Module({
   controllers: [MapboxUsageController],
-  providers: [GoogleRoutesClient, MapboxDirectionsClient, MapboxMonthlyUsage, MapTilesClient, OsrmClient, RouteService],
+  providers: [GoogleRoutesClient, MapboxDirectionsClient, MapboxMonthlyUsage, MapTilesClient, MapTilesMonthlyUsage, OsrmClient, RouteService],
   exports: [GoogleRoutesClient, MapboxDirectionsClient, MapTilesClient, OsrmClient, RouteService],
 })
 export class RoutingModule {}

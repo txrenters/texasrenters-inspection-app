@@ -1,4 +1,6 @@
-import { isTileInRange, MapTilesClient, MAX_TILE_ZOOM } from '../src/routing/map-tiles.client';
+import type { PrismaService } from '../src/common/prisma.service';
+import { DAILY_MAP_TILES, isTileInRange, MapTilesClient, MAX_TILE_ZOOM } from '../src/routing/map-tiles.client';
+import { MapTilesMonthlyUsage, MONTHLY_MAP_TILES } from '../src/routing/map-tiles-monthly-usage';
 
 /**
  * The basemap proxy, which exists so the phone never holds a key.
@@ -57,7 +59,19 @@ function stubFetch(calls: FetchCall[], tileHeaders: Record<string, string>) {
 function harness(tileHeaders: Record<string, string> = {}) {
   const calls: FetchCall[] = [];
   global.fetch = stubFetch(calls, tileHeaders) as never;
-  return { client: new MapTilesClient(), calls };
+  // The month's meter, stood in for by what its one statement does: add when it
+  // fits and answer the row, or answer nothing. Read in the statement's own
+  // order -- month, metric, amount, amount, ceiling, ceiling.
+  const rows = new Map<string, number>();
+  const $queryRaw = jest.fn(async (_sql: TemplateStringsArray, ...values: unknown[]) => {
+    const [month, metric, amount, , ceiling] = values as [string, string, number, number, number];
+    const used = (rows.get(`${month} ${metric}`) ?? 0) + amount;
+    if (used > ceiling) return [];
+    rows.set(`${month} ${metric}`, used);
+    return [{ used }];
+  });
+  const month = new MapTilesMonthlyUsage({ $queryRaw } as unknown as PrismaService);
+  return { client: new MapTilesClient(month), calls, rows, $queryRaw };
 }
 
 const ROADMAP = { mapType: 'roadmap', theme: 'light', traffic: false } as const;
@@ -249,5 +263,80 @@ describe('attribution, which the screen is required to show', () => {
     const { client } = harness();
 
     expect(await client.attribution(ROADMAP)).toBe('Map data ©Google');
+  });
+});
+
+/**
+ * The office, 2026-12-21, of the Home map on the phone: "make sure no cost".
+ * Google bills each tile past 100,000 a month and stops nothing itself, so the
+ * stop is here: a ceiling a day, and a month's meter in the database that a
+ * restart does not start again.
+ */
+describe('what the tiles may cost', () => {
+  const tiles = (calls: FetchCall[]) => calls.filter((call) => call.url.includes('/v1/2dtiles/'));
+
+  it('counts every tile Google is asked for against the month', async () => {
+    const { client, rows } = harness();
+
+    for (let x = 0; x < 6; x += 1) await client.tile(15, 7_700 + x, 13_500, ROADMAP);
+
+    // `new Date()`, not the `Date.now` this file pins: the meter reads the real month.
+    expect([...rows.entries()]).toEqual([[`${new Date().toISOString().slice(0, 7)} google-map-tiles`, 6]]);
+  });
+
+  it('stops at the day’s ceiling and asks Google for nothing past it', async () => {
+    process.env.GOOGLE_DAILY_MAP_TILES = '4';
+    const { client, calls } = harness();
+
+    const answers = [];
+    for (let x = 0; x < 6; x += 1) answers.push(await client.tile(15, 7_700 + x, 13_500, ROADMAP));
+
+    expect(answers.map(Boolean)).toEqual([true, true, true, true, false, false]);
+    expect(tiles(calls)).toHaveLength(4);
+    delete process.env.GOOGLE_DAILY_MAP_TILES;
+  });
+
+  /**
+   * A month of the worst there is: every day a new process, as after a release,
+   * so the day's count starts again, and every day asks for twice its ceiling.
+   * Thirty-one days of that is 186,000 tiles asked for; what reaches Google has
+   * to stay under the 100,000 it gives free.
+   */
+  it('keeps a runaway month under what Google gives free, however often it restarts', async () => {
+    const first = harness();
+    let asked = 0;
+    for (let day = 0; day < 31; day += 1) {
+      const month = new MapTilesMonthlyUsage({ $queryRaw: first.$queryRaw } as unknown as PrismaService);
+      const client = new MapTilesClient(month);
+      for (let tile = 0; tile < DAILY_MAP_TILES * 2; tile += 1) {
+        await client.tile(15, 7_700 + (tile % 100), 13_500 + day, ROADMAP);
+        asked += 1;
+      }
+    }
+
+    expect(asked).toBe(186_000);
+    expect(tiles(first.calls)).toHaveLength(MONTHLY_MAP_TILES);
+    expect(MONTHLY_MAP_TILES).toBeLessThan(100_000);
+  });
+
+  it('draws nothing when the month cannot be counted, rather than an uncounted tile', async () => {
+    const { calls } = harness();
+    const month = new MapTilesMonthlyUsage({
+      $queryRaw: jest.fn(async () => {
+        throw new Error('database is down');
+      }),
+    } as unknown as PrismaService);
+    jest.spyOn(month['logger'], 'error').mockImplementation(() => undefined);
+
+    expect(await new MapTilesClient(month).tile(15, 7_700, 13_500, ROADMAP)).toBeNull();
+    expect(tiles(calls)).toHaveLength(0);
+  });
+
+  it('asks Google for the attribution line once, however many phones ask', async () => {
+    const { client, calls } = harness();
+
+    for (let phone = 0; phone < 20; phone += 1) await client.attribution(ROADMAP);
+
+    expect(calls.filter((call) => call.url.includes('/tile/v1/viewport'))).toHaveLength(1);
   });
 });

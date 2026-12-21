@@ -1,4 +1,7 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
+
+import { ceilingFrom, DailyAllowance, spendFrom } from '../common/daily-allowance';
+import { MapTilesMonthlyUsage } from './map-tiles-monthly-usage';
 
 /**
  * Google's Map Tiles API, proxied so the phone never holds a key.
@@ -120,6 +123,29 @@ export function isTileInRange(z: number, x: number, y: number): boolean {
   return x >= 0 && x < side && y >= 0 && y < side;
 }
 
+/**
+ * How many tiles one day may fetch from Google; `GOOGLE_DAILY_MAP_TILES`
+ * overrides it.
+ *
+ * Google bills each 2D tile request past 100,000 a month. Until the Home map
+ * (2026-12-21) the only screen asking was turn-by-turn navigation, which is
+ * switched off; Home is opened by every technician many times a day, and the
+ * office asked that the map cost nothing. The month's own ceiling
+ * (`MapTilesMonthlyUsage`) is what holds it under the free amount. This is a
+ * thirtieth of that, so one runaway day cannot take the rest of the month's
+ * maps with it. The Home map asks for at most six tiles per visit it pins:
+ * twenty technicians on eighteen visits each is about 2,200 a day with nothing
+ * cached on the phone at all. Past either ceiling a tile answers as
+ * unavailable, and the map draws its pin on a plain surface.
+ */
+export const DAILY_MAP_TILES = 3_000;
+
+/**
+ * How long an attribution line is kept. It is one string per kind of map, and
+ * every phone asks for it each hour; Google is asked once a day instead.
+ */
+const ATTRIBUTION_KEPT_MS = 24 * 60 * 60 * 1_000;
+
 /** What a tile request needs to know beyond its coordinates. */
 export interface MapTileOptions {
   mapType: MapTileType;
@@ -196,6 +222,14 @@ export class MapTilesClient {
   private readonly sessions = new Map<string, CachedSession>();
   /** Mints already under way, so a screenful of tiles shares one. */
   private readonly minting = new Map<string, Promise<CachedSession | null>>();
+  private readonly tilesToday = new DailyAllowance(
+    'google-map-tiles',
+    ceilingFrom('GOOGLE_DAILY_MAP_TILES', DAILY_MAP_TILES),
+  );
+  /** Attribution lines Google has already given, by the default viewport's session. */
+  private readonly attributions = new Map<string, { text: string; at: number }>();
+
+  constructor(@Inject(MapTilesMonthlyUsage) private readonly month: MapTilesMonthlyUsage) {}
 
   /** Absent configuration means the map is unavailable, and the caller says so. */
   get configured() {
@@ -271,6 +305,10 @@ export class MapTilesClient {
 
     const session = await this.session(options);
     if (!session) return null;
+    // Counted when asked, the day first: Google bills the request, answered
+    // or not, and a day that is spent must not take from the month.
+    if (!spendFrom(1, [this.tilesToday], this.logger)) return null;
+    if (!(await this.month.spend(1))) return null;
 
     try {
       const response = await fetch(
@@ -315,6 +353,10 @@ export class MapTilesClient {
     const session = await this.session(options);
     if (!session) return FALLBACK_MAP_ATTRIBUTION;
 
+    // Only the default viewport is kept: a caller's own bounds are its own question.
+    const kept = Object.keys(viewport).length === 0 ? this.attributions.get(session) : undefined;
+    if (kept && Date.now() - kept.at < ATTRIBUTION_KEPT_MS) return kept.text;
+
     const bounds = { ...DEFAULT_VIEWPORT, ...viewport };
     const query = new URLSearchParams({
       session,
@@ -328,7 +370,10 @@ export class MapTilesClient {
 
     const body = await this.get(`${VIEWPORT_URL}?${query.toString()}`);
     const copyright = (body as { copyright?: unknown } | null)?.copyright;
-    return typeof copyright === 'string' && copyright ? copyright : FALLBACK_MAP_ATTRIBUTION;
+    if (typeof copyright !== 'string' || !copyright) return FALLBACK_MAP_ATTRIBUTION;
+    if (Object.keys(viewport).length === 0)
+      this.attributions.set(session, { text: copyright, at: Date.now() });
+    return copyright;
   }
 
   /** Drops a session Google has stopped accepting, so the next call re-mints. */
