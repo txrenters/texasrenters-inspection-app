@@ -17,8 +17,15 @@ import { usageMonth } from './mapbox-monthly-usage';
  */
 export const MONTHLY_MAP_TILES = 90_000;
 
-/** The meter's row. The table is Mapbox's by name and any provider's by shape: a month, a metric, a count. */
-const METRIC = 'google-map-tiles';
+/**
+ * The meters' rows, one per provider so a month on one says nothing about the
+ * other. The table is Mapbox's by name and any provider's by shape: a month, a
+ * metric, a count. Mapbox gives 200,000 static tiles free a month; it is held
+ * to the same 90,000 as Google, which is all the phones need.
+ */
+export const GOOGLE_TILES_METRIC = 'google-map-tiles';
+export const MAPBOX_TILES_METRIC = 'mapbox-static-tiles';
+export type MapTilesMetric = typeof GOOGLE_TILES_METRIC | typeof MAPBOX_TILES_METRIC;
 
 /**
  * The month's meter for tiles, kept in the database, so a restart does not
@@ -27,8 +34,8 @@ const METRIC = 'google-map-tiles';
 @Injectable()
 export class MapTilesMonthlyUsage {
   private readonly logger = new Logger(MapTilesMonthlyUsage.name);
-  /** The month last turned away in, so the log says so once. */
-  private refusedIn = '';
+  /** The month each meter was last turned away in, so the log says so once. */
+  private readonly refusedIn = new Map<MapTilesMetric, string>();
 
   constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
 
@@ -39,14 +46,14 @@ export class MapTilesMonthlyUsage {
    * that cannot be read or written is a refusal: an uncounted tile is the
    * thing this exists to stop, and the map draws its pin without imagery.
    */
-  async spend(amount = 1): Promise<boolean> {
+  async spend(amount = 1, metric: MapTilesMetric = GOOGLE_TILES_METRIC): Promise<boolean> {
     const month = usageMonth(new Date());
     const ceiling = ceilingFrom('GOOGLE_MONTHLY_MAP_TILES', MONTHLY_MAP_TILES);
     let taken: unknown[];
     try {
       taken = await this.prisma.$queryRaw<{ used: number }[]>`
         INSERT INTO "MapboxMonthlyUsage" AS usage ("month", "metric", "used")
-        SELECT ${month}::text, ${METRIC}::text, ${amount}::int WHERE ${amount}::int <= ${ceiling}::int
+        SELECT ${month}::text, ${metric}::text, ${amount}::int WHERE ${amount}::int <= ${ceiling}::int
         ON CONFLICT ("month", "metric") DO UPDATE
           SET "used" = usage."used" + EXCLUDED."used", "updatedAt" = CURRENT_TIMESTAMP
           WHERE usage."used" + EXCLUDED."used" <= ${ceiling}::int
@@ -59,9 +66,9 @@ export class MapTilesMonthlyUsage {
       return false;
     }
     if (taken.length) return true;
-    if (this.refusedIn !== month)
-      this.logger.warn({ event: 'monthly_allowance_reached', allowance: METRIC, month, ceiling });
-    this.refusedIn = month;
+    if (this.refusedIn.get(metric) !== month)
+      this.logger.warn({ event: 'monthly_allowance_reached', allowance: metric, month, ceiling });
+    this.refusedIn.set(metric, month);
     return false;
   }
 }

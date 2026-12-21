@@ -340,3 +340,97 @@ describe('what the tiles may cost', () => {
     expect(calls.filter((call) => call.url.includes('/tile/v1/viewport'))).toHaveLength(1);
   });
 });
+
+/**
+ * The office, 2026-12-21: "can we try another instead of google?" Google's Map
+ * Tiles API was never switched on for the project, so every session answered
+ * 404 and the phone's map drew its pin on nothing. Mapbox needs no session and
+ * the server already holds its token.
+ */
+describe('tiles from Mapbox', () => {
+  const mapboxCalls = (calls: FetchCall[]) => calls.filter((call) => call.url.startsWith('https://api.mapbox.com/'));
+
+  beforeEach(() => {
+    process.env.MAPBOX_TOKEN = 'a-mapbox-token';
+  });
+  afterEach(() => {
+    delete process.env.MAPBOX_TOKEN;
+    delete process.env.MAP_TILES_PROVIDER;
+  });
+
+  it('is who draws the map wherever the server holds a Mapbox token, with no Google session', async () => {
+    const { client, calls } = harness({ 'content-type': 'image/jpeg', 'cache-control': 'max-age=43200' });
+
+    const tile = await client.tile(15, 7_730, 13_560, ROADMAP);
+
+    expect(tile?.contentType).toBe('image/jpeg');
+    expect(tile?.cacheControl).toBe('max-age=43200');
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe(
+      'https://api.mapbox.com/styles/v1/mapbox/streets-v12/tiles/256/15/7730/13560@2x?access_token=a-mapbox-token',
+    );
+  });
+
+  it('draws the dark map for the dark theme and imagery for satellite', async () => {
+    const { client, calls } = harness();
+
+    await client.tile(15, 7_730, 13_560, { mapType: 'roadmap', theme: 'dark', traffic: false });
+    await client.tile(15, 7_730, 13_560, { mapType: 'satellite', theme: 'light', traffic: false });
+
+    expect(calls[0].url).toContain('/mapbox/dark-v11/tiles/');
+    expect(calls[1].url).toContain('/mapbox/satellite-streets-v12/tiles/');
+  });
+
+  it('counts its tiles on a meter of its own, under the same day and month', async () => {
+    process.env.GOOGLE_DAILY_MAP_TILES = '4';
+    const { client, calls, rows } = harness();
+
+    const answers = [];
+    for (let x = 0; x < 6; x += 1) answers.push(await client.tile(15, 7_700 + x, 13_500, ROADMAP));
+
+    expect(answers.map(Boolean)).toEqual([true, true, true, true, false, false]);
+    expect(mapboxCalls(calls)).toHaveLength(4);
+    expect([...rows.keys()]).toEqual([`${new Date().toISOString().slice(0, 7)} mapbox-static-tiles`]);
+    delete process.env.GOOGLE_DAILY_MAP_TILES;
+  });
+
+  it('keeps a runaway month under what Mapbox gives free', async () => {
+    const first = harness();
+    for (let day = 0; day < 31; day += 1) {
+      const client = new MapTilesClient(
+        new MapTilesMonthlyUsage({ $queryRaw: first.$queryRaw } as unknown as PrismaService),
+      );
+      for (let tile = 0; tile < DAILY_MAP_TILES * 2; tile += 1)
+        await client.tile(15, 7_700 + (tile % 100), 13_500 + day, ROADMAP);
+    }
+
+    expect(mapboxCalls(first.calls)).toHaveLength(MONTHLY_MAP_TILES);
+    expect(MONTHLY_MAP_TILES).toBeLessThan(200_000);
+  });
+
+  it('names Mapbox and OpenStreetMap on the map, asking nobody', async () => {
+    const { client, calls } = harness();
+
+    expect(await client.attribution(ROADMAP)).toBe('© Mapbox © OpenStreetMap');
+    expect(calls).toHaveLength(0);
+  });
+
+  it('still asks Google when the office says so', async () => {
+    process.env.MAP_TILES_PROVIDER = 'google';
+    const { client, calls } = harness();
+
+    await client.tile(12, 940, 1_710, ROADMAP);
+
+    expect(mapboxCalls(calls)).toHaveLength(0);
+    expect(calls.some((call) => call.url.includes('tile.googleapis.com/v1/2dtiles/'))).toBe(true);
+  });
+
+  it('keeps the token out of the log when Mapbox refuses a tile', async () => {
+    const { client } = harness();
+    global.fetch = jest.fn(async () => ({ ok: false, status: 401 })) as never;
+    const warn = jest.spyOn(client['logger'], 'warn').mockImplementation(() => undefined);
+
+    expect(await client.tile(15, 7_730, 13_560, ROADMAP)).toBeNull();
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('a-mapbox-token');
+  });
+});
