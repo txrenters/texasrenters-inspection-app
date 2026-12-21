@@ -540,4 +540,3 @@ function JobberUnscheduledCard({ visit }: { visit: JobberUnscheduledVisit }) {
     </Popover>
   );
 }
-
