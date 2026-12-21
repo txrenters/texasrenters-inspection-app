@@ -3,6 +3,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { createHoverStore, ScheduleHoverContext } from '@/lib/schedule-hover';
+
 import { UnassignedButton, UnassignedPanel } from './unassigned-panel';
 import { WaitingDragProvider } from './waiting-drag';
 
@@ -142,6 +144,37 @@ beforeEach(() => {
 });
 
 const mount = () => render(<UnassignedPanel onClose={() => {}} />);
+
+/** The office, 2026-12-21: "when cursor is point to card in section unscheduled and ai ... highlight and point the map icon". */
+describe('an unscheduled card the pointer is on', () => {
+  it('tells the map which property to mark, for a visit waiting here and for one of Jobber’s', () => {
+    const store = createHoverStore();
+    state.inJobber = [unscheduled({ jobberVisitId: 'v-house', title: 'Ada’s House', buildingId: 'b-9' }), unscheduled({ jobberVisitId: 'v-nowhere', title: 'Nowhere yet', buildingId: null })];
+    render(
+      <ScheduleHoverContext.Provider value={store}>
+        <UnassignedPanel onClose={() => {}} />
+      </ScheduleHoverContext.Provider>,
+    );
+
+    fireEvent.mouseEnter(card(/12 Sample St - Maintenance - #90001/));
+    expect(store.get()).toMatchObject({ key: 'unscheduled:repair-1', buildingId: 'b-1', label: 'Unscheduled', waiting: true });
+    fireEvent.mouseLeave(card(/12 Sample St - Maintenance - #90001/));
+    expect(store.get()).toBeNull();
+
+    fireEvent.mouseEnter(card(/Ada’s House/));
+    expect(store.get()).toMatchObject({ key: 'unscheduled:jobber:v-house', buildingId: 'b-9', label: 'Unscheduled', waiting: true });
+    // One with no property here has no pin to mark: the last mark is let go rather than left on another card's pin.
+    fireEvent.mouseLeave(card(/Ada’s House/));
+    fireEvent.mouseEnter(card(/Nowhere yet/));
+    expect(store.get()).toBeNull();
+  });
+
+  it('does nothing with no map beside it', () => {
+    mount();
+    fireEvent.mouseEnter(card(/12 Sample St - Maintenance - #90001/));
+    expect(screen.getByRole('region', { name: 'Unscheduled' })).toBeInTheDocument();
+  });
+});
 const card = (name: RegExp) => screen.getByRole('button', { name });
 const openRepair = () => {
   mount();
