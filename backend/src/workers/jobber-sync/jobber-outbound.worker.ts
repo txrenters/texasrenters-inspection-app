@@ -17,6 +17,7 @@ import {
   JobberOutboundStatus,
   JobberVisitImportStatus,
   TbpStopStatus,
+  WorkOrderImportStatus,
   type Prisma,
 } from '@prisma/client';
 
@@ -35,6 +36,7 @@ import {
   WORK_ORDER_GUARDED,
   WORK_ORDER_JOB_VISITS_QUERY,
   visitForWorkOrder,
+  workOrderJobTitle,
   workOrderSendOff,
   type JobVisitNode,
 } from '../../integrations/jobber/work-order-visit-push';
@@ -1147,6 +1149,15 @@ export class JobberOutboundWorker {
         scheduledStartAt: true,
         scheduledEndAt: true,
         jobberJobId: true,
+        propertywareBuildingId: true,
+        propertywareUnitId: true,
+        propertywareBuilding: { select: { name: true, addressLine1: true } },
+        workOrderImports: {
+          where: { status: WorkOrderImportStatus.PROCESSED },
+          orderBy: { lastReceivedAt: 'desc' },
+          take: 1,
+          select: { payload: true },
+        },
         assignments: { where: { isCurrent: true }, select: { technician: { select: { email: true } } } },
       },
     });
@@ -1158,13 +1169,22 @@ export class JobberOutboundWorker {
       DONE_INSPECTION_STATUSES.includes(order.status)
     )
       return;
-    const jobId = order.jobberJobId ?? task.jobberJobId;
-    if (!jobId) throw new JobberError('This work order has no Jobber job to book on.', 'JOBBER_WORK_ORDER_NO_JOB', 422);
-
     const technician = order.assignments[0]?.technician ?? null;
     const jobberUserId = technician ? await jobberUserIdForEmail(this.prisma, organizationId, technician.email) : null;
     if (!guardAllows(this.config.scheduleEditsLiveOnly, technician ? { jobberUserId, email: technician.email } : null))
       throw new JobberError(WORK_ORDER_GUARDED, 'JOBBER_SCHEDULE_EDITS_GUARDED', 409);
+
+    const held = order.jobberJobId ?? task.jobberJobId;
+    // Nobody on it and no job in Jobber: there is nothing there to change, and a job is not made for nobody.
+    if (!held && !technician) return;
+    const madeJob = held ? null : await this.makeWorkOrderJob(organizationId, task, order);
+    const jobId = held ?? madeJob!.jobId;
+    // The work order names its job from here on, so the sync follows the job's visit as for any other.
+    if (!order.jobberJobId)
+      await this.prisma.inspection.updateMany({
+        where: { id: task.inspectionId, organizationId, jobberJobId: null },
+        data: { jobberJobId: jobId },
+      });
 
     const read = await this.client.request<{
       job?: { title?: string | null; visits?: { nodes?: JobVisitNode[] | null } | null } | null;
@@ -1211,6 +1231,8 @@ export class JobberOutboundWorker {
             {
               // The job's own title, as a visit the office adds in Jobber is named.
               title: read.job.title?.trim() || 'Maintenance work order',
+              // A job made here just now: what the work is goes on its visit, as the maintenance app's jobs carry it.
+              ...(madeJob?.instructions ? { instructions: madeJob.instructions } : {}),
               schedule: {
                 startAt: at(order.scheduledStartAt),
                 endAt: at(order.scheduledEndAt),
@@ -1234,9 +1256,70 @@ export class JobberOutboundWorker {
         action: 'WORK_ORDER_SENT_TO_JOBBER',
         entityType: 'Inspection',
         entityId: task.inspectionId,
-        metadata: { jobberJobId: jobId, jobberVisitId: visitId, madeVisit: !visit, scheduledOn: day, jobberUserId },
+        metadata: { jobberJobId: jobId, jobberVisitId: visitId, madeVisit: !visit, madeJob: Boolean(madeJob), scheduledOn: day, jobberUserId },
       },
     });
+  }
+
+  /**
+   * The Jobber job of a work order that has none, made here (the office,
+   * 2026-12-21, of work order 45050: "why this one not on jobber?").
+   *
+   * The maintenance app makes a work order's job when one of our crews is put
+   * on it, once: when Jobber has no property it can match by name, or refuses,
+   * it gives up and nothing there tries again, so the work order's day and
+   * technician had nowhere in Jobber to go.
+   *
+   * On the property this app has linked to the building, never a guess; named
+   * as the maintenance app names its jobs, ending in the work order's number;
+   * billed as the office's one-off jobs are. Made once: an attempt Jobber never
+   * answered is looked for before another is made (`jobber-create-once.ts`),
+   * and the job's id is kept on the task the moment it is known.
+   *
+   * Calls to Jobber: one mutation. Not a billed provider.
+   */
+  private async makeWorkOrderJob(
+    organizationId: string,
+    task: { id: string; inspectionId: string; createdById: string | null },
+    order: {
+      propertywareBuildingId: string | null;
+      propertywareUnitId: string | null;
+      propertywareBuilding: { name: string | null; addressLine1: string | null } | null;
+      workOrderImports: { payload: unknown }[];
+    },
+  ): Promise<{ jobId: string; instructions: string | null }> {
+    // Read field by field, not through the hand-off's whole schema: a hand-off stored before a
+    // field was added still names its work order.
+    const wo = ((order.workOrderImports[0]?.payload ?? {}) as { work_order?: Record<string, unknown> }).work_order ?? {};
+    const words = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : null);
+    const title = workOrderJobTitle({
+      number: typeof wo.number === 'number' && Number.isInteger(wo.number) ? wo.number : null,
+      building: order.propertywareBuilding?.name ?? order.propertywareBuilding?.addressLine1 ?? null,
+      zone: words(wo.zone),
+      category: words(wo.category),
+    });
+    if (!title || !order.propertywareBuildingId)
+      throw new JobberError(
+        'This work order has no number or no property here, so its Jobber job cannot be made from here. Make the job in Jobber.',
+        'JOBBER_WORK_ORDER_NO_JOB',
+        422,
+      );
+    const link = await this.bookableProperty(organizationId, {
+      buildingId: order.propertywareBuildingId,
+      unitId: order.propertywareUnitId,
+    });
+    const jobId = await this.makeJobOnce(organizationId, task.id, { jobberPropertyId: link.jobberPropertyId, jobTitle: title });
+    await this.prisma.auditLog.create({
+      data: {
+        organizationId,
+        actorUserId: task.createdById,
+        action: 'WORK_ORDER_JOB_MADE_IN_JOBBER',
+        entityType: 'Inspection',
+        entityId: task.inspectionId,
+        metadata: { jobberJobId: jobId, jobberPropertyId: link.jobberPropertyId, title },
+      },
+    });
+    return { jobId, instructions: words(wo.description)?.slice(0, 4000) ?? null };
   }
 
   /** Writes the inspection's visit title and Details onto the visit. */

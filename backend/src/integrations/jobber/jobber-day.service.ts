@@ -206,7 +206,8 @@ export class JobberDayService {
         technician: row.assignments[0]?.technician ?? null,
         waitingKinds: row.jobberOutboundTasks.filter((task) => WAITING.has(task.status)).map((task) => task.kind),
         jobberSend: row.jobberOutboundTasks.find((task) => task.kind === JobberOutboundKind.WORK_ORDER_VISIT) ?? null,
-        hasJobberJob: row.source === InspectionSource.WORK_ORDER && Boolean(row.jobberJobId),
+        // A work order with no Jobber job can be sent too: the job is made as it is sent (2026-12-21).
+        hasJobberJob: row.source === InspectionSource.WORK_ORDER,
         job: row.job
           ? {
               id: row.job.id,

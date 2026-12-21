@@ -87,6 +87,24 @@ export function visitForWorkOrder(nodes: readonly JobVisitNode[], used: string |
 }
 
 /**
+ * The title of a Jobber job made here for a work order, as the maintenance app
+ * names the ones it makes: "21586 Jordan Pond Rdg - Zone 4 - General
+ * Maintenance - #45050". Ending in the work order's number is what lets the
+ * job finder, and a person, tell whose job it is. Null without a number: a
+ * job nobody could trace back is not made.
+ */
+export function workOrderJobTitle(order: {
+  number: number | null;
+  building: string | null;
+  zone: string | null;
+  category: string | null;
+}): string | null {
+  if (order.number === null) return null;
+  const zone = order.zone?.match(/[1-5]/)?.[0];
+  return [order.building?.trim(), zone ? `Zone ${zone}` : null, order.category?.trim(), `#${order.number}`].filter(Boolean).join(' - ');
+}
+
+/**
  * Records that Jobber is owed this work order's day and technician.
  *
  * In the caller's transaction. One task a work order, re-armed when it changes
@@ -94,9 +112,15 @@ export function visitForWorkOrder(nodes: readonly JobVisitNode[], used: string |
  * and person are the ones Jobber gets, and the visit an earlier send used is
  * kept on the task.
  *
- * Null, and nothing queued, for anything but an open work order with a Jobber
- * job and no Jobber visit of its own, and while sending is switched off: a
- * task queued then would be sent months later, when the switch is thrown.
+ * Null, and nothing queued, for anything but an open work order with no
+ * Jobber visit of its own, and while sending is switched off: a task queued
+ * then would be sent months later, when the switch is thrown.
+ *
+ * A work order with no Jobber job is queued too (the office, 2026-12-21, of
+ * work order 45050 on a technician's day and "Not booked in Jobber": "why
+ * this one not on jobber? when user try to create a job here, or edit and
+ * reassign"). The maintenance app makes the job, once, and when that fails
+ * nothing there tries again; the worker makes the job then (`workOrderJobTitle`).
  */
 export async function requestWorkOrderVisit(
   tx: Client,
@@ -110,7 +134,6 @@ export async function requestWorkOrderVisit(
   if (
     !order ||
     order.source !== InspectionSource.WORK_ORDER ||
-    !order.jobberJobId ||
     order.jobberVisitId ||
     order.status === InspectionStatus.CANCELLED ||
     DONE_INSPECTION_STATUSES.includes(order.status)
