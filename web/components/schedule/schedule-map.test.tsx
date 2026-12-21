@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDraftStore, ScheduleDraftContext } from '@/lib/schedule-draft';
 import { createHoverStore, ScheduleHoverContext } from '@/lib/schedule-hover';
 
-import { allInView, bearing, dayRuns, hoverLabelPlace, joinedOutOfView, pinsOf, runArrows, ScheduleMap } from './schedule-map';
+import { allInView, bearing, dayRuns, hoverLabelPlace, joinedOutOfView, pinsOf, runArrows, ScheduleMap, techniciansNow } from './schedule-map';
 
 /**
  * The map beside the Schedule: only the shown day's properties, drawn as
@@ -25,6 +25,8 @@ const seen = vi.hoisted(() => ({
     selectedPropertyId?: string | null;
   },
   routesRead: 0,
+  // Where the console holds each technician to be, as the Technician map reads it.
+  live: [] as unknown[],
   sources: {} as Record<string, { features: { properties: Record<string, unknown>; geometry: { coordinates: unknown } }[] }>,
 }));
 
@@ -55,6 +57,7 @@ const DAY = [
 vi.mock('@/lib/queries', () => ({
   useMapAssignments: () => ({ data: DAY, isLoading: false }),
   usePropertyLocations: () => ({ data: PLACES }),
+  useTechnicianLocations: () => ({ data: seen.live }),
   // The technician map's road routes: this map must never read them.
   useTechnicianRoutes: () => {
     seen.routesRead += 1;
@@ -65,6 +68,7 @@ vi.mock('@/lib/queries', () => ({
 beforeEach(() => {
   seen.portfolio = null;
   seen.routesRead = 0;
+  seen.live = [];
   seen.sources = {};
 });
 
@@ -537,5 +541,54 @@ describe('the work being typed into the small window (2026-12-15)', () => {
     expect(container.querySelector('[data-draft-mark]')).toBeNull();
     expect(screen.getByTestId('draft-on-map').textContent).toBe('9 Far Rd has no place on the map yet');
     expect(seen.routesRead).toBe(0);
+  });
+});
+
+// The office, 2026-12-21: "just dsiplay the location in schedule map, like the location in technician on where he is now".
+describe('where each technician is now', () => {
+  const NOW = new Date('2026-12-21T21:00:00.000Z').getTime();
+  const position = (technicianId: string, displayName: string | null, minutesAgo: number) =>
+    ({
+      id: `p-${technicianId}`,
+      technicianId,
+      latitude: 29.76,
+      longitude: -95.37,
+      recordedAt: new Date(NOW - minutesAgo * 60_000).toISOString(),
+      technician: displayName ? { id: technicianId, displayName } : null,
+    }) as never;
+
+  it('is "now" for a fresh position, the Texas time for an older one, and nothing for one from another day', () => {
+    const people = techniciansNow(
+      [position('tech-a', 'Ada Lane', 2), position('tech-z', 'Zoe Park', 45), position('tech-o', 'Old Fix', 13 * 60)],
+      new Set(),
+      NOW,
+    );
+    expect(people.map((person) => [person.name, person.when])).toEqual([
+      ['Ada Lane', 'now'],
+      ['Zoe Park', '2:15 PM'],
+    ]);
+  });
+
+  it('leaves out anybody the Team filter hides, and a position with nobody to name', () => {
+    const people = techniciansNow([position('tech-a', 'Ada Lane', 1), position('tech-z', 'Zoe Park', 1), position('tech-x', null, 1)], new Set(['tech-z']), NOW);
+    expect(people.map((person) => person.technicianId)).toEqual(['tech-a']);
+  });
+
+  it('marks them on the map with their initials and first name, says so above it, and reads no routes for it', () => {
+    seen.live = [
+      { id: 'p-1', technicianId: 'tech-a', latitude: 29.76, longitude: -95.37, recordedAt: new Date().toISOString(), technician: { id: 'tech-a', displayName: 'Ada Lane' } },
+    ];
+    const { container } = render(mapOf());
+    const mark = container.querySelector('[data-now-mark="tech-a"]');
+    expect(mark?.textContent).toContain('AL');
+    expect(mark?.textContent).toContain('Ada · now');
+    expect(screen.getByTestId('now-on-map').textContent).toContain('Where the technician is now');
+    expect(seen.routesRead).toBe(0);
+  });
+
+  it('draws nobody, and says nothing, when no position is held', () => {
+    const { container } = render(mapOf());
+    expect(container.querySelector('[data-now-mark]')).toBeNull();
+    expect(screen.queryByTestId('now-on-map')).toBeNull();
   });
 });

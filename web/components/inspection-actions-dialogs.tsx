@@ -35,10 +35,13 @@ import {
 import { Spinner } from '@/components/ui/spinner';
 import { Textarea } from '@/components/ui/textarea';
 import { INSPECTION_TYPE_CHILDREN } from '@/lib/admin-navigation';
+import { usePermissions } from '@/lib/auth';
 import { humanize } from '@/lib/format';
 import { visitCanBeEdited } from '@/lib/job-page';
-import { useAdminMutations } from '@/lib/queries';
+import { useAdminMutations, useTechnicians } from '@/lib/queries';
 
+// Radix Select rejects an empty string as an item value.
+const NOBODY = '__nobody__';
 const NOTES_LIMIT = 2000;
 const REASON_LIMIT = 500;
 
@@ -51,6 +54,14 @@ const REASON_LIMIT = 500;
  * visits the office wrote in Jobber as well as ones booked here, in whatever
  * shape they are. Sent to Jobber; for a visit booked here and not yet sent, the
  * booking carries them.
+ *
+ * And who is on it (the office, 2026-12-21, of Assign and Reassign at the top
+ * of the page: "transfer the assign button here in edit job"). Choosing
+ * somebody else is the same assignment or reassignment the page's button
+ * makes -- the same routes, so the technician is told and Jobber follows as
+ * for that button -- made only when the choice changed, after the job's own
+ * save. Offered to whoever may assign; taking everybody off stays Unassign.
+ * The list is one read of this app's technicians as the window opens.
  */
 export function InspectionEditDialog({
   inspection,
@@ -67,10 +78,17 @@ export function InspectionEditDialog({
   const [internalNotes, setInternalNotes] = useState(inspection.internalNotes ?? '');
   const [title, setTitle] = useState(inspection.jobberVisitTitle ?? '');
   const [details, setDetails] = useState(inspection.jobberVisitDetails ?? '');
-  const { updateInspection, updateJobberVisit } = useAdminMutations();
+  const { updateInspection, updateJobberVisit, assign, reassign } = useAdminMutations();
   const visitEditable = visitCanBeEdited(inspection);
-  const busy = updateInspection.isPending || updateJobberVisit.isPending;
-  const failure = updateInspection.error ?? updateJobberVisit.error;
+  const canAssign = usePermissions().has('inspections:assign');
+  const current = (inspection.assignments ?? []).find((assignment) => assignment.isCurrent);
+  const technicians = useTechnicians({ page: 1, pageSize: 100, active: true }, canAssign);
+  const [technicianId, setTechnicianId] = useState(current?.technicianId ?? '');
+  // One key a window: saving again after a later part failed assigns once.
+  const [assignmentKey] = useState(() => crypto.randomUUID());
+  const routing = current ? reassign : assign;
+  const busy = updateInspection.isPending || updateJobberVisit.isPending || routing.isPending;
+  const failure = updateInspection.error ?? updateJobberVisit.error ?? routing.error;
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -88,6 +106,9 @@ export function InspectionEditDialog({
         title.trim() !== (inspection.jobberVisitTitle ?? '') || details !== (inspection.jobberVisitDetails ?? '');
       if (visitEditable && visitChanged)
         await updateJobberVisit.mutateAsync({ id: inspection.id, title: title.trim() || undefined, details });
+      // Last, so the technician is sent to the day just saved. Only when somebody else was chosen.
+      if (canAssign && technicianId && technicianId !== current?.technicianId)
+        await routing.mutateAsync({ id: inspection.id, technicianId, idempotencyKey: assignmentKey });
       onClose();
     } catch {
       // The mutation surfaces the sanitized API error inline.
@@ -156,6 +177,38 @@ export function InspectionEditDialog({
               )}
             </FieldDescription>
           </Field>
+
+          {canAssign ? (
+            <Field>
+              <FieldLabel htmlFor="edit-inspection-technician">Technician</FieldLabel>
+              <Select
+                disabled={technicians.isLoading}
+                onValueChange={(next) => setTechnicianId(next === NOBODY ? '' : next)}
+                value={technicianId || NOBODY}
+              >
+                <SelectTrigger className="w-full" id="edit-inspection-technician">
+                  <SelectValue placeholder="Nobody yet" />
+                </SelectTrigger>
+                <SelectContent>
+                  {current ? null : <SelectItem value={NOBODY}>Nobody yet</SelectItem>}
+                  {/* Whoever is on it is listed even where the list does not hold them: inactive since, or past its first hundred. */}
+                  {current && !technicians.data?.items.some((item) => item.id === current.technicianId) ? (
+                    <SelectItem value={current.technicianId}>{current.technician?.displayName ?? 'The technician on it'}</SelectItem>
+                  ) : null}
+                  {technicians.data?.items.map((item) => (
+                    <SelectItem key={item.id} value={item.id}>
+                      {item.displayName} · {item.workload?.current ?? 0} current
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <FieldDescription>
+                {current
+                  ? 'Choosing somebody else reassigns the job when you save: they are told, and the previous assignment stays in the history.'
+                  : 'Choosing somebody assigns the job when you save, and they are told.'}
+              </FieldDescription>
+            </Field>
+          ) : null}
 
           <Field>
             <FieldLabel htmlFor="edit-inspection-priority">Priority</FieldLabel>

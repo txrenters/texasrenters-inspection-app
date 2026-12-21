@@ -1333,13 +1333,15 @@ export const useAssignments = (query: Record<string, string | number | boolean |
  */
 const PRESENCE_REFRESH_MS = 30_000;
 
-export const useTechnicians = (query: Record<string, string | number | boolean | undefined>) =>
+export const useTechnicians = (query: Record<string, string | number | boolean | undefined>, enabled = true) =>
   useQuery({
     queryKey: keys.technicians(query),
     queryFn: ({ signal }) =>
       api<Page<AdminTechnician>>(`/api/v1/admin/technicians${queryString(query)}`, { signal }),
     placeholderData: keepPreviousData,
     refetchInterval: PRESENCE_REFRESH_MS,
+    // Not asked for by a window whose reader may not assign anybody.
+    enabled,
   });
 export const useTechnician = (id: string) =>
   useQuery({
