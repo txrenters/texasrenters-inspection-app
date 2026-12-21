@@ -196,12 +196,13 @@ describe('what an assignment owes Jobber', () => {
     expect(tx.auditLog.create.mock.calls[0][0].data.metadata).toMatchObject({ sentToJobber: true, scheduledOn: '2026-12-11' });
   });
 
-  it('queues nothing for a work order with no Jobber job, and says so', async () => {
+  // The office, 2026-12-21, of work order 45050: "why this one not on jobber?" It queued nothing.
+  it('queues a work order with no Jobber job too: its job is made in Jobber as it is sent', async () => {
     const { assign, tx } = setup(null);
 
-    await expect(assign()).resolves.toMatchObject({ sentToJobber: false });
-    expect(tx.jobberOutboundTask.upsert).not.toHaveBeenCalled();
-    expect(tx.auditLog.create.mock.calls[0][0].data.metadata).toMatchObject({ sentToJobber: false });
+    await expect(assign()).resolves.toMatchObject({ sentToJobber: true });
+    expect(tx.jobberOutboundTask.upsert.mock.calls[0][0].create).toMatchObject({ kind: 'WORK_ORDER_VISIT', jobberJobId: null });
+    expect(tx.auditLog.create.mock.calls[0][0].data.metadata).toMatchObject({ sentToJobber: true });
   });
 
   it('passes what the assignment said about Jobber on to the card that was dragged', async () => {

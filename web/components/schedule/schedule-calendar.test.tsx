@@ -219,16 +219,26 @@ describe('the Day view', () => {
     expect(precedes(ada, zoe)).toBe(true);
   });
 
-  it('opens a visit as Jobber’s popover does, with the way to its inspection and nothing that changes it', async () => {
+  // The office, 2026-12-21: "i want all pop up to be the same we cant rely on jobber since we are trying to remove it".
+  it('opens a visit only this app has in the same popup as a Jobber visit’s: Visit, Completed, Details, Team, Start and the four buttons', async () => {
     mount();
     fireEvent.click(await screen.findByRole('button', { name: /12 Elm Ct/ }));
 
     const popover = await screen.findByRole('dialog');
-    expect(within(popover).getByText('Occupied · To do')).toBeTruthy();
+    expect(within(popover).getByText('Visit')).toBeTruthy();
+    expect(within(popover).getByRole('checkbox', { name: 'Completed' })).toBeTruthy();
+    for (const heading of ['Details', 'Team', 'Start']) expect(within(popover).getByRole('heading', { name: heading })).toBeTruthy();
+    expect(within(popover).getByText('Occupied')).toBeTruthy();
     expect(within(popover).getByText('Anytime', { exact: false })).toBeTruthy();
-    expect(within(popover).getByRole('link', { name: 'Open inspection' }).getAttribute('href')).toBe('/inspections/insp-ada');
-    // Jobber's popover has a Completed box; this one changes nothing.
-    expect(within(popover).queryByRole('checkbox')).toBeNull();
+    expect(within(popover).getByRole('button', { name: 'Add a technician' })).toBeTruthy();
+    for (const button of ['More', 'Find a time', 'Edit']) expect(within(popover).getByRole('button', { name: button })).toBeTruthy();
+    // Details is the way to it: its own page here, where Jobber's opens a window read from Jobber.
+    // Details opens Visit details, as a Jobber visit's does, and no longer leaves for the inspection's page (2026-12-21).
+    expect(within(popover).getByRole('button', { name: 'Details' })).toBeEnabled();
+    // Nothing in it says Jobber's name for a way out: there is no "Open in Jobber" for a visit Jobber does not have.
+    fireEvent.keyDown(within(popover).getByRole('button', { name: 'More' }), { key: 'Enter' });
+    expect((await screen.findByRole('menuitem', { name: 'Open inspection' })).getAttribute('href')).toBe('/inspections/insp-ada');
+    expect(screen.queryByRole('menuitem', { name: 'Open in Jobber' })).toBeNull();
   });
 
   it('sends a visit only Jobber has to the comparison, where it can become an inspection', async () => {
@@ -692,11 +702,10 @@ describe('making a job from the Schedule (2026-11-20)', () => {
     expect(cards).toHaveLength(1);
     expect(within(cards[0]!).getByText('+1')).toBeTruthy();
     fireEvent.click(cards[0]!);
-    expect(await screen.findByText('Job J-00042 · To do')).toBeTruthy();
+    // The job's title is the visit's, its number is under Details, and the number opens the job (2026-12-21: one popup for every visit).
+    expect(await screen.findByText('Occupied + HVAC')).toBeTruthy();
     expect(screen.getByText('HVAC, Occupied')).toBeTruthy();
-    // The lead's inspection opens.
-    expect(screen.getByRole('link', { name: 'Open inspection' }).getAttribute('href')).toBe('/inspections/insp-hvac');
-    expect(screen.getByRole('link', { name: 'Open job' }).getAttribute('href')).toBe('/jobs/job-1');
+    expect(screen.getByRole('link', { name: 'Job #J-00042' }).getAttribute('href')).toBe('/jobs/job-1');
   });
 });
 
@@ -899,8 +908,8 @@ describe('a card dragged to another column', () => {
     mount();
     const card = await screen.findByRole('button', { name: /40 Jobber St - Zone 2/ });
     expect(card.getAttribute('draggable')).toBe('true');
-    // A visit only here has no Jobber visit to change.
-    expect(screen.getByRole('button', { name: /12 Elm Ct/ }).getAttribute('draggable')).toBeNull();
+    // A visit only here can be picked up too (2026-12-21: "when in app or not in jobber i cant drag it!").
+    expect(screen.getByRole('button', { name: /12 Elm Ct/ }).getAttribute('draggable')).toBe('true');
 
     fireEvent.dragStart(card, data());
     const zoe = document.querySelector('[data-drop-anytime="tech-z"]')!;
@@ -936,8 +945,8 @@ describe('a card dragged to another column', () => {
     mount();
     const card = await screen.findByRole('button', { name: /7 Order Way/ });
     expect(card.getAttribute('draggable')).toBe('true');
-    // An inspection only here that is not a work order stays where it is.
-    expect(screen.getByRole('button', { name: /12 Elm Ct/ }).getAttribute('draggable')).toBeNull();
+    // A visit only here can be picked up too (2026-12-21: "when in app or not in jobber i cant drag it!").
+    expect(screen.getByRole('button', { name: /12 Elm Ct/ }).getAttribute('draggable')).toBe('true');
 
     // Its own column, then Unassigned: nothing is sent.
     fireEvent.dragStart(card, data());
@@ -1124,8 +1133,8 @@ describe('a card dragged to another day on the Week view', () => {
     mount({ view: 'week' });
     const card = await screen.findByRole('button', { name: /40 Jobber St - Zone 2/ });
     expect(card.getAttribute('draggable')).toBe('true');
-    // A visit only here has no Jobber visit to move.
-    expect(screen.getByRole('button', { name: /12 Elm Ct/ }).getAttribute('draggable')).toBeNull();
+    // A visit only here can be picked up too (2026-12-21: "when in app or not in jobber i cant drag it!").
+    expect(screen.getByRole('button', { name: /12 Elm Ct/ }).getAttribute('draggable')).toBe('true');
     // A day is somewhere to drop only while a card is in the air.
     expect(document.querySelector('[data-drop-day]')).toBeNull();
 
@@ -1263,8 +1272,8 @@ describe('a card dragged to another day on the Month view', () => {
     mount({ view: 'month' });
     const card = await screen.findByRole('button', { name: /40 Jobber St - Zone 2/ });
     expect(card.getAttribute('draggable')).toBe('true');
-    // A visit only here has no Jobber visit to move.
-    expect(screen.getByRole('button', { name: /12 Elm Ct/ }).getAttribute('draggable')).toBeNull();
+    // A visit only here can be picked up too (2026-12-21: "when in app or not in jobber i cant drag it!").
+    expect(screen.getByRole('button', { name: /12 Elm Ct/ }).getAttribute('draggable')).toBe('true');
     expect(document.querySelector('[data-drop-day]')).toBeNull();
 
     fireEvent.dragStart(card, data());

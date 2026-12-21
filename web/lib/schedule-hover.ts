@@ -1,6 +1,6 @@
 'use client';
 
-import { createContext, useContext, useSyncExternalStore } from 'react';
+import { createContext, useContext, useEffect, useSyncExternalStore } from 'react';
 
 /**
  * The visit the pointer is on in the Schedule's calendar, so the map beside it
@@ -22,6 +22,16 @@ export interface HoveredVisit {
   /** Its clock time as the card shows it; null for Anytime. */
   time: string | null;
   done: boolean;
+  /** What the mark says instead of the day and time: a card with no day of its own. */
+  label?: string;
+  /**
+   * A card of the Unscheduled panel or the AI suggestions (the office,
+   * 2026-12-21: "highlight and point the map icon, no need to zoom the pin,
+   * just add animation on pin so that user can optimized the routing
+   * decisions"): its mark beats, so the eye finds it among the day's pins
+   * without the map moving.
+   */
+  waiting?: boolean;
 }
 
 export interface HoverStore {
@@ -60,6 +70,42 @@ export const ScheduleHoverContext = createContext<HoverStore | null>(null);
 
 /** For a card: where to say the pointer is on it. Null where nothing is listening. */
 export const useHoverStore = () => useContext(ScheduleHoverContext);
+
+/**
+ * What a card waiting for a day -- in the Unscheduled panel or the AI
+ * suggestions -- puts on itself so the map marks its property while the
+ * pointer, or the keyboard, is on it. Nothing where there is no map beside it,
+ * or the card has no property here: a pin that is not there cannot be marked.
+ */
+export function waitingHover(store: HoverStore | null, key: string, buildingId: string | null | undefined, label: string) {
+  if (!store) return {};
+  // No property here: the mark another card left is let go, not kept on that card's pin.
+  const mark = buildingId
+    ? () => store.set({ key, buildingId, date: '', time: null, done: false, label, waiting: true })
+    : () => store.set(null);
+  const unmark = () => store.leave(key);
+  return { onMouseEnter: mark, onMouseLeave: unmark, onFocus: mark, onBlur: unmark };
+}
+
+/**
+ * Lets go of a waiting card's mark once the card is gone: assigned, searched
+ * away, or its panel closed. A card taken from under the pointer is never
+ * told the pointer left.
+ */
+export function useHoverAmong(store: HoverStore | null, prefix: string, keys: readonly string[]) {
+  const present = keys.join('|');
+  useEffect(() => {
+    const marked = store?.get()?.key;
+    if (marked?.startsWith(prefix) && !present.split('|').includes(marked)) store!.leave(marked);
+  }, [store, prefix, present]);
+  useEffect(
+    () => () => {
+      const marked = store?.get()?.key;
+      if (marked?.startsWith(prefix)) store!.leave(marked);
+    },
+    [store, prefix],
+  );
+}
 
 const NOWHERE = () => () => undefined;
 const NOTHING = () => null;

@@ -13,6 +13,8 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { api } from '@/lib/api';
 import { formatScheduledDate } from '@/lib/format';
 import { useInspection, useJobberUnscheduled } from '@/lib/queries';
+import { dayOfMonth, weekdayOf } from '@/lib/schedule-calendar';
+import { useHoverAmong, useHoverStore, waitingHover } from '@/lib/schedule-hover';
 import { cn } from '@/lib/utils';
 
 import { useHeightToScreenBottom } from './panel-height';
@@ -118,6 +120,8 @@ export function AiSuggestionsCard({
   // One popup at a time, as Jobber's: opening another puts the first away.
   const [openId, setOpenId] = useState<string | null>(null);
   const windows = useVisitWindows();
+  // The map marks the property of the suggestion the pointer is on (2026-12-21); one no longer listed is let go.
+  useHoverAmong(useHoverStore(), 'suggestion:', found.map((item) => `suggestion:${item.inspectionId}`));
   const suggestionProps = (item: WorkOrderSuggestion) => ({
     item,
     onPick,
@@ -322,6 +326,13 @@ function Suggestion({
     // The popup is put away as its card is picked up.
     () => onOpen(false),
   );
+  // The pointer on it marks its property on the map, which stays where it is (2026-12-21); a click still points the map to it.
+  const hover = waitingHover(
+    useHoverStore(),
+    `suggestion:${item.inspectionId}`,
+    item.buildingId,
+    picked ? `Suggested ${weekdayOf(item.suggestedDate)} ${dayOfMonth(item.suggestedDate)}` : 'Needs a person',
+  );
   return (
     <li
       aria-current={onMap ? 'true' : undefined}
@@ -337,6 +348,7 @@ function Suggestion({
       )}
       title={waiting ? 'Drag onto a technician’s column to assign it' : undefined}
       {...drag}
+      {...hover}
       // Anywhere on it but its own links and buttons, which do what they say -- and not in its popup,
       // which is drawn elsewhere on the page and whose clicks still reach here.
       onClick={(event) => {

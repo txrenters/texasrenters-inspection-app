@@ -82,7 +82,7 @@ export interface JobberDayRow {
    * nobody. Absent on a day read before this existed.
    */
   technicianIds?: string[];
-  here: JobberDaySide | null;
+  here: (JobberDaySide & JobberDayHereExtras) | null;
   jobber: (JobberDaySide & { title: string | null; completed: boolean } & JobberVisitExtras) | null;
   state: JobberDayState;
   /** Every difference that applies, in words. Empty when they match. */
@@ -186,6 +186,21 @@ export interface JobberDayTechnician {
  * number, the visit's Details, and the whole address. Optional on a day read
  * before they were carried.
  */
+/**
+ * What this app itself knows of a visit, for its popup on the Schedule
+ * (2026-12-21: "i want all pop up to be the same we cant rely on jobber since
+ * we are trying to remove it"). A visit Jobber does not have draws the same
+ * popup as one it has, from these. Absent on a day read before they were carried.
+ */
+export interface JobberDayHereExtras {
+  /** The office's notes on the visit: what its popup shows under Details. */
+  details?: string | null;
+  /** The property's whole address, as the popup's Location. */
+  address?: string | null;
+  /** ISO instant its hours end, with `startAt`: what Edit visit opens with. Null for Anytime. */
+  endAt?: string | null;
+}
+
 export interface JobberVisitExtras {
   jobNumber?: string | null;
   /** Jobber's ids for the visit's job and client (2026-12-04): their pages here. Absent on a day read before they were carried. */

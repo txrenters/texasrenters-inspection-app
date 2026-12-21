@@ -87,6 +87,8 @@ export function scheduleOf(payload: JobberVisit, today: string = businessDate())
     endDate: endDate < startDate ? startDate : endDate,
     startTime: timed ? businessClockTime(start!).slice(0, 5) : null,
     endTime: timed ? businessClockTime(end!).slice(0, 5) : null,
+    // On no day in Jobber: the window opens with Schedule later ticked, on today's date.
+    ...(start ? {} : { later: true }),
   };
 }
 
@@ -117,6 +119,11 @@ export function layChanges(
     } else if (change.kind === 'SCHEDULE') {
       const schedule = parsed.data as JobberVisitSchedule;
       const timed = schedule.startTime !== null && schedule.endTime !== null;
+      // Schedule later: on no day, so it leaves the day it was on as soon as it is saved.
+      if (schedule.later) {
+        visit = { ...visit, startAt: null, endAt: null };
+        continue;
+      }
       visit = {
         ...visit,
         startAt: businessInstant(schedule.startDate, timed ? `${schedule.startTime}:00` : '00:00:00').toISOString(),

@@ -105,12 +105,18 @@ describe('queueing a work order for Jobber', () => {
     }
   });
 
-  it('queues nothing for anything but an open work order with a Jobber job and no visit of its own', async () => {
+  // The office, 2026-12-21, of work order 45050: "why this one not on jobber?"
+  it('queues a work order with no Jobber job too: the job is made as it is sent', async () => {
+    const client = tx({ ...ORDER, jobberJobId: null });
+    await withEnvironment({}, async () => expect(await ask(client)).toEqual({ id: 'task-1' }));
+    expect(client.jobberOutboundTask.upsert.mock.calls[0]![0].create).toMatchObject({ jobberJobId: null });
+  });
+
+  it('queues nothing for anything but an open work order with no visit of its own', async () => {
     for (const not of [
       null,
       { ...ORDER, source: InspectionSource.JOBBER },
       { ...ORDER, source: InspectionSource.MANUAL },
-      { ...ORDER, jobberJobId: null },
       { ...ORDER, jobberVisitId: 'visit-own' },
       { ...ORDER, status: InspectionStatus.CANCELLED },
       { ...ORDER, status: InspectionStatus.TECHNICIAN_SUBMITTED },
@@ -151,11 +157,14 @@ describe('sending a work order to Jobber', () => {
 
   const build = async (
     overrides: Record<string, string | undefined>,
-    options: { row?: Partial<typeof ROW>; order?: unknown; jobberUsers?: string[]; request: jest.Mock },
+    options: { row?: Partial<typeof ROW>; order?: unknown; jobberUsers?: string[]; links?: unknown[]; request: jest.Mock },
   ) => {
     const row = { ...ROW, ...options.row };
     const prisma = {
-      inspection: { findFirst: jest.fn().mockResolvedValue(options.order === undefined ? ORDER : options.order) },
+      inspection: {
+        findFirst: jest.fn().mockResolvedValue(options.order === undefined ? ORDER : options.order),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
       jobberOutboundTask: {
         // Only what the switches leave on is handed to the worker, as the query would.
         findMany: jest.fn(async ({ where }: { where: { kind: { notIn: JobberOutboundKind[] } } }) =>
@@ -163,9 +172,15 @@ describe('sending a work order to Jobber', () => {
         ),
         update: jest.fn().mockResolvedValue({}),
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        findUnique: jest.fn().mockResolvedValue({ jobCreateUnansweredAt: null, visitCreateUnansweredAt: null }),
       },
       auditLog: { create: jest.fn().mockResolvedValue({}) },
-      $queryRaw: jest.fn().mockResolvedValue((options.jobberUsers ?? ['jobber-ada']).map((id) => ({ id }))),
+      // Two raw reads: the Jobber property the building is linked to, and the Jobber user of an email.
+      $queryRaw: jest.fn(async (sql: readonly string[]) =>
+        sql.join('').includes('JobberPropertyLink')
+          ? (options.links ?? [])
+          : (options.jobberUsers ?? ['jobber-ada']).map((id) => ({ id })),
+      ),
     };
     const worker = await withEnvironment(
       overrides,
@@ -203,7 +218,7 @@ describe('sending a work order to Jobber', () => {
         action: 'WORK_ORDER_SENT_TO_JOBBER',
         entityId: 'order-1',
         actorUserId: 'user-1',
-        metadata: { jobberJobId: 'job-1', jobberVisitId: 'v-noday', madeVisit: false, scheduledOn: '2026-12-18', jobberUserId: 'jobber-ada' },
+        metadata: { jobberJobId: 'job-1', jobberVisitId: 'v-noday', madeVisit: false, madeJob: false, scheduledOn: '2026-12-18', jobberUserId: 'jobber-ada' },
       }),
     });
   });
@@ -230,6 +245,111 @@ describe('sending a work order to Jobber', () => {
       },
     });
     expect(marks).toContainEqual({ jobberVisitId: 'v-new', jobberJobId: 'job-1' });
+  });
+
+  // The office, 2026-12-21, of work order 45050 on a technician's day and "Not booked in Jobber":
+  // "why this one not on jobber? when user try to create a job here, or edit and reassign".
+  describe('for a work order the maintenance app made no Jobber job for', () => {
+    const NO_JOB = {
+      ...ORDER,
+      jobberJobId: null,
+      propertywareBuildingId: 'building-1',
+      propertywareUnitId: null,
+      propertywareBuilding: { name: '12 Sample St', addressLine1: '12 Sample St' },
+      workOrderImports: [
+        {
+          payload: {
+            idempotency_key: 'k',
+            source_system: 'tx-maintenance',
+            work_order: {
+              id: 1,
+              number: 90001,
+              is_crystal_creek: false,
+              is_emergency: false,
+              category: 'General Maintenance',
+              description: 'Kitchen sink drips under the cabinet',
+              zone: 'Zone 4',
+              jobber: { job_gid: null, web_uri: null },
+            },
+            property: { propertyware_building_id: 'pw-1' },
+            tenants: [],
+            vendors: [],
+          },
+        },
+      ],
+    };
+    const LINK = [{ jobberPropertyId: 'property-1', jobberAddress: '12 Sample St', propertywareUnitId: null, lastUsedAt: null }];
+
+    it('makes the job on the linked Jobber property, named as the maintenance app names its jobs, then its visit', async () => {
+      const request = jest
+        .fn()
+        .mockResolvedValueOnce({ jobCreate: { userErrors: [], job: { id: 'job-new' } } })
+        .mockResolvedValueOnce({ job: { title: '12 Sample St - Zone 4 - General Maintenance - #90001', visits: { nodes: [] } } })
+        .mockResolvedValueOnce({ visitCreate: { userErrors: [], createdVisits: [{ id: 'v-new' }] } });
+      const { result, marks, prisma } = await build({}, { request, order: NO_JOB, links: LINK, row: { jobberJobId: null as never } });
+
+      expect(result).toMatchObject({ sent: 1, failed: 0 });
+      // One job made, one read of it, one visit made: three calls to Jobber.
+      expect(request).toHaveBeenCalledTimes(3);
+      expect(request.mock.calls[0]![1]).toContain('jobCreate');
+      expect(request.mock.calls[0]![2]).toEqual({
+        input: {
+          propertyId: 'property-1',
+          title: '12 Sample St - Zone 4 - General Maintenance - #90001',
+          invoicing: { invoicingType: 'FIXED_PRICE', invoicingSchedule: 'ON_COMPLETION' },
+        },
+      });
+      expect(request.mock.calls[2]![2]).toEqual({
+        jobId: 'job-new',
+        input: {
+          visits: [
+            {
+              title: '12 Sample St - Zone 4 - General Maintenance - #90001',
+              instructions: 'Kitchen sink drips under the cabinet',
+              schedule: { startAt: WHOLE_DAY, endAt: WHOLE_DAY, notifyTeam: false, teamMemberIdsToAssign: ['jobber-ada'] },
+            },
+          ],
+        },
+      });
+      // Marked before it is asked for, kept the moment Jobber answers, and named on the work order.
+      expect(marks[0]).toEqual({ jobCreateUnansweredAt: expect.any(Date) });
+      expect(marks).toContainEqual({ jobberJobId: 'job-new', jobCreateUnansweredAt: null });
+      expect(prisma.inspection.updateMany).toHaveBeenCalledWith({
+        where: { id: 'order-1', organizationId: 'org-1', jobberJobId: null },
+        data: { jobberJobId: 'job-new' },
+      });
+      const audits = prisma.auditLog.create.mock.calls.map((call) => (call[0] as { data: { action: string } }).data.action);
+      expect(audits).toEqual(['WORK_ORDER_JOB_MADE_IN_JOBBER', 'WORK_ORDER_SENT_TO_JOBBER']);
+    });
+
+    it('makes nothing, and says why, when the property is not linked to one in Jobber', async () => {
+      const request = jest.fn();
+      const { result, marks } = await build({}, { request, order: NO_JOB, links: [], row: { jobberJobId: null as never } });
+
+      expect(request).not.toHaveBeenCalled();
+      expect(result.sent).toBe(0);
+      expect(marks).toContainEqual(expect.objectContaining({ lastError: expect.stringContaining('not linked to a Jobber property') }));
+    });
+
+    it('makes no job for a work order nobody is on: there is nothing in Jobber to change', async () => {
+      const request = jest.fn();
+      const { result } = await build({}, { request, order: { ...NO_JOB, assignments: [] }, links: LINK, row: { jobberJobId: null as never } });
+
+      expect(request).not.toHaveBeenCalled();
+      expect(result).toMatchObject({ failed: 0, abandoned: 0 });
+    });
+
+    it('finishes on the job an earlier try made, and never makes a second', async () => {
+      const request = jest
+        .fn()
+        .mockResolvedValueOnce({ job: { title: '12 Sample St - #90001', visits: { nodes: [] } } })
+        .mockResolvedValueOnce({ visitCreate: { userErrors: [], createdVisits: [{ id: 'v-new' }] } });
+      const { result, prisma } = await build({}, { request, order: NO_JOB, links: LINK, row: { jobberJobId: 'job-new' } });
+
+      expect(result).toMatchObject({ sent: 1 });
+      expect(request.mock.calls.map((call) => call[1] as string).some((query) => query.includes('jobCreate'))).toBe(false);
+      expect(prisma.inspection.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { jobberJobId: 'job-new' } }));
+    });
   });
 
   it('a try again after a failure half way edits the visit it made, and never makes a second', async () => {

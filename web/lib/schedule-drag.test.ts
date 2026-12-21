@@ -215,3 +215,16 @@ describe("a card dragged up or down a person's Anytime list", () => {
     expect(day.rows[0]!.jobber!.order).toBe(3);
   });
 });
+
+/** Schedule later (2026-12-21): a visit on no day that is dropped on one is on that day. */
+describe('a visit on no day, dropped on one', () => {
+  const later = { startDate: '2026-12-21', endDate: '2026-12-21', startTime: null, endTime: null, later: true };
+
+  it('is given the day, and is no longer for later, even on the day its boxes were left at', () => {
+    expect(movedToDay(later, '2026-12-23')).toEqual({ startDate: '2026-12-23', endDate: '2026-12-23', startTime: null, endTime: null });
+    expect(movedToDay(later, '2026-12-21')).toEqual({ startDate: '2026-12-21', endDate: '2026-12-21', startTime: null, endTime: null });
+    expect(movedToDay(later, '2026-12-21', null)).toEqual({ startDate: '2026-12-21', endDate: '2026-12-21', startTime: null, endTime: null });
+    expect(movedToDay(later, '2026-12-21', '09:00')).toMatchObject({ startTime: '09:00', endTime: '10:00' });
+    expect(movedToDay(later, '2026-12-21', '09:00')).not.toHaveProperty('later');
+  });
+});

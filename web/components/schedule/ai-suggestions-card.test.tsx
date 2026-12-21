@@ -4,6 +4,8 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { createHoverStore, ScheduleHoverContext } from '@/lib/schedule-hover';
+
 import { AiSuggestionsButton, AiSuggestionsCard, dayWords } from './ai-suggestions-card';
 import { WaitingDragProvider } from './waiting-drag';
 
@@ -133,6 +135,55 @@ beforeEach(() => {
   server.more = false;
   server.fail = false;
   picks.made = [];
+});
+
+/** The office, 2026-12-21: "when cursor is point to card in section unscheduled and ai ... highlight and point the map icon". */
+describe('a suggestion the pointer is on', () => {
+  const withMap = (store: ReturnType<typeof createHoverStore> | null) =>
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <ScheduleHoverContext.Provider value={store}>
+          <Harness withMap />
+        </ScheduleHoverContext.Provider>
+      </QueryClientProvider>,
+    );
+
+  it('tells the map which property to mark, with the day suggested, and lets go as the pointer leaves', async () => {
+    const store = createHoverStore();
+    server.items = [suggestion(), suggestion({ inspectionId: 'insp-2', property: '77 Stuck Ln', buildingId: 'b-7', kind: 'NO_FIT', technician: null })];
+    withMap(store);
+    const region = await open();
+    const card = (await within(region).findByText(/12 Sample St/)).closest('li')!;
+
+    fireEvent.mouseEnter(card);
+    expect(store.get()).toMatchObject({ key: 'suggestion:insp-1', buildingId: 'b-1', label: 'Suggested Thu 3', waiting: true });
+    // Hovering asks the server nothing, and points the map nowhere: only a click does that.
+    expect(calls.made).toHaveLength(1);
+    expect(picks.made).toEqual([]);
+
+    fireEvent.mouseEnter(within(region).getByText(/77 Stuck Ln/).closest('li')!);
+    expect(store.get()).toMatchObject({ key: 'suggestion:insp-2', buildingId: 'b-7', label: 'Needs a person' });
+    fireEvent.mouseLeave(within(region).getByText(/77 Stuck Ln/).closest('li')!);
+    expect(store.get()).toBeNull();
+  });
+
+  it('marks nothing for a work order with no property, or with no map beside it', async () => {
+    const store = createHoverStore();
+    server.items = [suggestion({ buildingId: null })];
+    withMap(store);
+    fireEvent.mouseEnter((await within(await open()).findByText(/12 Sample St/)).closest('li')!);
+    expect(store.get()).toBeNull();
+  });
+
+  it('lets go of a suggestion that leaves the list while the pointer is on it', async () => {
+    const store = createHoverStore();
+    withMap(store);
+    const region = await open();
+    fireEvent.mouseEnter((await within(region).findByText(/12 Sample St/)).closest('li')!);
+    expect(store.get()).not.toBeNull();
+    fireEvent.change(within(region).getByRole('searchbox'), { target: { value: 'nowhere at all' } });
+    await waitFor(() => expect(store.get()).toBeNull());
+  });
 });
 
 describe('the AI suggestions card', () => {

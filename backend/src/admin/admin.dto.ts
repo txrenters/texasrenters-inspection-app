@@ -356,6 +356,15 @@ export class UpdateAdminInspectionDto {
   @IsOptional() @IsDateString() scheduledAt?: string;
   @IsOptional() @IsIn(['STANDARD', 'HIGH']) priority?: string;
   @IsOptional() @IsString() @MaxLength(2000) internalNotes?: string;
+  /**
+   * The visit's hours, as Texas clock times ("09:00"): both or neither, and
+   * `anytime` clears them (2026-12-21, Edit visit for a visit only this app
+   * has). Refused for a visit Jobber holds, whose hours are changed through
+   * its own Edit visit and sent to Jobber.
+   */
+  @IsOptional() @Matches(/^([01]d|2[0-3]):[0-5]d$/) startTime?: string;
+  @IsOptional() @Matches(/^([01]d|2[0-3]):[0-5]d$/) endTime?: string;
+  @IsOptional() @IsBoolean() anytime?: boolean;
   // Finalization (COMPLETED) is a separate, permission-gated action; this generic
   // update only allows cancellation.
   @IsOptional() @IsIn(['CANCELLED']) status?: string;

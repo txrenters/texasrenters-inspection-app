@@ -21,6 +21,8 @@ import { cn } from '@/lib/utils';
 import { JobberVisitPopup, VisitWindows, useDragged, type VisitWindow } from './jobber-visit-popup';
 import { PersonDisc } from './person-disc';
 import { POPUP_EDGE_PX, SCROLLED_AWAY, popupSide, useScrolledAway } from './popup-placement';
+import { AppVisitPopup } from './app-visit-popup';
+import { AppVisitWindows, type AppVisitWindow } from './app-visit-windows';
 import { ScheduleItemPopup } from './schedule-item-popup';
 import { EMERGENCY_CARD } from './work-order-tag';
 
@@ -111,6 +113,11 @@ export function CalendarVisit({
   // Visit details or Edit visit. Drawn only once one has been asked for: a week is a hundred cards.
   const [shown, setShown] = useState<VisitWindow | null>(null);
   const [windows, setWindows] = useState(false);
+  // A visit only this app has: the same popup as Jobber's, from this app's own record of it (2026-12-21).
+  const own = !row.jobber && !item && Boolean(row.inspectionId);
+  // Its Visit details or Edit visit, drawn only once one has been asked for.
+  const [ownShown, setOwnShown] = useState<AppVisitWindow | null>(null);
+  const [ownWindows, setOwnWindows] = useState(false);
   // The map beside the calendar marks the property of the card the pointer is on, as Jobber's does (2026-12-01).
   const hover = useHoverStore();
   const hoverKey = `${row.key}|${date}`;
@@ -244,14 +251,14 @@ export function CalendarVisit({
         align="start"
         className={cn(
           'relative flex max-h-(--radix-popover-content-available-height) max-w-[calc(100vw-2rem)] flex-col p-0',
-          row.jobber || item ? 'w-[300px]' : 'w-80',
+          row.jobber || item || own ? 'w-[300px]' : 'w-80',
           // What is not Jobber's popup has no parts to keep in place: all of it scrolls.
-          !(row.jobber && !item) && 'overflow-y-auto',
+          !((row.jobber || own) && !item) && 'overflow-y-auto',
           away && SCROLLED_AWAY,
         )}
         collisionPadding={POPUP_EDGE_PX}
         side={side}
-        style={row.jobber ? { left: dragged.offset.x, top: dragged.offset.y } : undefined}
+        style={row.jobber || own ? { left: dragged.offset.x, top: dragged.offset.y } : undefined}
       >
         {item ? (
           <ScheduleItemPopup item={item} onClose={() => setOpen(false)} />
@@ -287,6 +294,55 @@ export function CalendarVisit({
             }}
             row={row}
             team={team}
+            time={time}
+          />
+        ) : own ? (
+          <AppVisitPopup
+            date={date}
+            done={done}
+            more={
+              <>
+                {row.job ? (
+                  <DropdownMenuItem asChild>
+                    <Link href={`/jobs/${row.job.id}`}>Open job</Link>
+                  </DropdownMenuItem>
+                ) : null}
+                <DropdownMenuItem asChild>
+                  <Link href={`/inspections/${row.inspectionId}`}>Open inspection</Link>
+                </DropdownMenuItem>
+                <DropdownMenuItem asChild>
+                  <Link href={`/schedule?mode=compare&view=day&date=${date}`}>See it against Jobber</Link>
+                </DropdownMenuItem>
+              </>
+            }
+            // How it stands against Jobber, for as long as Jobber is still in use: said at the
+            // foot, with Jobber's reason when a send was refused and the way to send it again.
+            note={
+              differs ? (
+                <div className="bg-muted mx-3 mb-2 shrink-0 space-y-1.5 rounded-md px-3 py-2 text-xs">
+                  <p className={warning === 'destructive' ? 'text-destructive' : 'text-warning'}>{JOBBER_DAY_LABEL[row.state]}</p>
+                  {row.differences[0] && row.differences[0] !== JOBBER_DAY_LABEL[row.state] ? (
+                    <p className="text-muted-foreground">{row.differences[0]}</p>
+                  ) : null}
+                  {row.canSendToJobber && row.inspectionId ? <SendToJobber inspectionId={row.inspectionId} /> : null}
+                </div>
+              ) : null
+            }
+            onClose={() => setOpen(false)}
+            onDetails={() => {
+              setOpen(false);
+              setOwnWindows(true);
+              setOwnShown('details');
+            }}
+            onEdit={() => {
+              setOpen(false);
+              setOwnWindows(true);
+              setOwnShown('edit');
+            }}
+            onHandle={dragged.onPointerDown}
+            kinds={row.job ? row.job.kinds.map((kind) => typeTitle(kind)).join(', ') : typeTitle(row.inspectionType)}
+            person={person}
+            row={row}
             time={time}
           />
         ) : (
@@ -365,6 +421,20 @@ export function CalendarVisit({
           onShown={setShown}
           row={row}
           shown={shown}
+        />
+      ) : null}
+      {own && ownWindows ? (
+        <AppVisitWindows
+          date={date}
+          done={done}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            card.current?.focus();
+          }}
+          onShown={setOwnShown}
+          person={person}
+          row={row}
+          shown={ownShown}
         />
       ) : null}
     </>

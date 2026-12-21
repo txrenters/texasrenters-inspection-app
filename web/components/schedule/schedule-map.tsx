@@ -350,7 +350,8 @@ export function ScheduleMap({
           {hovered && hoveredPlace ? (
             <HoverMark
               done={hovered.done}
-              label={`${weekdayOf(hovered.date)} ${dayOfMonth(hovered.date)} ${hovered.time ?? 'Anytime'}`}
+              beating={Boolean(hovered.waiting)}
+              label={hovered.label ?? `${weekdayOf(hovered.date)} ${dayOfMonth(hovered.date)} ${hovered.time ?? 'Anytime'}`}
               place={hoveredPlace}
             />
           ) : null}
@@ -462,8 +463,14 @@ function FrameDay({ date, only, points }: { date: string; only: string | null; p
  * The label goes under the pin where there is no room over it (2026-12-07):
  * for a pin near the top of the map it lay under the map's own buttons. Beside
  * a side of the map it starts at the pin's edge, where centred it was cut off.
+ *
+ * `beating` is a card of the Unscheduled panel or the AI suggestions
+ * (2026-12-21): a second ring spreads out from the pin and fades, over and
+ * over, so the pin is found among the day's without the map zooming to it.
+ * Still for somebody who has asked their system for less motion; the ring and
+ * the label are there either way.
  */
-export function HoverMark({ place, label, done }: { place: PropertyPosition; label: string; done: boolean }) {
+export function HoverMark({ place, label, done, beating = false }: { place: PropertyPosition; label: string; done: boolean; beating?: boolean }) {
   const { current: map } = useMap();
   const { under, side } = hoverLabelPlace(
     map ? map.project([place.longitude, place.latitude]) : null,
@@ -473,6 +480,13 @@ export function HoverMark({ place, label, done }: { place: PropertyPosition; lab
     <Marker anchor="center" latitude={place.latitude} longitude={place.longitude} style={{ zIndex: 120, pointerEvents: 'none' }}>
       <span className="pointer-events-none relative block size-9" data-hover-mark={place.id}>
         {/* The pin's own colours, not the theme's: it is read on the map's ground, light or dark, as the pins are. */}
+        {beating ? (
+          <span
+            className="absolute inset-0 animate-ping rounded-full motion-reduce:animate-none"
+            data-hover-beat=""
+            style={{ border: '3px solid #ef4444' }}
+          />
+        ) : null}
         <span className="absolute inset-0 rounded-full" style={{ border: '3px solid #fff', boxShadow: '0 0 0 2px rgba(0,0,0,0.35)' }} />
         <span
           className={cn(

@@ -47,7 +47,8 @@ const POSITION = { latitude: true, longitude: true, geofence: { select: { latitu
  * neither is one already done in Jobber or marked completed by the
  * maintenance app (the office, 2026-12-01: "all done should not get ai
  * suggestion"), or one whose notes or messages say the work was done
- * (`WorkOrderDoneReaderService`, 2026-12-10). With no suggestion listed,
+ * (`WorkOrderDoneReaderService`, 2026-12-10), or one whose Jobber visit is on
+ * a coming day with somebody on it (2026-12-21). With no suggestion listed,
  * "Assign as suggested" refuses it too.
  *
  * A fixed handful of queries however many are listed: the readings, the
@@ -108,18 +109,29 @@ export class WorkOrderSuggestionsService {
           select: { jobberJobId: true, payload: true },
         })
       : [];
-    const doneInJobber = new Set(
-      jobIds.filter(
-        (jobId) =>
-          jobberScheduleOf(
-            jobVisits.filter((visit) => visit.jobberJobId === jobId).map((visit) => visit.payload),
-            today,
-          ).completed,
-      ),
+    const inJobber = new Map(
+      jobIds.map((jobId) => [
+        jobId,
+        jobberScheduleOf(
+          jobVisits.filter((visit) => visit.jobberJobId === jobId).map((visit) => visit.payload),
+          today,
+        ),
+      ]),
+    );
+    const doneInJobber = new Set(jobIds.filter((jobId) => inJobber.get(jobId)!.completed));
+    // On somebody's day in Jobber already (the office, 2026-12-21, shown #45018 on Kevin's day and
+    // still listed: "already scheduled yet it still shows in ai suggestions"). The sync puts that
+    // person on it here too, but a pass later; and one it cannot match to an account never does.
+    const bookedInJobber = new Set(
+      jobIds.filter((jobId) => {
+        const booked = inJobber.get(jobId)!;
+        return booked.scheduled && !booked.completed && booked.team.length > 0 && booked.date !== null && booked.date >= today;
+      }),
     );
 
     const waiting = rows.filter(
       (row) =>
+        !(row.inspection.jobberJobId && bookedInJobber.has(row.inspection.jobberJobId)) &&
         !alreadyDone(
           row.inspection.workOrderImports[0]?.payload,
           Boolean(row.inspection.jobberJobId && doneInJobber.has(row.inspection.jobberJobId)),

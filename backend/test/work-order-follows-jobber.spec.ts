@@ -158,6 +158,8 @@ function sync({
   rows = [stored('v-1')],
   current = null as string | null,
   moveFails = null as Error | null,
+  /** Who put the current technician on it: null is the sync, from Jobber's visit. */
+  assignedBy = null as string | null,
   /** Work orders whose day and technician, set here, are still owed to Jobber (2026-12-18). */
   owed = [] as string[],
 } = {}) {
@@ -170,7 +172,11 @@ function sync({
     },
     rescheduleRequest: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
     jobberVisitImport: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
-    inspectionAssignment: { update: jest.fn().mockResolvedValue({}), create: jest.fn().mockResolvedValue({}) },
+    inspectionAssignment: {
+      update: jest.fn().mockResolvedValue({}),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      create: jest.fn().mockResolvedValue({}),
+    },
     inspectionMedia: { findFirst: jest.fn().mockResolvedValue(null) },
     inspectionPhoto: { findFirst: jest.fn().mockResolvedValue(null) },
     auditLog: { create: jest.fn().mockResolvedValue({}) },
@@ -185,7 +191,16 @@ function sync({
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
     inspectionAssignment: {
-      findFirst: jest.fn().mockResolvedValue(current ? { id: 'assignment-1', technicianId: current } : null),
+      findFirst: jest.fn().mockResolvedValue(
+        current
+          ? {
+              id: 'assignment-1',
+              technicianId: current,
+              assignedById: assignedBy,
+              reason: assignedBy ? null : 'Assigned in Jobber to moses@example.com.',
+            }
+          : null,
+      ),
     },
     userProfile: { findMany: jest.fn().mockResolvedValue([MOSES, AMY]) },
     jobberVisitImport: { findMany: jest.fn().mockResolvedValue(rows), updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
@@ -349,19 +364,76 @@ describe('a work order nobody has started, with its job booked in Jobber', () =>
     expect(audits()).not.toContain('INSPECTION_COMPLETED_FROM_JOBBER');
   });
 
-  it("lets go of a visit Jobber no longer has on a day, and keeps the work order's last day and technician", async () => {
-    const { tx, prisma, audits, run } = sync({
+  // The office, 2026-12-21, #45013 on Moses's day here and Unscheduled in Jobber:
+  // "why on jobber it says unsched yet on inspection app it says scheduled?"
+  it('lets go of a visit Jobber no longer has on a day, and gives back the technician that visit gave it', async () => {
+    const { tx, result, cacheInvalidation, audits, run } = sync({
       rows: [stored('v-1', {}, { inspectionId: 'wo-1', lastAttemptAt: READ_BEFORE })],
+      current: MOSES.id,
     });
 
     await run();
 
-    expect(audits()).toEqual(['WORK_ORDER_LEFT_JOBBER_VISIT']);
+    expect(audits()).toEqual(['WORK_ORDER_LEFT_JOBBER_VISIT', 'WORK_ORDER_UNASSIGNED_NO_JOBBER_DAY']);
     expect(tx.jobberVisitImport.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({ data: { inspectionId: null } }),
     );
+    expect(tx.inspectionAssignment.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: 'assignment-1',
+        isCurrent: true,
+        inspection: { organizationId: 'org-1', startedAt: null, status: { in: expect.any(Array) } },
+      },
+      data: expect.objectContaining({ isCurrent: false, status: 'UNASSIGNED', reason: 'Jobber no longer has the visit on a day.' }),
+    });
+    expect(tx.auditLog.create.mock.calls[1][0].data.metadata).toEqual({ jobberJobId: 'job-1', technicianId: MOSES.id });
+    // Nobody is put on it in its place, and its day is not rewritten.
+    expect(tx.inspectionAssignment.create).not.toHaveBeenCalled();
     expect(tx.inspection.updateMany).not.toHaveBeenCalled();
+    expect(result.assigned).toBe(0);
+    expect(cacheInvalidation.publish).toHaveBeenCalledWith({ type: 'inspection.changed', organizationId: 'org-1' });
+  });
+
+  it('gives the technician back on a later run too: the visit left its day before this was built', async () => {
+    // Already unlinked (2026-12-19), and the only copy stored has no day.
+    const { audits, run } = sync({ rows: [stored('v-1', { startAt: null })], current: MOSES.id });
+
+    await run();
+
+    expect(audits()).toEqual(['WORK_ORDER_UNASSIGNED_NO_JOBBER_DAY']);
+  });
+
+  it('keeps a technician the office put on it here, whatever Jobber has', async () => {
+    const { tx, audits, run } = sync({ rows: [stored('v-1', { startAt: null })], current: MOSES.id, assignedBy: 'office-1' });
+
+    await run();
+
+    expect(tx.inspectionAssignment.updateMany).not.toHaveBeenCalled();
+    expect(audits()).toEqual([]);
+  });
+
+  it('keeps the technician of one started here, though Jobber has it on no day', async () => {
+    const { tx, prisma, audits, run } = sync({
+      orders: [order({ status: InspectionStatus.IN_PROGRESS, startedAt: new Date('2026-12-03T14:00:00.000Z') })],
+      rows: [stored('v-1', { startAt: null })],
+      current: MOSES.id,
+    });
+
+    await run();
+
     expect(prisma.inspectionAssignment.findFirst).not.toHaveBeenCalled();
+    expect(tx.inspectionAssignment.updateMany).not.toHaveBeenCalled();
+    expect(audits()).toEqual([]);
+  });
+
+  it('writes nothing when the technician was started on since the read', async () => {
+    const { tx, cacheInvalidation, audits, run } = sync({ rows: [stored('v-1', { startAt: null })], current: MOSES.id });
+    tx.inspectionAssignment.updateMany.mockResolvedValueOnce({ count: 0 });
+
+    await run();
+
+    expect(audits()).toEqual([]);
+    expect(cacheInvalidation.publish).not.toHaveBeenCalled();
   });
 });
 

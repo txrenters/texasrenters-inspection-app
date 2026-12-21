@@ -18,6 +18,7 @@ import { typeTitle, typeTone } from '@/lib/inspection-type-tone';
 import { jobberClientHref, jobberJobHref } from '@/lib/jobber-jobs';
 import { useAssignSuggestedWorkOrder, useInspections, useJobberUnscheduled, useUnassignedCount } from '@/lib/queries';
 import { NOBODY, technicianKey } from '@/lib/schedule-calendar';
+import { useHoverAmong, useHoverStore, waitingHover } from '@/lib/schedule-hover';
 import { cn } from '@/lib/utils';
 
 import { useWorkOrderSuggestions } from './ai-suggestions-card';
@@ -191,6 +192,13 @@ export function UnassignedPanel({
     onPlaces(places ? places.split('|') : []);
     return () => onPlaces([]);
   }, [onPlaces, places]);
+  // The map marks the property of the card the pointer is on (2026-12-21); a card no longer shown is let go.
+  const hoverStore = useHoverStore();
+  useHoverAmong(
+    hoverStore,
+    'unscheduled:',
+    cards.map((card) => (card.inspection ? `unscheduled:${card.inspection.id}` : `unscheduled:jobber:${card.visit.jobberVisitId}`)),
+  );
   // What is shown, and the waiting visits past the first page, which the Team filter has not been asked about.
   const count = total === null ? null : cards.length + Math.max(0, total - items.length);
   // Put the popup away, then open the window it asked for.
@@ -332,6 +340,7 @@ export function UnassignedPanel({
                 // The popup is put away as its card is picked up.
                 () => setCardId(null),
               );
+              const hover = waitingHover(hoverStore, `unscheduled:${inspection.id}`, inspection.propertywareBuilding?.id, 'Unscheduled');
               return (
                 <li key={inspection.id}>
                   <Popover onOpenChange={(next) => setCardId(next ? inspection.id : null)} open={cardId === inspection.id}>
@@ -351,6 +360,7 @@ export function UnassignedPanel({
                         }`}
                         type="button"
                         {...drag}
+                        {...hover}
                       >
                         {/* Whoever Jobber has on its unscheduled visit; nobody otherwise. */}
                         <PersonDisc className="size-4 text-[8px]" name={team[0] ?? null} />
@@ -408,6 +418,7 @@ function JobberUnscheduledCard({ visit }: { visit: JobberUnscheduledVisit }) {
   const dragged = useDragged();
   const title = visit.title ?? visit.property;
   const link = 'text-primary underline underline-offset-2';
+  const hover = waitingHover(useHoverStore(), `unscheduled:jobber:${visit.jobberVisitId}`, visit.buildingId, 'Unscheduled');
   return (
     <Popover onOpenChange={setOpen} open={open}>
       <PopoverTrigger asChild>
@@ -419,6 +430,7 @@ function JobberUnscheduledCard({ visit }: { visit: JobberUnscheduledVisit }) {
           )}
           title={`In Jobber, unscheduled${visit.team.length ? ` · ${visit.team.join(', ')}` : ''}`}
           type="button"
+          {...hover}
         >
           <PersonDisc
             className={cn(
@@ -528,4 +540,3 @@ function JobberUnscheduledCard({ visit }: { visit: JobberUnscheduledVisit }) {
     </Popover>
   );
 }
-
