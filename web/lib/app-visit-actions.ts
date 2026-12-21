@@ -15,6 +15,8 @@ const VISIT_AFFECTS: (readonly unknown[])[] = [
   ['admin', 'assignments'],
   ['admin', 'dashboard'],
   ['admin', 'jobber', 'day'],
+  // Somebody put on a work order here takes it out of the AI suggestions.
+  ['admin', 'work-order-matching', 'suggestions'],
 ];
 
 const post = (inspectionId: string, action: string, body: unknown) =>

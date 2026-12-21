@@ -169,6 +169,15 @@ describe('work already done is not suggested (2026-12-01)', () => {
     expect((await half.service.list(ORG, NOW)).items).toHaveLength(1);
   });
 
+  // The office, 2026-12-21, #45018 on Kevin's day and still listed: "already scheduled yet it still shows in ai suggestions".
+  it("leaves out one whose Jobber visit is on a coming day with somebody on it, and keeps one whose day has passed", async () => {
+    const team = { assignedUsers: { nodes: [{ id: 'u-1', name: { full: 'Kevin Example' }, email: { raw: 'kevin@example.test' } }] } };
+    const booked = setup([row({}, { jobberJobId: 'job-1' })], { jobVisits: [visit({ startAt: '2026-12-01T15:00:00.000Z', ...team })] });
+    expect((await booked.service.list(ORG, NOW)).items).toEqual([]);
+    const missed = setup([row({}, { jobberJobId: 'job-1' })], { jobVisits: [visit({ startAt: '2026-11-27T15:00:00.000Z', ...team })] });
+    expect((await missed.service.list(ORG, NOW)).items).toHaveLength(1);
+  });
+
   it('leaves out one the maintenance app marked completed', async () => {
     const { service } = setup([row({}, {}, { completed_date: '2026-11-30' })]);
     expect((await service.list(ORG, NOW)).items).toEqual([]);
