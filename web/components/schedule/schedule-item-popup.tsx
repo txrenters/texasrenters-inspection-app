@@ -19,7 +19,7 @@ import { cachedPhoto, loadPhoto } from '@/components/area-evidence/photo-cache';
 import { Checkbox } from '@/components/ui/checkbox';
 import { businessTimeOfDay, businessToday } from '@/lib/clock';
 import { formatDuration, formatScheduledDate } from '@/lib/format';
-import { scheduleItemPhotoPath, useJobberTaskComplete, useScheduleItemAction } from '@/lib/schedule-items';
+import { scheduleItemPhotoPath, useScheduleItemAction } from '@/lib/schedule-items';
 
 import { PersonDisc } from './person-disc';
 
@@ -101,9 +101,8 @@ function TaskPhotoTile({ itemId, taskDay, photo, number }: { itemId: string; tas
  * It is the app's own, so there is nothing of Jobber's to open from it.
  *
  * One of Jobber's own tasks (2026-12-08, "Key information") is shown in the
- * same popup. Its Completed is ticked here as in Jobber's popup (2026-12-21)
- * and sent to Jobber on the click; nothing else of it is changed here, and it
- * has no Delete. Its client and everyone Jobber has on it are as Jobber says.
+ * same popup and changed nowhere here: no tick, no Delete, and so no request
+ * from it at all. Its client and everyone Jobber has on it are as Jobber says.
  *
  * A task needs a photograph before it is completed (2026-12-08), taken on the
  * phone of whoever it is for: until one is there Completed cannot be ticked
@@ -112,8 +111,6 @@ function TaskPhotoTile({ itemId, taskDay, photo, number }: { itemId: string; tas
  */
 export function ScheduleItemPopup({ item, onClose }: { item: ScheduleDayItem; onClose: () => void }) {
   const action = useScheduleItemAction();
-  const jobberTick = useJobberTaskComplete();
-  const failed = action.isError ? action.error : jobberTick.isError ? jobberTick.error : null;
   const [confirm, setConfirm] = useState(false);
   const task = item.kind === 'TASK';
   const jobber = item.source === 'jobber';
@@ -134,14 +131,7 @@ export function ScheduleItemPopup({ item, onClose }: { item: ScheduleDayItem; on
           <p className="text-muted-foreground text-xs">{jobber ? 'Task in Jobber' : task ? 'Task' : 'Event'}</p>
         </div>
         {jobber ? (
-          <label className="flex w-fit cursor-pointer items-center gap-2">
-            <Checkbox
-              checked={item.completed}
-              disabled={jobberTick.isPending}
-              onCheckedChange={(ticked) => jobberTick.mutate({ id: item.id, completed: ticked === true })}
-            />
-            Completed
-          </label>
+          <p>{item.completed ? 'Completed in Jobber' : 'Not completed in Jobber'}</p>
         ) : task ? (
           <div>
             <label className={`flex w-fit items-center gap-2 ${needsPhoto ? 'text-muted-foreground' : 'cursor-pointer'}`}>
@@ -224,14 +214,14 @@ export function ScheduleItemPopup({ item, onClose }: { item: ScheduleDayItem; on
           Test: saved in this app only.
         </p>
       ) : null}
-      {failed ? (
+      {action.isError ? (
         <p className="text-destructive mx-3 mb-2 text-xs" role="alert">
-          {failed instanceof Error ? failed.message : 'It could not be changed.'}
+          {action.error instanceof Error ? action.error.message : 'It could not be changed.'}
         </p>
       ) : null}
       {jobber ? (
         <p className="bg-muted mx-3 mb-3 rounded-md px-3 py-2 text-xs" role="note">
-          From Jobber. Completed is sent to Jobber; to change anything else, change it in Jobber.
+          From Jobber. To change it, change it in Jobber.
         </p>
       ) : (
         <div className="flex justify-end px-3 pb-3">
