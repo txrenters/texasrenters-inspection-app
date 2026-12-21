@@ -33,6 +33,11 @@ export type JobberVisitTeam = z.infer<typeof jobberVisitTeamSchema>;
 /**
  * The visit's days, and its clock times or none. Anytime is both times null;
  * a timed visit has both. The end is never before the start.
+ *
+ * `later` is Jobber's "Schedule later" (the office, 2026-12-21: "when click,
+ * it should go to unscheduled card section"): the visit is on no day, and the
+ * days and times beside it are only where the window's boxes were left. Absent
+ * for a visit that has its day.
  */
 export const jobberVisitScheduleSchema = z
   .object({
@@ -40,6 +45,7 @@ export const jobberVisitScheduleSchema = z
     endDate: day,
     startTime: clock.nullable(),
     endTime: clock.nullable(),
+    later: z.boolean().optional(),
   })
   .superRefine((value, context) => {
     if ((value.startTime === null) !== (value.endTime === null))

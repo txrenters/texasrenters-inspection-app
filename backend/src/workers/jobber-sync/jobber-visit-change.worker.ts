@@ -26,7 +26,10 @@ const BATCH_SIZE = 25;
 const VISIT_TIMEZONE = process.env.JOBBER_VISIT_TIMEZONE ?? 'America/Chicago';
 
 /** Refusals another try cannot change. */
-const PERMANENT_FAILURES = new Set(['JOBBER_VISIT_CHANGE_UNREADABLE']);
+const PERMANENT_FAILURES = new Set(['JOBBER_VISIT_CHANGE_UNREADABLE', 'JOBBER_VISIT_STILL_SCHEDULED']);
+
+const isLater = (change: JobberVisitChange) =>
+  change.kind === 'SCHEDULE' && (change.value as { later?: unknown } | null)?.later === true;
 
 interface JobberUserErrors {
   userErrors?: { message: string; path?: string[] }[];
@@ -85,6 +88,8 @@ export class JobberVisitChangeWorker {
       result.processed += 1;
       try {
         await this.send(organizationId, change);
+        // Schedule later is read back before it is called sent: only the visit says whether Jobber took its day off.
+        const readBack = isLater(change) ? await this.assertOnNoDay(organizationId, change) : false;
         // Only if nobody edited it again while it was being sent: that newer
         // value is still owed, and stays PENDING for the next run.
         const marked = await this.prisma.jobberVisitChange.updateMany({
@@ -93,7 +98,7 @@ export class JobberVisitChangeWorker {
         });
         if (marked.count) await this.audit(change, 'SCHEDULE_VISIT_CHANGE_SENT');
         result.sent += 1;
-        await this.readAgain(organizationId, change);
+        if (!readBack) await this.readAgain(organizationId, change);
       } catch (error) {
         const attempts = change.attempts + 1;
         const message = error instanceof JobberError ? error.message : 'The change could not be sent to Jobber.';
@@ -143,6 +148,22 @@ export class JobberVisitChangeWorker {
         const schedule = parsed.data as JobberVisitSchedule;
         const at = (date: string, time: string | null) =>
           time === null ? { date, timezone: VISIT_TIMEZONE } : { date, time: `${time}:00`, timezone: VISIT_TIMEZONE };
+        /**
+         * Schedule later (2026-12-21): no start and no end. Read from Jobber's
+         * schema that day, not guessed: `VisitEditScheduleInput { startAt:
+         * LocalDateTimeAttributes, endAt: LocalDateTimeAttributes }`, both
+         * optional, and no mutation of its own for taking a visit off its day.
+         * What a schema cannot say is whether a null clears the day or is left
+         * alone, so `assertOnNoDay` reads the visit back.
+         */
+        if (schedule.later) {
+          const response = await this.client.request<{ visitEditSchedule: JobberUserErrors }>(
+            organizationId,
+            VISIT_EDIT_SCHEDULE_MUTATION,
+            { id: visitId, input: { startAt: null, endAt: null } },
+          );
+          return this.assertNoUserErrors(response.visitEditSchedule);
+        }
         const response = await this.client.request<{ visitEditSchedule: JobberUserErrors }>(
           organizationId,
           VISIT_EDIT_SCHEDULE_MUTATION,
@@ -210,6 +231,39 @@ export class JobberVisitChangeWorker {
     }
     const problem = liveGuardProblem(only, change.kind, guardedTeamOf(visit.data as JobberVisit), nextTeam);
     if (problem) throw new JobberError(problem, 'JOBBER_VISIT_CHANGE_UNREADABLE', 422);
+  }
+
+  /**
+   * After a Schedule later is sent: the visit as Jobber has it now. Still on a
+   * day means Jobber took the change and did nothing with it; that is said to
+   * the office and not sent again, since another try would be answered the
+   * same. Returns whether the visit was read, so it is not read twice. A visit
+   * that could not be read is not judged: the change has gone, and the next
+   * sync shows where the visit is.
+   */
+  private async assertOnNoDay(organizationId: string, change: JobberVisitChange): Promise<boolean> {
+    let seen = false;
+    try {
+      seen = (await this.sync.syncVisit(organizationId, change.jobberVisitId))?.visitsSeen === 1;
+    } catch (error) {
+      this.logger.warn(
+        `Jobber visit ${change.jobberVisitId} was changed but not read back: ${error instanceof Error ? error.message : 'unknown error'}`,
+      );
+      return true;
+    }
+    if (!seen) return true;
+    const stored = await this.prisma.jobberVisitImport.findFirst({
+      where: { organizationId, jobberVisitId: change.jobberVisitId },
+      select: { payload: true },
+    });
+    const visit = stored?.payload ? jobberVisitSchema.safeParse(stored.payload) : null;
+    if (visit?.success && visit.data.startAt)
+      throw new JobberError(
+        'Jobber took the change but kept the visit on its day. Tick Schedule later on the visit in Jobber.',
+        'JOBBER_VISIT_STILL_SCHEDULED',
+        422,
+      );
+    return true;
   }
 
   /**

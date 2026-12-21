@@ -81,6 +81,8 @@ function useRefresh() {
   return () => {
     void client.invalidateQueries({ queryKey: ['admin', 'jobber', 'day'] });
     void client.invalidateQueries({ queryKey: ['admin', 'jobber', 'visit-editable'] });
+    // A visit taken off its day, or given one (Schedule later, 2026-12-21): this app's own copies, read again.
+    void client.invalidateQueries({ queryKey: ['admin', 'jobber', 'unscheduled'] });
   };
 }
 
