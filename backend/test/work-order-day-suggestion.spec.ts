@@ -142,6 +142,13 @@ describe('a work order already done', () => {
     expect(alreadyDone({ work_order: { completed_date: null } }, true)).toBe(true);
     expect(alreadyDone({ work_order: { completed_date: '  ' } }, false)).toBe(false);
     expect(alreadyDone({ work_order: {} }, false)).toBe(false);
+    // Work order 44808 (2026-12-21): verified and waiting on its bill, with no completed date, and still suggested.
+    expect(alreadyDone({ work_order: { completed_date: null, service_status: 'COMPLETED - VERIFIED - WAITING ON BILL' } }, false)).toBe(true);
+    expect(alreadyDone({ work_order: { service_status: 'Service Completed - Call Tenant for Followup' } }, false)).toBe(true);
+    // Work still to do is still suggested, whatever word its status starts with.
+    expect(alreadyDone({ work_order: { service_status: 'Scheduled' } }, false)).toBe(false);
+    expect(alreadyDone({ work_order: { service_status: 'New' } }, false)).toBe(false);
+    expect(alreadyDone({ work_order: { service_status: 'Not completed - needs parts' } }, false)).toBe(false);
     expect(alreadyDone(null, false)).toBe(false);
   });
 });

@@ -1,6 +1,7 @@
 import { haversineMeters } from '@texasrenters/shared';
 
 import { NEARBY_MILES } from './technician-matching';
+import { isFinishedServiceStatus } from './work-order-finished';
 
 /**
  * Which day a work order should be done on, by the office's rules
@@ -124,9 +125,21 @@ export function suggestDay(input: {
     : { date: earliest, dueBy, overdue: false, rule: 'EARLIEST', near: null };
 }
 
-/** Whether the visit is already done: the maintenance app says so, or Jobber's job has nothing left to do. */
+/**
+ * Whether the visit is already done: the maintenance app says so, or Jobber's
+ * job has nothing left to do.
+ *
+ * The maintenance app says so in either of two ways, and the status alone is
+ * enough (the office, 2026-12-21, with work order 44808, "COMPLETED - VERIFIED
+ * - WAITING ON BILL" there and still under AI suggestions here as an emergency
+ * needing a person: "still on ai suggestions?"). Only the completed date was
+ * read, and a work order verified and waiting on its bill has none. The status
+ * is read by the rule the Work orders page already goes by
+ * (`isFinishedServiceStatus`).
+ */
 export function alreadyDone(handoff: unknown, jobberCompleted: boolean): boolean {
-  const order = (handoff as { work_order?: { completed_date?: unknown } } | null)?.work_order;
+  const order = (handoff as { work_order?: { completed_date?: unknown; service_status?: unknown } } | null)?.work_order;
   const completedOnRecord = typeof order?.completed_date === 'string' && order.completed_date.trim().length > 0;
-  return completedOnRecord || jobberCompleted;
+  const finishedByStatus = typeof order?.service_status === 'string' && isFinishedServiceStatus(order.service_status);
+  return completedOnRecord || finishedByStatus || jobberCompleted;
 }
