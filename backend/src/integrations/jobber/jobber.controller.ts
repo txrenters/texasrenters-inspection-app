@@ -33,6 +33,7 @@ import { JobberUnscheduledService } from './jobber-unscheduled.service';
 import { JobberClientService } from './jobber-client.service';
 import { JobberJobService } from './jobber-job.service';
 import { JobberSchemaCheckService } from './jobber-schema-check.service';
+import { JobberTaskService } from './jobber-task.service';
 import { JobberMirrorService } from './jobber-mirror.service';
 import { JobberMismatchCheckService } from './jobber-mismatch-check.service';
 import {
@@ -83,6 +84,7 @@ export class JobberIntegrationController {
     private readonly scheduleRequests: ScheduleJobberRequestService,
     private readonly mismatchChecks: JobberMismatchCheckService,
     private readonly jobVisits: JobberJobVisitsService,
+    private readonly jobberTasks: JobberTaskService,
   ) {}
 
   /**
@@ -330,6 +332,18 @@ export class JobberIntegrationController {
   @RequirePermissions('inspections:manage')
   deleteScheduleItem(@Req() request: AuthenticatedRequest, @Param('id', ParseUUIDPipe) id: string) {
     return this.scheduleItems.remove(request.user, id);
+  }
+
+  /**
+   * Completed ticked or unticked on one of Jobber's own tasks (2026-12-21):
+   * sent to Jobber on the click, audited. The task's id is in the body, as a
+   * job's is a query value: Jobber's ids are not made for a path.
+   */
+  @Post('day/tasks/complete')
+  @HttpCode(200)
+  @RequirePermissions('inspections:manage')
+  completeJobberTask(@Req() request: AuthenticatedRequest, @Body() body: Record<string, unknown>) {
+    return this.jobberTasks.complete(request.user, body);
   }
 
   /** A photograph of a task's work, taken on the phone of whoever it is for (2026-12-08). */
