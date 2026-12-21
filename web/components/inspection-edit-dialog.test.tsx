@@ -17,15 +17,40 @@ import { InspectionEditDialog } from './inspection-actions-dialogs';
 const mutations = vi.hoisted(() => ({
   updateInspection: { mutateAsync: vi.fn(), isPending: false, error: null as Error | null },
   updateJobberVisit: { mutateAsync: vi.fn(), isPending: false, error: null as Error | null },
+  assign: { mutateAsync: vi.fn(), isPending: false, error: null as Error | null },
+  reassign: { mutateAsync: vi.fn(), isPending: false, error: null as Error | null },
+}));
+const viewer = vi.hoisted(() => ({ mayAssign: true, technicianReads: [] as boolean[] }));
+
+vi.mock('@/lib/auth', () => ({
+  usePermissions: () => ({ has: (name: string) => name !== 'inspections:assign' || viewer.mayAssign }),
+}));
+vi.mock('@/lib/queries', () => ({
+  useAdminMutations: () => mutations,
+  // People invented.
+  useTechnicians: (_query: unknown, enabled = true) => {
+    viewer.technicianReads.push(enabled);
+    return {
+      isLoading: false,
+      data: enabled
+        ? {
+            items: [
+              { id: 'tech-jordan', displayName: 'Jordan Field', workload: { current: 4 } },
+              { id: 'tech-taylor', displayName: 'Taylor Field', workload: { current: 2 } },
+            ],
+          }
+        : undefined,
+    };
+  },
 }));
 
-vi.mock('@/lib/queries', () => ({ useAdminMutations: () => mutations }));
-
 beforeEach(() => {
-  mutations.updateInspection.mutateAsync.mockReset().mockResolvedValue({});
-  mutations.updateJobberVisit.mutateAsync.mockReset().mockResolvedValue({});
-  mutations.updateInspection.error = null;
-  mutations.updateJobberVisit.error = null;
+  for (const each of Object.values(mutations)) {
+    each.mutateAsync.mockReset().mockResolvedValue({});
+    each.error = null;
+  }
+  viewer.mayAssign = true;
+  viewer.technicianReads = [];
 });
 
 const inspection = (overrides: Partial<AdminInspection> = {}): AdminInspection => ({
@@ -99,6 +124,95 @@ describe('the one edit for a job', () => {
     mutations.updateJobberVisit.error = new Error('Jobber refused the change.');
     render(<InspectionEditDialog inspection={inspection(inJobber)} onClose={() => {}} />);
     expect(screen.getByText('Jobber refused the change.')).toBeTruthy();
+  });
+});
+
+/** The office, 2026-12-21, of Assign and Reassign at the top of the page: "transfer the assign button here in edit job". */
+describe('who is on the job, in the edit form', () => {
+  const jordan = {
+    id: 'assignment-1',
+    technicianId: 'tech-jordan',
+    isCurrent: true,
+    technician: { id: 'tech-jordan', displayName: 'Jordan Field' },
+  } as unknown as AdminInspection['assignments'][number];
+  const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+  const pick = (name: RegExp) => {
+    fireEvent.keyDown(screen.getByLabelText('Technician'), { key: 'ArrowDown' });
+    fireEvent.click(screen.getByRole('option', { name }));
+  };
+
+  it('assigns the technician chosen for a job nobody is on, once, after the job is saved', async () => {
+    const onClose = vi.fn();
+    render(<InspectionEditDialog inspection={inspection()} onClose={onClose} />);
+    expect(screen.getByLabelText('Technician').textContent).toContain('Nobody yet');
+    pick(/Taylor Field/);
+    save();
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(mutations.assign.mutateAsync).toHaveBeenCalledTimes(1);
+    expect(mutations.assign.mutateAsync).toHaveBeenCalledWith({
+      id: 'inspection-1',
+      technicianId: 'tech-taylor',
+      idempotencyKey: expect.any(String),
+    });
+    expect(mutations.reassign.mutateAsync).not.toHaveBeenCalled();
+    expect(mutations.updateInspection.mutateAsync.mock.invocationCallOrder[0]).toBeLessThan(
+      mutations.assign.mutateAsync.mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it('reassigns when somebody else is chosen, and shows who is on it now', async () => {
+    const onClose = vi.fn();
+    render(<InspectionEditDialog inspection={inspection({ assignments: [jordan] })} onClose={onClose} />);
+    expect(screen.getByLabelText('Technician').textContent).toContain('Jordan Field');
+    pick(/Taylor Field/);
+    save();
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(mutations.reassign.mutateAsync).toHaveBeenCalledWith({
+      id: 'inspection-1',
+      technicianId: 'tech-taylor',
+      idempotencyKey: expect.any(String),
+    });
+    expect(mutations.assign.mutateAsync).not.toHaveBeenCalled();
+  });
+
+  it('tells nobody when the technician was left as it was', async () => {
+    const onClose = vi.fn();
+    render(<InspectionEditDialog inspection={inspection({ assignments: [jordan] })} onClose={onClose} />);
+    save();
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(mutations.assign.mutateAsync).not.toHaveBeenCalled();
+    expect(mutations.reassign.mutateAsync).not.toHaveBeenCalled();
+  });
+
+  it('cannot take everybody off a job somebody is on: that stays Unassign', () => {
+    render(<InspectionEditDialog inspection={inspection({ assignments: [jordan] })} onClose={() => {}} />);
+    fireEvent.keyDown(screen.getByLabelText('Technician'), { key: 'ArrowDown' });
+    expect(screen.queryByRole('option', { name: 'Nobody yet' })).toBeNull();
+  });
+
+  it('stays open when the assignment is refused, and saving again uses the same key', async () => {
+    const onClose = vi.fn();
+    mutations.assign.mutateAsync.mockRejectedValueOnce(new Error('Refused'));
+    render(<InspectionEditDialog inspection={inspection()} onClose={onClose} />);
+    pick(/Taylor Field/);
+    save();
+    await waitFor(() => expect(mutations.assign.mutateAsync).toHaveBeenCalledTimes(1));
+    expect(onClose).not.toHaveBeenCalled();
+    save();
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    const keys = mutations.assign.mutateAsync.mock.calls.map(([sent]) => sent.idempotencyKey);
+    expect(keys[0]).toBe(keys[1]);
+  });
+
+  it('is not offered to, and the technicians are not read for, somebody who may not assign', async () => {
+    viewer.mayAssign = false;
+    const onClose = vi.fn();
+    render(<InspectionEditDialog inspection={inspection({ assignments: [jordan] })} onClose={onClose} />);
+    expect(screen.queryByLabelText('Technician')).toBeNull();
+    expect(viewer.technicianReads.every((enabled) => enabled === false)).toBe(true);
+    save();
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(mutations.reassign.mutateAsync).not.toHaveBeenCalled();
   });
 });
 
