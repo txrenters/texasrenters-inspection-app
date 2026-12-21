@@ -129,11 +129,11 @@ describe('the popup of a visit only this app has', () => {
     expect(sent.calls[0]).toMatchObject({ path: '/api/v1/admin/inspections/visit-1/reopen', method: 'POST' });
   });
 
-  it('saves a new day and new instructions from Edit, and only what was changed', async () => {
+  it('saves new instructions from Edit, and only what was changed', async () => {
     const popup = open(row());
     fireEvent.click(within(popup).getByRole('button', { name: 'Edit' }));
     const window = await screen.findByRole('dialog', { name: 'Edit visit' });
-    expect(within(window).getByLabelText('Day')).toHaveValue('2026-12-21');
+    expect(within(window).getByLabelText('Start date')).toHaveTextContent('Dec 21, 2026');
     fireEvent.change(within(window).getByLabelText('Instructions'), { target: { value: 'Water heater pilot is out' } });
     fireEvent.click(within(window).getByRole('button', { name: 'Save' }));
 
@@ -151,5 +151,120 @@ describe('the popup of a visit only this app has', () => {
     fireEvent.click(within(await screen.findByRole('dialog', { name: 'Edit visit' })).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit visit' })).toBeNull());
     expect(sent.calls).toEqual([]);
+  });
+
+  // The office, 2026-12-21: "we are cloning the jobber!!!!!!" -- Edit visit was a day and a box of notes.
+  it("lays Edit visit out as Jobber's: title, instructions, job details, schedule, team, and Delete, Cancel, Save", async () => {
+    const popup = open(row());
+    fireEvent.click(within(popup).getByRole('button', { name: 'Edit' }));
+    const window = await screen.findByRole('dialog', { name: 'Edit visit' });
+    expect(within(window).getByLabelText('Title')).toHaveValue('12 Sample St');
+    for (const heading of ['Job details', 'Schedule', 'Team', 'Checklists', 'Line items'])
+      expect(within(window).getByRole('heading', { name: heading })).toBeInTheDocument();
+    for (const label of ['Start date', 'End date', 'Start time', 'End time'])
+      expect(within(window).getByLabelText(label)).toBeInTheDocument();
+    // With no hours it is Anytime, and the times are greyed as Jobber's are.
+    expect(within(window).getByRole('checkbox', { name: 'Anytime' })).toBeChecked();
+    expect(within(window).getByLabelText('Start time')).toBeDisabled();
+    for (const button of ['Delete', 'Cancel', 'Save']) expect(within(window).getByRole('button', { name: button })).toBeInTheDocument();
+  });
+
+  it('saves hours as Texas clock times, and Anytime clears them', async () => {
+    const popup = open(row());
+    fireEvent.click(within(popup).getByRole('button', { name: 'Edit' }));
+    const window = await screen.findByRole('dialog', { name: 'Edit visit' });
+    fireEvent.click(within(window).getByRole('checkbox', { name: 'Anytime' }));
+    fireEvent.change(within(window).getByLabelText('Start time'), { target: { value: '13:00' } });
+    fireEvent.change(within(window).getByLabelText('End time'), { target: { value: '14:30' } });
+    fireEvent.click(within(window).getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(sent.calls).toHaveLength(1));
+    expect(sent.calls[0]).toEqual({
+      path: '/api/v1/admin/inspections/visit-1',
+      method: 'PATCH',
+      body: { startTime: '13:00', endTime: '14:30' },
+    });
+  });
+
+  it('opens with the hours the visit has, and sends Anytime when they are taken off', async () => {
+    // 9:00 to 10:30 a.m. in Texas (CST).
+    const popup = open(row({ here: { startAt: '2026-12-21T15:00:00.000Z', endAt: '2026-12-21T16:30:00.000Z', technician: 'Ada Lane' } }));
+    fireEvent.click(within(popup).getByRole('button', { name: 'Edit' }));
+    const window = await screen.findByRole('dialog', { name: 'Edit visit' });
+    expect(within(window).getByLabelText('Start time')).toHaveValue('09:00');
+    expect(within(window).getByLabelText('End time')).toHaveValue('10:30');
+    fireEvent.click(within(window).getByRole('checkbox', { name: 'Anytime' }));
+    fireEvent.click(within(window).getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(sent.calls).toHaveLength(1));
+    expect(sent.calls[0]!.body).toEqual({ anytime: true });
+  });
+
+  it('refuses an end time that is not after the start, and sends nothing', async () => {
+    const popup = open(row());
+    fireEvent.click(within(popup).getByRole('button', { name: 'Edit' }));
+    const window = await screen.findByRole('dialog', { name: 'Edit visit' });
+    fireEvent.click(within(window).getByRole('checkbox', { name: 'Anytime' }));
+    fireEvent.change(within(window).getByLabelText('End time'), { target: { value: '08:00' } });
+    fireEvent.click(within(window).getByRole('button', { name: 'Save' }));
+
+    expect(await within(window).findByRole('alert')).toHaveTextContent('The end time has to be after the start time.');
+    expect(sent.calls).toEqual([]);
+  });
+
+  it('takes the technician off from Edit only when Save is pressed', async () => {
+    const popup = open(row());
+    fireEvent.click(within(popup).getByRole('button', { name: 'Edit' }));
+    const window = await screen.findByRole('dialog', { name: 'Edit visit' });
+    fireEvent.click(within(window).getByRole('button', { name: 'Remove Ada Lane' }));
+    expect(sent.calls).toEqual([]);
+    fireEvent.click(within(window).getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(sent.calls).toHaveLength(1));
+    expect(sent.calls[0]).toMatchObject({ path: '/api/v1/admin/inspections/visit-1/unassign', method: 'POST' });
+  });
+
+  it('asks before Delete, and cancels the visit here', async () => {
+    const popup = open(row());
+    fireEvent.click(within(popup).getByRole('button', { name: 'Edit' }));
+    const window = await screen.findByRole('dialog', { name: 'Edit visit' });
+    fireEvent.click(within(window).getByRole('button', { name: 'Delete' }));
+    expect(sent.calls).toEqual([]);
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete the visit' }));
+
+    await waitFor(() => expect(sent.calls).toHaveLength(1));
+    expect(sent.calls[0]).toEqual({
+      path: '/api/v1/admin/inspections/visit-1',
+      method: 'PATCH',
+      body: { status: 'CANCELLED', cancellationReason: 'Deleted on the Schedule' },
+    });
+  });
+
+  // The office, 2026-12-21, shown Details going to the inspection's page: "it should be like this", of Jobber's Visit details.
+  it("opens Visit details from Details, laid out as Jobber's, and leaves the Schedule where it is", async () => {
+    const popup = open(row());
+    fireEvent.click(within(popup).getByRole('button', { name: 'Details' }));
+    const window = await screen.findByRole('dialog', { name: 'Visit details' });
+    expect(within(window).getByText('12 Sample St, Houston, TX 77002')).toBeInTheDocument();
+    expect(within(window).getByText(/Anytime/)).toBeInTheDocument();
+    expect(within(window).getByRole('link', { name: 'Directions' })).toHaveAttribute('href', expect.stringContaining('google.com/maps/dir'));
+    expect(within(window).getByRole('button', { name: 'Mark Complete' })).toBeEnabled();
+    expect(within(window).getByRole('button', { name: /More Actions/ })).toBeInTheDocument();
+    for (const tab of ['Info', 'Client', 'Notes', 'Checklists']) expect(within(window).getByRole('tab', { name: tab })).toBeInTheDocument();
+    expect(within(window).getByText('Water is not getting hot')).toBeInTheDocument();
+    expect(within(window).getByText('Ada Lane')).toBeInTheDocument();
+    expect(sent.calls).toEqual([]);
+  });
+
+  it('asks before Mark Complete in Visit details closes the visit', async () => {
+    const popup = open(row());
+    fireEvent.click(within(popup).getByRole('button', { name: 'Details' }));
+    const window = await screen.findByRole('dialog', { name: 'Visit details' });
+    fireEvent.click(within(window).getByRole('button', { name: 'Mark Complete' }));
+    expect(sent.calls).toEqual([]);
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark completed' }));
+
+    await waitFor(() => expect(sent.calls).toHaveLength(1));
+    expect(sent.calls[0]).toMatchObject({ path: '/api/v1/admin/inspections/visit-1/complete', method: 'POST' });
   });
 });

@@ -71,6 +71,7 @@ export class JobberDayService {
           status: true,
           inspectionType: true,
           scheduledStartAt: true,
+          scheduledEndAt: true,
           jobberVisitId: true,
           source: true,
           // A walk whose visit went to its reservice (`bookReservice` in the
@@ -194,6 +195,7 @@ export class JobberDayService {
         status: row.status,
         inspectionType: row.inspectionType,
         scheduledStartAt: row.scheduledStartAt,
+        scheduledEndAt: row.scheduledEndAt,
         jobberVisitId: visitOf(row),
         walkedAgain: Boolean(row.parentInspectionId || row.followUpInspections.length),
         property:

@@ -3724,6 +3724,35 @@ export class AdminService {
         'SCHEDULED_IN_JOBBER',
         'This visit is scheduled in Jobber. Change its date in Jobber and it will update here.',
       );
+    /**
+     * The hours of a visit only this app has (the office, 2026-12-21, shown its
+     * Edit visit with a day and nothing else: "if we remove jobber it should be
+     * the same as jobber ui"). Jobber's Edit visit has a start and an end time
+     * or Anytime; a visit here had the columns and no way to set them.
+     */
+    const setsHours = Boolean(input.anytime || input.startTime || input.endTime);
+    if (setsHours && existing.jobberVisitId)
+      throw new ApplicationError(
+        409,
+        'HOURS_IN_JOBBER',
+        'This visit is booked in Jobber. Change its hours from Edit visit on the Schedule, which sends them to Jobber.',
+      );
+    if (setsHours && !input.anytime && !(input.startTime && input.endTime))
+      throw new ApplicationError(422, 'VISIT_HOURS_INCOMPLETE', 'Give both a start time and an end time, or tick Anytime.');
+    if (setsHours && !input.anytime && input.endTime! <= input.startTime!)
+      throw new ApplicationError(422, 'VISIT_HOURS_BACKWARDS', 'The end time has to be after the start time.');
+    const hoursDay = newDay ?? existing.scheduledAt.toISOString().slice(0, 10);
+    const hours = !setsHours
+      ? // Hours it already has go with it to a new day, whoever holds the visit.
+        movesDay && newDay
+        ? movedWindow(existing, newDay)
+        : {}
+      : input.anytime
+        ? { scheduledStartAt: null, scheduledEndAt: null }
+        : {
+            scheduledStartAt: businessInstant(hoursDay, `${input.startTime}:00`),
+            scheduledEndAt: businessInstant(hoursDay, `${input.endTime}:00`),
+          };
     /** The technician whose assignment a cancel ended, to be told after the commit. */
     let cancelledFor: string | null = null;
     const updated = await this.prisma.$transaction(async (tx) => {
@@ -3759,8 +3788,8 @@ export class AdminService {
         where: { id },
         data: {
           scheduledAt,
-          // A visit Jobber had at a clock time keeps that time on its new day.
-          ...(movesJobberVisit && newDay ? movedWindow(existing, newDay) : {}),
+          // A visit at a clock time keeps that time on its new day, unless new hours came with it.
+          ...hours,
           priority: input.priority,
           internalNotes: input.internalNotes,
           /**

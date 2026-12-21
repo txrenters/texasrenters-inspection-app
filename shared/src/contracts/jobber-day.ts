@@ -197,6 +197,8 @@ export interface JobberDayHereExtras {
   details?: string | null;
   /** The property's whole address, as the popup's Location. */
   address?: string | null;
+  /** ISO instant its hours end, with `startAt`: what Edit visit opens with. Null for Anytime. */
+  endAt?: string | null;
 }
 
 export interface JobberVisitExtras {

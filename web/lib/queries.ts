@@ -450,9 +450,20 @@ export function useAssignSuggestedWorkOrder() {
 export function useWorkOrderCardDrop() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: async ({ inspectionId, technicianId, date }: { inspectionId: string; technicianId?: string; date?: string }) => {
+    mutationFn: async ({
+      inspectionId,
+      technicianId,
+      date,
+      unassigned,
+    }: {
+      inspectionId: string;
+      technicianId?: string;
+      date?: string;
+      /** Nobody is on it: it is assigned, where one somebody is on is reassigned. */
+      unassigned?: boolean;
+    }) => {
       if (technicianId)
-        await api(`/api/v1/admin/inspections/${inspectionId}/reassign`, {
+        await api(`/api/v1/admin/inspections/${inspectionId}/${unassigned ? 'assign' : 'reassign'}`, {
           method: 'POST',
           body: JSON.stringify({ technicianId, reason: 'Dragged on the Schedule', idempotencyKey: crypto.randomUUID() }),
         });

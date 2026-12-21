@@ -21,7 +21,8 @@ import { cn } from '@/lib/utils';
 import { JobberVisitPopup, VisitWindows, useDragged, type VisitWindow } from './jobber-visit-popup';
 import { PersonDisc } from './person-disc';
 import { POPUP_EDGE_PX, SCROLLED_AWAY, popupSide, useScrolledAway } from './popup-placement';
-import { AppVisitEditDialog, AppVisitPopup } from './app-visit-popup';
+import { AppVisitPopup } from './app-visit-popup';
+import { AppVisitWindows, type AppVisitWindow } from './app-visit-windows';
 import { ScheduleItemPopup } from './schedule-item-popup';
 import { EMERGENCY_CARD } from './work-order-tag';
 
@@ -114,7 +115,9 @@ export function CalendarVisit({
   const [windows, setWindows] = useState(false);
   // A visit only this app has: the same popup as Jobber's, from this app's own record of it (2026-12-21).
   const own = !row.jobber && !item && Boolean(row.inspectionId);
-  const [editing, setEditing] = useState(false);
+  // Its Visit details or Edit visit, drawn only once one has been asked for.
+  const [ownShown, setOwnShown] = useState<AppVisitWindow | null>(null);
+  const [ownWindows, setOwnWindows] = useState(false);
   // The map beside the calendar marks the property of the card the pointer is on, as Jobber's does (2026-12-01).
   const hover = useHoverStore();
   const hoverKey = `${row.key}|${date}`;
@@ -326,9 +329,15 @@ export function CalendarVisit({
               ) : null
             }
             onClose={() => setOpen(false)}
+            onDetails={() => {
+              setOpen(false);
+              setOwnWindows(true);
+              setOwnShown('details');
+            }}
             onEdit={() => {
               setOpen(false);
-              setEditing(true);
+              setOwnWindows(true);
+              setOwnShown('edit');
             }}
             onHandle={dragged.onPointerDown}
             kinds={row.job ? row.job.kinds.map((kind) => typeTitle(kind)).join(', ') : typeTitle(row.inspectionType)}
@@ -414,16 +423,18 @@ export function CalendarVisit({
           shown={shown}
         />
       ) : null}
-      {own ? (
-        <AppVisitEditDialog
+      {own && ownWindows ? (
+        <AppVisitWindows
           date={date}
+          done={done}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
             card.current?.focus();
           }}
-          onOpenChange={setEditing}
-          open={editing}
+          onShown={setOwnShown}
+          person={person}
           row={row}
+          shown={ownShown}
         />
       ) : null}
     </>
