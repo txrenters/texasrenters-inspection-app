@@ -35,6 +35,19 @@ const LOGO_HEIGHT = 17;
 const CLEAR_SPACE = 10;
 const CLEAR_SPACE_BOTTOM = 5;
 
+/**
+ * Whose logo goes on the map: the one whose tiles are under it.
+ *
+ * The server chooses the provider and says so only in the attribution line it
+ * sends ("© Mapbox © OpenStreetMap", "Map data ©2026 Google"), so the line is
+ * what this reads. Mapbox's terms ask for its wordmark on its maps as Google's
+ * do for theirs, and "Google" over Mapbox's tiles would be a claim that is not
+ * true. No line at all is a server from before there was a choice: Google.
+ */
+export function mapProviderWordmark(text: string | null): string {
+  return text && /mapbox/i.test(text) ? 'mapbox' : 'Google';
+}
+
 export function MapAttribution({ text }: { text: string | null }) {
   return (
     <View pointerEvents="none" style={styles.container}>
@@ -46,7 +59,7 @@ export function MapAttribution({ text }: { text: string | null }) {
       */}
       <View style={styles.logo}>
         <Text allowFontScaling={false} style={styles.wordmark}>
-          Google
+          {mapProviderWordmark(text)}
         </Text>
       </View>
 

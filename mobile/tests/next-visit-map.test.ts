@@ -1,4 +1,5 @@
 import type { Inspection } from '../src/domain/models';
+import { mapProviderWordmark } from '../src/navigation/map/MapAttribution';
 import { tilesForViewport } from '../src/navigation/map/tile-math';
 import type { DayRouteStop } from '../src/repositories/contracts';
 import {
@@ -108,6 +109,14 @@ describe('which card a swipe came to rest on', () => {
     expect(settledCard(99_999, INTERVAL, 5)).toBe(4);
     expect(settledCard(332, INTERVAL, 0)).toBe(0);
     expect(settledCard(Number.NaN, INTERVAL, 5)).toBe(0);
+  });
+});
+
+describe('whose name is on the map', () => {
+  it('is the provider whose tiles are under it, read from the line the server sends', () => {
+    expect(mapProviderWordmark('© Mapbox © OpenStreetMap')).toBe('mapbox');
+    expect(mapProviderWordmark('Map data ©2026 Google')).toBe('Google');
+    expect(mapProviderWordmark(null)).toBe('Google');
   });
 });
 
