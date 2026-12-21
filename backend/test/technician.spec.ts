@@ -142,6 +142,7 @@ describe('technician mobile data boundary', () => {
       workOrderImport: {
         findFirst: jest.fn().mockResolvedValue({ workOrderNumber: 45050, payload: { work_order: { description: ' The tap drips. ' } } }),
       },
+      visitClockEvent: { findMany: jest.fn().mockResolvedValue([]) },
     };
     const service = new TechnicianService(prisma as never, {} as never, {} as never, mediaProcessingDouble());
     const workOrderOf = (record: object) =>
@@ -152,6 +153,7 @@ describe('technician mobile data boundary', () => {
 
     await expect(workOrderOf({ id: 'inspection-1', inspectionType: 'MAINTENANCE' })).resolves.toEqual({
       workOrder: { number: 45050, description: 'The tap drips.' },
+      pauses: [],
     });
     expect(prisma.workOrderImport.findFirst).toHaveBeenCalledTimes(1);
     expect(prisma.workOrderImport.findFirst.mock.calls[0][0].where).toEqual({
@@ -164,7 +166,7 @@ describe('technician mobile data boundary', () => {
     expect(prisma.workOrderImport.findFirst).toHaveBeenCalledTimes(1);
 
     prisma.workOrderImport.findFirst.mockResolvedValueOnce(null);
-    await expect(workOrderOf({ id: 'inspection-3', inspectionType: 'PEST_CONTROL' })).resolves.toEqual({ workOrder: null });
+    await expect(workOrderOf({ id: 'inspection-3', inspectionType: 'PEST_CONTROL' })).resolves.toEqual({ workOrder: null, pauses: [] });
   });
 
   it('returns an empty first-time workspace and scopes inspection reads to current assignments', async () => {

@@ -491,6 +491,7 @@ model Organization {
   scheduleJobberJobs   ScheduleJobberJob[]
   scheduleJobberRequests ScheduleJobberRequest[]
   jobberClientCreations JobberClientCreation[]
+  visitClockEvents VisitClockEvent[]
   jobberOutboundTasks  JobberOutboundTask[]
   workOrderImports     WorkOrderImport[]
   workOrderTriages     WorkOrderTriage[]
@@ -1461,6 +1462,7 @@ model Inspection {
   workOrderImports           WorkOrderImport[]
   workOrderTriage            WorkOrderTriage?
   workOrderDoneReading       WorkOrderDoneReading?
+  visitClockEvents           VisitClockEvent[]
   /// The Jobber visit this inspection was created from, and the job it belongs
   /// to. Null for anything booked here.
   jobberVisitId              String?
@@ -7604,6 +7606,31 @@ model JobberClientCreation {
 
   @@unique([organizationId, propertywareBuildingId])
   @@index([organizationId, createdAt])
+}
+
+/// A work order's visit clock, as the technician pressed it (the office, 2026-12-21: "can we add
+/// pause in time?", "can we able to fetch the data of the tech once they start start timing?").
+/// One row a press, with the server's time and, where the phone had one to give, where the
+/// technician was. Working time is the visit's start to its end less each PAUSE to the RESUME
+/// after it: see `visit-clock.ts`. Nothing is edited or deleted here but with its inspection.
+model VisitClockEvent {
+  id             String       @id @default(uuid()) @db.Uuid
+  organizationId String       @db.Uuid
+  inspectionId   String       @db.Uuid
+  technicianId   String       @db.Uuid
+  /// START, PAUSE, RESUME or COMPLETE; held to those by a CHECK in the migration.
+  kind           String
+  /// The server's clock, never the phone's.
+  at             DateTime
+  latitude       Decimal?     @db.Decimal(9, 6)
+  longitude      Decimal?     @db.Decimal(9, 6)
+  accuracyMeters Int?
+  createdAt      DateTime     @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  inspection     Inspection   @relation(fields: [inspectionId], references: [id], onDelete: Cascade)
+
+  @@index([inspectionId, at])
+  @@index([organizationId, at])
 }
 
 /// How much this deployment has asked Mapbox for in one calendar month (the office, 2026-12-18:

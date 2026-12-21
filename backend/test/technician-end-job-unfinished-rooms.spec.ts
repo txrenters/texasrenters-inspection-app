@@ -59,9 +59,9 @@ const moveOut = {
   areas: [],
 };
 
-function build(unfinished: string[]) {
+function build(unfinished: string[], job: object = moveOut) {
   const prisma = {
-    inspection: { findFirst: jest.fn().mockResolvedValue(moveOut), update: jest.fn() },
+    inspection: { findFirst: jest.fn().mockResolvedValue(job), update: jest.fn() },
     inspectionArea: {
       count: jest.fn().mockResolvedValue(unfinished.length),
       findMany: jest
@@ -75,6 +75,19 @@ function build(unfinished: string[]) {
 }
 
 describe('End job with rooms not finished on the server', () => {
+  // The office, 2026-12-21, with Complete Visit refused on a maintenance visit made in this app.
+  it("does not ask a work order for the property's rooms: they are not counted, and it goes on to submit", async () => {
+    for (const inspectionType of [InspectionType.MAINTENANCE, InspectionType.PEST_CONTROL]) {
+      const { service, prisma } = build(['Living Room', 'Kitchen'], { ...moveOut, inspectionType });
+      // The double's transaction answers nothing, so what follows the room rule fails on it: not a refusal for rooms.
+      const outcome = await service.completeInspection(technician, 'job-1').catch((error: unknown) => error);
+      expect(outcome).not.toMatchObject({ code: 'REQUIRED_ROOMS_INCOMPLETE' });
+      expect(prisma.inspectionArea.count).not.toHaveBeenCalled();
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    }
+  });
+
+
   it('names the rooms and says their videos may still be sending, and submits nothing', async () => {
     const { service, prisma } = build(['Bathroom 2', 'Bathroom 1', 'Bedroom 1']);
 

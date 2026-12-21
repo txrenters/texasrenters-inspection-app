@@ -8,6 +8,7 @@ import {
   Delete,
   Get,
   Header,
+  HttpCode,
   Param,
   Patch,
   Post,
@@ -47,6 +48,7 @@ import {
   TechnicianCompleteInspectionDto,
   TechnicianStartInspectionDto,
   TechnicianCouldNotAccessDto,
+  TechnicianVisitClockDto,
   TechnicianRescheduleRequestDto,
   TechnicianReplaceEvidenceDto,
   TechnicianCreateAreaDto,
@@ -431,6 +433,16 @@ export class TechnicianController {
     if (!(REPORTABLE_VISIT_SERVICES as readonly string[]).includes(service))
       throw new ApplicationError(404, 'SERVICE_NOT_FOUND', 'There is no such service on a job.');
     return this.service.serviceArea(request.user, id, service as ReportableVisitService);
+  }
+  /** Pause, Resume and the place of a start or an end, on a work order's visit (2026-12-21). */
+  @Post('inspections/:inspectionId/clock')
+  @HttpCode(200)
+  visitClock(
+    @Req() request: AuthenticatedRequest,
+    @Param('inspectionId') id: string,
+    @Body() body: TechnicianVisitClockDto,
+  ) {
+    return this.service.visitClock(request.user, id, body);
   }
   /** Nobody let the technician in: the office books the whole visit again. */
   @Post('inspections/:inspectionId/no-access') couldNotAccess(

@@ -454,6 +454,17 @@ export class RemoveMobilePushDeviceDto {
  * device applies before queueing so it never spends signal on a fix the server
  * will refuse. This layer only makes sure the numbers are numbers.
  */
+/**
+ * A press on a work order's visit clock (2026-12-21). The time is the server's;
+ * the place is the phone's last fix when it has one, and is left out otherwise.
+ */
+export class TechnicianVisitClockDto {
+  @IsIn(['START', 'PAUSE', 'RESUME', 'COMPLETE']) kind!: 'START' | 'PAUSE' | 'RESUME' | 'COMPLETE';
+  @IsOptional() @Type(() => Number) @IsNumber() @Min(-90) @Max(90) latitude?: number;
+  @IsOptional() @Type(() => Number) @IsNumber() @Min(-180) @Max(180) longitude?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(0) @Max(100000) accuracyMeters?: number;
+}
+
 export class TechnicianLocationFixDto {
   /**
    * The handset's id for this fix. Bounded, because it is used as a uniqueness
