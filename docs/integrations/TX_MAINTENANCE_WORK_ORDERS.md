@@ -21,7 +21,7 @@ Filed inside the request: the sender gets a definitive answer.
 
 | Status | Body | What the sender does |
 | --- | --- | --- |
-| 201 | `{ "id": "<Inspection id or null>", "importId": "<WorkOrderImport id>", "outcome": "created" \| "updated" \| "cancelled" \| "unchanged" \| "ignored_closed" }` | Marks the work order sent. |
+| 201 | `{ "id": "<Inspection id or null>", "importId": "<WorkOrderImport id>", "outcome": "created" \| "updated" \| "cancelled" \| "unchanged" \| "ignored_closed" \| "ignored_withdrawn" }` | Marks the work order sent. |
 | 422 `WORK_ORDER_INVALID` | `details` names the fields | Fixes its payload; a contract change on both sides. |
 | 422 `WORK_ORDER_PROPERTY_UNKNOWN` | | Shows staff the message: the Propertyware building is not synced here (or is inactive). |
 | 422 `WORK_ORDER_OUTSIDE_PROPERTY` | | A Crystal Creek Air job at a home that is not a Propertyware property. Nothing here can schedule it yet. |
@@ -102,6 +102,19 @@ side reads it. Renaming or removing one is a contract change on both sides.
 | `occupied` | Someone lives there. `false` for turnovers, re-keys and homes with no lease on file. |
 | `tenants[].phone` | E.164. Context for the visit, kept in its notes the way a Jobber visit's Details carry a tenant's number — never on a shared report. |
 | `vendors[].in_house` | Which vendor made it qualify. An outside vendor can be on the same job. |
+
+`withdrawn` (optional, 2026-12-21) is `true` on the one send the maintenance
+app makes when none of the in-house crews is on a work order it had handed
+over: staff gave it to an outside vendor. It cancels a visit that is still
+`SCHEDULED`, with who has the work now as the reason (audited as
+`WORK_ORDER_CANCELLED` with `withdrawn: true`), and leaves a started one
+alone, as a closed work order does. A work order never seen here is answered
+`ignored_withdrawn`. Putting one of our crews back sends it again without the
+flag, and the cancelled visit is scheduled again.
+
+Besides the moment something changes, the maintenance app compares every open
+work order it has handed over with what it last sent, every 30 minutes, and
+sends the ones that differ. Closed work orders are left out.
 
 Three optional fields arrived with the sender's approval filter (2026-11-19).
 `work_order.cost_estimate` is the estimate the filter judged. `notes` is the

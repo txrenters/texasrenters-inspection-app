@@ -26,7 +26,8 @@ import { WorkOrderTriageService } from './work-order-triage.service';
  * `WorkOrderImport` first (the way the Jobber sync stages visits, so a refusal
  * has somewhere to be recorded), then files it: a new key becomes a visit for
  * the crew to be scheduled on, a known key updates the visit it already made,
- * and a work order closed in Propertyware cancels a visit nobody has started.
+ * and a work order closed in Propertyware, or given to an outside vendor,
+ * cancels a visit nobody has started.
  *
  * Filed inside the request rather than from a worker, so the maintenance app
  * gets a definitive answer: 201 with the visit's id, or a 4xx with a stable
@@ -37,7 +38,7 @@ import { WorkOrderTriageService } from './work-order-triage.service';
  * visit carries that job's id so whoever books the technician can book on it.
  */
 export type WorkOrderIntakeOutcome =
-  'created' | 'updated' | 'cancelled' | 'unchanged' | 'ignored_closed';
+  'created' | 'updated' | 'cancelled' | 'unchanged' | 'ignored_closed' | 'ignored_withdrawn';
 
 
 @Injectable()
@@ -125,7 +126,7 @@ export class WorkOrderIntakeService {
       // Whether its notes or messages say the work was done (2026-12-10). Also on
       // a send that changed nothing on the visit: a new message changes only the
       // summary. Read again only when the notes or the summary changed.
-      if (filed.inspectionId && filed.outcome !== 'cancelled' && filed.outcome !== 'ignored_closed')
+      if (filed.inspectionId && filed.outcome !== 'cancelled' && !handoff.withdrawn)
         this.doneReader?.runInBackground(user, filed.inspectionId, handoff);
       return { id: filed.inspectionId, importId: staged.id, outcome: filed.outcome };
     } catch (error) {
@@ -167,6 +168,8 @@ export class WorkOrderIntakeService {
 
     // Already closed before anyone here saw it: nothing to schedule.
     if (closed) return { inspectionId: null, outcome: 'ignored_closed' };
+    // Never seen here, and none of our crews is on it: not ours to schedule.
+    if (handoff.withdrawn) return { inspectionId: null, outcome: 'ignored_withdrawn' };
 
     try {
       return await this.create(user, handoff);
@@ -201,7 +204,14 @@ export class WorkOrderIntakeService {
   ): Promise<{ inspectionId: string; outcome: WorkOrderIntakeOutcome }> {
     const organizationId = user.organizationId;
 
-    if (isClosed(handoff.work_order.status)) {
+    /**
+     * Closed, or given to an outside vendor since it was handed over (the
+     * office, 2026-12-21, with work order 44843 on RA Property Solutions and
+     * still among the AI suggestions: "this one is rap why it shows to
+     * inspection app?"). Either way there is no visit for our crews to make.
+     */
+    const closed = isClosed(handoff.work_order.status);
+    if (closed || handoff.withdrawn) {
       if (existing.status !== InspectionStatus.SCHEDULED)
         return { inspectionId: existing.id, outcome: 'unchanged' };
       const cancelled = await this.prisma.$transaction(async (tx) => {
@@ -212,7 +222,9 @@ export class WorkOrderIntakeService {
           data: {
             status: InspectionStatus.CANCELLED,
             cancelledAt: new Date(),
-            cancellationReason: `Work order ${handoff.work_order.status?.toLowerCase() ?? 'closed'} in the maintenance app`,
+            cancellationReason: closed
+              ? `Work order ${handoff.work_order.status?.toLowerCase() ?? 'closed'} in the maintenance app`
+              : withdrawnReason(handoff),
           },
         });
         if (count === 0) return false;
@@ -226,6 +238,7 @@ export class WorkOrderIntakeService {
             metadata: {
               workOrderKey: handoff.idempotency_key,
               workOrderStatus: handoff.work_order.status,
+              ...(closed ? {} : { withdrawn: true, vendors: vendorNames(handoff) }),
             },
           },
         });
@@ -234,8 +247,9 @@ export class WorkOrderIntakeService {
       return { inspectionId: existing.id, outcome: cancelled ? 'cancelled' : 'unchanged' };
     }
 
-    // A work order closed and then opened again: its visit was cancelled, and
-    // is scheduled again rather than left cancelled behind an "updated".
+    // A work order closed and then opened again, or given back to one of our
+    // crews: its visit was cancelled, and is scheduled again rather than left
+    // cancelled behind an "updated".
     const reopened = existing.status === InspectionStatus.CANCELLED;
     await this.prisma.$transaction(async (tx) => {
       await tx.inspection.update({
@@ -384,6 +398,18 @@ export class WorkOrderIntakeService {
 }
 
 export { isClosed };
+
+function vendorNames(handoff: WorkOrderHandoff): string[] {
+  return handoff.vendors.flatMap((vendor) => (vendor.name?.trim() ? [vendor.name.trim()] : []));
+}
+
+/** Why the visit was cancelled, in words the Work orders list shows: who has the work now. */
+export function withdrawnReason(handoff: WorkOrderHandoff): string {
+  const names = vendorNames(handoff).slice(0, 3).join(', ');
+  return names
+    ? `Given to ${names} in the maintenance app; none of our crews is on it`
+    : 'None of our crews is on the work order in the maintenance app any more';
+}
 
 /** The work order's unique key refused a second visit: Postgres P2002, as Prisma or `insertInspection` report it. */
 function isDuplicateKey(error: unknown): boolean {

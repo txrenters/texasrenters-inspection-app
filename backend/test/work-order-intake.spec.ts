@@ -294,6 +294,64 @@ describe('receiving a work order from the maintenance app', () => {
     expect(raced.tx.auditLog.create).not.toHaveBeenCalled();
   });
 
+  it('cancels a scheduled visit when none of our crews is on the work order any more, naming who has it now', async () => {
+    const outside = {
+      withdrawn: true,
+      vendors: [{ propertyware_id: '222', name: 'Outside Repairs LLC', in_house: false }],
+    };
+    const scheduled = build({ existing: { id: 'visit-9', status: InspectionStatus.SCHEDULED } });
+
+    const answer = await scheduled.service.receive(machine, envelope({}, outside));
+
+    expect(answer).toEqual({ id: 'visit-9', importId: 'import-1', outcome: 'cancelled' });
+    expect(scheduled.tx.inspection.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'visit-9', status: InspectionStatus.SCHEDULED },
+        data: expect.objectContaining({
+          status: InspectionStatus.CANCELLED,
+          cancellationReason:
+            'Given to Outside Repairs LLC in the maintenance app; none of our crews is on it',
+        }),
+      }),
+    );
+    expect(scheduled.tx.auditLog.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          action: 'WORK_ORDER_CANCELLED',
+          metadata: expect.objectContaining({ withdrawn: true, vendors: ['Outside Repairs LLC'] }),
+        }),
+      }),
+    );
+    expect(scheduled.tx.inspection.update).not.toHaveBeenCalled();
+
+    // A visit a technician has started is theirs to finish.
+    const started = build({ existing: { id: 'visit-9', status: InspectionStatus.IN_PROGRESS } });
+    const left = await started.service.receive(machine, envelope({}, outside));
+    expect(left.outcome).toBe('unchanged');
+    expect(started.tx.inspection.updateMany).not.toHaveBeenCalled();
+
+    // Never seen here, and not ours: nothing to file.
+    const fresh = build();
+    const ignored = await fresh.service.receive(machine, envelope({}, outside));
+    expect(ignored).toEqual({ id: null, importId: 'import-1', outcome: 'ignored_withdrawn' });
+    expect(fresh.tx.inspection.create).not.toHaveBeenCalled();
+  });
+
+  it('schedules a withdrawn visit again when one of our crews is put back on the work order', async () => {
+    const { service, tx } = build({
+      existing: { id: 'visit-9', status: InspectionStatus.CANCELLED },
+    });
+
+    const answer = await service.receive(machine, envelope({}, { withdrawn: false }));
+
+    expect(answer.outcome).toBe('updated');
+    expect(tx.inspection.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: InspectionStatus.SCHEDULED, cancelledAt: null }),
+      }),
+    );
+  });
+
   it('schedules a cancelled visit again when its work order comes back open', async () => {
     const { service, tx } = build({
       existing: { id: 'visit-9', status: InspectionStatus.CANCELLED },
