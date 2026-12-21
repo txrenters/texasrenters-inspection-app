@@ -2709,7 +2709,7 @@ export class JobberSyncWorker {
   ): Promise<boolean> {
     const visit = decision.kind === 'NONE' ? null : decision.visit;
     let changed = await this.linkWorkOrderVisit(organizationId, order, visit?.id ?? null, ofJob);
-    if (!visit) return changed;
+    if (!visit) return (await this.releaseWorkOrder(organizationId, order)) || changed;
 
     const jobNumber = visitJobNumber(visit);
     if (jobNumber && jobNumber !== order.jobberJobNumber)
@@ -2780,6 +2780,64 @@ export class JobberSyncWorker {
       });
     });
     return true;
+  }
+
+  /**
+   * A work order with nothing on a day in Jobber gives back the technician
+   * Jobber's visit gave it (the office, 2026-12-21, shown #45013 on Moses's day
+   * here, Unscheduled in Jobber and with no service schedule in the
+   * maintenance app: "why on jobber it says unsched yet on inspection app it
+   * says scheduled?").
+   *
+   * It kept its last day and technician (2026-12-04), so a job the office took
+   * off its day in Jobber -- that one with the note "DO NOT SCHEDULE! OWNER
+   * DOES NOT WANT ANYONE TO DO REPAIRS" -- stayed on the technician's day and
+   * the map for as long as it was open. With nobody on it, it is what it was
+   * before the visit had a day: waiting, in Unscheduled.
+   *
+   * Only what the sync itself gave: a person the office put on it here is
+   * theirs to take off, and that choice is owed to Jobber, not undone by it
+   * (`owed` above skips those before this is reached). Never under a
+   * technician who has started. Every run, not only the one that sees the
+   * visit leave, so the work orders already left on a day are released too.
+   */
+  private async releaseWorkOrder(
+    organizationId: string,
+    order: { id: string; status: InspectionStatus; startedAt: Date | null; jobberJobId: string | null },
+  ): Promise<boolean> {
+    if (order.startedAt || !UPCOMING_INSPECTION_STATUSES.includes(order.status)) return false;
+    const current = await this.prisma.inspectionAssignment.findFirst({
+      where: { inspectionId: order.id, isCurrent: true },
+      select: { id: true, technicianId: true, assignedById: true, reason: true },
+    });
+    if (!current || current.assignedById || !current.reason?.startsWith('Assigned in Jobber')) return false;
+    return this.prisma.$transaction(async (tx) => {
+      // The guard re-asserted: one a technician started since the read keeps them.
+      const { count } = await tx.inspectionAssignment.updateMany({
+        where: {
+          id: current.id,
+          isCurrent: true,
+          inspection: { organizationId, startedAt: null, status: { in: UPCOMING_INSPECTION_STATUSES } },
+        },
+        data: {
+          isCurrent: false,
+          status: 'UNASSIGNED',
+          endedAt: new Date(),
+          reason: 'Jobber no longer has the visit on a day.',
+        },
+      });
+      if (!count) return false;
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          action: 'WORK_ORDER_UNASSIGNED_NO_JOBBER_DAY',
+          entityType: 'Inspection',
+          entityId: order.id,
+          metadata: { jobberJobId: order.jobberJobId, technicianId: current.technicianId },
+        },
+      });
+      return true;
+    });
   }
 
   /** A work order nobody has started, moved to its visit's day and hours. */
