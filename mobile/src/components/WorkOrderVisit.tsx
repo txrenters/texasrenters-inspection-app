@@ -31,6 +31,7 @@ import { registerIcons } from '@/src/lib/icons';
 import { lastPlace } from '@/src/location/last-place';
 import { onLocationTimerChange } from '@/src/location/location-timer';
 import { repositories } from '@/src/repositories';
+import { ApiConnectionError } from '@/src/storage/offline-record-cache';
 import { useThemeColors } from '@/src/lib/theme-colors';
 import { INSPECTION_STATUS_TONE_CLASS, inspectionStatusPresentation } from '@/src/utils/inspection-status';
 import { formatTimer, formatWorked } from '@/src/utils/job-clock';
@@ -172,7 +173,11 @@ export function WorkOrderVisit({
       else
         Alert.alert(
           paused ? 'The visit did not resume' : 'The visit did not pause',
-          'It needs a connection, so the time is the right one. Check the signal and press again.',
+          // Only a failure to reach the server is the connection's (2026-12-21: told to check the
+          // signal on working wifi, when the server had not been given the pause yet).
+          failure instanceof ApiConnectionError
+            ? 'It needs a connection, so the time is the right one. Check the signal and press again.'
+            : 'The server did not take it. Nothing was changed; try again in a few minutes, and tell the office if it keeps happening.',
         );
     } finally {
       setClockBusy(false);
