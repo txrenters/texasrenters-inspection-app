@@ -3741,7 +3741,8 @@ export class AdminService {
       throw new ApplicationError(422, 'VISIT_HOURS_INCOMPLETE', 'Give both a start time and an end time, or tick Anytime.');
     if (setsHours && !input.anytime && input.endTime! <= input.startTime!)
       throw new ApplicationError(422, 'VISIT_HOURS_BACKWARDS', 'The end time has to be after the start time.');
-    const hoursDay = newDay ?? existing.scheduledAt.toISOString().slice(0, 10);
+    // The day the hours are on: read only when hours are being set.
+    const hoursDay = () => newDay ?? existing.scheduledAt.toISOString().slice(0, 10);
     const hours = !setsHours
       ? // Hours it already has go with it to a new day, whoever holds the visit.
         movesDay && newDay
@@ -3750,8 +3751,8 @@ export class AdminService {
       : input.anytime
         ? { scheduledStartAt: null, scheduledEndAt: null }
         : {
-            scheduledStartAt: businessInstant(hoursDay, `${input.startTime}:00`),
-            scheduledEndAt: businessInstant(hoursDay, `${input.endTime}:00`),
+            scheduledStartAt: businessInstant(hoursDay(), `${input.startTime}:00`),
+            scheduledEndAt: businessInstant(hoursDay(), `${input.endTime}:00`),
           };
     /** The technician whose assignment a cancel ended, to be told after the commit. */
     let cancelledFor: string | null = null;
