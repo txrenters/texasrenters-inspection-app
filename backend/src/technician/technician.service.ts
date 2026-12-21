@@ -1447,7 +1447,17 @@ export class TechnicianService {
         notIn: [InspectionAreaCompletionStatus.COMPLETED, InspectionAreaCompletionStatus.SKIPPED],
       },
     };
-    const incomplete = await this.prisma.inspectionArea.count({ where: unfinished });
+    /*
+     * A work order has no rooms to finish (the office, 2026-12-21, shown
+     * Complete Visit refused on a maintenance visit with "Living Room, Kitchen
+     * ... are not finished on the server yet"). A repair walks no rooms and
+     * films nothing, so the property's rooms -- attached when the visit was
+     * made in this app rather than handed over -- are never a reason to
+     * refuse it.
+     */
+    const incomplete = inspectionIsWorkOrder(inspection.inspectionType)
+      ? 0
+      : await this.prisma.inspectionArea.count({ where: unfinished });
     if (incomplete > 0) {
       // Named, and with the likeliest reason: on 2026-10-12 Moses pressed End
       // job on a move-out whose last three videos were still sending from his
