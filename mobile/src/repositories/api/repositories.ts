@@ -280,6 +280,12 @@ const inspectionSchema = z.object({
   // for a job cached before they existed.
   onFile: jobFileSchema.nullish().transform((value) => value ?? undefined),
   lastVisit: lastVisitSchema.nullish().transform((value) => value ?? undefined),
+  // A work order's number and description (2026-12-21): on the single job, for
+  // a maintenance or pest control visit. Absent from an older server.
+  workOrder: z
+    .object({ number: z.number().nullable(), description: z.string().nullable() })
+    .nullish()
+    .transform((value) => value ?? undefined),
   // What the technician has ticked so far. Absent on a job with nothing ticked,
   // and on a job cached before the checklist moved to the front.
   servicesReport: servicesReportSchema.nullish().transform((value) => value ?? undefined),

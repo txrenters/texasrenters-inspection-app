@@ -37,6 +37,7 @@ import {
   type ReportableVisitService,
   type VisitFilterOutcome,
   type VisitServicesReport,
+  inspectionIsWorkOrder,
 } from '@texasrenters/shared';
 import {
   checklistItemsAreOrganizationWide,
@@ -65,6 +66,9 @@ import {
   VideoRecordingType,
 } from '@prisma/client';
 import type { FindingReviewStatus } from '@prisma/client';
+import { WorkOrderImportStatus } from '@prisma/client';
+
+import { workOrderDescription } from '../work-orders/work-order-standing';
 
 import type { AuthenticatedUser } from '../common/auth';
 import { ApplicationError } from '../common/errors';
@@ -772,6 +776,30 @@ export class TechnicianService {
     return {
       ...this.mapInspection(record, user.id),
       ...(await this.jobFile(user.organizationId, record)),
+      ...(await this.workOrderOf(user.organizationId, record)),
+    };
+  }
+
+  /**
+   * A work order's number and what the maintenance app said the work is, for
+   * the phone's own work order screen (the office, 2026-12-21: "we deffirentiate
+   * instructions with details"). Its Details are that description, as on the
+   * Schedule; the visit's instructions stay the office's own (`visitDetails`).
+   *
+   * On the single job only, and only for a work order: one query, of the
+   * hand-off this app already stores. Nothing for any other kind of visit.
+   */
+  private async workOrderOf(organizationId: string, record: { id: string; inspectionType: string }) {
+    if (!inspectionIsWorkOrder(record.inspectionType)) return {};
+    const handoff = await this.prisma.workOrderImport.findFirst({
+      where: { organizationId, inspectionId: record.id, status: WorkOrderImportStatus.PROCESSED },
+      orderBy: { lastReceivedAt: 'desc' },
+      select: { workOrderNumber: true, payload: true },
+    });
+    return {
+      workOrder: handoff
+        ? { number: handoff.workOrderNumber, description: workOrderDescription(handoff.payload) }
+        : null,
     };
   }
 

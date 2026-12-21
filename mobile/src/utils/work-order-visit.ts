@@ -86,3 +86,26 @@ export function directionsUrl(address: string, cityStateZip?: string | null): st
   const destination = [address, cityStateZip].map((part) => part?.trim()).filter(Boolean).join(', ');
   return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(destination)}`;
 }
+
+/**
+ * A work order's Details: the description the maintenance app sent, apart from
+ * the office's Instructions (2026-12-21). A server from before it sent that
+ * says nothing about the work order, and the hand-off's whole note is shown
+ * instead, so nothing is hidden meanwhile.
+ */
+export function workOrderDetails(
+  workOrder: { description: string | null } | undefined,
+  notes: string | null | undefined,
+): string {
+  return (workOrder ? workOrder.description : notes)?.trim() ?? '';
+}
+
+/**
+ * "On my way": the phone's own text app, to the tenant, with the words already
+ * written. The technician presses send; nothing goes out from here, and no
+ * message is billed to the office.
+ */
+export function onMyWayUrl(dial: string, address: string): string {
+  const words = `Hello, this is your Texas Renters maintenance technician. I am on my way to ${address.trim()}.`;
+  return `sms:${dial}?body=${encodeURIComponent(words)}`;
+}

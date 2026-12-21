@@ -1,5 +1,5 @@
 import type { JobFile } from '@/src/domain/models';
-import { dialable, directionsUrl, workOrderContacts, workOrderNumber } from '@/src/utils/work-order-visit';
+import { dialable, directionsUrl, onMyWayUrl, workOrderContacts, workOrderDetails, workOrderNumber } from '@/src/utils/work-order-visit';
 
 /**
  * A work order's own visit screen (the office, 2026-12-21): its number and who
@@ -70,5 +70,26 @@ describe('directions', () => {
       'https://www.google.com/maps/dir/?api=1&destination=12%20Sample%20St%2C%20Porter%2C%20TX%2077365',
     );
     expect(directionsUrl('12 Sample St', null)).toContain('destination=12%20Sample%20St');
+  });
+});
+
+// The office, 2026-12-21: "we deffirentiate instructions with details".
+describe("a work order's Details", () => {
+  it('are the description the maintenance app sent, and empty when it sent none', () => {
+    expect(workOrderDetails({ description: ' The kitchen tap drips. ' }, NOTES)).toBe('The kitchen tap drips.');
+    expect(workOrderDetails({ description: null }, NOTES)).toBe('');
+  });
+
+  it("are the hand-off's whole note from a server that does not send the description yet", () => {
+    expect(workOrderDetails(undefined, NOTES)).toBe(NOTES);
+    expect(workOrderDetails(undefined, null)).toBe('');
+  });
+});
+
+describe('On my way', () => {
+  it("opens a text to the tenant with the words written, for the technician to send", () => {
+    const url = onMyWayUrl('5550100000', '12 Sample St');
+    expect(url.startsWith('sms:5550100000?body=')).toBe(true);
+    expect(decodeURIComponent(url.split('body=')[1] ?? '')).toContain('on my way to 12 Sample St.');
   });
 });

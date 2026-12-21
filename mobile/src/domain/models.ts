@@ -229,6 +229,12 @@ export interface Inspection {
   onFile?: JobFile;
   lastVisit?: JobLastVisit;
   /**
+   * A work order's number and the description the maintenance app sent with
+   * it: its Details. Only on a maintenance or pest control visit, and only
+   * with the single job.
+   */
+  workOrder?: { number: number | null; description: string | null };
+  /**
    * The job's checklist as it has been answered so far.
    *
    * Saved as each task is ticked rather than written once at submission, so a

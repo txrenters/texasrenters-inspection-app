@@ -136,6 +136,37 @@ describe('technician mobile data boundary', () => {
     expect(summary({ latitude: null, longitude: null })).toMatchObject({ latitude: null, longitude: null });
   });
 
+  // The office, 2026-12-21: "we deffirentiate instructions with details".
+  it("sends a work order's number and the maintenance app's description, read once, and nothing for another kind of visit", async () => {
+    const prisma = {
+      workOrderImport: {
+        findFirst: jest.fn().mockResolvedValue({ workOrderNumber: 45050, payload: { work_order: { description: ' The tap drips. ' } } }),
+      },
+    };
+    const service = new TechnicianService(prisma as never, {} as never, {} as never, mediaProcessingDouble());
+    const workOrderOf = (record: object) =>
+      (service as never as { workOrderOf(organizationId: string, record: object): Promise<unknown> }).workOrderOf(
+        technician.organizationId,
+        record,
+      );
+
+    await expect(workOrderOf({ id: 'inspection-1', inspectionType: 'MAINTENANCE' })).resolves.toEqual({
+      workOrder: { number: 45050, description: 'The tap drips.' },
+    });
+    expect(prisma.workOrderImport.findFirst).toHaveBeenCalledTimes(1);
+    expect(prisma.workOrderImport.findFirst.mock.calls[0][0].where).toEqual({
+      organizationId: technician.organizationId,
+      inspectionId: 'inspection-1',
+      status: 'PROCESSED',
+    });
+
+    await expect(workOrderOf({ id: 'inspection-2', inspectionType: 'MOVE_OUT' })).resolves.toEqual({});
+    expect(prisma.workOrderImport.findFirst).toHaveBeenCalledTimes(1);
+
+    prisma.workOrderImport.findFirst.mockResolvedValueOnce(null);
+    await expect(workOrderOf({ id: 'inspection-3', inspectionType: 'PEST_CONTROL' })).resolves.toEqual({ workOrder: null });
+  });
+
   it('returns an empty first-time workspace and scopes inspection reads to current assignments', async () => {
     const prisma = {
       inspection: {

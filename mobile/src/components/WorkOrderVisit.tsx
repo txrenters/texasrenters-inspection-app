@@ -4,24 +4,24 @@ import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
 import {
   AlertTriangleIcon,
+  CalendarIcon,
   CheckCircle2Icon,
-  ClipboardListIcon,
   ClockIcon,
+  MapPinIcon,
   MessageSquareIcon,
-  NavigationIcon,
+  MoreHorizontalIcon,
   PhoneIcon,
   PlayCircleIcon,
-  UserIcon,
 } from 'lucide-react-native';
-import { Alert, Linking, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { MAX_VISIT_NOTE } from '@texasrenters/shared';
+import { Alert, Linking, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
 
 import { CompleteVisitSheet } from '@/src/components/CompleteVisitSheet';
 import { JobMaterialsCard } from '@/src/components/JobMaterialsCard';
 import { NextVisitMap } from '@/src/components/NextVisitMap';
 import { NoAccessSheet } from '@/src/components/NoAccessSheet';
 import { RefusedWritesCard } from '@/src/components/RefusedWritesCard';
-import { VisitDetailsCard } from '@/src/components/VisitDetailsCard';
-import { Button, Card } from '@/src/components/ui';
+import { Button } from '@/src/components/ui';
 import type { Inspection } from '@/src/domain/models';
 import { useInspectionActions } from '@/src/features/queries';
 import { useSecondNow } from '@/src/features/useSecondNow';
@@ -35,36 +35,60 @@ import { withJobNote } from '@/src/utils/job-tasks';
 import { visitPlace } from '@/src/utils/next-visit';
 import { startAheadWarning } from '@/src/utils/start-ahead';
 import { formatVisitDay, formatVisitWindow } from '@/src/utils/visit-window';
-import { directionsUrl, workOrderContacts, workOrderNumber } from '@/src/utils/work-order-visit';
+import {
+  directionsUrl,
+  onMyWayUrl,
+  workOrderContacts,
+  workOrderDetails,
+  workOrderNumber,
+} from '@/src/utils/work-order-visit';
 
 registerIcons(
   AlertTriangleIcon,
+  CalendarIcon,
   CheckCircle2Icon,
-  ClipboardListIcon,
   ClockIcon,
+  MapPinIcon,
   MessageSquareIcon,
-  NavigationIcon,
+  MoreHorizontalIcon,
   PhoneIcon,
   PlayCircleIcon,
-  UserIcon,
 );
 
 const KIND: Record<string, string> = { MAINTENANCE: 'Maintenance', PEST_CONTROL: 'Pest control' };
+const TABS = ['Visit', 'Details', 'Notes'] as const;
+type Tab = (typeof TABS)[number];
+
+/** One block of a tab: a heading over what it holds, ruled off from the next as Jobber's are. */
+function Section({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <View className="gap-3 border-b-8 border-muted bg-background px-5 py-5">
+      <Text className="text-base font-bold text-foreground">{title}</Text>
+      {children}
+    </View>
+  );
+}
 
 /**
- * A work order's visit (the office, 2026-12-21): its own screen, laid out as
- * Jobber's visit is -- where it is, who to call, what the work order says --
- * and closed with Complete visit.
+ * A work order's visit (the office, 2026-12-21), laid out as Jobber's visit
+ * is, with our map kept above it: "Visit for" the address, Directions and On
+ * my way, the day, Start Visit and Complete Visit side by side with a menu,
+ * then Visit, Details and Notes.
+ *
+ * Instructions and Details are two things, as on the Schedule (2026-12-21):
+ * the Instructions are what the office wrote for the visit and are empty
+ * until it writes them; the Details are the description the maintenance app
+ * sent, with the tenant's contact and the codes on file.
  *
  * It was opening the inspection's job screen, which is built around rooms,
- * videos and the tenant benefit package; none of that belongs to a repair.
- * That screen and its flow are untouched: this one is only reached for a
- * maintenance or pest control work order.
+ * videos and the tenant benefit package. That screen and its flow are
+ * untouched: this one is only reached for a maintenance or pest control work
+ * order.
  *
- * Nothing is required before Complete visit beyond having started it, and the
- * note is optional: what a technician must record on a work order is still to
- * be decided. Starting and completing are the requests every job makes, so the
- * server's rules, its audit rows and what it tells Jobber are the same.
+ * Built a piece at a time ("brick by brick"): Jobber's checklists, line items
+ * and camera are not here yet, and nothing is required before Complete Visit.
+ * Starting and completing are the requests every job makes, so the server's
+ * rules, its audit rows and what it tells Jobber are the same.
  */
 export function WorkOrderVisit({
   item,
@@ -79,22 +103,27 @@ export function WorkOrderVisit({
   const id = item.id;
   const actions = useInspectionActions(id);
   const theme = useThemeColors();
+  const [tab, setTab] = useState<Tab>('Visit');
   const [noAccessOpen, setNoAccessOpen] = useState(false);
   const [completing, setCompleting] = useState(false);
-  /** Null until written: the sheet starts from the note a visit sent back already holds. */
+  /** Null until written: it starts from the note a visit sent back already holds. */
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [finishing, setFinishing] = useState(false);
 
+  const open = item.status === 'SCHEDULED' || item.status === 'IN_PROGRESS';
   const running = item.status === 'IN_PROGRESS' && !item.submittedAt;
   const focused = useIsFocused();
   const now = useSecondNow(running && focused);
   const elapsed = jobElapsed(item, now);
   const status = inspectionStatusPresentation(item.status);
 
-  const number = workOrderNumber(item.propertyNotes);
+  const number = item.workOrder?.number ?? workOrderNumber(item.propertyNotes);
   const contacts = useMemo(() => workOrderContacts(item.onFile, item.propertyNotes), [item.onFile, item.propertyNotes]);
+  const firstPhone = contacts.flatMap((contact) => contact.phones)[0];
   const access = item.onFile?.access ?? [];
-  const place = visitPlace(item);
+  const details = workOrderDetails(item.workOrder, item.propertyNotes);
+  const instructions = item.visitDetails?.trim() ?? '';
   const directions = () => void Linking.openURL(directionsUrl(item.property.address, item.property.cityStateZip));
   const noteDraft = note ?? item.servicesReport?.notes ?? '';
 
@@ -109,7 +138,7 @@ export function WorkOrderVisit({
           onRemoved();
           return;
         }
-        Alert.alert('The visit did not start', 'Check the connection and press Start visit again.');
+        Alert.alert('The visit did not start', 'Check the connection and press Start Visit again.');
       },
     });
   };
@@ -126,79 +155,110 @@ export function WorkOrderVisit({
     ]);
   };
 
-  const complete = () => {
+  /**
+   * Complete Visit is there before Start Visit is pressed, as in Jobber. The
+   * server completes only a visit that has started, so one that has not is
+   * started first, in the same press.
+   */
+  const complete = async () => {
+    if (finishing) return;
     setError(null);
-    actions.complete.mutate(
-      { servicesReport: withJobNote(item.servicesReport, noteDraft) ?? undefined },
-      {
-        onSuccess: () => {
-          setCompleting(false);
-          setNote(null);
-          Alert.alert('Visit completed', 'It is with the office now.', [
-            { text: 'Done', onPress: () => router.replace('/(app)/(tabs)/(jobs)/inspections') },
-          ]);
-        },
-        onError: (failure) =>
-          setError(failure instanceof Error ? failure.message : 'The visit could not be completed. Try again.'),
-      },
-    );
+    setFinishing(true);
+    try {
+      if (item.status === 'SCHEDULED') await actions.start.mutateAsync(new Date().toISOString());
+      await actions.complete.mutateAsync({ servicesReport: withJobNote(item.servicesReport, noteDraft) ?? undefined });
+      setCompleting(false);
+      setNote(null);
+      Alert.alert('Visit completed', 'It is with the office now.', [
+        { text: 'Done', onPress: () => router.replace('/(app)/(tabs)/(jobs)/inspections') },
+      ]);
+    } catch (failure) {
+      if (isJobRemoved(failure)) {
+        setCompleting(false);
+        onRemoved();
+        return;
+      }
+      setError(
+        failure instanceof Error && failure.name === 'QueuedOfflineError'
+          ? 'No connection. The visit is saved as started; press Complete Visit again once the phone is online.'
+          : failure instanceof Error
+            ? failure.message
+            : 'The visit could not be completed. Try again.',
+      );
+    } finally {
+      setFinishing(false);
+    }
   };
+
+  const more = () =>
+    Alert.alert('Visit', undefined, [
+      { text: 'Could not get in', onPress: () => setNoAccessOpen(true) },
+      { text: 'Cancel', style: 'cancel' },
+    ]);
 
   return (
     <View className="flex-1 bg-background">
       <ScrollView
         className="flex-1"
         contentInsetAdjustmentBehavior="automatic"
-        contentContainerStyle={{ paddingBottom: 150 }}
+        contentContainerStyle={{ paddingBottom: 48 }}
+        keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={theme.primary} />}
       >
-        {/* Where it is: one still pin, as on Home, and the phone's own maps app for the way there. */}
-        <NextVisitMap className="mx-5 mt-2" label={item.property.address} onOpen={directions} place={place} />
+        {/* Ours, kept above Jobber's layout: one still pin, and a tap for the way there. */}
+        <NextVisitMap className="mx-5 mt-2" label={item.property.address} onOpen={directions} place={visitPlace(item)} />
 
-        <View className="mx-5 mt-3 gap-3 rounded-2xl bg-card p-5">
+        <View className="gap-4 px-5 pb-4 pt-4">
+          <View className="gap-1">
+            <Text className="text-2xl font-bold text-foreground">Visit for {item.property.address}</Text>
+            <Text className="text-base font-semibold text-primary">
+              {item.visitTitle?.trim() || KIND[item.type] || 'Work order'}
+              {number ? ` · Work order #${number}` : ''}
+            </Text>
+          </View>
+
           <View className="flex-row items-start gap-3">
+            <MapPinIcon size={18} className="mt-0.5 text-muted-foreground" />
             <View className="min-w-0 flex-1">
-              <Text className="text-lg font-bold text-foreground">{item.property.address}</Text>
-              <Text className="text-sm font-semibold text-primary">
-                {KIND[item.type] ?? 'Work order'}
-                {number ? ` · Work order #${number}` : ' · Work order'}
+              <Text className="text-sm text-foreground">
+                {item.property.address}
+                {item.unitName ? ` · ${item.unitName}` : ''}
               </Text>
-              <Text className="text-sm text-muted-foreground">
-                {item.unitName ?? 'Entire property'} · {item.property.cityStateZip}
-              </Text>
+              <Text className="text-sm text-foreground">{item.property.cityStateZip}</Text>
             </View>
             <View className={`rounded-full px-3 py-1 ${INSPECTION_STATUS_TONE_CLASS[status.tone].bg}`}>
               <Text className={`text-xs font-semibold ${INSPECTION_STATUS_TONE_CLASS[status.tone].text}`}>{status.label}</Text>
             </View>
           </View>
 
-          <View className="flex-row items-center gap-1.5">
-            <ClockIcon size={14} className="text-muted-foreground" />
-            <Text className="text-xs text-muted-foreground">
+          <View className="flex-row gap-2">
+            <Button
+              accessibilityLabel={`Directions to ${item.property.address}`}
+              className="flex-1"
+              label="Directions"
+              onPress={directions}
+              variant="secondary"
+            />
+            {/* The phone's own text app, to the tenant, with the words written: nothing is sent until they press send. */}
+            {firstPhone ? (
+              <Button
+                accessibilityHint="Opens a text to the tenant saying you are on the way"
+                className="flex-1"
+                label="On my way"
+                onPress={() => void Linking.openURL(onMyWayUrl(firstPhone.dial, item.property.address))}
+                variant="secondary"
+              />
+            ) : null}
+          </View>
+
+          <View className="flex-row items-center gap-3">
+            <CalendarIcon size={18} className="text-muted-foreground" />
+            <Text className="text-sm text-foreground">
               {formatVisitDay(item.scheduledAt)}
               {formatVisitWindow(item) ? ` · ${formatVisitWindow(item)}` : ''}
             </Text>
           </View>
-
-          {elapsed !== null ? (
-            running ? (
-              <View
-                accessibilityLabel={`Timer running, ${formatWorked(elapsed / 60_000)} so far`}
-                className="flex-row items-center gap-2 self-start rounded-full bg-chart-2/15 px-3 py-1.5"
-              >
-                <ClockIcon size={16} className="text-chart-2" />
-                <Text className="text-base font-bold text-chart-2" style={{ fontVariant: ['tabular-nums'] }}>
-                  {formatTimer(elapsed)}
-                </Text>
-              </View>
-            ) : (
-              <View className="flex-row items-center gap-1.5">
-                <CheckCircle2Icon size={14} className="text-chart-3" />
-                <Text className="text-xs font-semibold text-chart-3">Took {formatWorked(elapsed / 60_000)}</Text>
-              </View>
-            )
-          ) : null}
 
           {item.reopenReason ? (
             <View className="rounded-xl border border-chart-4/30 bg-chart-4/10 p-3">
@@ -207,158 +267,209 @@ export function WorkOrderVisit({
             </View>
           ) : null}
 
-          <Button
-            accessibilityLabel={`Directions to ${item.property.address}`}
-            icon={<NavigationIcon size={16} className="text-foreground" />}
-            label="Directions"
-            onPress={directions}
-            variant="secondary"
-          />
+          {open ? (
+            <View className="flex-row gap-2">
+              {running ? (
+                // Started: the button is the time tracker, to the second.
+                <View
+                  accessibilityLabel={`Timer running, ${formatWorked((elapsed ?? 0) / 60_000)} so far`}
+                  className="min-h-12 flex-1 flex-row items-center justify-center gap-2 rounded-xl bg-chart-2/15"
+                >
+                  <ClockIcon size={18} className="text-chart-2" />
+                  <Text className="text-base font-bold text-chart-2" style={{ fontVariant: ['tabular-nums'] }}>
+                    {formatTimer(elapsed ?? 0)}
+                  </Text>
+                </View>
+              ) : (
+                <Pressable
+                  accessibilityLabel="Start Visit"
+                  accessibilityRole="button"
+                  className="min-h-12 flex-1 flex-row items-center justify-center gap-2 rounded-xl bg-primary active:scale-[0.98]"
+                  onPress={start}
+                >
+                  <PlayCircleIcon size={18} className="text-primary-foreground" />
+                  <Text className="text-base font-bold text-primary-foreground">Start Visit</Text>
+                </Pressable>
+              )}
+              <Pressable
+                accessibilityHint="Sends the visit to the office as done"
+                accessibilityLabel="Complete Visit"
+                accessibilityRole="button"
+                className="min-h-12 flex-1 items-center justify-center rounded-xl bg-primary active:scale-[0.98]"
+                onPress={() => {
+                  setError(null);
+                  setCompleting(true);
+                }}
+              >
+                <Text className="text-base font-bold text-primary-foreground">Complete Visit</Text>
+              </Pressable>
+              <Pressable
+                accessibilityLabel="More"
+                accessibilityRole="button"
+                className="min-h-12 w-12 items-center justify-center rounded-xl border border-border active:opacity-70"
+                onPress={more}
+              >
+                <MoreHorizontalIcon size={20} className="text-foreground" />
+              </Pressable>
+            </View>
+          ) : (
+            (() => {
+              const needsAttention = status.tone === 'attention';
+              const StatusIcon = needsAttention ? AlertTriangleIcon : CheckCircle2Icon;
+              return (
+                <View className="flex-row items-center gap-3 rounded-xl bg-card p-4">
+                  <StatusIcon size={22} className={needsAttention ? 'text-destructive' : 'text-chart-3'} />
+                  <View className="flex-1">
+                    <Text className="text-sm font-semibold text-foreground">
+                      {needsAttention ? 'Follow-up needed' : 'Visit completed'}
+                      {!needsAttention && elapsed !== null ? ` · took ${formatWorked(elapsed / 60_000)}` : ''}
+                    </Text>
+                    <Text className="text-xs text-muted-foreground">
+                      {needsAttention
+                        ? 'The office has asked for another visit. They will reopen this when it is ready for you.'
+                        : 'It is with the office. Nothing further is needed from you unless they reopen it.'}
+                    </Text>
+                  </View>
+                </View>
+              );
+            })()
+          )}
         </View>
 
-        <RefusedWritesCard className="mx-5 mt-5" inspectionId={id} />
+        <RefusedWritesCard className="mx-5 mb-3" inspectionId={id} />
 
-        {/* Who to call at the door (the office, 2026-12-21: tenant name and phone shown). */}
-        <Card className="mx-5 mt-5 gap-3">
-          <View className="flex-row items-center gap-2">
-            <UserIcon size={16} className="text-muted-foreground" />
-            <Text className="text-base font-semibold text-foreground">Tenant</Text>
-          </View>
-          {contacts.length ? (
-            contacts.map((contact, index) => (
-              <View className="gap-2" key={`${contact.name}-${index}`}>
-                <Text className="text-sm font-semibold text-foreground">{contact.name}</Text>
-                {contact.phones.length ? (
-                  contact.phones.map((phone) => (
-                    <View className="gap-2" key={phone.dial}>
-                      <Text className="text-sm text-muted-foreground">{phone.display}</Text>
-                      <View className="flex-row gap-2">
-                        <Button
-                          accessibilityLabel={`Call ${contact.name} at ${phone.display}`}
-                          className="flex-1"
-                          icon={<PhoneIcon size={16} className="text-foreground" />}
-                          label="Call"
-                          onPress={() => void Linking.openURL(`tel:${phone.dial}`)}
-                          variant="secondary"
-                        />
-                        <Button
-                          accessibilityLabel={`Text ${contact.name} at ${phone.display}`}
-                          className="flex-1"
-                          icon={<MessageSquareIcon size={16} className="text-foreground" />}
-                          label="Text"
-                          onPress={() => void Linking.openURL(`sms:${phone.dial}`)}
-                          variant="secondary"
-                        />
-                      </View>
-                    </View>
-                  ))
-                ) : (
-                  <Text className="text-sm text-muted-foreground">No phone number on the work order.</Text>
-                )}
+        <View accessibilityRole="tablist" className="flex-row gap-6 border-b border-border px-5">
+          {TABS.map((name) => {
+            const chosen = name === tab;
+            return (
+              <Pressable
+                accessibilityRole="tab"
+                accessibilityState={{ selected: chosen }}
+                className={`min-h-11 justify-center border-b-2 px-1 ${chosen ? 'border-primary' : 'border-transparent'}`}
+                key={name}
+                onPress={() => setTab(name)}
+              >
+                <Text className={`text-base font-semibold ${chosen ? 'text-foreground' : 'text-muted-foreground'}`}>{name}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        {tab === 'Visit' ? (
+          <>
+            {/* The office's own words for this visit. Empty until it writes them (2026-12-21). */}
+            <Section title="Instructions">
+              <Text className={`text-sm leading-relaxed ${instructions ? 'text-foreground' : 'text-muted-foreground'}`} selectable>
+                {instructions || 'The office has written no instructions for this visit.'}
+              </Text>
+            </Section>
+            <Section title="Schedule">
+              <View className="flex-row items-center gap-3">
+                <CalendarIcon size={18} className="text-muted-foreground" />
+                <Text className="text-sm font-semibold text-foreground">
+                  {formatVisitDay(item.scheduledAt)}
+                  {formatVisitWindow(item) ? ` · ${formatVisitWindow(item)}` : ''}
+                </Text>
               </View>
-            ))
-          ) : (
-            <Text className="text-sm text-muted-foreground">No tenant is named on this work order.</Text>
-          )}
-          {access.length ? (
-            <View className="gap-2 border-t border-border pt-3">
-              {access.map((field) => (
-                <View className="flex-row items-start gap-3" key={field.label}>
-                  <Text className="w-28 shrink-0 text-xs uppercase tracking-wide text-muted-foreground">{field.label}</Text>
-                  <Text className="flex-1 text-sm leading-relaxed text-foreground">{field.value}</Text>
-                </View>
-              ))}
-            </View>
-          ) : null}
-        </Card>
+            </Section>
+            {/* What was taken from the truck for it; nothing where the office keeps no truck for this technician. */}
+            <JobMaterialsCard className="mx-5 mt-5" inspectionId={id} onOpen={() => router.push(`/job-stock/${id}`)} />
+          </>
+        ) : null}
 
-        {/* What the work order says, as the maintenance app handed it over. */}
-        <Card className="mx-5 mt-5 gap-3">
-          <View className="flex-row items-center gap-2">
-            <ClipboardListIcon size={16} className="text-muted-foreground" />
-            <Text className="text-base font-semibold text-foreground">Work order</Text>
-          </View>
-          <Text className="text-sm leading-relaxed text-foreground" selectable>
-            {item.propertyNotes?.trim() || 'The office wrote no details for this work order.'}
-          </Text>
-        </Card>
+        {tab === 'Details' ? (
+          <>
+            {/* What the maintenance app said the work is. */}
+            <Section title="Details">
+              <Text className={`text-sm leading-relaxed ${details ? 'text-foreground' : 'text-muted-foreground'}`} selectable>
+                {details || 'The work order came with no description.'}
+              </Text>
+            </Section>
+            <Section title="Tenant">
+              {contacts.length ? (
+                contacts.map((contact, index) => (
+                  <View className="gap-2" key={`${contact.name}-${index}`}>
+                    <Text className="text-sm font-semibold text-foreground">{contact.name}</Text>
+                    {contact.phones.length ? (
+                      contact.phones.map((phone) => (
+                        <View className="gap-2" key={phone.dial}>
+                          <Text className="text-sm text-primary">{phone.display}</Text>
+                          <View className="flex-row gap-2">
+                            <Button
+                              accessibilityLabel={`Call ${contact.name} at ${phone.display}`}
+                              className="flex-1"
+                              icon={<PhoneIcon size={16} className="text-foreground" />}
+                              label="Call"
+                              onPress={() => void Linking.openURL(`tel:${phone.dial}`)}
+                              variant="secondary"
+                            />
+                            <Button
+                              accessibilityLabel={`Text ${contact.name} at ${phone.display}`}
+                              className="flex-1"
+                              icon={<MessageSquareIcon size={16} className="text-foreground" />}
+                              label="Text"
+                              onPress={() => void Linking.openURL(`sms:${phone.dial}`)}
+                              variant="secondary"
+                            />
+                          </View>
+                        </View>
+                      ))
+                    ) : (
+                      <Text className="text-sm text-muted-foreground">No phone number on the work order.</Text>
+                    )}
+                  </View>
+                ))
+              ) : (
+                <Text className="text-sm text-muted-foreground">No tenant is named on this work order.</Text>
+              )}
+            </Section>
+            {access.length ? (
+              <Section title="Access">
+                {access.map((field) => (
+                  <View className="flex-row items-start gap-3" key={field.label}>
+                    <Text className="w-28 shrink-0 text-xs uppercase tracking-wide text-muted-foreground">{field.label}</Text>
+                    <Text className="flex-1 text-sm leading-relaxed text-foreground" selectable>
+                      {field.value}
+                    </Text>
+                  </View>
+                ))}
+              </Section>
+            ) : null}
+          </>
+        ) : null}
 
-        {/* The visit's own instructions from Jobber, when it has any. */}
-        <VisitDetailsCard className="mx-5 mt-5" details={item.visitDetails} title={item.visitTitle} />
-
-        {/* What was taken from the truck for it; nothing where the office keeps no truck for this technician. */}
-        <JobMaterialsCard className="mx-5 mt-5" inspectionId={id} onOpen={() => router.push(`/job-stock/${id}`)} />
+        {tab === 'Notes' ? (
+          <Section title="Note for the office">
+            {open ? (
+              <>
+                <TextInput
+                  accessibilityLabel="Note for the office, optional"
+                  className="min-h-32 rounded-xl border border-border bg-background px-4 py-3 text-foreground"
+                  maxLength={MAX_VISIT_NOTE}
+                  multiline
+                  onChangeText={setNote}
+                  placeholder="What was done, and anything still needed…"
+                  placeholderTextColor={theme.mutedForeground}
+                  textAlignVertical="top"
+                  value={noteDraft}
+                />
+                <Text className="text-xs text-muted-foreground">It is sent when you press Complete Visit.</Text>
+              </>
+            ) : (
+              <Text className={`text-sm leading-relaxed ${noteDraft ? 'text-foreground' : 'text-muted-foreground'}`} selectable>
+                {noteDraft || 'No note was written for this visit.'}
+              </Text>
+            )}
+          </Section>
+        ) : null}
       </ScrollView>
 
-      <View className="absolute bottom-0 left-0 right-0 border-t border-border bg-background px-5 pb-8 pt-3">
-        {item.status === 'SCHEDULED' || item.status === 'IN_PROGRESS' ? (
-          <Pressable
-            accessibilityHint="Ends this visit and asks the office to book it again"
-            accessibilityLabel="Could not get in"
-            accessibilityRole="button"
-            className="mb-2 min-h-9 items-center justify-center rounded-lg py-1.5 active:opacity-70"
-            onPress={() => setNoAccessOpen(true)}
-          >
-            <Text className="text-xs font-semibold text-muted-foreground">Could not get in?</Text>
-          </Pressable>
-        ) : null}
-        {item.status === 'SCHEDULED' ? (
-          <Pressable
-            accessibilityLabel="Start visit"
-            accessibilityRole="button"
-            className="min-h-12 items-center justify-center rounded-xl bg-primary py-3.5 active:scale-[0.98]"
-            onPress={start}
-          >
-            <View className="flex-row items-center gap-2">
-              <PlayCircleIcon size={20} className="text-primary-foreground" />
-              <Text className="text-base font-bold text-primary-foreground">Start visit</Text>
-            </View>
-          </Pressable>
-        ) : item.status === 'IN_PROGRESS' ? (
-          <Pressable
-            accessibilityHint="Sends the visit to the office as done"
-            accessibilityLabel="Complete visit"
-            accessibilityRole="button"
-            className="min-h-12 items-center justify-center rounded-xl bg-primary py-3.5 active:scale-[0.98]"
-            onPress={() => {
-              setError(null);
-              setCompleting(true);
-            }}
-          >
-            <View className="flex-row items-center gap-2">
-              <CheckCircle2Icon size={18} className="text-primary-foreground" />
-              <Text className="text-base font-bold text-primary-foreground">Complete visit</Text>
-            </View>
-          </Pressable>
-        ) : (
-          (() => {
-            const needsAttention = status.tone === 'attention';
-            const StatusIcon = needsAttention ? AlertTriangleIcon : CheckCircle2Icon;
-            return (
-              <View className="flex-row items-center gap-3 rounded-xl bg-card p-4">
-                <StatusIcon size={22} className={needsAttention ? 'text-destructive' : 'text-chart-3'} />
-                <View className="flex-1">
-                  <Text className="text-sm font-semibold text-foreground">
-                    {needsAttention ? 'Follow-up needed' : 'Visit completed'}
-                  </Text>
-                  <Text className="text-xs text-muted-foreground">
-                    {needsAttention
-                      ? 'The office has asked for another visit. They will reopen this when it is ready for you.'
-                      : 'It is with the office. Nothing further is needed from you unless they reopen it.'}
-                  </Text>
-                </View>
-              </View>
-            );
-          })()
-        )}
-      </View>
-
       <CompleteVisitSheet
-        busy={actions.complete.isPending}
+        busy={finishing}
         error={error}
         note={{ draft: noteDraft, onChange: setNote }}
         onClose={() => setCompleting(false)}
-        onComplete={complete}
+        onComplete={() => void complete()}
         took={formatWorked((elapsed ?? 0) / 60_000)}
         visible={completing}
       />
