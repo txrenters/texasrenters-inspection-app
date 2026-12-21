@@ -1,0 +1,88 @@
+import type { JobFile } from '@/src/domain/models';
+
+/**
+ * What a work order's visit screen shows that an inspection's does not (the
+ * office, 2026-12-21: "we just need to differentiate the tbp and normal
+ * maintenance work orders"): its number, and who to call at the door.
+ *
+ * Read from what the phone is already sent for every job -- the office's file
+ * on the tenancy, and the notes the maintenance app's hand-off wrote -- so the
+ * server sends nothing new for it.
+ */
+
+export interface WorkOrderPhone {
+  /** As written. */
+  display: string;
+  /** Digits, with a leading + kept: what `tel:` and `sms:` take. */
+  dial: string;
+}
+
+export interface WorkOrderContact {
+  name: string;
+  phones: WorkOrderPhone[];
+}
+
+/** A number somebody could ring: seven digits or more once the punctuation is gone. */
+export function dialable(phone: string): WorkOrderPhone | null {
+  const display = phone.trim();
+  const digits = display.replace(/[^\d]/g, '');
+  if (digits.length < 7) return null;
+  return { display, dial: display.startsWith('+') ? `+${digits}` : digits };
+}
+
+/** "Work order #45050 (Propertyware 8370225212)" at the top of the hand-off's notes. */
+export function workOrderNumber(notes: string | null | undefined): string | null {
+  return /work order\s*#\s*(\d+)/i.exec(notes ?? '')?.[1] ?? null;
+}
+
+const PHONE = /(?:\+|\()?\d[\d\s().-]{5,}\d/g;
+const EMAIL = /\S+@\S+/g;
+
+/** The hand-off's "Tenant: Ada Example 555-010-0000 ada@example.test" lines. */
+function contactsInNotes(notes: string): WorkOrderContact[] {
+  return notes
+    .split(/\r?\n/)
+    .map((line) => /^\s*tenant:\s*(.+)$/i.exec(line)?.[1])
+    .filter((rest): rest is string => Boolean(rest))
+    .map((rest) => {
+      const phones = (rest.match(PHONE) ?? []).map(dialable).filter((phone): phone is WorkOrderPhone => phone !== null);
+      const name = rest.replace(PHONE, ' ').replace(EMAIL, ' ').replace(/\s+/g, ' ').trim();
+      return { name: name || 'Tenant', phones };
+    });
+}
+
+/**
+ * Who lives there and how to reach them.
+ *
+ * The work order's own tenants first: the maintenance app names who reported
+ * the problem. The office's file on the lease is used when the work order
+ * named nobody, and adds its numbers when the work order gave a name alone.
+ * No number is listed twice.
+ */
+export function workOrderContacts(file: JobFile | undefined, notes: string | null | undefined): WorkOrderContact[] {
+  const onFile = (file?.tenantPhones ?? []).map(dialable).filter((phone): phone is WorkOrderPhone => phone !== null);
+  const named = contactsInNotes(notes ?? '');
+  const contacts: WorkOrderContact[] = named.length
+    ? named
+    : file?.tenantNames.length || onFile.length
+      ? [{ name: file?.tenantNames.join(', ') || 'Tenant', phones: onFile }]
+      : [];
+  if (named.length && !named.some((contact) => contact.phones.length) && onFile.length && contacts[0])
+    contacts[0] = { ...contacts[0], phones: onFile };
+  const seen = new Set<string>();
+  return contacts.map((contact) => ({
+    ...contact,
+    phones: contact.phones.filter((phone) => {
+      const key = phone.dial.replace(/^\+?1(?=\d{10}$)/, '');
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    }),
+  }));
+}
+
+/** The phone's own maps app, on the address: nothing of ours is asked, and nothing is billed. */
+export function directionsUrl(address: string, cityStateZip?: string | null): string {
+  const destination = [address, cityStateZip].map((part) => part?.trim()).filter(Boolean).join(', ');
+  return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(destination)}`;
+}
