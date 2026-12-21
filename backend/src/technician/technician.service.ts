@@ -69,6 +69,7 @@ import type { FindingReviewStatus } from '@prisma/client';
 import { WorkOrderImportStatus } from '@prisma/client';
 
 import { workOrderDescription } from '../work-orders/work-order-standing';
+import { visitPauses } from './visit-clock';
 
 import type { AuthenticatedUser } from '../common/auth';
 import { ApplicationError } from '../common/errors';
@@ -791,16 +792,84 @@ export class TechnicianService {
    */
   private async workOrderOf(organizationId: string, record: { id: string; inspectionType: string }) {
     if (!inspectionIsWorkOrder(record.inspectionType)) return {};
-    const handoff = await this.prisma.workOrderImport.findFirst({
-      where: { organizationId, inspectionId: record.id, status: WorkOrderImportStatus.PROCESSED },
-      orderBy: { lastReceivedAt: 'desc' },
-      select: { workOrderNumber: true, payload: true },
-    });
+    const [handoff, presses] = await Promise.all([
+      this.prisma.workOrderImport.findFirst({
+        where: { organizationId, inspectionId: record.id, status: WorkOrderImportStatus.PROCESSED },
+        orderBy: { lastReceivedAt: 'desc' },
+        select: { workOrderNumber: true, payload: true },
+      }),
+      this.clockPresses(organizationId, record.id),
+    ]);
     return {
       workOrder: handoff
         ? { number: handoff.workOrderNumber, description: workOrderDescription(handoff.payload) }
         : null,
+      // The visit's pauses, so the phone's timer counts working time only (2026-12-21).
+      pauses: visitPauses(presses),
     };
+  }
+
+  /** Pause and Resume as they were pressed on one visit, oldest first. A visit has a handful. */
+  private clockPresses(organizationId: string, inspectionId: string) {
+    return this.prisma.visitClockEvent.findMany({
+      where: { organizationId, inspectionId, kind: { in: ['PAUSE', 'RESUME'] } },
+      orderBy: [{ at: 'asc' }, { createdAt: 'asc' }],
+      take: 500,
+      select: { kind: true, at: true },
+    });
+  }
+
+  /**
+   * A press on a work order's visit clock (the office, 2026-12-21: "can we add
+   * pause in time?", "can we able to fetch the data of the tech once they
+   * start start timing?").
+   *
+   * PAUSE and RESUME stop and restart the visit's working time, and only on a
+   * visit in progress. START and COMPLETE change nothing about the visit --
+   * starting and completing are their own requests, as for every job -- and
+   * are kept once each, for where the technician was at that moment.
+   *
+   * A press that changes nothing writes nothing: pausing a paused visit,
+   * resuming one that runs, or a second START. The time is the server's. A
+   * work order only: an inspection's clock is its start to its submission.
+   */
+  async visitClock(
+    user: AuthenticatedUser,
+    id: string,
+    input: { kind: 'START' | 'PAUSE' | 'RESUME' | 'COMPLETE'; latitude?: number; longitude?: number; accuracyMeters?: number },
+  ) {
+    const record = await this.assignedInspection(user, id);
+    if (!inspectionIsWorkOrder(record.inspectionType))
+      throw new ApplicationError(409, 'VISIT_CLOCK_NOT_A_WORK_ORDER', 'Only a work order visit can be paused.');
+    if (record.status !== InspectionStatus.IN_PROGRESS)
+      throw new ApplicationError(409, 'VISIT_CLOCK_NOT_RUNNING', 'Only a visit in progress can be paused or resumed.');
+
+    const presses = await this.clockPresses(user.organizationId, record.id);
+    const paused = visitPauses(presses).some((pause) => pause.endedAt === null);
+    const stamp = input.kind === 'START' || input.kind === 'COMPLETE';
+    const changesNothing = stamp
+      ? (await this.prisma.visitClockEvent.count({
+          where: { organizationId: user.organizationId, inspectionId: record.id, kind: input.kind },
+        })) > 0
+      : (input.kind === 'PAUSE') === paused;
+    if (changesNothing) return { pauses: visitPauses(presses), paused };
+
+    const placed = typeof input.latitude === 'number' && typeof input.longitude === 'number';
+    const at = new Date();
+    await this.prisma.visitClockEvent.create({
+      data: {
+        organizationId: user.organizationId,
+        inspectionId: record.id,
+        technicianId: user.id,
+        kind: input.kind,
+        at,
+        latitude: placed ? input.latitude : null,
+        longitude: placed ? input.longitude : null,
+        accuracyMeters: placed ? (input.accuracyMeters ?? null) : null,
+      },
+    });
+    const after = stamp ? presses : [...presses, { kind: input.kind, at }];
+    return { pauses: visitPauses(after), paused: stamp ? paused : input.kind === 'PAUSE' };
   }
 
   /**
