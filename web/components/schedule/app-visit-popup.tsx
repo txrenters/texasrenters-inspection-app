@@ -21,7 +21,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { useAppVisitActions } from '@/lib/app-visit-actions';
+import { useAppVisitActions, useVisitOnFile } from '@/lib/app-visit-actions';
 import { formatScheduledDate } from '@/lib/format';
 import { jobberDayQuery } from '@/lib/queries';
 
@@ -142,6 +142,7 @@ export function AppVisitPopup({
           {row.here?.details ? (
             <p className="text-muted-foreground mt-1 line-clamp-3 whitespace-pre-line">{row.here.details}</p>
           ) : null}
+          <VisitOnFile inspectionId={row.inspectionId} />
         </section>
         <section>
           <h3 className="font-semibold">Team</h3>
@@ -229,6 +230,35 @@ export function AppVisitPopup({
         </AlertDialogContent>
       </AlertDialog>
     </div>
+  );
+}
+
+/**
+ * The tenant's contact and the gate, lockbox and key codes, under a visit's
+ * Details (the office, 2026-12-21: "the tenant ccontact gate, lock codes put
+ * em in details"). Read as the popup or window opens; nothing is drawn while
+ * it is read or when nothing is on file.
+ */
+export function VisitOnFile({ inspectionId }: { inspectionId: string | null }) {
+  const onFile = useVisitOnFile(inspectionId).data;
+  const tenants = onFile?.tenants ?? [];
+  const access = onFile?.access ?? [];
+  if (!tenants.length && !access.length) return null;
+  return (
+    <dl aria-label="On file" className="mt-1.5 space-y-0.5">
+      {tenants.map((tenant, index) => (
+        <div className="flex gap-1.5" key={`tenant-${index}`}>
+          <dt className="text-muted-foreground shrink-0">Tenant:</dt>
+          <dd className="min-w-0 wrap-anywhere">{[tenant.name, ...tenant.phones, tenant.email].filter(Boolean).join(' · ')}</dd>
+        </div>
+      ))}
+      {access.map((field) => (
+        <div className="flex gap-1.5" key={field.label}>
+          <dt className="text-muted-foreground shrink-0">{field.label}:</dt>
+          <dd className="min-w-0 wrap-anywhere whitespace-pre-line">{field.value}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 

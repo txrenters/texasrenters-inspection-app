@@ -305,7 +305,6 @@ describe('sending a work order to Jobber', () => {
           visits: [
             {
               title: '12 Sample St - Zone 4 - General Maintenance - #90001',
-              instructions: 'Kitchen sink drips under the cabinet',
               schedule: { startAt: WHOLE_DAY, endAt: WHOLE_DAY, notifyTeam: false, teamMemberIdsToAssign: ['jobber-ada'] },
             },
           ],

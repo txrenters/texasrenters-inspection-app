@@ -18,6 +18,12 @@ export const SENT_UNAPPROVED = 'sent_unapproved';
  * (the office: "the calendar, that is where we pass the work orders that ...
  * ready to get automated"). The estimate is the work order's `cost_estimate`.
  */
+/** The description the maintenance app sent with a work order, from its stored hand-off; null when it sent none. */
+export function workOrderDescription(payload: unknown): string | null {
+  const said = (payload as { work_order?: { description?: unknown } } | null)?.work_order?.description;
+  return typeof said === 'string' && said.trim() ? said.trim() : null;
+}
+
 export function workOrderStanding(payload: unknown): JobberDayWorkOrder {
   const handoff = payload as {
     work_order?: {

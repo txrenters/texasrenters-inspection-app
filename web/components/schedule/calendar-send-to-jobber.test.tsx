@@ -18,6 +18,8 @@ const sent = vi.hoisted(() => ({ calls: [] as Array<{ path: string; method: stri
 vi.mock('@/lib/api', () => ({
   queryString: () => '',
   api: async (path: string, init: { method?: string } = {}) => {
+    // The tenant's contact and the codes for its Details (2026-12-21): a read as the card opens, not a change.
+    if (!init.method && path.endsWith('/on-file')) return { tenants: [], access: [] };
     sent.calls.push({ path, method: init.method });
     if (sent.refuse) throw new Error(sent.refuse);
     return { inspectionId: 'order-1', queued: true };
@@ -67,7 +69,7 @@ describe('a work order’s card against Jobber', () => {
     open(row({ state: 'NOT_SENT_TO_JOBBER', differences: ['Not sent to Jobber: Jobber refused it: no such user'], canSendToJobber: true }));
     expect(screen.getByText('Not sent to Jobber')).toBeInTheDocument();
     expect(screen.getByText('Not sent to Jobber: Jobber refused it: no such user')).toBeInTheDocument();
-    // Opening the card asks nothing.
+    // Opening the card changes nothing.
     expect(sent.calls).toEqual([]);
 
     fireEvent.click(screen.getByRole('button', { name: 'Send to Jobber' }));

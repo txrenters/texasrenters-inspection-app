@@ -18,6 +18,14 @@ const sent = vi.hoisted(() => ({ calls: [] as Array<{ path: string; method: stri
 vi.mock('@/lib/api', () => ({
   queryString: () => '',
   api: async (path: string, init: { method?: string; body?: string } = {}) => {
+    if (!init.method && path.endsWith('/on-file'))
+      return {
+        tenants: [{ name: 'Pat Example', phones: ['(713) 555-0100'], email: 'pat@example.com', source: 'WORK_ORDER' }],
+        access: [
+          { label: 'Gate Code', value: '4321' },
+          { label: 'Lockbox Code', value: '77' },
+        ],
+      };
     if (!init.method) return { team: [{ technicianId: 't-ada', name: 'Ada Lane' }, { technicianId: 't-zoe', name: 'Zoe Park' }] };
     sent.calls.push({ path, method: init.method, body: init.body ? JSON.parse(init.body) : null });
     return {};
@@ -134,14 +142,16 @@ describe('the popup of a visit only this app has', () => {
     fireEvent.click(within(popup).getByRole('button', { name: 'Edit' }));
     const window = await screen.findByRole('dialog', { name: 'Edit visit' });
     expect(within(window).getByLabelText('Start date')).toHaveTextContent('Dec 21, 2026');
-    fireEvent.change(within(window).getByLabelText('Instructions'), { target: { value: 'Water heater pilot is out' } });
+    // Empty until the office writes them: the Details are not the instructions (2026-12-21).
+    expect(within(window).getByLabelText('Instructions')).toHaveValue('');
+    fireEvent.change(within(window).getByLabelText('Instructions'), { target: { value: 'Call the tenant before going' } });
     fireEvent.click(within(window).getByRole('button', { name: 'Save' }));
 
     await waitFor(() => expect(sent.calls).toHaveLength(1));
     expect(sent.calls[0]).toEqual({
-      path: '/api/v1/admin/inspections/visit-1',
+      path: '/api/v1/admin/inspections/visit-1/jobber-visit',
       method: 'PATCH',
-      body: { internalNotes: 'Water heater pilot is out' },
+      body: { details: 'Call the tenant before going' },
     });
   });
 
@@ -266,5 +276,31 @@ describe('the popup of a visit only this app has', () => {
 
     await waitFor(() => expect(sent.calls).toHaveLength(1));
     expect(sent.calls[0]).toMatchObject({ path: '/api/v1/admin/inspections/visit-1/complete', method: 'POST' });
+  });
+
+  // The office, 2026-12-21: "for details - this is the description form the maintenance db ... the tenant
+  // ccontact gate, lock codes put em in details", and "for instruction leave it empty".
+  it('puts the tenant’s contact and the gate and lockbox codes under Details, in the popup and in both windows', async () => {
+    const popup = open(row());
+    const onFile = await within(popup).findByLabelText('On file');
+    expect(onFile).toHaveTextContent('Tenant:Pat Example · (713) 555-0100 · pat@example.com');
+    expect(onFile).toHaveTextContent('Gate Code:4321');
+    expect(onFile).toHaveTextContent('Lockbox Code:77');
+
+    fireEvent.click(within(popup).getByRole('button', { name: 'Details' }));
+    const details = await screen.findByRole('dialog', { name: 'Visit details' });
+    expect(within(details).getByRole('heading', { name: 'Details' })).toBeInTheDocument();
+    expect(within(details).getByText('Water is not getting hot')).toBeInTheDocument();
+    expect(await within(details).findByLabelText('On file')).toHaveTextContent('Gate Code:4321');
+    // Its instructions are their own, and nobody has written any.
+    expect(within(details).getByText('No instructions')).toBeInTheDocument();
+  });
+
+  it('shows the instructions the office wrote, apart from the Details', async () => {
+    const popup = open(row({ here: { startAt: null, technician: 'Ada Lane', details: 'Water is not getting hot', instructions: 'Park on the street' } }));
+    fireEvent.click(within(popup).getByRole('button', { name: 'Edit' }));
+    const window = await screen.findByRole('dialog', { name: 'Edit visit' });
+    expect(within(window).getByLabelText('Instructions')).toHaveValue('Park on the street');
+    expect(within(within(window).getByRole('region', { name: 'Details' })).getByText('Water is not getting hot')).toBeInTheDocument();
   });
 });

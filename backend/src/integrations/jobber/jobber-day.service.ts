@@ -13,7 +13,7 @@ import { jobKindsInOrder, type JobberDayComparison } from '@texasrenters/shared'
 
 import { businessDate, businessDayBounds, businessDayFromQuery } from '../../common/business-day';
 import { PrismaService } from '../../common/prisma.service';
-import { workOrderStanding } from '../../work-orders/work-order-standing';
+import { workOrderDescription, workOrderStanding } from '../../work-orders/work-order-standing';
 import { compareJobberDay, type StoredJobberVisit } from './jobber-day';
 import {
   jobberPlacesByTechnician,
@@ -90,6 +90,8 @@ export class JobberDayService {
           propertywareBuilding: { select: { name: true, addressLine1: true, city: true, state: true, postalCode: true } },
           // The office's notes: what the visit's popup shows when Jobber has no visit for it (2026-12-21).
           internalNotes: true,
+          // The instructions the office wrote for the visit, apart from its Details (2026-12-21).
+          jobberVisitDetails: true,
           assignments: {
             where: { isCurrent: true },
             select: { technician: { select: { id: true, displayName: true, email: true } } },
@@ -201,7 +203,12 @@ export class JobberDayService {
         property:
           row.propertywareBuilding?.addressLine1 ?? row.propertywareBuilding?.name ?? 'Property snapshot',
         buildingId: row.propertywareBuildingId,
-        details: row.internalNotes?.trim() || null,
+        // A work order's Details are what the maintenance app said the work is, not the note built from all of it.
+        details:
+          row.source === InspectionSource.WORK_ORDER
+            ? workOrderDescription(row.workOrderImports[0]?.payload) ?? (row.internalNotes?.trim() || null)
+            : row.internalNotes?.trim() || null,
+        instructions: row.jobberVisitDetails?.trim() || null,
         address: wholeAddress(row.propertywareBuilding),
         technician: row.assignments[0]?.technician ?? null,
         waitingKinds: row.jobberOutboundTasks.filter((task) => WAITING.has(task.status)).map((task) => task.kind),

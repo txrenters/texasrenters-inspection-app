@@ -1,6 +1,7 @@
 'use client';
 
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import type { InspectionOnFile } from '@texasrenters/shared';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { api } from './api';
 import { verifyAffectedQueries } from './state-consistency';
@@ -21,6 +22,21 @@ const VISIT_AFFECTS: (readonly unknown[])[] = [
 
 const post = (inspectionId: string, action: string, body: unknown) =>
   api(`/api/v1/admin/inspections/${encodeURIComponent(inspectionId)}/${action}`, { method: 'POST', body: JSON.stringify(body) });
+
+/**
+ * The tenant's contact and the gate, lockbox and key codes on file for a
+ * visit's home, for its Details (the office, 2026-12-21: "the tenant ccontact
+ * gate, lock codes put em in details"). Asked for when the popup or a window
+ * opens, one visit at a time, through the request the visit's own page makes:
+ * the codes of every home on the day are not sent with the calendar.
+ */
+export const useVisitOnFile = (inspectionId: string | null | undefined, enabled = true) =>
+  useQuery({
+    queryKey: ['admin', 'inspections', inspectionId, 'on-file', 'schedule'] as const,
+    queryFn: ({ signal }) => api<InspectionOnFile>(`/api/v1/admin/inspections/${encodeURIComponent(inspectionId!)}/on-file`, { signal }),
+    enabled: enabled && Boolean(inspectionId),
+    staleTime: 5 * 60_000,
+  });
 
 /**
  * What the Schedule's popup changes on a visit that only this app has
@@ -72,6 +88,15 @@ export function useAppVisitActions() {
         cancellationReason?: string;
       }) =>
         api(`/api/v1/admin/inspections/${encodeURIComponent(inspectionId)}`, { method: 'PATCH', body: JSON.stringify(changes) }),
+      onSuccess,
+    }),
+    /** The instructions the office writes for the visit: its own field, apart from its Details. */
+    instructions: useMutation({
+      mutationFn: ({ inspectionId, instructions }: { inspectionId: string; instructions: string }) =>
+        api(`/api/v1/admin/inspections/${encodeURIComponent(inspectionId)}/jobber-visit`, {
+          method: 'PATCH',
+          body: JSON.stringify({ details: instructions }),
+        }),
       onSuccess,
     }),
   };
