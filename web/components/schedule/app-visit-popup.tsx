@@ -2,7 +2,7 @@
 
 import type { JobberDayRow } from '@texasrenters/shared';
 import { useQuery } from '@tanstack/react-query';
-import { CheckIcon, ClockIcon, EllipsisIcon, GripIcon, PlusIcon, XIcon } from 'lucide-react';
+import { CheckIcon, ChevronDownIcon, ClockIcon, EllipsisIcon, GripIcon, PlusIcon, XIcon } from 'lucide-react';
 import Link from 'next/link';
 import { useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 
@@ -288,7 +288,10 @@ export function TechnicianPicker({
   onPick,
   disabled,
   label = 'Add a technician',
+  trigger = 'plus',
 }: {
+  /** Jobber's + beside the names, or the arrow at the end of Edit visit's "Assign team members" field. */
+  trigger?: 'plus' | 'field';
   date: string;
   selected: string | null;
   onPick: (technicianId: string, name: string) => void;
@@ -313,10 +316,14 @@ export function TechnicianPicker({
       <PopoverTrigger asChild disabled={disabled}>
         <button
           aria-label={label}
-          className="text-primary hover:bg-muted inline-flex size-7 items-center justify-center rounded-md border disabled:opacity-50"
+          className={
+            trigger === 'field'
+              ? 'text-muted-foreground hover:bg-muted inline-flex size-7 shrink-0 items-center justify-center rounded-md disabled:opacity-50'
+              : 'text-primary hover:bg-muted inline-flex size-7 items-center justify-center rounded-md border disabled:opacity-50'
+          }
           type="button"
         >
-          <PlusIcon className="size-4" />
+          {trigger === 'field' ? <ChevronDownIcon className="size-4" /> : <PlusIcon className="size-4" />}
         </button>
       </PopoverTrigger>
       <PopoverContent align="start" aria-label="Team" className="w-64 p-0">

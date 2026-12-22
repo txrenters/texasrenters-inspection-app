@@ -108,6 +108,9 @@ import { RouteOrderService } from './route-order.service';
 import { ChecklistsService } from './checklists.service';
 import { VisitExtrasController } from './visit-extras.controller';
 import { VisitExtrasService } from './visit-extras.service';
+import { VisitReminderController } from './visit-reminder.controller';
+import { VisitReminderScheduler } from './visit-reminder.scheduler';
+import { VisitReminderService } from './visit-reminder.service';
 import { ItSwitchesController } from './it-switches.controller';
 import { ItSwitchesService } from './it-switches.service';
 import { RescheduleRequestsController } from './reschedule-requests.controller';
@@ -149,6 +152,7 @@ import { TechnicianSkillsService } from './technician-skills.service';
     RescheduleRequestsController,
     InspectionNotesController,
     VisitExtrasController,
+    VisitReminderController,
     ChecklistsController,
     ChecklistAnswersController,
     RouteOrderController,
@@ -192,6 +196,8 @@ import { TechnicianSkillsService } from './technician-skills.service';
     AdminService,
     InspectionNotesService,
     VisitExtrasService,
+    VisitReminderService,
+    VisitReminderScheduler,
     ChecklistsService,
     ChecklistAnswersService,
     RouteOrderService,

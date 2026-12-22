@@ -1,7 +1,7 @@
 import type { JobberDayRow } from '@texasrenters/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { CalendarVisit } from './calendar-visit';
 
@@ -19,6 +19,8 @@ const sent = vi.hoisted(() => ({ calls: [] as Array<{ path: string; method: stri
 const kept = vi.hoisted(() => ({ extras: { checklists: [] as Array<{ id: string; name: string; questions: number }>, lineItems: [] as unknown[] } }));
 /** IT tools > Switches, as the server has them. */
 const switches = vi.hoisted(() => ({ appVisitScheduleLater: false }));
+/** The visit's team reminder as the server holds it. */
+const reminder = vi.hoisted(() => ({ minutesBefore: null as number | null }));
 vi.mock('@/lib/api', () => ({
   queryString: () => '',
   api: async (path: string, init: { method?: string; body?: string } = {}) => {
@@ -31,6 +33,7 @@ vi.mock('@/lib/api', () => ({
         ],
       };
     if (!init.method && path.endsWith('/visit-extras')) return kept.extras;
+    if (!init.method && path.endsWith('/visit-reminder')) return { minutesBefore: reminder.minutesBefore, sentFor: null };
     if (!init.method && path.endsWith('/admin/checklists'))
       return [
         { id: 'c-hvac', name: 'HVAC Inspection', autoAttachJobs: false, items: [{ kind: 'NUMBER', label: 'Filter size', options: [], required: false }], updatedAt: '2026-12-22T15:00:00.000Z' },
@@ -438,6 +441,59 @@ describe('the popup of a visit only this app has', () => {
       const window = await edit(row({ technicianId: null, here: { startAt: null, technician: null } }));
       expect(await within(window).findByText('Nobody is on this visit: it is in Unscheduled already.')).toBeInTheDocument();
       expect(later(window)).toBeDisabled();
+    });
+  });
+
+  // The office, 2026-12-22, of the two things Edit visit still drew unlike Jobber's: "okay do it".
+  describe('the team field and the team reminder in Edit', () => {
+    const edit = async (visit = row()) => {
+      const popup = open(visit);
+      fireEvent.click(within(popup).getByRole('button', { name: 'Edit' }));
+      const window_ = await screen.findByRole('dialog', { name: 'Edit visit' });
+      await waitFor(() => expect(within(window_).getByRole('combobox', { name: 'Team reminder' })).toBeEnabled());
+      return window_;
+    };
+    const choose = (window_: HTMLElement, value: string) =>
+      fireEvent.change(window_.querySelector('select[aria-hidden="true"]') as HTMLSelectElement, { target: { value } });
+    const saved = () => sent.calls.filter((call) => call.path.endsWith('/visit-reminder'));
+    afterEach(() => {
+      reminder.minutesBefore = null;
+    });
+
+    it('opens on Jobber’s "No reminder set", and sends nothing of it when it was not touched', async () => {
+      const window_ = await edit();
+      expect(within(window_).getByRole('combobox', { name: 'Team reminder' })).toHaveTextContent('No reminder set');
+      fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit visit' })).not.toBeInTheDocument());
+      expect(sent.calls).toEqual([]);
+    });
+
+    it('saves the time chosen, in minutes before the start', async () => {
+      const window_ = await edit();
+      choose(window_, '30');
+      expect(within(window_).getByRole('combobox', { name: 'Team reminder' })).toHaveTextContent('30 minutes before');
+      fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(saved()).toHaveLength(1));
+      expect(saved()[0]).toEqual({ path: '/api/v1/admin/inspections/visit-1/visit-reminder', method: 'PUT', body: { minutesBefore: 30 } });
+    });
+
+    it('opens on the one the visit has, and takes it off with "No reminder set"', async () => {
+      reminder.minutesBefore = 60;
+      const window_ = await edit();
+      await waitFor(() => expect(within(window_).getByRole('combobox', { name: 'Team reminder' })).toHaveTextContent('1 hour before'));
+      choose(window_, 'none');
+      fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(saved()).toHaveLength(1));
+      expect(saved()[0].body).toEqual({ minutesBefore: null });
+    });
+
+    it('shows whoever is on the visit inside the team field, where the list opens from', async () => {
+      const window_ = await edit();
+      const opener = within(window_).getByRole('button', { name: 'Assign team members' });
+      fireEvent.click(opener);
+      fireEvent.click(await screen.findByRole('button', { name: /Zoe Park/ }));
+      expect(opener.parentElement).toHaveTextContent('Zoe Park');
+      expect(within(window_).getByRole('button', { name: 'Remove Zoe Park' })).toBeInTheDocument();
     });
   });
 

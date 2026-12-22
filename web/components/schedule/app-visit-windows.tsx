@@ -1,6 +1,14 @@
 'use client';
 
-import { NO_VISIT_EXTRAS, type JobberDayRow, type VisitChecklist, type VisitExtrasInput } from '@texasrenters/shared';
+import {
+  NO_VISIT_EXTRAS,
+  NO_VISIT_REMINDER_LABEL,
+  VISIT_REMINDER_CHOICES,
+  visitReminderLabel,
+  type JobberDayRow,
+  type VisitChecklist,
+  type VisitExtrasInput,
+} from '@texasrenters/shared';
 import { CalendarIcon, ChevronRightIcon, EllipsisIcon, MapPinIcon, XIcon } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
@@ -22,6 +30,7 @@ import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { OfficeNotes } from '@/components/job-notes';
@@ -45,6 +54,8 @@ import {
 import { appVisitTitle, TechnicianPicker, VisitOnFile } from './app-visit-popup';
 import { COMING_NEXT } from './edit-visit-dialog';
 import { FindATimeDialog } from './find-a-time-dialog';
+import { useSaveVisitReminder, useVisitReminder } from '@/lib/visit-reminder';
+
 import { PersonDisc } from './person-disc';
 
 /** A visit's windows, opened from its popup: the same two a Jobber visit has. */
@@ -52,6 +63,12 @@ export type AppVisitWindow = 'details' | 'edit' | 'find';
 
 /** Said where Jobber's window has something this app does not keep for its own visits yet. */
 export const NOT_KEPT_HERE_YET = 'Not in this app yet';
+
+/** The visit's team reminder as it is set, in Jobber's words. */
+function VisitReminderRead({ inspectionId }: { inspectionId: string | null | undefined }) {
+  const reminder = useVisitReminder(inspectionId);
+  return <p className="text-muted-foreground mt-1">{reminder.isLoading ? 'Reading…' : visitReminderLabel(reminder.data?.minutesBefore)}</p>;
+}
 
 /** "14:30": the Texas clock time of an instant, as a time field takes it. */
 export const clockOf = (instant: string | null | undefined): string | null =>
@@ -257,7 +274,7 @@ function AppVisitDetailsDialog({
                 </section>
                 <section>
                   <h3 className="font-semibold">Reminders</h3>
-                  <p className="text-muted-foreground mt-1 italic">{NOT_KEPT_HERE_YET}</p>
+                  <VisitReminderRead inspectionId={row.inspectionId} />
                 </section>
               </div>
               <section className="border-t pt-3">
@@ -409,6 +426,15 @@ function AppVisitEditForm({ row, date, person, onDone }: { row: JobberDayRow; da
   const [checklists, setChecklists] = useState<VisitChecklist[] | null>(null);
   const [drafts, setDrafts] = useState<LineDraft[] | null>(null);
   const kept = extras.data ?? NO_VISIT_EXTRAS;
+  /**
+   * Jobber's "Team reminder" (the office, 2026-12-22, of what was drawn here as "Coming next": "okay do it"):
+   * read as the window opens, saved with Save. Undefined until it is touched, so an untouched window sends nothing.
+   */
+  const reminder = useVisitReminder(inspectionId);
+  const saveReminder = useSaveVisitReminder();
+  const [remind, setRemind] = useState<number | null | undefined>(undefined);
+  const keptRemind = reminder.data?.minutesBefore ?? null;
+  const shownRemind = remind === undefined ? keptRemind : remind;
   const shownChecklists = checklists ?? kept.checklists;
   const shownDrafts = drafts ?? kept.lineItems.map(lineDraftOf);
 
@@ -435,7 +461,9 @@ function AppVisitEditForm({ row, date, person, onDone }: { row: JobberDayRow; da
     const teamChanged = nextTechnicianId !== before.technicianId;
     const notesChanged = notes.trim() !== before.notes.trim();
     const titleChanged = Boolean(title.trim()) && title.trim() !== before.title.trim();
-    if (!inspectionId || (!Object.keys(changes).length && !teamChanged && !notesChanged && !titleChanged && !nextExtras)) return onDone();
+    const remindChanged = remind !== undefined && remind !== keptRemind;
+    if (!inspectionId || (!Object.keys(changes).length && !teamChanged && !notesChanged && !titleChanged && !nextExtras && !remindChanged))
+      return onDone();
 
     setSaving(true);
     try {
@@ -445,6 +473,7 @@ function AppVisitEditForm({ row, date, person, onDone }: { row: JobberDayRow; da
       if (notesChanged || titleChanged)
         await instructions.mutateAsync({ inspectionId, instructions: notes.trim(), ...(titleChanged ? { title: title.trim() } : {}) });
       if (nextExtras) await saveExtras.mutateAsync({ inspectionId, extras: nextExtras });
+      if (remindChanged) await saveReminder.mutateAsync({ inspectionId, minutesBefore: remind ?? null });
       if (teamChanged)
         await team.mutateAsync({ inspectionId, technicianId: nextTechnicianId, assigned: Boolean(before.technicianId) });
       onDone();
@@ -591,29 +620,33 @@ function AppVisitEditForm({ row, date, person, onDone }: { row: JobberDayRow; da
 
           <section className="space-y-2">
             <h3 className="font-semibold">Team</h3>
-            <div className="flex flex-wrap items-center gap-1.5">
+            {/* Jobber's field: the names in a box that opens the list, a cross on each, and one to clear it. */}
+            <div className="flex min-h-9 items-center gap-1 rounded-md border px-1.5 py-1">
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+                {onIt ? (
+                  <span className="bg-muted flex min-w-0 items-center gap-1.5 rounded-full py-0.5 pr-1 pl-0.5">
+                    <PersonDisc name={onIt.name} />
+                    <span className="truncate">{onIt.name}</span>
+                    <button
+                      aria-label={`Remove ${onIt.name}`}
+                      className="text-muted-foreground hover:text-heading rounded-full p-0.5"
+                      onClick={() => setOnIt(null)}
+                      type="button"
+                    >
+                      <XIcon className="size-3.5" />
+                    </button>
+                  </span>
+                ) : (
+                  <span className="text-muted-foreground px-1">Nobody yet</span>
+                )}
+              </div>
               <TechnicianPicker
                 date={date}
                 label="Assign team members"
                 onPick={(technicianId, name) => setOnIt({ technicianId, name })}
                 selected={onIt?.technicianId ?? null}
+                trigger="field"
               />
-              {onIt ? (
-                <span className="bg-muted flex min-w-0 items-center gap-1.5 rounded-full py-0.5 pr-1 pl-0.5">
-                  <PersonDisc name={onIt.name} />
-                  <span className="truncate">{onIt.name}</span>
-                  <button
-                    aria-label={`Remove ${onIt.name}`}
-                    className="text-muted-foreground hover:text-heading rounded-full p-0.5"
-                    onClick={() => setOnIt(null)}
-                    type="button"
-                  >
-                    <XIcon className="size-3.5" />
-                  </button>
-                </span>
-              ) : (
-                <span className="text-muted-foreground">Nobody yet</span>
-              )}
             </div>
             <label className="text-muted-foreground flex w-fit items-start gap-2" title={COMING_NEXT}>
               <Checkbox checked={false} className="mt-0.5" disabled />
@@ -621,9 +654,35 @@ function AppVisitEditForm({ row, date, person, onDone }: { row: JobberDayRow; da
                 Email team when assigned <span className="text-xs italic">({COMING_NEXT})</span>
               </span>
             </label>
-            <p className="text-muted-foreground">
-              Team reminder <span className="text-xs italic">({COMING_NEXT})</span>
-            </p>
+            <div className="space-y-1">
+              <Label htmlFor="app-visit-reminder">Team reminder</Label>
+              <Select
+                disabled={reminder.isLoading}
+                onValueChange={(value) => setRemind(value === 'none' ? null : Number(value))}
+                value={shownRemind === null ? 'none' : String(shownRemind)}
+              >
+                <SelectTrigger className="w-full" id="app-visit-reminder">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">{NO_VISIT_REMINDER_LABEL}</SelectItem>
+                  {VISIT_REMINDER_CHOICES.map((choice) => (
+                    <SelectItem key={choice.minutesBefore} value={String(choice.minutesBefore)}>
+                      {choice.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {shownRemind !== null ? (
+                <p className="text-muted-foreground text-xs">
+                  {anytime || later
+                    ? 'Give the visit a start time and a technician: an Anytime visit has no hour to remind before.'
+                    : onIt
+                      ? `${onIt.name} gets a notification on the phone app.`
+                      : 'Sent to whoever is on the visit, once somebody is.'}
+                </p>
+              ) : null}
+            </div>
           </section>
 
           <section className="space-y-2">
