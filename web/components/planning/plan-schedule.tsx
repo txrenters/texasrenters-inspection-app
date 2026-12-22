@@ -250,6 +250,18 @@ export function PlanSchedule({
     const picked = days.find((day) => day.id === selectedDayId);
     if (picked) setCursor(clampToCalendar(dateOf(picked), months));
   }
+  /**
+   * The plan's start moved, from Publish or a rebuild: the calendar goes with it,
+   * or its heading stays on a month the plan no longer has (2026-12-19). The plan
+   * and its days are read apart, so it follows whichever comes back, and then the other.
+   */
+  const firstDay = days.reduce<string | null>((first, day) => (first && first <= dateOf(day) ? first : dateOf(day)), null);
+  const planStart = `${startsOn ?? ''} ${firstDay ?? ''}`;
+  const [followedStart, setFollowedStart] = useState(planStart);
+  if (followedStart !== planStart) {
+    setFollowedStart(planStart);
+    setCursor(clampToCalendar(selected ? dateOf(selected) : cursor, months));
+  }
   const [hiddenTeam, setHiddenTeam] = useState<ReadonlySet<string>>(() => new Set());
   const [hiddenTypes, setHiddenTypes] = useState<ReadonlySet<string>>(() => new Set());
   const [hiddenStatuses, setHiddenStatuses] = useState<ReadonlySet<string>>(() => new Set());

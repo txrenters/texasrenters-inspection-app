@@ -76,8 +76,8 @@ const dateOf = (value: Date | null) => (value ? value.toISOString().slice(0, 10)
 /**
  * A day of the plan, as `YYYY-MM-DD`, or the reason it is not one.
  *
- * Any day from the plan's first -- the quarter's, or up to fifteen days either
- * side of it (the office, 2026-09-19) -- to the quarter's last: a weekend, a
+ * Any day from the plan's first -- the quarter's, or the one the office chose
+ * (`planStartRange`) -- to the quarter's last: a weekend, a
  * holiday or a Monday kept for rescheduled visits is the office's to choose for
  * one visit, and the console says what the day is.
  */

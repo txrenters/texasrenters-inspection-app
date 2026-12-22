@@ -464,10 +464,11 @@ describe('a rebuild after the office moved a visit in Jobber', () => {
         organizationId: string,
         planId: string,
         settings: typeof SETTINGS,
+        planStartsOn: string,
         movePublishedVisits: boolean,
       ) => Promise<{ pins: Map<string, { date: string; technicianId: string }> }>;
     };
-    const { pins } = await planner.plannableStops('org-1', 'plan-1', SETTINGS, true);
+    const { pins } = await planner.plannableStops('org-1', 'plan-1', SETTINGS, '2026-10-01', true);
     return pins;
   }
 

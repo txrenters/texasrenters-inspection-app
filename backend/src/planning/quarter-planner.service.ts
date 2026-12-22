@@ -67,7 +67,7 @@ import { activeTemplateId, templateForPlanning, type TemplateForPlanning } from 
  * a Texas wall-clock time rather than a UTC hour, which would slide an hour
  * when daylight saving ends in November.
  */
-const DAY_STARTS_AT = '09:00:00';
+export const DAY_STARTS_AT = '09:00:00';
 
 /**
  * How close, in seconds between the properties, a day's two driving orders
@@ -130,8 +130,9 @@ export interface PlanRoutingSettings {
    */
   holidays?: string[];
   /**
-   * The plan's first day, `YYYY-MM-DD`: up to fifteen days either side of the
-   * quarter's first (2026-09-19). Null: the quarter's first day.
+   * The plan's first day, `YYYY-MM-DD`: any `planStartRange` allows
+   * (2026-12-19; fifteen days either side of the quarter's first before that).
+   * Null: the quarter's first day.
    */
   startsOn?: string | null;
   /**
@@ -416,8 +417,8 @@ export class QuarterPlannerService {
    *
    * The office's rules (2026-09-19) hold for every day it writes:
    * - the crew the coordinator chose when building the plan, or the one set on
-   *   the planning profiles, from the plan's first day -- up to fifteen days
-   *   either side of the quarter's -- and never on a day already gone;
+   *   the planning profiles, from the plan's first day -- the quarter's, or
+   *   the one the office chose -- and never on a day already gone;
    * - the whole crew works every planned day from the plan's first until every
    *   visit has a day, and the days left at the end of the quarter stay empty
    *   (`layoutEveryDay`, 2026-09-20: "if they can finish it in a month then
@@ -442,7 +443,8 @@ export class QuarterPlannerService {
    * - no planned visit on a Monday from the quarter's second week on, which is
    *   kept for rescheduled visits;
    * - a visit a coordinator placed by hand stays on the day and with the
-   *   technician they chose, and is never moved.
+   *   technician they chose, and is never moved -- unless the plan now starts
+   *   after that day, when it is laid out with the rest (2026-12-19).
    * Days are laid out on an estimate and then measured on real roads; a visit no
    * day can take is blocked with the reason.
    */
@@ -532,6 +534,7 @@ export class QuarterPlannerService {
       organizationId,
       planId,
       settings,
+      settings.startsOn ?? quarterFirstDay(quarter),
       options.movePublishedVisits,
     );
     /**
@@ -1138,6 +1141,8 @@ export class QuarterPlannerService {
     organizationId: string,
     planId: string,
     settings: Required<PlanRoutingSettings>,
+    /** The plan's first day: nothing is kept on a day before it but what is booked. */
+    planStartsOn: string,
     movePublishedVisits = false,
   ) {
     const rows = await this.prisma.tbpQuarterPlanStop.findMany({
@@ -1176,6 +1181,8 @@ export class QuarterPlannerService {
     const buildings = new Map<string, string>();
     // Placed by hand: a coordinator chose both the day and the technician.
     const pins = new Map<string, Pin>();
+    // Placed by hand on a day the plan no longer has.
+    const released: string[] = [];
     const unplaceable: string[] = [];
     /**
      * Zones the office asked to leave out of this build.
@@ -1211,13 +1218,21 @@ export class QuarterPlannerService {
        * so an inspection only pins its stop while it is past the point of
        * being moved. A coordinator's own choice pins either way: that is a
        * person's decision about a particular visit, not the planner's.
+       *
+       * But not a day before the plan's first. The office has said the plan
+       * starts later (2026-12-19), and a visit left pinned before it would be
+       * published on a day nobody is being sent out: it is laid out with the
+       * rest, and its marks go, so the next build is free to move it too.
        */
       const booked = movePublishedVisits
         ? Boolean(row.inspection && !movableInspection(row.inspection))
         : Boolean(row.inspectionId);
-      const settled = booked || Boolean(row.scheduleOverriddenAt && row.technicianOverriddenAt);
-      if (settled && row.scheduledOn && row.assignedTechnicianId)
-        pins.set(row.id, { date: row.scheduledOn.toISOString().slice(0, 10), technicianId: row.assignedTechnicianId });
+      const placedByHand = Boolean(row.scheduleOverriddenAt && row.technicianOverriddenAt);
+      const day = row.scheduledOn ? isoDay(row.scheduledOn) : null;
+      if (day && row.assignedTechnicianId && (booked || placedByHand)) {
+        if (!row.inspectionId && day < planStartsOn) released.push(row.id);
+        else pins.set(row.id, { date: day, technicianId: row.assignedTechnicianId });
+      }
       if (row.propertywareBuildingId) buildings.set(row.id, row.propertywareBuildingId);
       stops.push({
         stopId: row.id,
@@ -1242,6 +1257,12 @@ export class QuarterPlannerService {
             : {}),
       });
     }
+
+    if (released.length > 0)
+      await this.prisma.tbpQuarterPlanStop.updateMany({
+        where: { id: { in: released }, planId, organizationId, inspectionId: null },
+        data: { scheduleOverriddenAt: null, technicianOverriddenAt: null },
+      });
 
     if (unplaceable.length > 0)
       await this.prisma.tbpQuarterPlanStop.updateMany({
@@ -1893,9 +1914,9 @@ type NumericSetting = keyof Omit<
  * The plan's settings with a request's changes applied, checked.
  *
  * Refused rather than clamped: a visit length of 3 or a zone 900 minutes away is
- * a typo, and routing a quarter on it would look like a plan. A start more than
- * fifteen days from the quarter's first day is not the office's rule
- * (2026-09-19); the quarter's own first day is kept as no start of its own.
+ * a typo, and routing a quarter on it would look like a plan. So is a start
+ * before the quarter before this one, or after this one has ended
+ * (`planStartRange`); the quarter's own first day is kept as no start of its own.
  */
 export function routingSettings(
   current: Required<PlanRoutingSettings>,
@@ -1929,7 +1950,7 @@ export function routingSettings(
       throw new ApplicationError(
         422,
         'INVALID_PLAN_START',
-        `${quarterLabel(quarter)} can start from ${earliest} to ${latest}: fifteen days either side of the quarter’s first day.`,
+        `${quarterLabel(quarter)} can start from ${earliest} to ${latest}.`,
       );
   }
   /**

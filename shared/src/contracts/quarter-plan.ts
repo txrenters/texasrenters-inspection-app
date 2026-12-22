@@ -149,9 +149,9 @@ export const monthOfQuarter = (date: string) => ((Number(date.slice(5, 7)) - 1) 
 
 /**
  * Which month of a quarter a day of its plan is in: by the calendar inside the
- * quarter, the first for a day before it -- a plan may start up to fifteen days
- * early (the office, 2026-09-19) -- and the last for one after it. Without the
- * quarter, by the calendar alone.
+ * quarter, the first for a day before it -- a plan may start early
+ * (`planStartRange`) -- and the last for one after it. Without the quarter, by
+ * the calendar alone.
  */
 export function monthOfPlan(date: string, quarter?: Quarter): number {
   if (quarter) {
@@ -162,27 +162,37 @@ export function monthOfPlan(date: string, quarter?: Quarter): number {
 }
 
 /**
- * How far either side of its quarter's first day a plan may start: fifteen days
- * (the office, 2026-09-19: "there's a +-15 days rule ... for the q4 we can start
- * as early as september").
+ * The early and late starts the build dialog offers at a click: fifteen days
+ * either side of the quarter's first (the office, 2026-09-19: "there's a +-15
+ * days rule ... for the q4 we can start as early as september"). A shortcut and
+ * not a limit since 2026-12-19 -- see `planStartRange`.
  */
 export const PLAN_START_LEEWAY_DAYS = 15;
 
-/** The days a quarter's plan may start on, `YYYY-MM-DD`: fifteen either side of the quarter's first. */
+/**
+ * The days a quarter's plan may start on, `YYYY-MM-DD`: any from the first of
+ * the quarter before it to its own last (the office, 2026-12-19: "we should
+ * have a full control to the date ... we wanted to move the date start, it
+ * should have no problem").
+ *
+ * It was fifteen days either side of the quarter's first. What is left is what
+ * keeps a typed year or month from building a quarter nobody meant: a plan that
+ * starts before the quarter before it, or after its own has ended, has no days
+ * of its own to be on.
+ */
 export function planStartRange(quarter: Quarter): { earliest: string; latest: string } {
-  const first = quarterStart(quarter).getTime();
   return {
-    earliest: isoDate(first - PLAN_START_LEEWAY_DAYS * MS_PER_DAY),
-    latest: isoDate(first + PLAN_START_LEEWAY_DAYS * MS_PER_DAY),
+    earliest: quarterFirstDay(previousQuarter(quarter)),
+    latest: isoDate(quarterEnd(quarter).getTime() - MS_PER_DAY),
   };
 }
 
 /**
  * The weekdays a plan loses, `YYYY-MM-DD` in order: the US federal holidays
  * and any other day the office names as closed, from the plan's first day --
- * the quarter's, unless the plan starts up to fifteen days either side of it
- * (`startsOn`) -- to the quarter's last. A named day on a weekend or outside
- * that loses nothing, so it is not listed.
+ * the quarter's, unless the plan starts on some other (`startsOn`) -- to the
+ * quarter's last. A named day on a weekend or outside that loses nothing, so it
+ * is not listed.
  */
 export function closedDaysOfQuarter(
   quarter: Quarter,
@@ -268,8 +278,8 @@ export interface PriorRank {
   /**
    * The month of its own quarter that visit was in, 1 to 3, when known
    * (`monthOfPlan`). Kept beside the day because the day alone cannot say: a
-   * plan may start up to fifteen days before its quarter, so a visit on 25
-   * September can be Q4's first month as easily as Q3's last.
+   * plan may start before its quarter, so a visit on 25 September can be Q4's
+   * first month as easily as Q3's last.
    */
   visitedMonth?: number | null;
 }

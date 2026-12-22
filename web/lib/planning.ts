@@ -1,4 +1,12 @@
-import { planStartRange, quarterFirstDay, type Quarter } from '@texasrenters/shared';
+import {
+  PLAN_START_LEEWAY_DAYS,
+  plannedVisitDaysOfQuarter,
+  quarterFirstDay,
+  type Quarter,
+  workingDaysOfQuarter,
+} from '@texasrenters/shared';
+
+import { shiftDay } from './clock';
 
 /**
  * The arithmetic and reading behind the benefit-package plan page.
@@ -90,47 +98,43 @@ export const formatShortDay = (date: string) => SHORT_DAY.format(new Date(`${dat
 export const legOverLimit = (seconds: number | null, maxLegMinutes: number) =>
   seconds !== null && Math.round(seconds / 60) > maxLegMinutes;
 
-/** One of the three starts the office picks between when a quarter is built, and what it means. */
-export interface PlanStartOption {
-  value: 'EARLY' | 'ON_TIME' | 'LATE' | 'KEPT';
+/** A start the build dialog offers at a click, beside the calendar. */
+export interface PlanStartShortcut {
   label: string;
-  /** `YYYY-MM-DD`. */
+  /** `YYYY-MM-DD`, never before today. */
   date: string;
-  /** Before today: the plan starts on it, and the days already gone are skipped. */
-  past: boolean;
 }
 
 /**
- * The starts a quarter can be built from: fifteen days early, on time, or
- * fifteen days late (the office, 2026-09-19: "the +-15 days ... if we will apply
- * the +15 or -15 or on time quarter schedule").
+ * The starts offered at a click: fifteen days early, on time, and fifteen days
+ * late (the office, 2026-09-19: "the +-15 days"), beside a calendar with every
+ * other (2026-12-19: "a full control to the date").
  *
- * A start already past is still offered -- the plan begins from it and the days
- * gone are simply not planned -- so a quarter can still be started as soon as
- * possible. A plan built from some other day keeps that day as a fourth choice,
- * so rebuilding never moves it by accident.
+ * One that has gone by is not offered: nobody can be sent out on it. Where the
+ * early one has, today is, which is as early as a quarter can still start.
  */
-export function planStartOptions(quarter: Quarter, startsOn: string | null | undefined, today: string): PlanStartOption[] {
-  const { earliest, latest } = planStartRange(quarter);
-  const option = (value: PlanStartOption['value'], label: string, date: string): PlanStartOption => ({
-    value,
-    label,
-    date,
-    past: date < today,
-  });
-  const choices = [
-    option('EARLY', '15 days early', earliest),
-    option('ON_TIME', 'On time', quarterFirstDay(quarter)),
-    option('LATE', '15 days late', latest),
-  ];
-  const kept = startsOn?.slice(0, 10);
-  return kept && !choices.some((choice) => choice.date === kept) ? [...choices, option('KEPT', 'As built', kept)] : choices;
+export function planStartShortcuts(quarter: Quarter, today: string): PlanStartShortcut[] {
+  const first = quarterFirstDay(quarter);
+  const early = shiftDay(first, -PLAN_START_LEEWAY_DAYS);
+  return [
+    early >= today ? { label: '15 days early', date: early } : { label: 'Today', date: today },
+    { label: 'On time', date: first },
+    { label: '15 days late', date: shiftDay(first, PLAN_START_LEEWAY_DAYS) },
+  ].filter((shortcut, index, all) => shortcut.date >= today && all.findIndex((other) => other.date === shortcut.date) === index);
 }
 
-/** Which start a plan is on now: its own day, or on time for a plan not built yet. */
-export function planStartValue(options: readonly PlanStartOption[], startsOn: string | null | undefined): PlanStartOption['value'] {
-  const kept = startsOn?.slice(0, 10);
-  return (kept && options.find((option) => option.date === kept)?.value) || 'ON_TIME';
+/** The days visits can go on from a start: weekdays, less the holidays, and less the Mondays kept for reschedules. */
+export function visitDaysFrom(quarter: Quarter, closedDays: readonly string[], startsOn: string | null, useMondays: boolean): string[] {
+  return (useMondays ? workingDaysOfQuarter : plannedVisitDaysOfQuarter)(quarter, closedDays, startsOn);
+}
+
+/** The latest start that leaves a quarter at least `needed` visit days, from `from` on; null when none does. */
+export function latestStartFor(
+  needed: number,
+  { quarter, closedDays, useMondays, from }: { quarter: Quarter; closedDays: readonly string[]; useMondays: boolean; from: string },
+): string | null {
+  const starts = workingDaysOfQuarter(quarter, closedDays, from).reverse();
+  return starts.find((start) => visitDaysFrom(quarter, closedDays, start, useMondays).length >= needed) ?? null;
 }
 
 /** "Sep 21, 10 days before the quarter", or the quarter's own first day. */

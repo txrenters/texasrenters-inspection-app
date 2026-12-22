@@ -38,7 +38,7 @@ export interface PlanSettings {
   /** The longest drive between two of a day's properties, in minutes: twenty. The drive from the office is not held to it. */
   maxLegMinutes: number;
   holidays: string[];
-  /** The plan's first day when it is not the quarter's: up to fifteen days either side of it. */
+  /** The plan's first day when it is not the quarter's. */
   startsOn: string | null;
   /** Who the coordinator chose to send out; empty, the crew on the technicians' planning profiles. */
   crewTechnicianIds: string[];
@@ -356,7 +356,7 @@ export interface PlanBuildInput {
   year: number;
   quarter: number;
   technicianIds?: string[];
-  /** `YYYY-MM-DD`, up to fifteen days either side of the quarter's first day. */
+  /** `YYYY-MM-DD`, any day from the quarter before it to the quarter's last (2026-12-19). */
   startsOn?: string;
   /** Visits in a day. Nine is the planner's own default; ten fits the time. */
   maxStopsPerDay?: number;
@@ -439,6 +439,55 @@ export interface UnscheduleSummary {
   kept: UnscheduleKept[];
 }
 
+/** The day a plan is to start on, and whether its days go on Mondays too (the office, 2026-12-19). */
+export interface PlanStartInput {
+  /** `YYYY-MM-DD`. */
+  startsOn: string;
+  useMondays: boolean;
+}
+
+/**
+ * What starting a plan on a day would do to the days not booked yet, before
+ * anything moves: each keeps its visits, their order and its technician, and
+ * only its date changes.
+ */
+export interface PlanStartPreview extends PlanStartInput {
+  /** The days it may start on, from today. */
+  earliest: string;
+  latest: string;
+  /** Technician-days still to be booked, and the visits on them. */
+  days: number;
+  visits: number;
+  /** Their first and last day now, and from this start. */
+  currentFirst: string | null;
+  currentLast: string | null;
+  first: string | null;
+  last: string | null;
+  /** How many change their date. */
+  moved: number;
+  /** Visits planned on a day that has gone by. */
+  gone: number;
+  /** Days that keep their date: built around a move-out, placed by hand, or holding a booked visit. */
+  kept: { moveOuts: number; placedByHand: number; booked: number };
+  /** What has no day left before the quarter ends; with any, nothing moves. */
+  unfit: { days: number; visits: number };
+  latestStart: string | null;
+  latestStartWithMondays: string | null;
+  /** Other visits the same technicians already have on those days. */
+  alreadyBooked: { days: number; visits: number };
+  /** Visits given a day and no technician, in nobody's day, and how many of them move. */
+  withoutTechnician: { visits: number; moved: number };
+}
+
+export interface PlanStartMoved {
+  planId: string;
+  moved: number;
+  days: number;
+  visits: number;
+  first: string | null;
+  last: string | null;
+}
+
 export const planningKeys = {
   all: ['admin', 'planning'] as const,
   quarters: ['admin', 'planning', 'quarters'] as const,
@@ -457,7 +506,31 @@ export const planningKeys = {
   packageChanges: (planId: string) => ['admin', 'planning', planId, 'package-changes'] as const,
   coverage: (planId: string) => ['admin', 'planning', planId, 'coverage'] as const,
   unschedulePreview: (planId: string, from: string) => ['admin', 'planning', planId, 'unschedule', from] as const,
+  startPreview: (planId: string, asked: Partial<PlanStartInput>) =>
+    ['admin', 'planning', planId, 'start', asked.startsOn ?? '', asked.useMondays ?? null] as const,
 };
+
+/**
+ * What starting on a day would do, read as the office tries one. With no day
+ * asked, from the plan's own first -- or the next visit day, once that has gone
+ * by. Reads the database only: trying a date costs no drive times.
+ */
+export const usePlanStartPreview = (planId: string | undefined, asked: Partial<PlanStartInput>, enabled = true) =>
+  useQuery({
+    queryKey: planningKeys.startPreview(planId ?? '', asked),
+    queryFn: ({ signal }) => {
+      const query = new URLSearchParams();
+      if (asked.startsOn) query.set('startsOn', asked.startsOn);
+      if (asked.useMondays !== undefined) query.set('useMondays', String(asked.useMondays));
+      const search = query.toString();
+      return api<PlanStartPreview>(`${PLANNING}/quarters/${planId}/start${search ? `?${search}` : ''}`, { signal });
+    },
+    enabled: Boolean(planId) && enabled,
+    // What is about to be published is read as it is now, never from a minute ago.
+    staleTime: 0,
+    // The last answer stays up while the next date is worked out -- this plan's, never another quarter's.
+    placeholderData: (previous, query) => (query?.queryKey[2] === planId ? previous : undefined),
+  });
 
 /** What unscheduling from a day on would take off, read while the office chooses the day. */
 export const usePlanUnschedulePreview = (planId: string | undefined, from: string, enabled = true) =>
@@ -875,6 +948,12 @@ export function usePlanningMutations() {
     }),
     publish: useMutation({
       mutationFn: (planId: string) => post<PublishSummary>(`/quarters/${planId}/publish`),
+      onSuccess: refresh,
+    }),
+    // The plan's first day, its days not booked yet moved as they are (2026-12-19).
+    moveStart: useMutation({
+      mutationFn: ({ planId, ...input }: PlanStartInput & { planId: string }) =>
+        post<PlanStartMoved>(`/quarters/${planId}/start`, input),
       onSuccess: refresh,
     }),
     // A day, or every day from today on, in the order that drives least from the

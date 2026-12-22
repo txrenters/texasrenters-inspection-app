@@ -20,6 +20,7 @@ const hooks = vi.hoisted(() => ({
   useGroupFileOnServer: vi.fn(),
   useGroupTemplates: vi.fn(),
   usePlanUnschedulePreview: vi.fn(),
+  usePlanStartPreview: vi.fn(),
 }));
 
 vi.mock('@/lib/planning-queries', () => hooks);
@@ -198,6 +199,28 @@ const DAY = {
   ],
 };
 
+/** Publishing from the day the plan has: nothing to move. */
+const START = {
+  startsOn: '2026-10-01',
+  useMondays: false,
+  earliest: '2026-09-19',
+  latest: '2026-12-31',
+  days: 1,
+  visits: 3,
+  currentFirst: '2026-10-01',
+  currentLast: '2026-10-01',
+  first: '2026-10-01',
+  last: '2026-10-01',
+  moved: 0,
+  gone: 0,
+  kept: { moveOuts: 0, placedByHand: 0, booked: 0 },
+  unfit: { days: 0, visits: 0 },
+  latestStart: '2026-12-31',
+  latestStartWithMondays: '2026-12-31',
+  alreadyBooked: { days: 0, visits: 0 },
+  withoutTechnician: { visits: 0, moved: 0 },
+};
+
 function mount({
   plans = [PLAN],
   stops = [stop('s1'), stop('s2', { inspectionType: 'HVAC' }), stop('s3')],
@@ -216,7 +239,11 @@ function mount({
   unschedule = idle as unknown,
   addToQuarter = idle as unknown,
   unschedulePreview = { isLoading: false, data: undefined } as unknown,
+  startPreview = START as unknown,
+  publish = idle as unknown,
+  moveStart = idle as unknown,
 } = {}) {
+  hooks.usePlanStartPreview.mockReturnValue({ isLoading: false, isFetching: false, isPlaceholderData: false, error: null, data: startPreview });
   hooks.usePlanUnschedulePreview.mockReturnValue(unschedulePreview);
   hooks.usePlanLateMoveOuts.mockReturnValue({ data: lateMoveOuts });
   hooks.usePlanPackageChanges.mockReturnValue({ isLoading: false, isError: false, data: packageChanges });
@@ -247,7 +274,8 @@ function mount({
     refreshFilterSizes: idle,
     setType: idle,
     exclude: idle,
-    publish: idle,
+    publish,
+    moveStart,
     moveToMonday,
     optimizeDay,
     optimizeDays,
@@ -256,6 +284,12 @@ function mount({
     addToQuarter,
   });
   return render(<PlanningPage />);
+}
+
+/** What the next read of the plan and its days comes back with, on a page already open. */
+function answer({ plans = [PLAN], day = DAY }: { plans?: unknown[]; day?: Record<string, unknown> }) {
+  hooks.usePlanQuarters.mockReturnValue({ isLoading: false, isError: false, data: plans });
+  hooks.usePlanDays.mockReturnValue({ isLoading: false, isError: false, data: [day] });
 }
 
 /** Opens a menu as a pointer does: Radix opens on pointer-down, not on click. */
@@ -345,11 +379,9 @@ describe('the benefit package plan page', () => {
     expect(build.mutate).not.toHaveBeenCalled();
     expect(within(dialog).getByRole('checkbox', { name: /Moses Rivera/ }).getAttribute('data-state')).toBe('checked');
     expect(within(dialog).getByRole('checkbox', { name: /Amy Wilson/ }).getAttribute('data-state')).toBe('unchecked');
-    // Fifteen days early, on time, or fifteen days late -- and nothing else asked.
-    expect(within(dialog).getByRole('radio', { name: /15 days early/ }).getAttribute('checked')).toBeNull();
-    expect((within(dialog).getByRole('radio', { name: /On time/ }) as HTMLInputElement).checked).toBe(true);
-    expect(within(dialog).getByText(/Sep 16/)).toBeTruthy();
-    expect(within(dialog).getByText(/Oct 16/)).toBeTruthy();
+    // Any day on the calendar (2026-12-19), opening on the quarter's own first -- and nothing else asked.
+    expect(within(dialog).getByRole('button', { name: 'First visit day' }).textContent).toContain('October 1, 2026');
+    expect(within(dialog).getByRole('button', { name: /15 days late · Oct 16/ })).toBeTruthy();
     expect(within(dialog).queryByText(/minutes a visit|closed days/i)).toBeNull();
 
     // Emanuel is off this quarter, and Amy is sent instead.
@@ -385,8 +417,8 @@ describe('the benefit package plan page', () => {
 
     const dialog = screen.getByRole('dialog', { name: 'Rebuild Q4 2026' });
     expect(within(dialog).getByRole('checkbox', { name: /Emanuel Hall/ }).getAttribute('data-state')).toBe('unchecked');
-    // The day it was built from is kept, beside the three the office picks between.
-    expect((within(dialog).getByRole('radio', { name: /As built/ }) as HTMLInputElement).checked).toBe(true);
+    // The day it was built from is kept until another is chosen.
+    expect(within(dialog).getByRole('button', { name: 'First visit day' }).textContent).toContain('September 21, 2026');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Rebuild for 2 technicians' }));
 
     expect(build.mutate).toHaveBeenCalledWith(
@@ -649,11 +681,12 @@ describe('the benefit package plan page', () => {
 
   /** The office (2026-09-19): "the +-15 days if we will apply the +15 or -15 or on time quarter schedule". */
   it('builds from fifteen days before the quarter when that is chosen', () => {
+    vi.setSystemTime(new Date('2026-09-10T15:00:00.000Z'));
     mount({ plans: [] });
 
     fireEvent.click(screen.getByRole('button', { name: /Build the Q4 2026 plan/ }));
     const dialog = screen.getByRole('dialog');
-    fireEvent.click(within(dialog).getByRole('radio', { name: /15 days early/ }));
+    fireEvent.click(within(dialog).getByRole('button', { name: /15 days early/ }));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Build for 3 technicians' }));
 
     expect(build.mutate).toHaveBeenCalledWith(
@@ -950,6 +983,92 @@ describe('the benefit package plan page', () => {
     expect(screen.getByText(/go to Jobber with no day on them/)).toBeTruthy();
   });
 
+  /**
+   * The office (2026-12-19): "we should have an option if we want to publish
+   * this TBP, we should have a full control to the date".
+   */
+  describe('publishing from another day', () => {
+    const later = { ...START, startsOn: '2026-10-06', first: '2026-10-06', last: '2026-10-06', moved: 1 };
+    const start = { planId: 'plan-1', startsOn: '2026-10-06', useMondays: false };
+    const openPublish = (props: Parameters<typeof mount>[0]) => {
+      mount(props);
+      fireEvent.click(screen.getByRole('button', { name: 'Publish' }));
+      return screen.getByRole('dialog', { name: 'Publish Q4 2026?' });
+    };
+
+    it('moves the days first, and books them only once they have moved', () => {
+      const moveStart = { mutate: vi.fn(), isPending: false };
+      const publish = { mutate: vi.fn(), isPending: false };
+      const dialog = openPublish({ startPreview: later, moveStart, publish });
+
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Publish 3 inspections' }));
+
+      expect(moveStart.mutate).toHaveBeenCalledWith(start, expect.anything());
+      expect(publish.mutate).not.toHaveBeenCalled();
+      moveStart.mutate.mock.calls[0]![1].onSuccess({ planId: 'plan-1', moved: 1, days: 1, visits: 3, first: '2026-10-06', last: '2026-10-06' });
+      expect(publish.mutate).toHaveBeenCalledWith('plan-1', expect.anything());
+    });
+
+    it('books nothing when the days could not be moved, and says why', () => {
+      const error = vi.spyOn(toast, 'error');
+      const moveStart = { mutate: vi.fn(), isPending: false };
+      const publish = { mutate: vi.fn(), isPending: false };
+      const dialog = openPublish({ startPreview: later, moveStart, publish });
+
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Publish 3 inspections' }));
+      moveStart.mutate.mock.calls[0]![1].onError(new Error('This plan was changed while its days were being moved.'));
+
+      expect(publish.mutate).not.toHaveBeenCalled();
+      expect(error).toHaveBeenCalledWith('Q4 2026 was not published: its days could not be moved', {
+        description: 'This plan was changed while its days were being moved.',
+      });
+    });
+
+    /** Only a visit with no technician was on a day gone by, or only the Mondays changed: no day to count. */
+    it('says the days stayed when none of them had to move', () => {
+      const success = vi.spyOn(toast, 'success');
+      const moveStart = { mutate: vi.fn(), isPending: false };
+      const dialog = openPublish({ startPreview: later, moveStart });
+
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Move the days only' }));
+      act(() =>
+        moveStart.mutate.mock.calls[0]![1].onSuccess({ planId: 'plan-1', moved: 0, days: 1, visits: 3, first: '2026-10-06', last: '2026-10-06' }),
+      );
+
+      expect(success).toHaveBeenCalledWith('Q4 2026 starts Oct 6', {
+        description: 'Each technician’s days stay where they were. Nothing was published.',
+      });
+    });
+
+    it('moves the days alone when that is all that is asked', () => {
+      const success = vi.spyOn(toast, 'success');
+      const moveStart = { mutate: vi.fn(), isPending: false };
+      const publish = { mutate: vi.fn(), isPending: false };
+      const dialog = openPublish({ startPreview: later, moveStart, publish });
+
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Move the days only' }));
+      act(() =>
+        moveStart.mutate.mock.calls[0]![1].onSuccess({ planId: 'plan-1', moved: 1, days: 1, visits: 3, first: '2026-10-06', last: '2026-10-06' }),
+      );
+
+      expect(moveStart.mutate).toHaveBeenCalledWith(start, expect.anything());
+      expect(publish.mutate).not.toHaveBeenCalled();
+      expect(success).toHaveBeenCalledWith('Q4 2026 starts Oct 6', { description: '1 day moved, the last to Oct 6. Nothing was published.' });
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
+    it('publishes at once when the days stay where they are', () => {
+      const moveStart = { mutate: vi.fn(), isPending: false };
+      const publish = { mutate: vi.fn(), isPending: false };
+      const dialog = openPublish({ moveStart, publish });
+
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Publish 3 inspections' }));
+
+      expect(moveStart.mutate).not.toHaveBeenCalled();
+      expect(publish.mutate).toHaveBeenCalledWith('plan-1', expect.anything());
+    });
+  });
+
   /** The office (2026-09-18): a visit waiting for its unit has a day, and still needs one chosen. */
   it('counts a visit still without its unit as needing attention', () => {
     mount({ stops: [stop('s1'), stop('s2', { unitResolution: 'UNRESOLVED' })] });
@@ -1189,6 +1308,38 @@ describe('the benefit package plan page', () => {
 
     url.state = { ...url.state, day: 'day-2' };
     rerender(<PlanningPage />);
+    expect(screen.getByRole('button', { name: 'November 2026: choose a month' })).toBeTruthy();
+  });
+
+  /**
+   * The grid went to January while its heading still said December (2026-12-19).
+   * The plan and its days are two reads, and either can be the first back.
+   */
+  it.each(['plan', 'days'])('takes the calendar along when the plan’s start moves, the %s read first', (first) => {
+    const days = { ...DAY, date: '2026-09-17T00:00:00.000Z' };
+    const moved = { ...DAY, date: '2026-11-05T00:00:00.000Z' };
+    const early = [{ ...PLAN, startsOn: '2026-09-17T00:00:00.000Z' }];
+    const late = [{ ...PLAN, startsOn: '2026-11-05T00:00:00.000Z' }];
+    const { rerender } = mount({ plans: early, day: days });
+    expect(screen.getByRole('button', { name: 'September 2026: choose a month' })).toBeTruthy();
+
+    answer(first === 'plan' ? { plans: late, day: days } : { plans: early, day: moved });
+    rerender(<PlanningPage />);
+    answer({ plans: late, day: moved });
+    rerender(<PlanningPage />);
+
+    expect(screen.getByRole('button', { name: 'November 2026: choose a month' })).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'November 2026' })).toBeTruthy();
+  });
+
+  it('stays on the month in view when the plan is read again and starts where it did', () => {
+    const { rerender } = mount();
+    fireEvent.click(screen.getByRole('button', { name: 'Next month' }));
+    expect(screen.getByRole('button', { name: 'November 2026: choose a month' })).toBeTruthy();
+
+    answer({ day: { ...DAY, stops: [...DAY.stops] } });
+    rerender(<PlanningPage />);
+
     expect(screen.getByRole('button', { name: 'November 2026: choose a month' })).toBeTruthy();
   });
 

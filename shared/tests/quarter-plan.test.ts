@@ -197,9 +197,11 @@ describe('the days a quarter loses', () => {
 describe('a plan’s own start', () => {
   const q4 = { year: 2026, quarter: 4 as const };
 
-  it('may be up to fifteen days either side of the quarter’s first day', () => {
-    expect(planStartRange(q4)).toEqual({ earliest: '2026-09-16', latest: '2026-10-16' });
-    expect(planStartRange({ year: 2027, quarter: 1 })).toEqual({ earliest: '2026-12-17', latest: '2027-01-16' });
+  /** Fifteen days either side of the first until 2026-12-19, when the office asked for "a full control to the date". */
+  it('may be any day from the quarter before it to its own last', () => {
+    expect(planStartRange(q4)).toEqual({ earliest: '2026-07-01', latest: '2026-12-31' });
+    // The quarter before a year's first is the year before's last.
+    expect(planStartRange({ year: 2027, quarter: 1 })).toEqual({ earliest: '2026-10-01', latest: '2027-03-31' });
   });
 
   it('gives the plan the working days from its own first', () => {
