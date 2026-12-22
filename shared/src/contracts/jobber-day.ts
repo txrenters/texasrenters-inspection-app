@@ -203,6 +203,11 @@ export interface JobberDayHereExtras {
   details?: string | null;
   /** The instructions the office wrote for the visit. Empty until somebody writes them. */
   instructions?: string | null;
+  /**
+   * The title the office gave the visit (2026-12-22): what a job made in the Schedule's window was
+   * called, or what Edit visit named it since. Null when it has none: it goes by its job or its property.
+   */
+  title?: string | null;
   /** The property's whole address, as the popup's Location. */
   address?: string | null;
   /** ISO instant its hours end, with `startAt`: what Edit visit opens with. Null for Anytime. */

@@ -92,10 +92,12 @@ export function useAppVisitActions() {
     }),
     /** The instructions the office writes for the visit: its own field, apart from its Details. */
     instructions: useMutation({
-      mutationFn: ({ inspectionId, instructions }: { inspectionId: string; instructions: string }) =>
+      // `title`: the visit's own title, sent only when it was changed to something (2026-12-22); the
+      // server keeps the one it has when none is sent.
+      mutationFn: ({ inspectionId, instructions, title }: { inspectionId: string; instructions: string; title?: string }) =>
         api(`/api/v1/admin/inspections/${encodeURIComponent(inspectionId)}/jobber-visit`, {
           method: 'PATCH',
-          body: JSON.stringify({ details: instructions }),
+          body: JSON.stringify({ details: instructions, ...(title ? { title } : {}) }),
         }),
       onSuccess,
     }),
