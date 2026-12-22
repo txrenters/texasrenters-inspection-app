@@ -30,7 +30,7 @@ import { PersonDisc } from './person-disc';
 /** The title a visit only this app has goes by: its job's, else its property. */
 export const appVisitTitle = (row: JobberDayRow) => row.job?.title?.trim() || row.property;
 
-/** Said when Find a time is pressed: it is not built for any visit yet. */
+/** Said when Find a time is pressed on a visit it is not built for yet: one waiting, with nobody on it. */
 export const FIND_A_TIME_NOT_YET = 'Find a time is not in this app yet.';
 
 /**
@@ -58,6 +58,7 @@ export function AppVisitPopup({
   onClose,
   onHandle,
   onEdit,
+  onFindTime,
   onDetails,
   more,
   note,
@@ -73,6 +74,8 @@ export function AppVisitPopup({
   onHandle: (event: ReactPointerEvent<HTMLElement>) => void;
   /** Edit was pressed: the window is drawn outside the popup, which closes. */
   onEdit: () => void;
+  /** Find a time was pressed: its window is drawn outside the popup too. Without it, the popup says it is not here yet. */
+  onFindTime?: () => void;
   /** Details was pressed: Visit details, drawn outside the popup as Edit visit is. */
   onDetails: () => void;
   /** The app's other ways on from this visit, under ···. */
@@ -202,7 +205,7 @@ export function AppVisitPopup({
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start">{more}</DropdownMenuContent>
         </DropdownMenu>
-        <Button className="min-w-0 flex-1 shrink has-[>svg]:px-2" onClick={() => setNotice(true)} size="sm" variant="outline">
+        <Button className="min-w-0 flex-1 shrink has-[>svg]:px-2" onClick={onFindTime ?? (() => setNotice(true))} size="sm" variant="outline">
           <ClockIcon className="size-4" />
           <span className="truncate">Find a time</span>
         </Button>

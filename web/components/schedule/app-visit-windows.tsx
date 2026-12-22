@@ -31,10 +31,11 @@ import { useItSwitch } from '@/lib/it-switches';
 
 import { appVisitTitle, TechnicianPicker, VisitOnFile } from './app-visit-popup';
 import { COMING_NEXT } from './edit-visit-dialog';
+import { FindATimeDialog } from './find-a-time-dialog';
 import { PersonDisc } from './person-disc';
 
 /** A visit's windows, opened from its popup: the same two a Jobber visit has. */
-export type AppVisitWindow = 'details' | 'edit';
+export type AppVisitWindow = 'details' | 'edit' | 'find';
 
 /** Said where Jobber's window has something this app does not keep for its own visits yet. */
 export const NOT_KEPT_HERE_YET = 'Not in this app yet';
@@ -92,6 +93,13 @@ export function AppVisitWindows({
         onOpenChange={(open) => onShown(open ? 'edit' : null)}
         open={shown === 'edit'}
         person={person}
+        row={row}
+      />
+      <FindATimeDialog
+        date={date}
+        onCloseAutoFocus={onCloseAutoFocus}
+        onOpenChange={(open) => onShown(open ? 'find' : null)}
+        open={shown === 'find'}
         row={row}
       />
     </>

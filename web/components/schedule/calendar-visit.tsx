@@ -339,6 +339,16 @@ export function CalendarVisit({
               setOwnWindows(true);
               setOwnShown('edit');
             }}
+            // Not for one that is over: a finished visit is not booked again from here.
+            onFindTime={
+              done
+                ? undefined
+                : () => {
+                    setOpen(false);
+                    setOwnWindows(true);
+                    setOwnShown('find');
+                  }
+            }
             onHandle={dragged.onPointerDown}
             kinds={row.job ? row.job.kinds.map((kind) => typeTitle(kind)).join(', ') : typeTitle(row.inspectionType)}
             person={person}
