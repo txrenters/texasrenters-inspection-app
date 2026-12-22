@@ -214,5 +214,6 @@
   "202612190002_jobber_create_unanswered": "59f26081ef1d9f81",
   "202612190003_work_order_jobber_notes": "33dae28cb189d211",
   "202612210001_visit_clock_events": "c6445d8f7e357ae1",
-  "202612220001_it_switches": "0566d83b6de99452"
+  "202612220001_it_switches": "0566d83b6de99452",
+  "202612220004_it_switches_tenant_isolation": "c9a5edfe9cf28bac"
 }
