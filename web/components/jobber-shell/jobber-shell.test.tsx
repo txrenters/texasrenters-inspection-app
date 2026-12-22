@@ -186,6 +186,7 @@ describe('the gear', () => {
       'Users',
       'Roles',
     ]);
+    expect(within(screen.getByRole('group', { name: 'Work settings' })).getByRole('menuitem', { name: 'Checklists' })).toHaveAttribute('href', '/checklists');
     expect(screen.getByRole('group', { name: 'Integrations' })).toBeVisible();
     expect(screen.getByRole('group', { name: 'IT tools' })).toBeVisible();
     expect(screen.getByRole('menuitem', { name: 'Profile' })).toHaveAttribute('href', '/profile');

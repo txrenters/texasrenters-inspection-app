@@ -112,6 +112,7 @@ import {
 import { inspectionSearchWhere, inspectionStatusWhere } from './inspection-list-where';
 import { resizedPhotoKeyFor, thumbnailKeyFor } from '../common/object-storage';
 import { PrismaService } from '../common/prisma.service';
+import { autoAttachedChecklistIds } from './checklists.service';
 import {
   DUPLICATE_BOOKING_SELECT,
   PORTFOLIO_VISIBLE,
@@ -2701,6 +2702,13 @@ export class AdminService {
         details: input.instructions.trim() || null,
         startAt,
         endAt: startAt ? new Date(startAt.getTime() + input.durationHours * 3_600_000) : null,
+      },
+      // The checklists marked "Auto attach" go on it as it is made (2026-12-22), in the same
+      // transaction: one read of this database, and a row only when there is one to attach.
+      within: async (tx, made) => {
+        const checklists = await autoAttachedChecklistIds(tx, user.organizationId);
+        if (checklists.length)
+          await tx.visitExtras.create({ data: { inspectionId: made.id, organizationId: user.organizationId, checklists } });
       },
     });
     return { inspectionId: created.id };

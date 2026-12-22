@@ -1,6 +1,6 @@
 'use client';
 
-import type { JobberDayRow } from '@texasrenters/shared';
+import { NO_VISIT_EXTRAS, type JobberDayRow, type VisitChecklist, type VisitExtrasInput } from '@texasrenters/shared';
 import { CalendarIcon, ChevronRightIcon, EllipsisIcon, MapPinIcon, XIcon } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
@@ -29,6 +29,17 @@ import { BUSINESS_TIME_ZONE, businessTimeOfDay } from '@/lib/clock';
 import { formatScheduledDate } from '@/lib/format';
 import { useItSwitch } from '@/lib/it-switches';
 
+import {
+  lineDraftOf,
+  linesOfDrafts,
+  useSaveVisitExtras,
+  useVisitExtras,
+  VisitChecklistsEditor,
+  VisitChecklistsRead,
+  VisitLineItemsEditor,
+  VisitLineItemsRead,
+  type LineDraft,
+} from './app-visit-extras';
 import { appVisitTitle, TechnicianPicker, VisitOnFile } from './app-visit-popup';
 import { COMING_NEXT } from './edit-visit-dialog';
 import { FindATimeDialog } from './find-a-time-dialog';
@@ -132,6 +143,8 @@ function AppVisitDetailsDialog({
   onCloseAutoFocus?: (event: Event) => void;
 }) {
   const { completed } = useAppVisitActions();
+  // Its checklists and line items: one read of this app's own row as the window opens.
+  const extras = useVisitExtras(row.inspectionId, open);
   const [confirming, setConfirming] = useState(false);
   const inspectionId = row.inspectionId ?? '';
   const title = appVisitTitle(row);
@@ -246,7 +259,7 @@ function AppVisitDetailsDialog({
                 </section>
               </div>
               <section className="border-t pt-3">
-                <p className="text-muted-foreground italic">No line items</p>
+                <VisitLineItemsRead extras={extras.data} />
               </section>
             </TabsContent>
             <TabsContent className="space-y-2 pt-3" value="client">
@@ -267,7 +280,7 @@ function AppVisitDetailsDialog({
               ) : null}
             </TabsContent>
             <TabsContent className="pt-3" value="checklists">
-              <p className="text-muted-foreground">No checklists to fill in</p>
+              <VisitChecklistsRead extras={extras.data} />
             </TabsContent>
           </Tabs>
         </div>
@@ -363,8 +376,30 @@ function AppVisitEditForm({ row, date, person, onDone }: { row: JobberDayRow; da
   const [laterTicked, setLaterTicked] = useState(false);
   const later = laterAllowed && laterTicked && Boolean(before.technicianId);
 
+  /**
+   * Its checklists and line items (the office, 2026-12-22: "can we also add
+   * checklists and line items? this one is for in app test only"), read as
+   * the window opens and saved whole with Save. Null until one is touched, so
+   * a window nobody changed them in sends nothing.
+   */
+  const extras = useVisitExtras(inspectionId);
+  const saveExtras = useSaveVisitExtras();
+  const [checklists, setChecklists] = useState<VisitChecklist[] | null>(null);
+  const [drafts, setDrafts] = useState<LineDraft[] | null>(null);
+  const kept = extras.data ?? NO_VISIT_EXTRAS;
+  const shownChecklists = checklists ?? kept.checklists;
+  const shownDrafts = drafts ?? kept.lineItems.map(lineDraftOf);
+
   const save = async () => {
     setProblem(null);
+    let nextExtras: VisitExtrasInput | null = null;
+    if (checklists || drafts) {
+      const made = linesOfDrafts(shownDrafts);
+      if ('problem' in made) return setProblem(made.problem);
+      const ids = (on: readonly VisitChecklist[]) => on.map((checklist) => checklist.id);
+      const wanted: VisitExtrasInput = { checklistIds: ids(shownChecklists), lineItems: made.lines };
+      if (JSON.stringify(wanted) !== JSON.stringify({ checklistIds: ids(kept.checklists), lineItems: kept.lineItems })) nextExtras = wanted;
+    }
     const hoursChanged = !later && (start !== before.start || end !== before.end);
     if (hoursChanged && !anytime) {
       if (!start || !end) return setProblem('Give both a start time and an end time, or tick Anytime.');
@@ -377,13 +412,14 @@ function AppVisitEditForm({ row, date, person, onDone }: { row: JobberDayRow; da
     const nextTechnicianId = later ? null : (onIt?.technicianId ?? null);
     const teamChanged = nextTechnicianId !== before.technicianId;
     const notesChanged = notes.trim() !== before.notes.trim();
-    if (!inspectionId || (!Object.keys(changes).length && !teamChanged && !notesChanged)) return onDone();
+    if (!inspectionId || (!Object.keys(changes).length && !teamChanged && !notesChanged && !nextExtras)) return onDone();
 
     setSaving(true);
     try {
       // One at a time: each is its own change, and a refusal names the one refused.
       if (Object.keys(changes).length) await edit.mutateAsync({ inspectionId, ...changes });
       if (notesChanged) await instructions.mutateAsync({ inspectionId, instructions: notes.trim() });
+      if (nextExtras) await saveExtras.mutateAsync({ inspectionId, extras: nextExtras });
       if (teamChanged)
         await team.mutateAsync({ inspectionId, technicianId: nextTechnicianId, assigned: Boolean(before.technicianId) });
       onDone();
@@ -567,14 +603,11 @@ function AppVisitEditForm({ row, date, person, onDone }: { row: JobberDayRow; da
 
           <section className="space-y-2">
             <h3 className="font-semibold">Checklists</h3>
-            <p className="text-muted-foreground italic">{COMING_NEXT}</p>
+            <VisitChecklistsEditor checklists={shownChecklists} loading={extras.isLoading} onChange={setChecklists} />
           </section>
         </div>
 
-        <section className="rounded-md border px-4 py-3">
-          <h3 className="font-semibold">Line items</h3>
-          <p className="text-muted-foreground mt-1 italic">{COMING_NEXT}</p>
-        </section>
+        <VisitLineItemsEditor drafts={shownDrafts} loading={extras.isLoading} onChange={setDrafts} />
       </div>
 
       <div className="shrink-0 space-y-3 border-t px-5 py-3">
