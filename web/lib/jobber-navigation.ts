@@ -58,7 +58,7 @@ export const JOBBER_SETTINGS_SECTIONS: readonly { title: string; hrefs: readonly
       '/integrations/providers',
     ],
   },
-  { title: 'IT tools', hrefs: ['/it-tools/api', '/it-tools/api-clients', '/it-tools/logs'] },
+  { title: 'IT tools', hrefs: ['/it-tools/api', '/it-tools/api-clients', '/it-tools/logs', '/it-tools/switches'] },
 ];
 
 /**

@@ -6,6 +6,7 @@ import { AppState, Platform } from 'react-native';
 import { readPowerState } from '../lib/power-state';
 import { cachedBatteryPercent, currentBatteryPercent } from './battery';
 import { sendRecordedFixes } from './location-sender';
+import { runLocationTimer } from './location-timer';
 import { appendLocationFixes, readLastFixAt, readLastKeptFix, rememberKeptFix } from './location-storage';
 import type { QueuedFix } from './location-queue';
 import {
@@ -300,6 +301,19 @@ TaskManager.defineTask(SHIFT_LOCATION_TASK, async ({ data, error }) => {
   if (!locations?.length) return;
 
   await recordDelivered(locations);
+
+  // The location timer (2026-12-21): the same fixes, read for an arrival at or a
+  // departure from one of today's work orders. After the recording, and never in its way.
+  await runLocationTimer(
+    locations
+      .filter((location) => isWithinOfficeHours(location.timestamp))
+      .map((location) => ({
+        latitude: location.coords.latitude,
+        longitude: location.coords.longitude,
+        at: location.timestamp,
+        accuracyMeters: location.coords.accuracy,
+      })),
+  ).catch(() => undefined);
 
   // Office hours have ended: the recording stops here rather than waiting for
   // the app to be opened. Stopping is allowed from the background on both

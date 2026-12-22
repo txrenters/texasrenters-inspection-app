@@ -418,6 +418,7 @@ model Organization {
   stockCategories StockCategory[]
   documentSeries DocumentSeries[]
   purchasingSettings PurchasingSettings?
+  itSwitches ItSwitches?
   purchasingApprovalSteps PurchasingApprovalStep[]
   purchasingPeople PurchasingPerson[]
   purchasingCodes      PurchasingCode[]
@@ -7682,4 +7683,15 @@ model Checklist {
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
   @@index([organizationId])
+}
+
+/// IT tools > Switches (2026-12-22): one row an organization, one column a switch, each off until
+/// somebody with IT tools turns it on. No row: every switch is off. See `it-switches.service.ts`.
+model ItSwitches {
+  organizationId String   @id @db.Uuid
+  /// Edit visit's Schedule later can be ticked on a visit only this app has: saving takes the technician off it.
+  appVisitScheduleLater Boolean  @default(false)
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 }

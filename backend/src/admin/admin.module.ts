@@ -104,6 +104,8 @@ import { ChecklistsController } from './checklists.controller';
 import { ChecklistsService } from './checklists.service';
 import { VisitExtrasController } from './visit-extras.controller';
 import { VisitExtrasService } from './visit-extras.service';
+import { ItSwitchesController } from './it-switches.controller';
+import { ItSwitchesService } from './it-switches.service';
 import { RescheduleRequestsController } from './reschedule-requests.controller';
 import { RescheduleRequestsService } from './reschedule-requests.service';
 import { RescheduleSweepScheduler } from './reschedule-sweep.scheduler';
@@ -144,6 +146,7 @@ import { TechnicianSkillsService } from './technician-skills.service';
     InspectionNotesController,
     VisitExtrasController,
     ChecklistsController,
+    ItSwitchesController,
     InvoicesController,
     InvoiceEditsController,
     InvoiceDeliveryController,
@@ -184,6 +187,7 @@ import { TechnicianSkillsService } from './technician-skills.service';
     InspectionNotesService,
     VisitExtrasService,
     ChecklistsService,
+    ItSwitchesService,
     PropertyGeocodingService,
     TechnicianTimelineService,
     PropertyGeocodeScheduler,

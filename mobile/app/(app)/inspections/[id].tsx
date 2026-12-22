@@ -13,6 +13,7 @@ import {
 } from 'lucide-react-native';
 import { Alert, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 import {
+  inspectionIsWorkOrder,
   parseVisitDetails,
   reportableServices,
   type ReportableVisitService,
@@ -28,6 +29,7 @@ import { NoAccessSheet } from '@/src/components/NoAccessSheet';
 import { NotDoneSheet } from '@/src/components/NotDoneSheet';
 import { RefusedWritesCard } from '@/src/components/RefusedWritesCard';
 import { VisitDetailsCard } from '@/src/components/VisitDetailsCard';
+import { WorkOrderVisit } from '@/src/components/WorkOrderVisit';
 import { Button } from '@/src/components/ui';
 import { DetailSkeleton } from '@/src/components/ui/Skeleton';
 import { useFiltersArea, useInspection, useInspectionActions, useRooms } from '@/src/features/queries';
@@ -181,6 +183,18 @@ export default function JobScreen() {
   }
 
   const item = inspection.data;
+  /*
+   * A maintenance or pest control work order has its own screen (the office,
+   * 2026-12-21): a repair walks no rooms and films nothing, and it was opening
+   * this one. Everything below is the inspection's job, as it was.
+   */
+  if (inspectionIsWorkOrder(item.type))
+    return (
+      <>
+        <Stack.Screen options={{ title: 'Visit', headerRight: () => <HomeButton /> }} />
+        <WorkOrderVisit item={item} onRemoved={() => void inspection.refetch()} pull={pull} />
+      </>
+    );
   const roomList = rooms.data ?? [];
   const completedRooms = roomList.filter((room) => {
     const { status } = deriveAreaStatus(room);

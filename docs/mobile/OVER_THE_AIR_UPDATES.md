@@ -11,6 +11,23 @@ npm run update --workspace @texasrenters/mobile -- --message "what changed"
 That publishes the current JavaScript bundle to the `production` channel. Apps
 pick it up on next launch.
 
+**The server address is built into the bundle.** `EXPO_PUBLIC_*` values are
+inlined when the bundle is made, and `eas update` does not read the build
+profile's `env` in `eas.json`. Both update scripts pass
+`--environment production`, which takes `EXPO_PUBLIC_API_BASE_URL` from the
+project's production environment on Expo; set `EXPO_PUBLIC_APP_ENV=production`
+in the shell as well, or Diagnostics names the bundle "development". An update
+published on 2026-12-21 from a machine with no `mobile/.env` and without that
+flag carried no address at all: the test app opened and said "The TexasRenters
+API URL is not configured for this app build". Before telling anybody to open
+the app, check the bundle that was just exported:
+
+```bash
+grep -c "inspection-api.texasrenters.com" mobile/dist/_expo/static/js/android/*.hbc
+```
+
+It must print 1 or more.
+
 ## Try it on one phone first: the `ota-test` channel
 
 An update to `production` reaches every technician at their next launch. The

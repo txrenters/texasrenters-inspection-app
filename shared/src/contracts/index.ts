@@ -158,3 +158,4 @@ export * from './inspection-title.js';
 export * from './mapbox-usage.js';
 export * from './visit-extras.js';
 export * from './checklists.js';
+export * from './it-switches.js';
