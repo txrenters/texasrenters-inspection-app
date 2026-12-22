@@ -24,10 +24,12 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
+import { OfficeNotes } from '@/components/job-notes';
 import { useAppVisitActions } from '@/lib/app-visit-actions';
 import { BUSINESS_TIME_ZONE, businessTimeOfDay } from '@/lib/clock';
 import { formatScheduledDate } from '@/lib/format';
 import { useItSwitch } from '@/lib/it-switches';
+import { useInspection } from '@/lib/queries';
 
 import {
   lineDraftOf,
@@ -272,12 +274,7 @@ function AppVisitDetailsDialog({
               ) : null}
             </TabsContent>
             <TabsContent className="space-y-2 pt-3" value="notes">
-              <p className="text-muted-foreground">Notes on a visit are kept on its own page.</p>
-              {row.inspectionId ? (
-                <Link className="text-primary underline" href={`/inspections/${row.inspectionId}`}>
-                  Open its notes
-                </Link>
-              ) : null}
+              {row.inspectionId ? <VisitNotes inspectionId={row.inspectionId} /> : <p className="text-muted-foreground">No notes</p>}
             </TabsContent>
             <TabsContent className="pt-3" value="checklists">
               <VisitChecklistsRead extras={extras.data} />
@@ -301,6 +298,26 @@ function AppVisitDetailsDialog({
       </AlertDialog>
     </Dialog>
   );
+}
+
+/**
+ * Visit details' Notes tab (the office, 2026-12-22: "we are putting jobber
+ * experience to inspection app"; it said notes were kept on the visit's own
+ * page, with a link there). The office's own notes on the job, the ones its
+ * page has, written, changed and deleted here through the same requests. Read
+ * as the tab is opened -- one read of this app's own record -- since Radix
+ * mounts a tab's content only while it is the one shown.
+ */
+function VisitNotes({ inspectionId }: { inspectionId: string }) {
+  const read = useInspection(inspectionId);
+  if (read.isLoading) return <p className="text-muted-foreground">Reading…</p>;
+  if (read.isError || !read.data)
+    return (
+      <p className="text-destructive" role="alert">
+        The notes could not be read.
+      </p>
+    );
+  return <OfficeNotes inspection={read.data} />;
 }
 
 /**

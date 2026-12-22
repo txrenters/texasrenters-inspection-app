@@ -202,7 +202,8 @@ function JobberJobNotes({ jobberJobId }: { jobberJobId: string }) {
   );
 }
 
-function OfficeNotes({ inspection }: { inspection: AdminInspection }) {
+/** The office's own notes on a job, with Add note, edit and delete: on the job's page, and in the Schedule's Visit details (2026-12-22). */
+export function OfficeNotes({ inspection }: { inspection: AdminInspection }) {
   const { hasAny } = usePermissions();
   const { profile } = useAuth();
   const { add, edit, remove } = useOfficeNoteMutations(inspection.id);

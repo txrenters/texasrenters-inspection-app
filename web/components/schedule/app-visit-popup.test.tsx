@@ -14,7 +14,7 @@ import { CalendarVisit } from './calendar-visit';
  * here is invented.
  */
 
-const sent = vi.hoisted(() => ({ calls: [] as Array<{ path: string; method: string | undefined; body: unknown }> }));
+const sent = vi.hoisted(() => ({ calls: [] as Array<{ path: string; method: string | undefined; body: unknown }>, reads: [] as string[] }));
 /** The visit's checklists and line items as the server holds them, and Jobber's price list. */
 const kept = vi.hoisted(() => ({ extras: { checklists: [] as Array<{ id: string; name: string; questions: number }>, lineItems: [] as unknown[] } }));
 /** IT tools > Switches, as the server has them. */
@@ -43,6 +43,10 @@ vi.mock('@/lib/api', () => ({
         reason: null,
       };
     if (!init.method && path.endsWith('/it-switches')) return { ...switches };
+    if (!init.method && path.endsWith('/admin/inspections/visit-1')) {
+      sent.reads.push(path);
+      return { id: 'visit-1', officeNotes: [{ text: 'Owner called.' }, { text: 'Gate sticks.' }] };
+    }
     // The day as the calendar reads it: who is on the Schedule, and (here) nothing else on it.
     if (!init.method) return { rows: [], technicians: [], team: [{ technicianId: 't-ada', name: 'Ada Lane' }, { technicianId: 't-zoe', name: 'Zoe Park' }] };
     sent.calls.push({ path, method: init.method, body: init.body ? JSON.parse(init.body) : null });
@@ -50,6 +54,14 @@ vi.mock('@/lib/api', () => ({
   },
 }));
 vi.mock('sonner', () => ({ toast: { success: () => undefined, error: () => undefined } }));
+// The job page's own notes component, which has its own tests: here, only that the window hands it the job.
+vi.mock('@/components/job-notes', () => ({
+  OfficeNotes: ({ inspection }: { inspection: { id: string; officeNotes: { text: string }[] } }) => (
+    <div>
+      office notes of {inspection.id}: {inspection.officeNotes.map((note) => note.text).join(' / ')}
+    </div>
+  ),
+}));
 
 const row = (over: Partial<JobberDayRow> = {}): JobberDayRow => ({
   key: 'visit-1',
@@ -81,6 +93,7 @@ const open = (visit: JobberDayRow) => {
 
 beforeEach(() => {
   sent.calls = [];
+  sent.reads = [];
   switches.appVisitScheduleLater = false;
   kept.extras = { checklists: [], lineItems: [] };
 });
@@ -578,5 +591,17 @@ describe('the popup of a visit only this app has', () => {
       await waitFor(() => expect(sent.calls).toHaveLength(1));
       expect(sent.calls[0]!.body).toEqual({ scheduledAt: '2026-12-22', startTime: '08:00', endTime: '09:00' });
     });
+  });
+
+  // The office, 2026-12-22: "we are putting jobber experience to inspection app". The Notes tab said notes
+  // were kept on the visit's own page, with a link there.
+  it('has the office’s notes in Visit details, read when the Notes tab is opened and not before', async () => {
+    const popup = open(row());
+    fireEvent.click(within(popup).getByRole('button', { name: 'Details' }));
+    const details = await screen.findByRole('dialog', { name: 'Visit details' });
+    expect(sent.reads).toEqual([]);
+    fireEvent.mouseDown(within(details).getByRole('tab', { name: 'Notes' }), { button: 0 });
+    expect(await within(details).findByText('office notes of visit-1: Owner called. / Gate sticks.')).toBeInTheDocument();
+    expect(sent.reads).toEqual(['/api/v1/admin/inspections/visit-1']);
   });
 });
