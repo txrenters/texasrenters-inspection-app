@@ -104,10 +104,18 @@ function cardsOf(items: readonly AdminInspection[], inJobber: readonly JobberUns
   return [...waiting, ...jobbers].sort((x, y) => (x.at && y.at ? way * x.at.localeCompare(y.at) : x.at ? -1 : y.at ? 1 : 0));
 }
 
+/** Whoever is on a waiting visit now: nobody, but for one scheduled later, which keeps its technician. */
+const onIt = (inspection: AdminInspection | null) => {
+  const current = inspection?.assignments?.find((assignment) => assignment.isCurrent);
+  return current ? { technicianId: current.technicianId, name: current.technician?.displayName ?? 'Assigned' } : null;
+};
+
 /** Shown while anyone on it is ticked under Team; a card with nobody, while "Unassigned" is. */
 function isTicked(card: PanelCard, hidden: ReadonlySet<string>): boolean {
   if (!hidden.size) return true;
-  const people = card.visit?.technicianIds ?? [];
+  // Jobber's people on its visit; for one of this app's own scheduled later, whoever is still on it.
+  const here = onIt(card.inspection);
+  const people = card.visit?.technicianIds?.length ? card.visit.technicianIds : here ? [here.technicianId] : [];
   return people.length ? people.some((id) => !hidden.has(technicianKey(id))) : !hidden.has(NOBODY);
 }
 
@@ -158,7 +166,8 @@ export function UnassignedPanel({
   onPlaces?: (buildingIds: string[]) => void;
 }) {
   const [order, setOrder] = useState<Order>('asc');
-  const list = useInspections({ unassignedOnly: true, page: 1, pageSize: LISTED, scheduledOrder: order });
+  // With the visits of this app's own that were scheduled later (2026-12-22): they wait for a day with whoever is on them.
+  const list = useInspections({ unassignedOnly: true, withScheduledLater: true, page: 1, pageSize: LISTED, scheduledOrder: order });
   const inJobber = useJobberUnscheduled().data?.visits ?? NO_VISITS;
   // The matcher's stored suggestions, read with the panel (2026-12-10): who it would send, and on which day.
   const suggested = useWorkOrderSuggestions(true).data?.items ?? NO_SUGGESTIONS;
@@ -324,17 +333,22 @@ export function UnassignedPanel({
                   </li>
                 );
               const inspection = entry.inspection;
-              const team = entry.visit?.team ?? [];
+              const still = onIt(inspection);
+              const team = entry.visit?.team?.length ? entry.visit.team : still ? [still.name] : [];
               const tone = typeTone(inspection.inspectionType);
               const suggestion = suggestionOf.get(inspection.id) ?? null;
               const drag = waitingCardDrag(
                 waiting,
-                isWorkOrderVisit(inspection) && bulk !== 'running'
+                // A work order nobody is on; and a visit scheduled later, whoever is on it, as Jobber's card is.
+                bulk !== 'running' && (inspection.scheduledLater || (isWorkOrderVisit(inspection) && !still))
                   ? {
                       inspectionId: inspection.id,
                       title: titleOf(inspection),
                       suggested: suggestion ? { technician: suggestion.technician!, date: suggestion.suggestedDate } : null,
                       unapproved: unapproved.has(inspection.id),
+                      later: inspection.scheduledLater
+                        ? { technicianId: still?.technicianId ?? null, name: still?.name ?? null, date: inspection.scheduledAt.slice(0, 10) }
+                        : undefined,
                     }
                   : null,
                 // The popup is put away as its card is picked up.
@@ -380,7 +394,7 @@ export function UnassignedPanel({
                         onAssign={from(() => windows.assign(inspection))}
                         onClose={() => setCardId(null)}
                         onComplete={from(() => windows.complete(inspection.id))}
-                        onEdit={from(() => windows.edit(inspection.id))}
+                        onEdit={from(() => (inspection.scheduledLater ? windows.editLater(inspection) : windows.edit(inspection.id)))}
                         onFindTime={from(() => windows.findTime(inspection))}
                         onWorkOrder={from(() => windows.workOrder(inspection.id))}
                         suggestion={bulk === 'running' ? null : suggestion}

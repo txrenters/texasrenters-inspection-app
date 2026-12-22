@@ -29,6 +29,7 @@ import { jobberClientHref, jobberJobHref } from '@/lib/jobber-jobs';
 import { useAssignSuggestedWorkOrder, useInspection, useInspectionWorkOrder } from '@/lib/queries';
 import { cn } from '@/lib/utils';
 
+import { AppVisitEditDialog } from './app-visit-windows';
 import { FindATimeDialog } from './find-a-time-dialog';
 import { NOT_HERE_YET, useDragged } from './jobber-visit-popup';
 import { PersonDisc } from './person-disc';
@@ -55,6 +56,8 @@ export function useVisitWindows() {
   // Find a time (2026-12-22), for one waiting: the window a visit on the calendar has, opened on today
   // when the day it was booked for has gone by.
   const [finding, setFinding] = useState<AdminInspection | null>(null);
+  // A visit scheduled later (2026-12-22) opens Jobber's Edit visit, where the tick is taken back -- not the job's Edit window.
+  const [editingLater, setEditingLater] = useState<AdminInspection | null>(null);
   const windows = (
     <>
       {finding ? (
@@ -75,10 +78,19 @@ export function useVisitWindows() {
       ) : null}
       {workOrderId ? <WorkOrderDialog inspectionId={workOrderId} onClose={() => setWorkOrderId(null)} /> : null}
       {editingId ? <EditVisit inspectionId={editingId} onClose={() => setEditingId(null)} /> : null}
+      {editingLater ? (
+        <AppVisitEditDialog
+          date={editingLater.scheduledAt.slice(0, 10)}
+          onOpenChange={(open) => (open ? undefined : setEditingLater(null))}
+          open
+          person={editingLater.assignments?.find((assignment) => assignment.isCurrent)?.technician?.displayName ?? null}
+          row={waitingRow(editingLater)}
+        />
+      ) : null}
       {completingId ? <MarkCompleteDialog inspectionId={completingId} onClose={() => setCompletingId(null)} /> : null}
     </>
   );
-  return { assign: setAssigning, workOrder: setWorkOrderId, edit: setEditingId, complete: setCompletingId, findTime: setFinding, windows };
+  return { assign: setAssigning, workOrder: setWorkOrderId, edit: setEditingId, editLater: setEditingLater, complete: setCompletingId, findTime: setFinding, windows };
 }
 
 /** A waiting visit as Find a time reads one: nobody on it, no hours, called what its card is called. */
@@ -89,7 +101,8 @@ const waitingRow = (inspection: AdminInspection): JobberDayRow => ({
   property: placeOf(inspection),
   inspectionType: inspection.inspectionType,
   status: inspection.status,
-  technicianId: null,
+  // Nobody, but for a visit scheduled later (2026-12-22), which keeps whoever was on it.
+  technicianId: inspection.assignments?.find((assignment) => assignment.isCurrent)?.technicianId ?? null,
   here: { startAt: null, technician: null, title: titleOf(inspection) },
   jobber: null,
   state: 'NOT_IN_JOBBER',

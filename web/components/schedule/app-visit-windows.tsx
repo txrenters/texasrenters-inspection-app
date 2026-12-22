@@ -35,7 +35,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { OfficeNotes } from '@/components/job-notes';
 import { useAppVisitActions } from '@/lib/app-visit-actions';
-import { BUSINESS_TIME_ZONE, businessTimeOfDay } from '@/lib/clock';
+import { BUSINESS_TIME_ZONE, businessTimeOfDay, businessToday } from '@/lib/clock';
 import { formatScheduledDate } from '@/lib/format';
 import { useItSwitch } from '@/lib/it-switches';
 import { useInspection } from '@/lib/queries';
@@ -55,6 +55,7 @@ import { appVisitTitle, TechnicianPicker, VisitOnFile } from './app-visit-popup'
 import { COMING_NEXT } from './edit-visit-dialog';
 import { FindATimeDialog } from './find-a-time-dialog';
 import { useSaveVisitReminder, useVisitReminder } from '@/lib/visit-reminder';
+import { useSaveVisitScheduleLater, useVisitScheduleLater } from '@/lib/visit-schedule-later';
 
 import { PersonDisc } from './person-disc';
 
@@ -348,7 +349,7 @@ function VisitNotes({ inspectionId }: { inspectionId: string }) {
  * title is its own once one is typed (2026-12-22); until then it goes by its
  * job's or its property's.
  */
-function AppVisitEditDialog({
+export function AppVisitEditDialog({
   row,
   date,
   person,
@@ -406,14 +407,17 @@ function AppVisitEditForm({ row, date, person, onDone }: { row: JobberDayRow; da
   /**
    * Schedule later (the office, 2026-12-22: "why schedule later is not
    * working?", then "can we have toggle button on for switching on ... put it
-   * in it tools"). A visit here is always on a day, and its Unscheduled is the
-   * work nobody is on -- so, with the switch on, a tick takes the technician
-   * off as it is saved, and the day and hours stay as they were. Nothing to
-   * tick on one nobody is on: it is in Unscheduled already.
+   * in it tools"), as Jobber's is (same day, with Jobber's window beside this
+   * one: "when i click unscheduled later, it should not take off the assign
+   * technician"): ticked, the visit leaves the calendar as it is saved and
+   * waits in Unscheduled, and whoever is on it stays on it. It took the
+   * technician off, and could not be ticked on a visit nobody was on.
    */
   const laterAllowed = useItSwitch('appVisitScheduleLater');
-  const [laterTicked, setLaterTicked] = useState(false);
-  const later = laterAllowed && laterTicked && Boolean(before.technicianId);
+  const keptLater = useVisitScheduleLater(inspectionId, laterAllowed);
+  const saveLater = useSaveVisitScheduleLater();
+  const [laterTicked, setLaterTicked] = useState<boolean | undefined>(undefined);
+  const later = laterAllowed && (laterTicked ?? keptLater.later);
 
   /**
    * Its checklists and line items (the office, 2026-12-22: "can we also add
@@ -457,12 +461,13 @@ function AppVisitEditForm({ row, date, person, onDone }: { row: JobberDayRow; da
       ...(!later && day && day !== date ? { scheduledAt: day } : {}),
       ...(hoursChanged ? (anytime ? { anytime: true } : { startTime: start!, endTime: end! }) : {}),
     };
-    const nextTechnicianId = later ? null : (onIt?.technicianId ?? null);
+    const nextTechnicianId = onIt?.technicianId ?? null;
+    const laterChanged = laterAllowed && later !== keptLater.later;
     const teamChanged = nextTechnicianId !== before.technicianId;
     const notesChanged = notes.trim() !== before.notes.trim();
     const titleChanged = Boolean(title.trim()) && title.trim() !== before.title.trim();
     const remindChanged = remind !== undefined && remind !== keptRemind;
-    if (!inspectionId || (!Object.keys(changes).length && !teamChanged && !notesChanged && !titleChanged && !nextExtras && !remindChanged))
+    if (!inspectionId || (!Object.keys(changes).length && !teamChanged && !notesChanged && !titleChanged && !nextExtras && !remindChanged && !laterChanged))
       return onDone();
 
     setSaving(true);
@@ -476,6 +481,8 @@ function AppVisitEditForm({ row, date, person, onDone }: { row: JobberDayRow; da
       if (remindChanged) await saveReminder.mutateAsync({ inspectionId, minutesBefore: remind ?? null });
       if (teamChanged)
         await team.mutateAsync({ inspectionId, technicianId: nextTechnicianId, assigned: Boolean(before.technicianId) });
+      // Last: a day, an hour or a person changed above puts the visit back on the calendar, and this says where it is to be.
+      if (laterChanged || (later && (teamChanged || Object.keys(changes).length))) await saveLater.mutateAsync({ inspectionId, later });
       onDone();
     } catch (error) {
       setProblem(error instanceof Error ? error.message : 'The change could not be saved.');
@@ -558,16 +565,29 @@ function AppVisitEditForm({ row, date, person, onDone }: { row: JobberDayRow; da
                 <DatePicker disabled format="short" id="app-visit-end-date" onChange={() => undefined} value={day} />
               </div>
             </div>
-            {laterAllowed && before.technicianId ? (
+            {laterAllowed ? (
               <>
                 <label className="flex w-fit cursor-pointer items-center gap-2">
-                  <Checkbox checked={later} onCheckedChange={(ticked) => setLaterTicked(ticked === true)} />
+                  <Checkbox
+                    checked={later}
+                    disabled={keptLater.isLoading}
+                    onCheckedChange={(ticked) => {
+                      setLaterTicked(ticked === true);
+                      // Jobber's: a visit taken back from "later" is offered today, the hour from the next one on.
+                      if (ticked !== true && keptLater.later) {
+                        const hour = Math.min(Number((clockOf(new Date().toISOString()) ?? '08:00').slice(0, 2)) + 1, 23);
+                        setDay(businessToday());
+                        setStart(`${String(hour).padStart(2, '0')}:00`);
+                        setEnd(hour === 23 ? '23:59' : `${String(hour + 1).padStart(2, '0')}:00`);
+                      }
+                    }}
+                  />
                   Schedule later
                 </label>
                 <p className="text-muted-foreground text-xs">
                   {later
-                    ? `Saving takes ${person ?? 'the technician'} off this visit, and it goes to Unscheduled.`
-                    : 'Tick to take the technician off this visit and leave it in Unscheduled.'}
+                    ? `Off the calendar and in Unscheduled${onIt ? `, with ${onIt.name} still on it` : ''}. Untick it, or use Find a time, to put it back.`
+                    : 'Tick to take the visit off the calendar and leave it in Unscheduled. Whoever is on it stays on it.'}
                 </p>
               </>
             ) : (
@@ -576,11 +596,7 @@ function AppVisitEditForm({ row, date, person, onDone }: { row: JobberDayRow; da
                   <Checkbox checked={false} disabled />
                   Schedule later
                 </label>
-                <p className="text-muted-foreground text-xs">
-                  {laterAllowed
-                    ? 'Nobody is on this visit: it is in Unscheduled already.'
-                    : 'A visit here has to be on a day: take the technician off it to leave it waiting.'}
-                </p>
+                <p className="text-muted-foreground text-xs">A visit here has to be on a day: take the technician off it to leave it waiting.</p>
               </>
             )}
             <div className="grid grid-cols-2 gap-2">

@@ -214,7 +214,7 @@ describe('the Unassigned panel', () => {
     const panel = screen.getByRole('region', { name: 'Unscheduled' });
     expect(within(panel).getByText('2')).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(state.lists.at(-1)).toEqual({ unassignedOnly: true, page: 1, pageSize: 50, scheduledOrder: 'asc' });
+    expect(state.lists.at(-1)).toEqual({ unassignedOnly: true, withScheduledLater: true, page: 1, pageSize: 50, scheduledOrder: 'asc' });
   });
 
   it('names a card as Jobber does: the place, the work and its number', () => {
@@ -227,7 +227,7 @@ describe('the Unassigned panel', () => {
     mount();
     fireEvent.keyDown(screen.getByRole('combobox', { name: 'Order' }), { key: 'ArrowDown' });
     fireEvent.click(screen.getByRole('option', { name: 'Newest first' }));
-    expect(state.lists.at(-1)).toEqual({ unassignedOnly: true, page: 1, pageSize: 50, scheduledOrder: 'desc' });
+    expect(state.lists.at(-1)).toEqual({ unassignedOnly: true, withScheduledLater: true, page: 1, pageSize: 50, scheduledOrder: 'desc' });
   });
 
   it('says how many more there are than it lists, and where they all are', () => {

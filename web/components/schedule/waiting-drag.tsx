@@ -19,6 +19,8 @@ import { api } from '@/lib/api';
 import { usePermissions } from '@/lib/auth';
 import { businessToday } from '@/lib/clock';
 import { formatDay } from '@/lib/format';
+import { useAppVisitActions } from '@/lib/app-visit-actions';
+import { useSaveVisitScheduleLater } from '@/lib/visit-schedule-later';
 
 /**
  * A waiting work order's card dragged from the AI suggestions or the
@@ -49,6 +51,12 @@ export interface WaitingWork {
   suggested: { technician: { id: string; name: string }; date: string } | null;
   /** The maintenance app has not approved it yet: said in the question, and no reason not to place it. */
   unapproved?: boolean;
+  /**
+   * A visit of this app's own that was scheduled later (2026-12-22): who is still on it and the day it is
+   * stored on. Dropped on the calendar it is put back there, as Jobber's card is -- its day, whoever it was
+   * dropped on, and the mark taken off -- through the visit's own requests, and nothing is sent to Jobber.
+   */
+  later?: { technicianId: string | null; name: string | null; date: string };
 }
 
 export interface DropPerson {
@@ -159,6 +167,27 @@ export function WaitingDragProvider({ children }: { children: ReactNode }) {
   const [over, setOver] = useState<string | null>(null);
   const [asking, setAsking] = useState<{ work: WaitingWork; person: DropPerson; date: string } | null>(null);
   const place = usePlaceWaitingWorkOrder();
+  const { edit, team } = useAppVisitActions();
+  const saveLater = useSaveVisitScheduleLater();
+  const [putting, setPutting] = useState(false);
+  /** A visit scheduled later, put back: its day, who, then the mark off. Each its own change, as Edit visit makes them. */
+  const putBack = async ({ work, person, date }: { work: WaitingWork; person: DropPerson; date: string }) => {
+    const later = work.later!;
+    setPutting(true);
+    try {
+      if (date !== later.date) await edit.mutateAsync({ inspectionId: work.inspectionId, scheduledAt: date });
+      if (person.technicianId !== later.technicianId)
+        await team.mutateAsync({ inspectionId: work.inspectionId, technicianId: person.technicianId, assigned: Boolean(later.technicianId) });
+      await saveLater.mutateAsync({ inspectionId: work.inspectionId, later: false });
+      toast.success(`${person.name} is on it for ${formatDay(date, 'long')}`, { description: 'It is back on the calendar.' });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'It could not be put on the schedule.');
+    } finally {
+      setPutting(false);
+      setAsking(null);
+    }
+  };
+  const busy = place.isPending || putting;
 
   const waiting: WaitingDrag = {
     dragging,
@@ -174,7 +203,10 @@ export function WaitingDragProvider({ children }: { children: ReactNode }) {
       setDragging(null);
       setOver(null);
       if (!work) return;
-      const who = person ?? (work.suggested ? { technicianId: work.suggested.technician.id, name: work.suggested.technician.name } : null);
+      const who =
+        person ??
+        (work.later?.technicianId ? { technicianId: work.later.technicianId, name: work.later.name ?? 'the technician' } : null) ??
+        (work.suggested ? { technicianId: work.suggested.technician.id, name: work.suggested.technician.name } : null);
       if (!who) {
         toast.info('Drop it on a technician', {
           description: "Nobody is suggested for it. Open the day and drop it on a technician's column.",
@@ -198,7 +230,7 @@ export function WaitingDragProvider({ children }: { children: ReactNode }) {
   return (
     <WaitingDragContext.Provider value={canAssign ? waiting : null}>
       {children}
-      <AlertDialog onOpenChange={(open) => (open || place.isPending ? undefined : setAsking(null))} open={Boolean(asking)}>
+      <AlertDialog onOpenChange={(open) => (open || busy ? undefined : setAsking(null))} open={Boolean(asking)}>
         {asking ? (
           <AlertDialogContent>
             <AlertDialogHeader>
@@ -206,20 +238,24 @@ export function WaitingDragProvider({ children }: { children: ReactNode }) {
                 Put {asking.person.name} on it for {formatDay(asking.date, 'long')}?
               </AlertDialogTitle>
               <AlertDialogDescription>
-                {asking.work.title}. {asking.person.name} is told, as for any assignment, and Jobber is sent the day and
-                the technician.
+                {asking.work.title}.{' '}
+                {asking.work.later
+                  ? 'It goes back on the calendar on that day. Nothing is sent to Jobber.'
+                  : `${asking.person.name} is told, as for any assignment, and Jobber is sent the day and the technician.`}
                 {asking.work.unapproved ? ' This work order is not approved yet, and putting somebody on it does not approve it.' : ''}
                 {differs ? ` The matcher suggested ${differs.technician.name} on ${formatDay(differs.date, 'long')}.` : ''}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
-              <Button disabled={place.isPending} onClick={() => setAsking(null)} type="button" variant="outline">
+              <Button disabled={busy} onClick={() => setAsking(null)} type="button" variant="outline">
                 Cancel
               </Button>
               <Button
-                disabled={place.isPending}
+                disabled={busy}
                 onClick={() =>
-                  place.mutate(
+                  asking.work.later
+                    ? void putBack(asking)
+                    : place.mutate(
                     { inspectionId: asking.work.inspectionId, technicianId: asking.person.technicianId, date: asking.date },
                     {
                       onSuccess: (done) =>
@@ -236,7 +272,7 @@ export function WaitingDragProvider({ children }: { children: ReactNode }) {
                 }
                 type="button"
               >
-                {place.isPending ? 'Assigning…' : 'Assign'}
+                {busy ? 'Assigning…' : 'Assign'}
               </Button>
             </AlertDialogFooter>
           </AlertDialogContent>

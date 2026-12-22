@@ -1833,6 +1833,17 @@ export class AdminService {
     // own tables, only for that list and its count.
     const doneUnassignedIds =
       query.unassignedOnly === 'true' ? await unassignedWorkOrdersAlreadyDone(this.prisma, user.organizationId) : [];
+    // The Schedule's Unscheduled panel (2026-12-22): a visit of this app's own that was scheduled later is waiting
+    // for a day whoever is on it. One read of this app's own rows, only when that panel asks.
+    const scheduledLaterIds =
+      query.unassignedOnly === 'true' && query.withScheduledLater === 'true'
+        ? (
+            await this.prisma.visitExtras.findMany({
+              where: { organizationId: user.organizationId, scheduleLater: true },
+              select: { inspectionId: true },
+            })
+          ).map((row) => row.inspectionId)
+        : [];
     // The Work orders list's Maintenance status filter (2026-12-18): one query of the stored hand-offs, only when asked for.
     const atStatusIds = query.maintenanceStatus?.trim()
       ? await workOrdersAtMaintenanceStatus(this.prisma, user.organizationId, query.maintenanceStatus)
@@ -1847,7 +1858,11 @@ export class AdminService {
         ? [{ assignments: { some: { isCurrent: true } } }]
         : []),
       ...(query.assignmentStatus === 'UNASSIGNED' || query.unassignedOnly === 'true'
-        ? [{ assignments: { none: { isCurrent: true } } }]
+        ? [
+            scheduledLaterIds.length
+              ? { OR: [{ assignments: { none: { isCurrent: true } } }, { id: { in: scheduledLaterIds } }] }
+              : { assignments: { none: { isCurrent: true } } },
+          ]
         : []),
       /**
        * "Unassigned" on the list and the map means still waiting for somebody:
@@ -2221,6 +2236,8 @@ export class AdminService {
       items.map(({ rescheduleRequests, jobberCompanionOf, jobberCompanions, workOrderDoneReading, ...item }) => ({
         ...item,
         reportedDone: reportedDoneOf(workOrderDoneReading),
+        // Said only to the Schedule's Unscheduled panel, which asked for them (2026-12-22).
+        ...(scheduledLaterIds.includes(item.id) ? { scheduledLater: true } : {}),
         jobberJobNumber: item.jobberJobNumber ?? jobRecordOf.get(item.jobberJobId ?? '')?.number ?? null,
         // The job's own client first: it is the client Jobber's popup opens.
         jobberClientId:

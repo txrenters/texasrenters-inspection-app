@@ -105,6 +105,22 @@ describe('the search', () => {
 });
 
 describe('unassigned', () => {
+  // The office, 2026-12-22: "when i click unscheduled later, it should not take off the assign technician".
+  it('takes in the visits scheduled later, whoever is on them, only for the Schedule’s panel that asks', async () => {
+    const { list, prisma } = listing();
+    const visitExtras = { findMany: jest.fn().mockResolvedValue([{ inspectionId: 'later-1' }]) };
+    (prisma as Record<string, unknown>).visitExtras = visitExtras;
+
+    const panel = await list({ unassignedOnly: 'true', withScheduledLater: 'true' });
+    expect(panel.where.AND).toContainEqual({ OR: [{ assignments: { none: { isCurrent: true } } }, { id: { in: ['later-1'] } }] });
+    expect(visitExtras.findMany.mock.calls[0][0].where).toMatchObject({ scheduleLater: true });
+
+    // Every other reader of "unassigned" -- the dashboard, the sidebar -- is as it was, and asks nothing more.
+    const plain = await list({ unassignedOnly: 'true' });
+    expect(plain.where.AND).toContainEqual({ assignments: { none: { isCurrent: true } } });
+    expect(visitExtras.findMany).toHaveBeenCalledTimes(1);
+  });
+
   it('is a visit still to come with nobody on it, as the dashboard counts it', async () => {
     const { list } = listing();
 
