@@ -43,7 +43,8 @@ vi.mock('@/lib/api', () => ({
         reason: null,
       };
     if (!init.method && path.endsWith('/it-switches')) return { ...switches };
-    if (!init.method) return { team: [{ technicianId: 't-ada', name: 'Ada Lane' }, { technicianId: 't-zoe', name: 'Zoe Park' }] };
+    // The day as the calendar reads it: who is on the Schedule, and (here) nothing else on it.
+    if (!init.method) return { rows: [], technicians: [], team: [{ technicianId: 't-ada', name: 'Ada Lane' }, { technicianId: 't-zoe', name: 'Zoe Park' }] };
     sent.calls.push({ path, method: init.method, body: init.body ? JSON.parse(init.body) : null });
     return {};
   },
@@ -493,6 +494,80 @@ describe('the popup of a visit only this app has', () => {
       const lines = await within(details).findByRole('group', { name: 'Line items' });
       expect(lines).toHaveTextContent('Filter Change');
       expect(lines).toHaveTextContent('Total $79.98');
+    });
+  });
+
+  // The office, 2026-12-22, of what the Schedule lacked beside Jobber: "we are putting jobber experience to
+  // inspection app". Find a time said "not in this app yet".
+  describe('Find a time', () => {
+    const find = async (visit = row()) => {
+      const popup = open(visit);
+      fireEvent.click(within(popup).getByRole('button', { name: 'Find a time' }));
+      const window_ = await screen.findByRole('dialog', { name: 'Find a time' });
+      await within(window_).findByRole('list', { name: 'Who is free' });
+      return window_;
+    };
+    const person = (window_: HTMLElement, name: string) =>
+      within(within(window_).getByRole('list', { name: 'Who is free' }))
+        .getAllByRole('listitem')
+        .find((item) => within(item).queryByText(name))!;
+
+    it('lists everybody on the Schedule that day with the hours they are free, and says who is on it now', async () => {
+      const window_ = await find();
+      expect(within(person(window_, 'Ada Lane')).getByText('· on it now')).toBeInTheDocument();
+      // Its own visit does not stand in its way: both have the whole working day.
+      expect(within(person(window_, 'Ada Lane')).getByRole('button', { name: '8:00 AM – 5:00 PM' })).toBeInTheDocument();
+      expect(within(person(window_, 'Zoe Park')).getByRole('button', { name: '8:00 AM – 5:00 PM' })).toBeInTheDocument();
+      expect(within(window_).getByRole('button', { name: 'Book' })).toBeDisabled();
+      expect(sent.calls).toEqual([]);
+    });
+
+    it('books the visit in a stretch picked: its hours first, then the person it is given to', async () => {
+      const window_ = await find();
+      fireEvent.click(within(person(window_, 'Zoe Park')).getByRole('button', { name: '8:00 AM – 5:00 PM' }));
+      fireEvent.change(within(window_).getByLabelText('Start'), { target: { value: '13:30' } });
+      expect(within(window_).getByRole('status')).toHaveTextContent('Zoe Park, Dec 21, 2026, for 1 hour');
+      fireEvent.click(within(window_).getByRole('button', { name: 'Book' }));
+
+      await waitFor(() => expect(sent.calls).toHaveLength(2));
+      expect(sent.calls[0]).toEqual({
+        path: '/api/v1/admin/inspections/visit-1',
+        method: 'PATCH',
+        body: { startTime: '13:30', endTime: '14:30' },
+      });
+      expect(sent.calls[1]).toMatchObject({
+        path: '/api/v1/admin/inspections/visit-1/reassign',
+        method: 'POST',
+        body: { technicianId: 't-zoe' },
+      });
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Find a time' })).not.toBeInTheDocument());
+    });
+
+    it('gives it hours and leaves who is on it alone when the same person is picked', async () => {
+      const window_ = await find();
+      fireEvent.click(within(person(window_, 'Ada Lane')).getByRole('button', { name: '8:00 AM – 5:00 PM' }));
+      fireEvent.click(within(window_).getByRole('button', { name: 'Book' }));
+      await waitFor(() => expect(sent.calls).toHaveLength(1));
+      expect(sent.calls[0]!.body).toEqual({ startTime: '08:00', endTime: '09:00' });
+    });
+
+    it('refuses a start that does not leave room for the visit before the stretch ends, and sends nothing', async () => {
+      const window_ = await find();
+      fireEvent.click(within(person(window_, 'Zoe Park')).getByRole('button', { name: '8:00 AM – 5:00 PM' }));
+      fireEvent.change(within(window_).getByLabelText('Start'), { target: { value: '16:30' } });
+      fireEvent.click(within(window_).getByRole('button', { name: 'Book' }));
+      expect(await within(window_).findByRole('alert')).toHaveTextContent('has to start by 4:00 PM');
+      expect(sent.calls).toEqual([]);
+    });
+
+    it('moves it to another day when one is gone to, and sends that day with the hours', async () => {
+      const window_ = await find();
+      fireEvent.click(within(window_).getByRole('button', { name: 'The day after' }));
+      await within(window_).findByRole('list', { name: 'Who is free' });
+      fireEvent.click(within(person(window_, 'Ada Lane')).getByRole('button', { name: '8:00 AM – 5:00 PM' }));
+      fireEvent.click(within(window_).getByRole('button', { name: 'Book' }));
+      await waitFor(() => expect(sent.calls).toHaveLength(1));
+      expect(sent.calls[0]!.body).toEqual({ scheduledAt: '2026-12-22', startTime: '08:00', endTime: '09:00' });
     });
   });
 });
