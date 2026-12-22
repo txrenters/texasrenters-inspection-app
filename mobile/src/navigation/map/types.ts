@@ -136,4 +136,10 @@ export interface NavMapProps {
    * reproduce exactly.
    */
   onGesture?: () => void;
+  /**
+   * Rings of tiles fetched beyond the visible edge. Left out, the map is one
+   * that moves and fetches the ring it is about to need. A still map passes 0:
+   * each tile is a billed request to Google, made through our backend.
+   */
+  tileOverscan?: number;
 }

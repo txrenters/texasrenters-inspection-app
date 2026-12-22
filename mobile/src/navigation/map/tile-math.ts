@@ -274,6 +274,12 @@ export function tilesForViewport(
   width: number,
   height: number,
   bearingDegrees: number,
+  /**
+   * Rings of tiles beyond the visible edge. A map that never moves -- Home's
+   * map of the next visit -- passes 0: every tile is a billed request, and a
+   * ring nobody pans into roughly triples them.
+   */
+  overscan: number = TILE_OVERSCAN,
 ): ViewportTiles {
   const safeZoom = clampZoom(zoom);
   const z = Math.round(safeZoom);
@@ -314,10 +320,11 @@ export function tilesForViewport(
     maxY = Math.max(maxY, wy);
   }
 
-  const firstColumn = Math.floor(minX / tileSize) - TILE_OVERSCAN;
-  const lastColumn = Math.floor(maxX / tileSize) + TILE_OVERSCAN;
-  const firstRow = Math.floor(minY / tileSize) - TILE_OVERSCAN;
-  const lastRow = Math.floor(maxY / tileSize) + TILE_OVERSCAN;
+  const rings = Number.isInteger(overscan) && overscan >= 0 ? overscan : TILE_OVERSCAN;
+  const firstColumn = Math.floor(minX / tileSize) - rings;
+  const lastColumn = Math.floor(maxX / tileSize) + rings;
+  const firstRow = Math.floor(minY / tileSize) - rings;
+  const lastRow = Math.floor(maxY / tileSize) + rings;
 
   const tiles: VisibleTile[] = [];
   let reach = 0;

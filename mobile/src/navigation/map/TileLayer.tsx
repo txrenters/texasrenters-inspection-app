@@ -126,16 +126,19 @@ export function TileLayer({
   height,
   urlTemplate,
   headers,
+  overscan,
 }: {
   camera: NavMapCamera;
   width: number;
   height: number;
   urlTemplate: string | null;
   headers?: Readonly<Record<string, string>>;
+  /** Rings of tiles beyond the edge; left out, the moving map's own. */
+  overscan?: number;
 }) {
   const { z, tileSize, frameSize, tiles } = useMemo(
-    () => tilesForViewport(camera.center, camera.zoom, width, height, camera.bearingDegrees),
-    [camera.center, camera.zoom, camera.bearingDegrees, width, height],
+    () => tilesForViewport(camera.center, camera.zoom, width, height, camera.bearingDegrees, overscan),
+    [camera.center, camera.zoom, camera.bearingDegrees, width, height, overscan],
   );
 
   // Ordered least-recently-visible first, which is what makes the eviction below

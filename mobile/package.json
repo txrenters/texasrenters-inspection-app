@@ -22,10 +22,10 @@
     "build:preview": "eas build -p all --profile preview",
     "build:production": "eas build -p all --profile production",
     "submit": "eas submit",
-    "update": "eas update --channel production",
+    "update": "eas update --channel production --environment production",
     "update:preview": "eas update --channel preview",
     "build:ota-test": "eas build -p android --profile otatest",
-    "update:ota-test": "eas update --channel ota-test --platform android",
+    "update:ota-test": "eas update --channel ota-test --platform android --environment production",
     "update:check": "eas update:list --branch production --limit 5",
     "update:check:ota-test": "eas update:list --branch ota-test --limit 5",
     "export:web": "expo export -p web"
