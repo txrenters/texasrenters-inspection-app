@@ -18,7 +18,6 @@ import Link from 'next/link';
 import { useState } from 'react';
 
 import { Button } from '@/components/ui/button';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { api } from '@/lib/api';
@@ -133,6 +132,14 @@ export function VisitChecklistsEditor({
   // The office's own, read once as the window opens: this app's rows, nothing of Jobber's.
   const all = useChecklists();
   const left = (all.data ?? []).filter((checklist) => !checklists.some((on) => on.id === checklist.id));
+  /*
+   * Jobber's own: "Add Checklist" opens a list under it, a "Search checklists" box over the names, inside the
+   * window (the office, 2026-12-22, of the menu this was: "it opens new pop up window"). It was a menu drawn
+   * over the page, which lay across the window's Save bar.
+   */
+  const [adding, setAdding] = useState(false);
+  const [search, setSearch] = useState('');
+  const found = left.filter((checklist) => checklist.name.toLowerCase().includes(search.trim().toLowerCase()));
   if (loading) return <p className="text-muted-foreground">Reading…</p>;
   return (
     <div className="space-y-2">
@@ -155,24 +162,42 @@ export function VisitChecklistsEditor({
         </ul>
       ) : null}
       {left.length ? (
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button size="sm" type="button" variant="outline">
-              <PlusIcon className="size-4" />
-              Add Checklist
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start">
-            {left.map((checklist) => (
-              <DropdownMenuItem
-                key={checklist.id}
-                onSelect={() => onChange([...checklists, { id: checklist.id, name: checklist.name, questions: checklistQuestionCount(checklist.items) }])}
-              >
-                {checklist.name}
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <div className="space-y-1.5">
+          <Button aria-expanded={adding} onClick={() => setAdding(!adding)} size="sm" type="button" variant="outline">
+            <PlusIcon className="size-4" />
+            Add Checklist
+          </Button>
+          {adding ? (
+            <div className="bg-popover rounded-md border shadow-sm">
+              <Input
+                aria-label="Search checklists"
+                autoFocus
+                className="rounded-b-none border-0 border-b shadow-none focus-visible:ring-0"
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Search checklists"
+                value={search}
+              />
+              <ul aria-label="Checklists to add" className="max-h-48 overflow-y-auto py-1">
+                {found.map((checklist) => (
+                  <li key={checklist.id}>
+                    <button
+                      className="hover:bg-accent w-full px-3 py-2 text-left"
+                      onClick={() => {
+                        onChange([...checklists, { id: checklist.id, name: checklist.name, questions: checklistQuestionCount(checklist.items) }]);
+                        setAdding(false);
+                        setSearch('');
+                      }}
+                      type="button"
+                    >
+                      {checklist.name}
+                    </button>
+                  </li>
+                ))}
+                {found.length ? null : <li className="text-muted-foreground px-3 py-2">No checklist by that name</li>}
+              </ul>
+            </div>
+          ) : null}
+        </div>
       ) : all.data && all.data.length === 0 ? (
         <p className="text-muted-foreground text-xs">
           No checklists yet.{' '}
