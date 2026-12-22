@@ -81,13 +81,13 @@ const row = (over: Partial<JobberDayRow> = {}): JobberDayRow => ({
   ...over,
 });
 
-const open = (visit: JobberDayRow) => {
+const open = (visit: JobberDayRow, tile: RegExp = /12 Sample St/) => {
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <CalendarVisit date="2026-12-21" row={visit} />
     </QueryClientProvider>,
   );
-  fireEvent.click(screen.getByRole('button', { name: /12 Sample St/ }));
+  fireEvent.click(screen.getByRole('button', { name: tile }));
   return screen.getByRole('dialog');
 };
 
@@ -228,7 +228,8 @@ describe('the popup of a visit only this app has', () => {
   });
 
   it('shows the title the visit was given, over its property, and keeps it when the box is emptied', async () => {
-    const popup = open(row({ here: { startAt: null, technician: 'Ada Lane', title: 'Water heater - second look' } }));
+    // The calendar calls it by that title too, so that is what is clicked.
+    const popup = open(row({ here: { startAt: null, technician: 'Ada Lane', title: 'Water heater - second look' } }), /Water heater - second look/);
     expect(within(popup).getByText('Water heater - second look')).toBeInTheDocument();
     fireEvent.click(within(popup).getByRole('button', { name: 'Edit' }));
     const window = await screen.findByRole('dialog', { name: 'Edit visit' });

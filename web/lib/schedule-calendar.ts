@@ -355,9 +355,10 @@ export const readyForCalendar = (row: JobberDayRow) => !row.workOrder || row.wor
 /**
  * What a visit is called on the calendar (2026-11-25: "the name of the
  * calendar ... the same exactly as in jobber"): Jobber's own title for the
- * visit, word for word; the property only when Jobber has no visit for it.
+ * visit, word for word; for a visit only this app has, the title the office
+ * gave it in Edit visit (2026-12-22); the property when there is neither.
  */
-export const visitName = (row: JobberDayRow) => row.jobber?.title ?? row.property;
+export const visitName = (row: JobberDayRow) => row.jobber?.title ?? (row.here?.title?.trim() || row.property);
 
 /**
  * A day's visits in reading order: timed ones by the clock, then Anytime in
