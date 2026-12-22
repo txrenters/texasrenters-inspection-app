@@ -495,6 +495,7 @@ model Organization {
   visitClockEvents VisitClockEvent[]
   visitExtras VisitExtras[]
   checklists Checklist[]
+  visitRouteOrders VisitRouteOrder[]
   jobberOutboundTasks  JobberOutboundTask[]
   workOrderImports     WorkOrderImport[]
   workOrderTriages     WorkOrderTriage[]
@@ -7694,4 +7695,22 @@ model ItSwitches {
   updatedAt      DateTime @updatedAt
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+}
+
+/// The order a technician's Anytime visits are driven in on a day, as "Optimize route" found it (2026-12-22).
+/// `stopsKey` names the stops it was worked out for: the same stops asked again read this row. Straight-line
+/// distance, worked out here; no map provider. See `route-order.service.ts`.
+model VisitRouteOrder {
+  organizationId String       @db.Uuid
+  technicianId   String       @db.Uuid
+  date           DateTime     @db.Date
+  inspectionIds  String[]     @default([])
+  stopsKey       String
+  placed         Int          @default(0)
+  meters         Int          @default(0)
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@id([organizationId, technicianId, date])
+  @@index([organizationId, date])
 }

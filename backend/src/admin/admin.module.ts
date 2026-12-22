@@ -101,6 +101,8 @@ import { InvoicesService } from './invoices.service';
 import { InspectionNotesController } from './inspection-notes.controller';
 import { InspectionNotesService } from './inspection-notes.service';
 import { ChecklistsController } from './checklists.controller';
+import { RouteOrderController } from './route-order.controller';
+import { RouteOrderService } from './route-order.service';
 import { ChecklistsService } from './checklists.service';
 import { VisitExtrasController } from './visit-extras.controller';
 import { VisitExtrasService } from './visit-extras.service';
@@ -146,6 +148,7 @@ import { TechnicianSkillsService } from './technician-skills.service';
     InspectionNotesController,
     VisitExtrasController,
     ChecklistsController,
+    RouteOrderController,
     ItSwitchesController,
     InvoicesController,
     InvoiceEditsController,
@@ -187,6 +190,7 @@ import { TechnicianSkillsService } from './technician-skills.service';
     InspectionNotesService,
     VisitExtrasService,
     ChecklistsService,
+    RouteOrderService,
     ItSwitchesService,
     PropertyGeocodingService,
     TechnicianTimelineService,

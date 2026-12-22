@@ -572,6 +572,8 @@ describe("the Day view's read of a work order that follows a visit", () => {
         ),
       },
       jobberPropertyLink: { findMany: jest.fn().mockResolvedValue([]) },
+      // No route order saved for anybody that day.
+      visitRouteOrder: { findMany: jest.fn().mockResolvedValue([]) },
     };
     const visitChanges = {
       movedOnto: jest.fn().mockResolvedValue([]),

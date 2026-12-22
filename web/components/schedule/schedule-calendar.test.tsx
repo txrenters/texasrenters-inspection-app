@@ -658,6 +658,30 @@ describe('making a job from the Schedule (2026-11-20)', () => {
     expect(openNewJob).toHaveBeenCalledWith({ date: '2026-11-04', from: 'from the Schedule' });
   });
 
+  // "Optimize route" (the office, 2026-12-22: "lets use free ... or save in database"): one request to this
+  // app for the person and the day; the server works it out by straight line and asks no map provider.
+  it('puts a technician’s day in order from a right click on their column, and takes the order off again', async () => {
+    mount({ view: 'day' });
+    fireEvent.contextMenu(await screen.findByText('Ada Lane', { selector: 'span.truncate' }));
+    fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Optimize route for Ada Lane' }));
+    await waitFor(() =>
+      expect(sent.calls).toContainEqual({
+        path: '/api/v1/admin/schedule/route-order/optimize',
+        method: 'POST',
+        body: { technicianId: 'tech-a', date: '2026-11-04' },
+      }),
+    );
+
+    fireEvent.contextMenu(screen.getByText('Ada Lane', { selector: 'span.truncate' }));
+    fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Clear the route order' }));
+    await waitFor(() =>
+      expect(sent.calls.some((call) => call.method === 'DELETE' && call.path.startsWith('/api/v1/admin/schedule/route-order?'))).toBe(true),
+    );
+    const cleared = sent.calls.find((call) => call.method === 'DELETE')!;
+    expect(cleared.path).toContain('technicianId=tech-a');
+    expect(cleared.path).toContain('date=2026-11-04');
+  });
+
   it('offers a new job for the technician whose column is right-clicked on the Day view', async () => {
     mount({ view: 'day' });
     fireEvent.contextMenu(await screen.findByText('Ada Lane', { selector: 'span.truncate' }));

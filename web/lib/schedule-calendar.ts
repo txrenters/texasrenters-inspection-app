@@ -376,6 +376,13 @@ export function sortVisits(
     if (!at && bt) return 1;
     const group = groupOf ? groupOf(a).localeCompare(groupOf(b)) : 0;
     if (group) return group;
+    // The order "Optimize route" saved comes first (2026-12-22): a visit in it is before one that is not,
+    // and two in it are in its order. Then Jobber's dragged order, as before.
+    const as = a.here?.order ?? null;
+    const bs = b.here?.order ?? null;
+    if (as !== null && bs !== null && as !== bs) return as - bs;
+    if (as !== null && bs === null) return -1;
+    if (as === null && bs !== null) return 1;
     const ao = a.jobber?.order ?? null;
     const bo = b.jobber?.order ?? null;
     if (ao !== null && bo !== null && ao !== bo) return ao - bo;

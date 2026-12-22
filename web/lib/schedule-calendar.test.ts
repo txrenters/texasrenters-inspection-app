@@ -217,6 +217,21 @@ describe('the Day view’s columns', () => {
     const person = (entry: JobberDayRow) => entry.jobber?.technician ?? '';
     expect(ids(sortVisits([lavaca, kevin, wilkins], visitName, person))).toEqual(['wilkins', 'lavaca', 'kevin']);
   });
+
+  // "Optimize route" (2026-12-22): the order it saved is the order the day is read in.
+  it('reads Anytime visits in the route order saved for them, before any that has none, and a timed one still by its hour', () => {
+    const saved = (id: string, order: number | null) =>
+      row({ inspectionId: id, property: id, here: { startAt: null, technician: 'Ada Lane', order } });
+    const timed = row({ inspectionId: 'timed', here: { startAt: '2026-11-24T14:00:00.000Z', technician: 'Ada Lane', order: null } });
+    const ids = (rows: JobberDayRow[]) => rows.map((entry) => entry.inspectionId);
+    expect(ids(sortVisits([saved('c', 2), saved('zz-unordered', null), timed, saved('a', 0), saved('b', 1)], visitName))).toEqual([
+      'timed',
+      'a',
+      'b',
+      'c',
+      'zz-unordered',
+    ]);
+  });
 });
 
 describe('one card a job (2026-11-20)', () => {
