@@ -91,6 +91,7 @@ describe('admin navigation', () => {
         'API',
         'API clients',
         'Error log',
+        'Switches',
       ]);
     });
 
