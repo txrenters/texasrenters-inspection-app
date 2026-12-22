@@ -92,6 +92,8 @@ export class JobberDayService {
           internalNotes: true,
           // The instructions the office wrote for the visit, apart from its Details (2026-12-21).
           jobberVisitDetails: true,
+          // The title the office gave it (2026-12-22): what a visit only this app has is called on the Schedule.
+          jobberVisitTitle: true,
           assignments: {
             where: { isCurrent: true },
             select: { technician: { select: { id: true, displayName: true, email: true } } },
@@ -209,6 +211,7 @@ export class JobberDayService {
             ? workOrderDescription(row.workOrderImports[0]?.payload) ?? (row.internalNotes?.trim() || null)
             : row.internalNotes?.trim() || null,
         instructions: row.jobberVisitDetails?.trim() || null,
+        title: row.jobberVisitTitle?.trim() || null,
         address: wholeAddress(row.propertywareBuilding),
         technician: row.assignments[0]?.technician ?? null,
         waitingKinds: row.jobberOutboundTasks.filter((task) => WAITING.has(task.status)).map((task) => task.kind),

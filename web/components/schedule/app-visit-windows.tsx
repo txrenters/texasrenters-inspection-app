@@ -301,9 +301,10 @@ function AppVisitDetailsDialog({
  * the team, then Delete, Cancel and Save -- each where Jobber has it.
  *
  * Saved here, through the requests the visit's own page makes. What this app
- * does not keep for its own visits is drawn in its place and says so: a title
- * of its own (it goes by its job's or its property's), a second day, a second
- * person, and no day at all -- a visit here is on a day.
+ * does not keep for its own visits is drawn in its place and says so: a second
+ * day, a second person, and no day at all -- a visit here is on a day. Its
+ * title is its own once one is typed (2026-12-22); until then it goes by its
+ * job's or its property's.
  */
 function AppVisitEditDialog({
   row,
@@ -340,12 +341,16 @@ function AppVisitEditForm({ row, date, person, onDone }: { row: JobberDayRow; da
   const { edit, team, instructions } = useAppVisitActions();
   const inspectionId = row.inspectionId ?? '';
   const before = {
+    title: appVisitTitle(row),
     notes: row.here?.instructions ?? '',
     start: clockOf(row.here?.startAt),
     end: clockOf(row.here?.endAt),
     technicianId: row.technicianId,
   };
   const [day, setDay] = useState(date);
+  // Its own title (the office, 2026-12-22, of what Edit visit lacked beside Jobber's): it opens with what the
+  // visit is called now, and one typed is the visit's own from then on. Emptied, it keeps the one it had.
+  const [title, setTitle] = useState(before.title);
   const [notes, setNotes] = useState(before.notes);
   const [start, setStart] = useState(before.start);
   const [end, setEnd] = useState(before.end);
@@ -404,13 +409,16 @@ function AppVisitEditForm({ row, date, person, onDone }: { row: JobberDayRow; da
     const nextTechnicianId = later ? null : (onIt?.technicianId ?? null);
     const teamChanged = nextTechnicianId !== before.technicianId;
     const notesChanged = notes.trim() !== before.notes.trim();
-    if (!inspectionId || (!Object.keys(changes).length && !teamChanged && !notesChanged && !nextExtras)) return onDone();
+    const titleChanged = Boolean(title.trim()) && title.trim() !== before.title.trim();
+    if (!inspectionId || (!Object.keys(changes).length && !teamChanged && !notesChanged && !titleChanged && !nextExtras)) return onDone();
 
     setSaving(true);
     try {
       // One at a time: each is its own change, and a refusal names the one refused.
       if (Object.keys(changes).length) await edit.mutateAsync({ inspectionId, ...changes });
-      if (notesChanged) await instructions.mutateAsync({ inspectionId, instructions: notes.trim() });
+      // The title and the instructions are one change to the visit's text: the instructions go with either.
+      if (notesChanged || titleChanged)
+        await instructions.mutateAsync({ inspectionId, instructions: notes.trim(), ...(titleChanged ? { title: title.trim() } : {}) });
       if (nextExtras) await saveExtras.mutateAsync({ inspectionId, extras: nextExtras });
       if (teamChanged)
         await team.mutateAsync({ inspectionId, technicianId: nextTechnicianId, assigned: Boolean(before.technicianId) });
@@ -448,7 +456,7 @@ function AppVisitEditForm({ row, date, person, onDone }: { row: JobberDayRow; da
           <div className="space-y-2">
             <div className="space-y-1">
               <Label htmlFor="app-visit-title">Title</Label>
-              <Input disabled id="app-visit-title" readOnly title="A visit here goes by its job's title, or its property" value={appVisitTitle(row)} />
+              <Input id="app-visit-title" maxLength={300} onChange={(event) => setTitle(event.target.value)} placeholder={before.title} value={title} />
             </div>
             <div className="space-y-1">
               <Label htmlFor="app-visit-notes">Instructions</Label>

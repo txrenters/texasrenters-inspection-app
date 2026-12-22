@@ -28,7 +28,8 @@ import { jobberDayQuery } from '@/lib/queries';
 import { PersonDisc } from './person-disc';
 
 /** The title a visit only this app has goes by: its job's, else its property. */
-export const appVisitTitle = (row: JobberDayRow) => row.job?.title?.trim() || row.property;
+/** What a visit here is called: the title the office gave it, else its job's, else its property. */
+export const appVisitTitle = (row: JobberDayRow) => row.here?.title?.trim() || row.job?.title?.trim() || row.property;
 
 /** Said when Find a time is pressed: it is not built for any visit yet. */
 export const FIND_A_TIME_NOT_YET = 'Find a time is not in this app yet.';

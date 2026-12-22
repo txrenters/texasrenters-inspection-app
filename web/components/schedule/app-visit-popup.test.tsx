@@ -174,6 +174,36 @@ describe('the popup of a visit only this app has', () => {
     });
   });
 
+  // The office, 2026-12-22, of what Edit visit lacked beside Jobber's: the title could not be typed.
+  it('gives the visit a title of its own from Edit, sent with its instructions, and calls it that on the Schedule', async () => {
+    const popup = open(row());
+    fireEvent.click(within(popup).getByRole('button', { name: 'Edit' }));
+    const window = await screen.findByRole('dialog', { name: 'Edit visit' });
+    // Until it has one it goes by its property.
+    expect(within(window).getByLabelText('Title')).toHaveValue('12 Sample St');
+    fireEvent.change(within(window).getByLabelText('Title'), { target: { value: '  Water heater - second look ' } });
+    fireEvent.click(within(window).getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(sent.calls).toHaveLength(1));
+    expect(sent.calls[0]).toEqual({
+      path: '/api/v1/admin/inspections/visit-1/jobber-visit',
+      method: 'PATCH',
+      body: { details: '', title: 'Water heater - second look' },
+    });
+  });
+
+  it('shows the title the visit was given, over its property, and keeps it when the box is emptied', async () => {
+    const popup = open(row({ here: { startAt: null, technician: 'Ada Lane', title: 'Water heater - second look' } }));
+    expect(within(popup).getByText('Water heater - second look')).toBeInTheDocument();
+    fireEvent.click(within(popup).getByRole('button', { name: 'Edit' }));
+    const window = await screen.findByRole('dialog', { name: 'Edit visit' });
+    expect(within(window).getByLabelText('Title')).toHaveValue('Water heater - second look');
+    fireEvent.change(within(window).getByLabelText('Title'), { target: { value: '' } });
+    fireEvent.click(within(window).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit visit' })).not.toBeInTheDocument());
+    expect(sent.calls).toEqual([]);
+  });
+
   it('sends nothing from Edit when nothing was changed', async () => {
     const popup = open(row());
     fireEvent.click(within(popup).getByRole('button', { name: 'Edit' }));
