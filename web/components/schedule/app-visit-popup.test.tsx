@@ -95,6 +95,27 @@ describe('the popup of a visit only this app has', () => {
     expect(sent.calls).toEqual([]);
   });
 
+  // The office, 2026-12-22, of the property's name being the only link in a job's popup, which opens the
+  // property: "it should be job details right? ... we already know the difference between inspection or a work order".
+  it('links a repair job with no job number to its job page, beside the property', async () => {
+    const popup = open(row());
+    expect(within(popup).getByRole('link', { name: '12 Sample St' })).toHaveAttribute('href', '/properties/b-1');
+    expect(within(popup).getByRole('link', { name: 'Job details' })).toHaveAttribute('href', '/inspections/visit-1');
+    expect(within(popup).queryByRole('link', { name: 'Inspection details' })).toBeNull();
+  });
+
+  it('links an inspection with no job number to the inspection', () => {
+    const popup = open(row({ inspectionType: 'HVAC' }));
+    expect(within(popup).getByRole('link', { name: 'Inspection details' })).toHaveAttribute('href', '/inspections/visit-1');
+    expect(within(popup).queryByRole('link', { name: 'Job details' })).toBeNull();
+  });
+
+  it('keeps the job number as the link when the visit is in a job', () => {
+    const popup = open(row({ job: { id: 'job-9', number: '9', title: 'Repair', kinds: ['MAINTENANCE'] } }));
+    expect(within(popup).getByRole('link', { name: 'Job #9' })).toHaveAttribute('href', '/jobs/job-9');
+    expect(within(popup).queryByRole('link', { name: 'Job details' })).toBeNull();
+  });
+
   it('puts another technician on it from the +, as a reassignment saved here', async () => {
     const popup = open(row());
     fireEvent.click(within(popup).getByRole('button', { name: 'Add a technician' }));

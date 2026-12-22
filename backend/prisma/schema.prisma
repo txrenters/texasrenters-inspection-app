@@ -1636,7 +1636,9 @@ model Inspection {
   /// at length why it is scoped to SCHEDULED rather than to every non-terminal
   /// status — re-created by 202611190010 to leave work orders out: two repairs
   /// at one property on one day are two work orders, told apart by
-  /// workOrderKey. Do not "restore" it as an @@unique here: the unscoped
+  /// workOrderKey -- and by 202612220002 to leave every MAINTENANCE and
+  /// PEST_CONTROL row out, so a repair job the office writes here is not held
+  /// to one a property a day either. Do not "restore" it as an @@unique here: the unscoped
   /// version breaks reopening.
   @@index([organizationId, status, scheduledAt])
   @@index([organizationId, scheduledAt(sort: Desc)])

@@ -63,3 +63,31 @@ describe('inspection booking index', () => {
     expect(MIGRATION).toContain('Inspection_scheduled_booking_key');
   });
 });
+
+/** The index as it stands now: the last migration to re-create it, comments stripped. */
+const NOW = readFileSync(
+  join(__dirname, '..', 'prisma', 'migrations', '202612220002_repair_jobs_share_a_day', 'migration.sql'),
+  'utf8',
+)
+  .split(/\r?\n/)
+  .filter((line) => !line.trimStart().startsWith('--'))
+  .join('\n');
+
+// The office, 2026-12-22, refused a second job at one address: "doesnt matter if the same, user can still
+// assigned". The rule in code stands aside for a repair job (`sameDayRuleHolds`); the index has to as well,
+// or the second one is refused by the database as a clash nobody can find.
+describe('the booking index as re-created for repair jobs', () => {
+  it('leaves every repair job out, and the work orders of the maintenance app as before', () => {
+    expect(NOW).toMatch(/"inspectionType"\s+NOT\s+IN\s*\('MAINTENANCE',\s*'PEST_CONTROL'\)/);
+    expect(NOW).toMatch(/"source"\s*<>\s*'WORK_ORDER'/);
+  });
+
+  it('keeps what the first one was written for: the name, SCHEDULED only, NULLs equal, the same columns', () => {
+    expect(NOW).toContain('CREATE UNIQUE INDEX "Inspection_scheduled_booking_key"');
+    expect(NOW).toMatch(/WHERE\s+status\s*=\s*'SCHEDULED'/i);
+    expect(NOW).not.toMatch(/status\s+NOT\s+IN/i);
+    expect(NOW).toMatch(/NULLS\s+NOT\s+DISTINCT/i);
+    for (const column of ['organizationId', 'propertywareBuildingId', 'propertywareUnitId', 'inspectionType', 'scheduledAt'])
+      expect(NOW).toContain(`"${column}"`);
+  });
+});

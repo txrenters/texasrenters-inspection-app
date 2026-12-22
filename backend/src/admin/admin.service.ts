@@ -117,6 +117,7 @@ import {
   DUPLICATE_BOOKING_SELECT,
   PORTFOLIO_VISIBLE,
   duplicateBooking,
+  sameDayRuleHolds,
   type InspectionPlan,
   insertInspection,
   requireBuilding,
@@ -3765,7 +3766,7 @@ export class AdminService {
     /** The technician whose assignment a cancel ended, to be told after the commit. */
     let cancelledFor: string | null = null;
     const updated = await this.prisma.$transaction(async (tx) => {
-      if (scheduledAt) {
+      if (scheduledAt && sameDayRuleHolds(existing.inspectionType)) {
         // Same rule as creation, and it has to stay the same rule: rescheduling
         // an HVAC visit onto a day that already holds a finished move-in is the
         // identical situation, and this check carried the identical two faults —

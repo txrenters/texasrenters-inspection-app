@@ -693,6 +693,36 @@ describe('multi-unit inspection creation', () => {
     expect(tx.inspection.create).not.toHaveBeenCalled();
   });
 
+  // The office, 2026-12-22, refused a second job at one address from the Schedule's New work window:
+  // "doesnt matter if the same, user can still assigned". Two repairs at one property on one day are two jobs.
+  it.each(['MAINTENANCE', 'PEST_CONTROL'])('books a second %s job at a property that has one that day, without looking for a clash', async (inspectionType) => {
+    const tx = buildTx({
+      propertyArea: {
+        findMany: jest.fn().mockResolvedValue([]),
+        findFirst: jest.fn().mockResolvedValue(null),
+        create: jest.fn().mockResolvedValue({ id: 'area-1' }),
+      },
+      inspection: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: 'already-booked',
+          assignments: [{ technician: { displayName: 'Amy Wilson' } }],
+        }),
+        create: jest.fn().mockResolvedValue({ id: 'second-repair' }),
+      },
+    });
+    const service = buildService(tx);
+
+    await service.createInspection(admin, {
+      propertyId: 'building-1',
+      scheduledAt: '2026-08-01T15:00:00.000Z',
+      inspectionType,
+      priority: 'STANDARD',
+      allowTechnicianAreaCapture: true,
+    } as never);
+    expect(tx.inspection.findFirst).not.toHaveBeenCalled();
+    expect(tx.inspection.create).toHaveBeenCalled();
+  });
+
   /**
    * The refusal points at the booking it clashed with. "Already scheduled"
    * alone sent the office looking on the wrong technician's list: the Jobber
