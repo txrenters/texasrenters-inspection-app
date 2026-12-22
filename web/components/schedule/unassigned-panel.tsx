@@ -339,13 +339,16 @@ export function UnassignedPanel({
               const suggestion = suggestionOf.get(inspection.id) ?? null;
               const drag = waitingCardDrag(
                 waiting,
-                // One scheduled later with somebody on it is given its day by Find a time, not by a drop on a column.
-                isWorkOrderVisit(inspection) && bulk !== 'running' && !still
+                // A work order nobody is on; and a visit scheduled later, whoever is on it, as Jobber's card is.
+                bulk !== 'running' && (inspection.scheduledLater || (isWorkOrderVisit(inspection) && !still))
                   ? {
                       inspectionId: inspection.id,
                       title: titleOf(inspection),
                       suggested: suggestion ? { technician: suggestion.technician!, date: suggestion.suggestedDate } : null,
                       unapproved: unapproved.has(inspection.id),
+                      later: inspection.scheduledLater
+                        ? { technicianId: still?.technicianId ?? null, name: still?.name ?? null, date: inspection.scheduledAt.slice(0, 10) }
+                        : undefined,
                     }
                   : null,
                 // The popup is put away as its card is picked up.
@@ -391,7 +394,7 @@ export function UnassignedPanel({
                         onAssign={from(() => windows.assign(inspection))}
                         onClose={() => setCardId(null)}
                         onComplete={from(() => windows.complete(inspection.id))}
-                        onEdit={from(() => windows.edit(inspection.id))}
+                        onEdit={from(() => (inspection.scheduledLater ? windows.editLater(inspection) : windows.edit(inspection.id)))}
                         onFindTime={from(() => windows.findTime(inspection))}
                         onWorkOrder={from(() => windows.workOrder(inspection.id))}
                         suggestion={bulk === 'running' ? null : suggestion}

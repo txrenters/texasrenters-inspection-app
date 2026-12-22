@@ -565,6 +565,11 @@ export interface WorkOrderReportedDone {
 }
 
 export interface AdminInspection {
+  /**
+   * Jobber's "Schedule later" was ticked on it (2026-12-22): it is off the calendar and waits in Unscheduled,
+   * with whoever is on it. Said only by the list the Schedule's Unscheduled panel reads.
+   */
+  scheduledLater?: boolean;
   id: string;
   status: AdminInspectionStatus;
   inspectionType: InspectionType;

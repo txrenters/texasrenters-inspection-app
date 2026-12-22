@@ -35,7 +35,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { OfficeNotes } from '@/components/job-notes';
 import { useAppVisitActions } from '@/lib/app-visit-actions';
-import { BUSINESS_TIME_ZONE, businessTimeOfDay } from '@/lib/clock';
+import { BUSINESS_TIME_ZONE, businessTimeOfDay, businessToday } from '@/lib/clock';
 import { formatScheduledDate } from '@/lib/format';
 import { useItSwitch } from '@/lib/it-switches';
 import { useInspection } from '@/lib/queries';
@@ -349,7 +349,7 @@ function VisitNotes({ inspectionId }: { inspectionId: string }) {
  * title is its own once one is typed (2026-12-22); until then it goes by its
  * job's or its property's.
  */
-function AppVisitEditDialog({
+export function AppVisitEditDialog({
   row,
   date,
   person,
@@ -568,7 +568,20 @@ function AppVisitEditForm({ row, date, person, onDone }: { row: JobberDayRow; da
             {laterAllowed ? (
               <>
                 <label className="flex w-fit cursor-pointer items-center gap-2">
-                  <Checkbox checked={later} disabled={keptLater.isLoading} onCheckedChange={(ticked) => setLaterTicked(ticked === true)} />
+                  <Checkbox
+                    checked={later}
+                    disabled={keptLater.isLoading}
+                    onCheckedChange={(ticked) => {
+                      setLaterTicked(ticked === true);
+                      // Jobber's: a visit taken back from "later" is offered today, the hour from the next one on.
+                      if (ticked !== true && keptLater.later) {
+                        const hour = Math.min(Number((clockOf(new Date().toISOString()) ?? '08:00').slice(0, 2)) + 1, 23);
+                        setDay(businessToday());
+                        setStart(`${String(hour).padStart(2, '0')}:00`);
+                        setEnd(hour === 23 ? '23:59' : `${String(hour + 1).padStart(2, '0')}:00`);
+                      }
+                    }}
+                  />
                   Schedule later
                 </label>
                 <p className="text-muted-foreground text-xs">

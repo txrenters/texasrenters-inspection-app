@@ -2236,6 +2236,8 @@ export class AdminService {
       items.map(({ rescheduleRequests, jobberCompanionOf, jobberCompanions, workOrderDoneReading, ...item }) => ({
         ...item,
         reportedDone: reportedDoneOf(workOrderDoneReading),
+        // Said only to the Schedule's Unscheduled panel, which asked for them (2026-12-22).
+        ...(scheduledLaterIds.includes(item.id) ? { scheduledLater: true } : {}),
         jobberJobNumber: item.jobberJobNumber ?? jobRecordOf.get(item.jobberJobId ?? '')?.number ?? null,
         // The job's own client first: it is the client Jobber's popup opens.
         jobberClientId:

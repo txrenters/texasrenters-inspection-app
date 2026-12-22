@@ -453,15 +453,23 @@ describe('the popup of a visit only this app has', () => {
       expect(sent.calls[0]).toMatchObject({ path: '/api/v1/admin/inspections/visit-1/schedule-later', body: { later: true } });
     });
 
-    it('opens ticked on a visit already scheduled later, and puts it back on its day when unticked', async () => {
+    // Jobber's own, seen on its test visit 2026-12-22: unticked, the visit is offered today, from the next hour on.
+    it('opens ticked on a visit already scheduled later, and unticked puts it on today at the next hour, as Jobber does', async () => {
       switches.appVisitScheduleLater = true;
       setAside.later = true;
       const window = await edit();
       await waitFor(() => expect(later(window)).toBeChecked());
       fireEvent.click(later(window));
+      const start = (within(window).getByLabelText('Start time') as HTMLInputElement).value;
+      const end = (within(window).getByLabelText('End time') as HTMLInputElement).value;
+      expect(start).toMatch(/^[0-9]{2}:00$/);
+      expect(within(window).getByRole('checkbox', { name: 'Anytime' })).not.toBeChecked();
       fireEvent.click(within(window).getByRole('button', { name: 'Save' }));
-      await waitFor(() => expect(sent.calls).toHaveLength(1));
-      expect(sent.calls[0]).toMatchObject({ path: '/api/v1/admin/inspections/visit-1/schedule-later', body: { later: false } });
+      await waitFor(() => expect(sent.calls).toHaveLength(2));
+      // Its new day and hours first, then the mark off, which is what puts it back on the calendar.
+      expect(sent.calls[0]).toMatchObject({ path: '/api/v1/admin/inspections/visit-1', method: 'PATCH', body: { startTime: start, endTime: end } });
+      expect((sent.calls[0].body as { scheduledAt?: string }).scheduledAt).toMatch(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/);
+      expect(sent.calls[1]).toMatchObject({ path: '/api/v1/admin/inspections/visit-1/schedule-later', body: { later: false } });
     });
   });
 
