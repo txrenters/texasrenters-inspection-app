@@ -17,17 +17,19 @@ import { BUSINESS_TIME_ZONE, shiftDay } from '@/lib/clock';
  * is built from what the Jobber sync stored and never calls Jobber.
  */
 
-export type CalendarView = 'month' | 'week' | 'day';
+export type CalendarView = 'month' | 'week' | 'day' | 'list';
 
 /** In Jobber's order. */
 export const CALENDAR_VIEWS = [
   { value: 'month', label: 'Month' },
   { value: 'week', label: 'Week' },
   { value: 'day', label: 'Day' },
+  // Jobber's List (2026-12-22): the week's visits down the page.
+  { value: 'list', label: 'List' },
 ] as const satisfies readonly { value: CalendarView; label: string }[];
 
 export function parseCalendarView(value: string | undefined): CalendarView {
-  return value === 'month' || value === 'day' ? value : 'week';
+  return value === 'month' || value === 'day' || value === 'list' ? value : 'week';
 }
 
 /** A `YYYY-MM-DD` is a date, so it is read at noon UTC, which is that date everywhere. */
@@ -59,14 +61,15 @@ export function monthOf(date: string): { days: string[]; grid: string[] } {
 /** The days whose visits the view shows: never the grey days of the months either side. */
 export function daysToRead(view: CalendarView, anchor: string): string[] {
   if (view === 'day') return [anchor];
-  if (view === 'week') return weekOf(anchor);
+  // The List reads a week, as the Week view does: the same seven requests, and no more.
+  if (view === 'week' || view === 'list') return weekOf(anchor);
   return monthOf(anchor).days;
 }
 
 /** The arrows: a day, a week, or a month at a time (the 31st becomes the 30th, not the 1st). */
 export function stepAnchor(view: CalendarView, anchor: string, direction: -1 | 1): string {
   if (view === 'day') return shiftDay(anchor, direction);
-  if (view === 'week') return shiftDay(anchor, direction * 7);
+  if (view === 'week' || view === 'list') return shiftDay(anchor, direction * 7);
   const [year, month, day] = anchor.split('-').map(Number);
   const target = new Date(Date.UTC(year, month - 1 + direction, 1, 12));
   const lastDay = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0, 12)).getUTCDate();

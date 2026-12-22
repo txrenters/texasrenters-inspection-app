@@ -209,6 +209,48 @@ beforeEach(() => {
 
 const precedes = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
 
+// Jobber's List view (the office, 2026-12-22, of what the Schedule lacked beside Jobber): the week's visits
+// down the page, a day at a time, each the card every other view draws.
+describe('the List view', () => {
+  it('is offered beside Month, Week and Day, and lists the week’s visits under their day with who and when', async () => {
+    asked.days['2026-11-05'] = day('2026-11-05', [
+      row({ inspectionId: 'insp-timed', key: 'insp-timed', property: '7 Birch Way', here: { startAt: '2026-11-05T15:00:00.000Z', technician: 'Ada Lane' } }),
+    ]);
+    mount({ view: 'list' });
+    expect(screen.getByRole('button', { name: 'List' }).getAttribute('aria-pressed')).toBe('true');
+
+    const wednesday = await screen.findByRole('region', { name: 'Wed, Nov 4, 2026' });
+    expect(within(wednesday).getByText('4 visits')).toBeTruthy();
+    for (const place of ['12 Elm Ct', '9 Oak Ln', '3 Pine Rd']) expect(within(wednesday).getByText(place)).toBeTruthy();
+    expect(within(wednesday).getAllByText('Anytime').length).toBeGreaterThan(0);
+
+    const thursday = await screen.findByRole('region', { name: 'Thu, Nov 5, 2026' });
+    expect(within(thursday).getByText('1 visit')).toBeTruthy();
+    // 15:00Z in November is 9:00 AM in Texas.
+    expect(within(thursday).getByText('9:00 AM')).toBeTruthy();
+    // A day with nothing on it has no heading.
+    expect(screen.queryByRole('region', { name: 'Fri, Nov 6, 2026' })).toBeNull();
+  });
+
+  it('opens the same popup from a visit as every other view, and the day from its heading', async () => {
+    mount({ view: 'list' });
+    const wednesday = await screen.findByRole('region', { name: 'Wed, Nov 4, 2026' });
+    fireEvent.click(within(wednesday).getByRole('button', { name: /12 Elm Ct/ }));
+    const popup = await screen.findByRole('dialog');
+    for (const button of ['Find a time', 'Edit', 'Details']) expect(within(popup).getByRole('button', { name: button })).toBeTruthy();
+
+    fireEvent.click(within(wednesday).getByRole('button', { name: 'Wed, Nov 4, 2026' }));
+    expect(onChange).toHaveBeenCalledWith({ view: 'day', anchor: '2026-11-04' });
+  });
+
+  it('reads the week’s seven days and no more, and says so when the week is empty', async () => {
+    asked.days = {};
+    mount({ view: 'list' });
+    expect(await screen.findByText('Nothing on the Schedule this week.')).toBeTruthy();
+    expect([...new Set(asked.dates)].sort()).toEqual(['2026-11-01', '2026-11-02', '2026-11-03', '2026-11-04', '2026-11-05', '2026-11-06', '2026-11-07']);
+  });
+});
+
 describe('the Day view', () => {
   it('has a column per technician, Unassigned first, then by name', async () => {
     mount();

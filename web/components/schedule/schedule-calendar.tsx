@@ -72,6 +72,7 @@ import { cn } from '@/lib/utils';
 import { AiSuggestionsButton, AiSuggestionsCard } from './ai-suggestions-card';
 import { CalendarVisit, PersonDisc, personOf } from './calendar-visit';
 import { NewWorkGround, NewWorkHost } from './new-work-popover';
+import { ListView } from './schedule-list-view';
 import { ScheduleMap } from './schedule-map';
 import { UnassignedButton, UnassignedPanel } from './unassigned-panel';
 import { useWaitingDrag, WaitingDragProvider, waitingGround } from './waiting-drag';
@@ -461,6 +462,8 @@ export function ScheduleCalendar({
               rows={shownOn(anchor)}
               today={today}
             />
+          ) : view === 'list' ? (
+            <ListView days={days} nameOf={nameOf} onOpenDayView={openDayView} shownOn={shownOn} today={today} />
           ) : view === 'week' ? (
             <WeekView
               dayMenu={dayMenu}

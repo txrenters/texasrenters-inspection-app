@@ -70,6 +70,9 @@ describe('the calendar’s days', () => {
   it('steps a day, a week or a month, keeping the day of the month where it can', () => {
     expect(stepAnchor('day', '2026-11-04', 1)).toBe('2026-11-05');
     expect(stepAnchor('week', '2026-11-04', -1)).toBe('2026-10-28');
+    // Jobber's List (2026-12-22) reads a week and steps a week, as the Week view does.
+    expect(daysToRead('list', '2026-11-04')).toEqual(daysToRead('week', '2026-11-04'));
+    expect(stepAnchor('list', '2026-11-04', 1)).toBe('2026-11-11');
     expect(stepAnchor('month', '2026-10-31', 1)).toBe('2026-11-30');
     expect(stepAnchor('month', '2026-01-15', -1)).toBe('2025-12-15');
   });
