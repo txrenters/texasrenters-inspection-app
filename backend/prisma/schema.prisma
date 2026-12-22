@@ -493,6 +493,8 @@ model Organization {
   scheduleJobberRequests ScheduleJobberRequest[]
   jobberClientCreations JobberClientCreation[]
   visitClockEvents VisitClockEvent[]
+  visitExtras VisitExtras[]
+  checklists Checklist[]
   jobberOutboundTasks  JobberOutboundTask[]
   workOrderImports     WorkOrderImport[]
   workOrderTriages     WorkOrderTriage[]
@@ -1464,6 +1466,7 @@ model Inspection {
   workOrderTriage            WorkOrderTriage?
   workOrderDoneReading       WorkOrderDoneReading?
   visitClockEvents           VisitClockEvent[]
+  visitExtras                VisitExtras?
   /// The Jobber visit this inspection was created from, and the job it belongs
   /// to. Null for anything booked here.
   jobberVisitId              String?
@@ -7650,6 +7653,38 @@ model MapboxMonthlyUsage {
   updatedAt DateTime @default(now())
 
   @@id([month, metric])
+}
+
+/// The checklists and line items of a visit only this app has (2026-12-22), written whole by its Edit
+/// visit window. Kept here only: nothing is sent to Jobber and no invoice reads it. See `visit-extras.service.ts`.
+model VisitExtras {
+  inspectionId   String       @id @db.Uuid
+  organizationId String       @db.Uuid
+  /// Checklists attached: the ids of `Checklist` rows; one deleted since is left out on a read.
+  checklists     String[]     @default([])
+  /// `VisitLineItem[]`, validated on the way in and on the way out.
+  lineItems      Json         @default("[]")
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  inspection     Inspection   @relation(fields: [inspectionId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+}
+
+/// The office's own checklists (2026-12-22): a name, whether it goes on every new job made in this app, and
+/// what it asks (`ChecklistItem[]`). NOT DECLARED HERE: the unique index on (organizationId, lower(name)),
+/// which lives only in migration 202612220005_checklists. See `checklists.service.ts`.
+model Checklist {
+  id             String       @id @default(uuid()) @db.Uuid
+  organizationId String       @db.Uuid
+  name           String
+  autoAttachJobs Boolean      @default(false)
+  items          Json         @default("[]")
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
 }
 
 /// IT tools > Switches (2026-12-22): one row an organization, one column a switch, each off until

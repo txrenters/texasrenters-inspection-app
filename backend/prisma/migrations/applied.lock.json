@@ -216,5 +216,8 @@
   "202612210001_visit_clock_events": "c6445d8f7e357ae1",
   "202612220001_it_switches": "0566d83b6de99452",
   "202612220002_repair_jobs_share_a_day": "313606bae2414c8b",
-  "202612220004_it_switches_tenant_isolation": "c9a5edfe9cf28bac"
+  "202612220003_visit_extras": "f80493d50c65a7ac",
+  "202612220004_it_switches_tenant_isolation": "c9a5edfe9cf28bac",
+  "202612220005_checklists": "9def8c7900d7278f",
+  "202612220006_jobber_checklists_copied": "ba5f0a32a5686d29"
 }

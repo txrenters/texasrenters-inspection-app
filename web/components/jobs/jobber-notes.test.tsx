@@ -11,7 +11,12 @@ import { JobberNotes } from './jobber-notes';
  * words, and its own pictures in a row with the rest behind "+N". Invented.
  */
 
-const picture = (name: string) => ({ name, contentType: 'image/jpeg', url: `https://files.example.test/${name}`, createdAt: null });
+const picture = (name: string) => ({
+  name,
+  contentType: 'image/jpeg',
+  url: `https://files.example.test/${name}`,
+  createdAt: null,
+});
 const NOTES: JobberNote[] = [
   {
     message: 'Painting complete',
@@ -20,10 +25,25 @@ const NOTES: JobberNote[] = [
     author: 'Ada Example',
     files: Array.from({ length: 16 }, (_, index) => picture(`paint-${index + 1}.jpg`)),
   },
-  { message: '', createdAt: '2026-12-11T01:00:00Z', author: 'Zoe Example', files: [picture('bins-1.jpg'), picture('bins-2.jpg')] },
+  {
+    message: '',
+    createdAt: '2026-12-11T01:00:00Z',
+    author: 'Zoe Example',
+    files: [picture('bins-1.jpg'), picture('bins-2.jpg')],
+  },
 ];
 const draw = (most?: number) =>
-  render(<JobberNotes cards empty="No notes" filesUnread={false} inJobber={(words) => <a href="https://jobber.example.test">{words}</a>} most={most} notes={NOTES} total={1} />);
+  render(
+    <JobberNotes
+      cards
+      empty="No notes"
+      filesUnread={false}
+      inJobber={(words) => <a href="https://jobber.example.test">{words}</a>}
+      most={most}
+      notes={NOTES}
+      total={1}
+    />,
+  );
 
 describe("a visit's notes", () => {
   it('names who wrote each and when on the Texas clock, and keeps a note of pictures alone', () => {
@@ -52,6 +72,34 @@ describe("a visit's notes", () => {
 
   it('shows every picture where no row length is given, as the job’s page does', () => {
     draw();
-    expect(within(screen.getAllByRole('list', { name: 'Attachments' })[0]!).getAllByRole('img')).toHaveLength(16);
+    expect(
+      within(screen.getAllByRole('list', { name: 'Attachments' })[0]!).getAllByRole('img'),
+    ).toHaveLength(16);
+  });
+
+  // Production, 2026-12-22, job #21344: Jobber had 8 notes, all 8 were drawn, and
+  // three of them were pictures alone -- yet the panel said "5 of 8 notes shown.
+  // See them all in Jobber", counting only the notes with words.
+  const count = (total: number) =>
+    render(
+      <JobberNotes
+        empty="No notes"
+        filesUnread={false}
+        inJobber={(words) => <a href="https://jobber.example.test">{words}</a>}
+        notes={NOTES}
+        total={total}
+      />,
+    );
+
+  it('counts a note of pictures alone as shown, so nothing is said to be missing when every note is here', () => {
+    count(2);
+    expect(screen.queryByText(/notes shown/)).toBeNull();
+    expect(screen.queryByRole('link', { name: 'See them all in Jobber' })).toBeNull();
+  });
+
+  it('says how many of Jobber’s notes are here when Jobber has more than were read', () => {
+    count(5);
+    expect(screen.getByText(/2 of 5 notes shown\./)).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'See them all in Jobber' })).toBeTruthy();
   });
 });

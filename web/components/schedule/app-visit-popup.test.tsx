@@ -15,6 +15,8 @@ import { CalendarVisit } from './calendar-visit';
  */
 
 const sent = vi.hoisted(() => ({ calls: [] as Array<{ path: string; method: string | undefined; body: unknown }> }));
+/** The visit's checklists and line items as the server holds them, and Jobber's price list. */
+const kept = vi.hoisted(() => ({ extras: { checklists: [] as Array<{ id: string; name: string; questions: number }>, lineItems: [] as unknown[] } }));
 /** IT tools > Switches, as the server has them. */
 const switches = vi.hoisted(() => ({ appVisitScheduleLater: false }));
 vi.mock('@/lib/api', () => ({
@@ -27,6 +29,18 @@ vi.mock('@/lib/api', () => ({
           { label: 'Gate Code', value: '4321' },
           { label: 'Lockbox Code', value: '77' },
         ],
+      };
+    if (!init.method && path.endsWith('/visit-extras')) return kept.extras;
+    if (!init.method && path.endsWith('/admin/checklists'))
+      return [
+        { id: 'c-hvac', name: 'HVAC Inspection', autoAttachJobs: false, items: [{ kind: 'NUMBER', label: 'Filter size', options: [], required: false }], updatedAt: '2026-12-22T15:00:00.000Z' },
+        { id: 'c-maint', name: 'Maintenance', autoAttachJobs: true, items: [], updatedAt: '2026-12-22T15:00:00.000Z' },
+      ];
+    if (!init.method && path.endsWith('/day/line-items'))
+      return {
+        items: [{ id: 'p-1', name: 'Filter Change', description: 'One filter, changed', unitPrice: 39.99, category: 'SERVICE' }],
+        canSend: true,
+        reason: null,
       };
     if (!init.method && path.endsWith('/it-switches')) return { ...switches };
     if (!init.method) return { team: [{ technicianId: 't-ada', name: 'Ada Lane' }, { technicianId: 't-zoe', name: 'Zoe Park' }] };
@@ -67,6 +81,7 @@ const open = (visit: JobberDayRow) => {
 beforeEach(() => {
   sent.calls = [];
   switches.appVisitScheduleLater = false;
+  kept.extras = { checklists: [], lineItems: [] };
 });
 
 describe('the popup of a visit only this app has', () => {
@@ -378,6 +393,106 @@ describe('the popup of a visit only this app has', () => {
       const window = await edit(row({ technicianId: null, here: { startAt: null, technician: null } }));
       expect(await within(window).findByText('Nobody is on this visit: it is in Unscheduled already.')).toBeInTheDocument();
       expect(later(window)).toBeDisabled();
+    });
+  });
+
+  // The office, 2026-12-22, with Jobber's Edit visit beside ours: "can we also add checklists and line items?
+  // this one is for in app test only".
+  describe('checklists and line items in Edit', () => {
+    const edit = async () => {
+      const popup = open(row());
+      fireEvent.click(within(popup).getByRole('button', { name: 'Edit' }));
+      const window_ = await screen.findByRole('dialog', { name: 'Edit visit' });
+      await waitFor(() => expect(within(window_).getByRole('button', { name: /Add Line Item/ })).toBeEnabled());
+      return window_;
+    };
+    const saved = () => sent.calls.filter((call) => call.path.endsWith('/visit-extras'));
+
+    it('sends nothing of them when neither was touched', async () => {
+      const window_ = await edit();
+      expect(within(window_).getByText('No line items')).toBeInTheDocument();
+      fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit visit' })).not.toBeInTheDocument());
+      expect(sent.calls).toEqual([]);
+    });
+
+    it('fills a line from Jobber’s price list by its name, totals it, and saves it in cents', async () => {
+      const window_ = await edit();
+      fireEvent.click(within(window_).getByRole('button', { name: /Add Line Item/ }));
+      await waitFor(() => expect(window_.querySelector('datalist option[value="Filter Change"]')).not.toBeNull());
+      fireEvent.change(within(window_).getByLabelText('Line 1 name'), { target: { value: 'Filter Change' } });
+      expect(within(window_).getByLabelText('Line 1 description')).toHaveValue('One filter, changed');
+      expect(within(window_).getByLabelText('Line 1 unit price')).toHaveValue(39.99);
+      fireEvent.change(within(window_).getByLabelText('Line 1 quantity'), { target: { value: '2' } });
+      expect(within(window_).getByLabelText('Line 1 total')).toHaveTextContent('$79.98');
+      expect(within(window_).getByText('Total $79.98')).toBeInTheDocument();
+      fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+
+      await waitFor(() => expect(saved()).toHaveLength(1));
+      expect(saved()[0]).toEqual({
+        path: '/api/v1/admin/inspections/visit-1/visit-extras',
+        method: 'PUT',
+        body: { checklistIds: [], lineItems: [{ name: 'Filter Change', description: 'One filter, changed', quantity: 2, unitPriceCents: 3999 }] },
+      });
+    });
+
+    it('takes a line of the office’s own, and refuses one with a price and no name', async () => {
+      const window_ = await edit();
+      fireEvent.click(within(window_).getByRole('button', { name: /Add Line Item/ }));
+      fireEvent.change(within(window_).getByLabelText('Line 1 unit price'), { target: { value: '15' } });
+      fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+      expect(await within(window_).findByRole('alert')).toHaveTextContent('Give each line item a name, or remove it.');
+      expect(sent.calls).toEqual([]);
+
+      fireEvent.change(within(window_).getByLabelText('Line 1 name'), { target: { value: 'Trip charge' } });
+      fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(saved()).toHaveLength(1));
+      expect(saved()[0]!.body).toEqual({ checklistIds: [], lineItems: [{ name: 'Trip charge', description: '', quantity: 1, unitPriceCents: 1500 }] });
+    });
+
+    it('shows what the visit already has, and removes a line and a checklist', async () => {
+      kept.extras = {
+        checklists: [{ id: 'c-maint', name: 'Maintenance', questions: 0 }],
+        lineItems: [
+          { name: 'Filter Change', description: '', quantity: 1, unitPriceCents: 3999 },
+          { name: 'Trip charge', description: '', quantity: 1, unitPriceCents: 1500 },
+        ],
+      };
+      const window_ = await edit();
+      const attached = within(window_).getByRole('list', { name: 'Checklists on this visit' });
+      expect(within(attached).getByText('Maintenance')).toBeInTheDocument();
+      expect(within(window_).getByLabelText('Line 2 name')).toHaveValue('Trip charge');
+      fireEvent.click(within(window_).getByRole('button', { name: 'Remove line 1' }));
+      fireEvent.click(within(window_).getByRole('button', { name: 'Remove Maintenance' }));
+      fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+
+      await waitFor(() => expect(saved()).toHaveLength(1));
+      expect(saved()[0]!.body).toEqual({ checklistIds: [], lineItems: [{ name: 'Trip charge', description: '', quantity: 1, unitPriceCents: 1500 }] });
+    });
+
+    it('attaches one of the office’s own checklists from Add Checklist, by its id', async () => {
+      const window_ = await edit();
+      const add = within(window_).getByRole('button', { name: /Add Checklist/ });
+      fireEvent.pointerDown(add, { button: 0, pointerId: 1, pointerType: 'mouse' });
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'HVAC Inspection' }));
+      expect(within(within(window_).getByRole('list', { name: 'Checklists on this visit' })).getByText('HVAC Inspection')).toBeInTheDocument();
+      fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+
+      await waitFor(() => expect(saved()).toHaveLength(1));
+      expect(saved()[0]!.body).toEqual({ checklistIds: ['c-hvac'], lineItems: [] });
+    });
+
+    it('shows them in Visit details: the lines with their total, and the checklists by name', async () => {
+      kept.extras = {
+        checklists: [{ id: 'c-hvac', name: 'HVAC Inspection', questions: 1 }],
+        lineItems: [{ name: 'Filter Change', description: '', quantity: 2, unitPriceCents: 3999 }],
+      };
+      const popup = open(row());
+      fireEvent.click(within(popup).getByRole('button', { name: 'Details' }));
+      const details = await screen.findByRole('dialog', { name: 'Visit details' });
+      const lines = await within(details).findByRole('group', { name: 'Line items' });
+      expect(lines).toHaveTextContent('Filter Change');
+      expect(lines).toHaveTextContent('Total $79.98');
     });
   });
 });

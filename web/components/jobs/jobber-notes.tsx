@@ -37,7 +37,11 @@ export function JobberNotes({
   /** How many of a note's files are shown before "+N", as Jobber's row of thumbnails; all of them when absent. */
   most?: number;
 }) {
-  const written = notes.filter((note) => note.message).length;
+  // Every note given is drawn, a note of pictures alone among them, so all of
+  // them count as shown. Counting only those with words said "5 of 8 notes
+  // shown" on a job whose 8 notes were all here, 3 of them only pictures
+  // (production, 2026-12-22, job #21344).
+  const shown = notes.length;
   return (
     // `wrap-anywhere`: a link in a note breaks inside the card, never past its edge.
     <div className="min-w-0 space-y-3 text-sm wrap-anywhere">
@@ -68,9 +72,9 @@ export function JobberNotes({
           The pictures and files on these notes could not be read from Jobber. {inJobber('See them in Jobber')}
         </p>
       ) : null}
-      {total > written ? (
+      {total > shown ? (
         <p className="text-muted-foreground text-xs">
-          {written} of {total} notes shown. {inJobber('See them all in Jobber')}
+          {shown} of {total} notes shown. {inJobber('See them all in Jobber')}
         </p>
       ) : null}
     </div>
