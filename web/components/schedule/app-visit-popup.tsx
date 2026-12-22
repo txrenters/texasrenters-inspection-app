@@ -21,6 +21,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { isWorkOrderVisit } from '@/components/work-order-dialog';
 import { useAppVisitActions, useVisitOnFile } from '@/lib/app-visit-actions';
 import { formatScheduledDate } from '@/lib/format';
 import { jobberDayQuery } from '@/lib/queries';
@@ -134,6 +135,16 @@ export function AppVisitPopup({
                 {' - '}
                 <Link className="text-primary underline underline-offset-2" href={`/jobs/${row.job.id}`}>
                   Job #{row.job.number}
+                </Link>
+              </>
+            ) : inspectionId ? (
+              // No job number to show: the way to the job is still here (the office, 2026-12-22, of the
+              // property's name being the only link: "it should be job details right?"). A repair job's
+              // page is its job page; an inspection's is the inspection.
+              <>
+                {' - '}
+                <Link className="text-primary underline underline-offset-2" href={`/inspections/${inspectionId}`}>
+                  {isWorkOrderVisit(row) ? 'Job details' : 'Inspection details'}
                 </Link>
               </>
             ) : null}
