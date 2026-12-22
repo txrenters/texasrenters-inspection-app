@@ -221,6 +221,14 @@ describe('the Day view’s columns', () => {
     expect(ids(sortVisits([lavaca, kevin, wilkins], visitName, person))).toEqual(['wilkins', 'lavaca', 'kevin']);
   });
 
+  // 2026-12-22: a title typed in Edit visit showed in the popup but the calendar kept the address.
+  it("names a visit only this app has by the title the office gave it, by the property when it has none, and never over Jobber's own title", () => {
+    const here = { startAt: null, technician: 'Ada Lane' };
+    expect(visitName(row({ property: '123 Demo Street', here: { ...here, title: ' test 123 ' } }))).toBe('test 123');
+    expect(visitName(row({ property: '123 Demo Street', here: { ...here, title: '  ' } }))).toBe('123 Demo Street');
+    expect(visitName(row({ property: '123 Demo Street', here }))).toBe('123 Demo Street');
+  });
+
   // "Optimize route" (2026-12-22): the order it saved is the order the day is read in.
   it('reads Anytime visits in the route order saved for them, before any that has none, and a timed one still by its hour', () => {
     const saved = (id: string, order: number | null) =>
