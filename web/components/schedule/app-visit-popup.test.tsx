@@ -16,7 +16,7 @@ import { CalendarVisit } from './calendar-visit';
 
 const sent = vi.hoisted(() => ({ calls: [] as Array<{ path: string; method: string | undefined; body: unknown }> }));
 /** The visit's checklists and line items as the server holds them, and Jobber's price list. */
-const kept = vi.hoisted(() => ({ extras: { checklists: [] as string[], lineItems: [] as unknown[] } }));
+const kept = vi.hoisted(() => ({ extras: { checklists: [] as Array<{ id: string; name: string; questions: number }>, lineItems: [] as unknown[] } }));
 vi.mock('@/lib/api', () => ({
   queryString: () => '',
   api: async (path: string, init: { method?: string; body?: string } = {}) => {
@@ -29,6 +29,11 @@ vi.mock('@/lib/api', () => ({
         ],
       };
     if (!init.method && path.endsWith('/visit-extras')) return kept.extras;
+    if (!init.method && path.endsWith('/admin/checklists'))
+      return [
+        { id: 'c-hvac', name: 'HVAC Inspection', autoAttachJobs: false, items: [{ kind: 'NUMBER', label: 'Filter size', options: [], required: false }], updatedAt: '2026-12-22T15:00:00.000Z' },
+        { id: 'c-maint', name: 'Maintenance', autoAttachJobs: true, items: [], updatedAt: '2026-12-22T15:00:00.000Z' },
+      ];
     if (!init.method && path.endsWith('/day/line-items'))
       return {
         items: [{ id: 'p-1', name: 'Filter Change', description: 'One filter, changed', unitPrice: 39.99, category: 'SERVICE' }],
@@ -350,7 +355,7 @@ describe('the popup of a visit only this app has', () => {
       expect(saved()[0]).toEqual({
         path: '/api/v1/admin/inspections/visit-1/visit-extras',
         method: 'PUT',
-        body: { checklists: [], lineItems: [{ name: 'Filter Change', description: 'One filter, changed', quantity: 2, unitPriceCents: 3999 }] },
+        body: { checklistIds: [], lineItems: [{ name: 'Filter Change', description: 'One filter, changed', quantity: 2, unitPriceCents: 3999 }] },
       });
     });
 
@@ -365,12 +370,12 @@ describe('the popup of a visit only this app has', () => {
       fireEvent.change(within(window_).getByLabelText('Line 1 name'), { target: { value: 'Trip charge' } });
       fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
       await waitFor(() => expect(saved()).toHaveLength(1));
-      expect(saved()[0]!.body).toEqual({ checklists: [], lineItems: [{ name: 'Trip charge', description: '', quantity: 1, unitPriceCents: 1500 }] });
+      expect(saved()[0]!.body).toEqual({ checklistIds: [], lineItems: [{ name: 'Trip charge', description: '', quantity: 1, unitPriceCents: 1500 }] });
     });
 
     it('shows what the visit already has, and removes a line and a checklist', async () => {
       kept.extras = {
-        checklists: ['Maintenance'],
+        checklists: [{ id: 'c-maint', name: 'Maintenance', questions: 0 }],
         lineItems: [
           { name: 'Filter Change', description: '', quantity: 1, unitPriceCents: 3999 },
           { name: 'Trip charge', description: '', quantity: 1, unitPriceCents: 1500 },
@@ -385,11 +390,26 @@ describe('the popup of a visit only this app has', () => {
       fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
 
       await waitFor(() => expect(saved()).toHaveLength(1));
-      expect(saved()[0]!.body).toEqual({ checklists: [], lineItems: [{ name: 'Trip charge', description: '', quantity: 1, unitPriceCents: 1500 }] });
+      expect(saved()[0]!.body).toEqual({ checklistIds: [], lineItems: [{ name: 'Trip charge', description: '', quantity: 1, unitPriceCents: 1500 }] });
+    });
+
+    it('attaches one of the office’s own checklists from Add Checklist, by its id', async () => {
+      const window_ = await edit();
+      const add = within(window_).getByRole('button', { name: /Add Checklist/ });
+      fireEvent.pointerDown(add, { button: 0, pointerId: 1, pointerType: 'mouse' });
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'HVAC Inspection' }));
+      expect(within(within(window_).getByRole('list', { name: 'Checklists on this visit' })).getByText('HVAC Inspection')).toBeInTheDocument();
+      fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+
+      await waitFor(() => expect(saved()).toHaveLength(1));
+      expect(saved()[0]!.body).toEqual({ checklistIds: ['c-hvac'], lineItems: [] });
     });
 
     it('shows them in Visit details: the lines with their total, and the checklists by name', async () => {
-      kept.extras = { checklists: ['HVAC Inspection'], lineItems: [{ name: 'Filter Change', description: '', quantity: 2, unitPriceCents: 3999 }] };
+      kept.extras = {
+        checklists: [{ id: 'c-hvac', name: 'HVAC Inspection', questions: 1 }],
+        lineItems: [{ name: 'Filter Change', description: '', quantity: 2, unitPriceCents: 3999 }],
+      };
       const popup = open(row());
       fireEvent.click(within(popup).getByRole('button', { name: 'Details' }));
       const details = await screen.findByRole('dialog', { name: 'Visit details' });

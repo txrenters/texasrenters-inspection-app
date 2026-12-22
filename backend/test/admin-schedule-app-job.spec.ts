@@ -51,6 +51,8 @@ function build() {
     auditLog: { create: jest.fn().mockResolvedValue({ id: 'audit-1' }) },
     jobberConnection: { findUnique: jest.fn() },
     jobberOutboundTask: { create: jest.fn() },
+    checklist: { findMany: jest.fn().mockResolvedValue([]) },
+    visitExtras: { create: jest.fn().mockResolvedValue({}) },
     $queryRaw: jest.fn().mockResolvedValue([]),
   };
   const prisma = {
@@ -71,6 +73,23 @@ const body = (overrides: Record<string, unknown> = {}) => ({
 });
 
 describe('a job from the Schedule window, kept in this app', () => {
+  // The office, 2026-12-22, of Jobber's "Automatically attach to new jobs": "can we have this feature in our app?"
+  it('puts the checklists marked Auto attach on it as it is made, and writes no row when there are none', async () => {
+    const none = build();
+    await none.service.createScheduleJob(user, body());
+    expect(none.tx.checklist.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { organizationId: user.organizationId, autoAttachJobs: true } }),
+    );
+    expect(none.tx.visitExtras.create).not.toHaveBeenCalled();
+
+    const some = build();
+    some.tx.checklist.findMany.mockResolvedValue([{ id: 'checklist-1' }, { id: 'checklist-2' }]);
+    await some.service.createScheduleJob(user, body());
+    expect(some.tx.visitExtras.create).toHaveBeenCalledWith({
+      data: { inspectionId: 'repair-1', organizationId: user.organizationId, checklists: ['checklist-1', 'checklist-2'] },
+    });
+  });
+
   it('makes a maintenance job with the title and instructions typed, on the day, Anytime', async () => {
     const { service, tx } = build();
     await expect(service.createScheduleJob(user, body())).resolves.toEqual({ inspectionId: 'repair-1' });

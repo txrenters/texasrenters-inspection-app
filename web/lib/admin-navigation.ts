@@ -16,6 +16,7 @@ import {
   Gauge,
   Hammer,
   KeyRound,
+  ListChecks,
   MapPin,
   BriefcaseBusiness,
   ReceiptText,
@@ -270,6 +271,9 @@ export const adminNavigation: AdminNavigationGroup[] = [
       },
       { title: 'Users', href: '/users', icon: UserRound, permission: 'users:read' },
       { title: 'Roles', href: '/roles', icon: KeyRound, permission: 'roles:read' },
+      // The office's own checklists, where Jobber keeps its: behind the gear (2026-12-22). A setting, so
+      // for whoever manages visits; somebody who only reads them still sees a checklist on its visit.
+      { title: 'Checklists', href: '/checklists', icon: ListChecks, permission: 'inspections:manage' },
     ],
   },
   {

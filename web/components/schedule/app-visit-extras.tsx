@@ -3,22 +3,25 @@
 import {
   MAX_VISIT_LINE_ITEMS,
   NO_VISIT_EXTRAS,
-  VISIT_CHECKLISTS,
+  checklistQuestionCount,
   visitLineTotalCents,
   visitLinesTotalCents,
   type JobberLineItemCatalog,
-  type VisitChecklistName,
+  type VisitChecklist,
   type VisitExtras,
+  type VisitExtrasInput,
   type VisitLineItem,
 } from '@texasrenters/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ClipboardListIcon, PlusIcon, Trash2Icon } from 'lucide-react';
+import Link from 'next/link';
 
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { api } from '@/lib/api';
+import { useChecklists } from '@/lib/checklists';
 
 /**
  * The checklists and line items of a visit only this app has (the office,
@@ -27,8 +30,8 @@ import { api } from '@/lib/api';
  * Jobber's: a checklist a row with its bin and "Add Checklist" under them; a
  * line a name over its description, then quantity, unit price and total.
  *
- * Kept in this app only. A checklist is attached by name -- the two Jobber's
- * account has -- and has nothing to fill in here yet.
+ * Kept in this app only. A checklist is one of the office's own, made under
+ * Settings > Checklists; its answers are not kept here yet.
  */
 
 const extrasKey = (inspectionId: string) => ['admin', 'inspections', inspectionId, 'visit-extras'] as const;
@@ -50,7 +53,7 @@ export function useVisitExtras(inspectionId: string | null | undefined, enabled 
 export function useSaveVisitExtras() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ inspectionId, extras }: { inspectionId: string; extras: VisitExtras }) =>
+    mutationFn: ({ inspectionId, extras }: { inspectionId: string; extras: VisitExtrasInput }) =>
       api<VisitExtras>(extrasPath(inspectionId), { method: 'PUT', body: JSON.stringify(extras) }),
     onSuccess: (saved, { inspectionId }) => client.setQueryData(extrasKey(inspectionId), saved),
   });
@@ -120,24 +123,26 @@ export function VisitChecklistsEditor({
   onChange,
   loading,
 }: {
-  checklists: readonly VisitChecklistName[];
-  onChange: (checklists: VisitChecklistName[]) => void;
+  checklists: readonly VisitChecklist[];
+  onChange: (checklists: VisitChecklist[]) => void;
   loading: boolean;
 }) {
-  const left = VISIT_CHECKLISTS.filter((name) => !checklists.includes(name));
+  // The office's own, read once as the window opens: this app's rows, nothing of Jobber's.
+  const all = useChecklists();
+  const left = (all.data ?? []).filter((checklist) => !checklists.some((on) => on.id === checklist.id));
   if (loading) return <p className="text-muted-foreground">Reading…</p>;
   return (
     <div className="space-y-2">
       {checklists.length ? (
         <ul aria-label="Checklists on this visit" className="space-y-1.5">
-          {checklists.map((name) => (
-            <li className="flex items-center gap-2 rounded-md border px-2.5 py-1.5" key={name}>
+          {checklists.map(({ id, name }) => (
+            <li className="flex items-center gap-2 rounded-md border px-2.5 py-1.5" key={id}>
               <ClipboardListIcon className="text-muted-foreground size-4 shrink-0" />
               <span className="min-w-0 flex-1 truncate">{name}</span>
               <button
                 aria-label={`Remove ${name}`}
                 className="text-muted-foreground hover:text-destructive rounded p-0.5"
-                onClick={() => onChange(checklists.filter((other) => other !== name))}
+                onClick={() => onChange(checklists.filter((other) => other.id !== id))}
                 type="button"
               >
                 <Trash2Icon className="size-3.5" />
@@ -155,13 +160,23 @@ export function VisitChecklistsEditor({
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start">
-            {left.map((name) => (
-              <DropdownMenuItem key={name} onSelect={() => onChange([...checklists, name])}>
-                {name}
+            {left.map((checklist) => (
+              <DropdownMenuItem
+                key={checklist.id}
+                onSelect={() => onChange([...checklists, { id: checklist.id, name: checklist.name, questions: checklistQuestionCount(checklist.items) }])}
+              >
+                {checklist.name}
               </DropdownMenuItem>
             ))}
           </DropdownMenuContent>
         </DropdownMenu>
+      ) : all.data && all.data.length === 0 ? (
+        <p className="text-muted-foreground text-xs">
+          No checklists yet.{' '}
+          <Link className="text-primary underline" href="/checklists">
+            Make one in Checklists
+          </Link>
+        </p>
       ) : null}
     </div>
   );
@@ -319,15 +334,17 @@ export function VisitLineItemsRead({ extras }: { extras: VisitExtras | undefined
 
 /** Visit details' Checklists tab, read only. */
 export function VisitChecklistsRead({ extras }: { extras: VisitExtras | undefined }) {
-  const names = (extras ?? NO_VISIT_EXTRAS).checklists;
-  if (!names.length) return <p className="text-muted-foreground">No checklists to fill in</p>;
+  const on = (extras ?? NO_VISIT_EXTRAS).checklists;
+  if (!on.length) return <p className="text-muted-foreground">No checklists to fill in</p>;
   return (
     <ul aria-label="Checklists on this visit" className="space-y-1.5">
-      {names.map((name) => (
-        <li className="flex items-center gap-2" key={name}>
+      {on.map((checklist) => (
+        <li className="flex items-center gap-2" key={checklist.id}>
           <ClipboardListIcon className="text-muted-foreground size-4 shrink-0" />
-          <span>{name}</span>
-          <span className="text-muted-foreground text-xs italic">its questions are not in this app yet</span>
+          <span>{checklist.name}</span>
+          <span className="text-muted-foreground text-xs">
+            {checklist.questions} {checklist.questions === 1 ? 'question' : 'questions'}
+          </span>
         </li>
       ))}
     </ul>

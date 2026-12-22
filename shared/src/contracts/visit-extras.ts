@@ -6,15 +6,11 @@ import { z } from 'zod';
  * checklists and line items? this one is for in app test only"). Kept here
  * and nowhere else: nothing of it is sent to Jobber, and no invoice reads it.
  *
- * A checklist is attached by name, as Jobber's "Add Checklist" attaches one
- * of its own. The names are the two Jobber's account has (its Settings >
- * Checklists); what each one asks is not copied here yet, so one attached to
- * a visit says that it is wanted and has nothing to fill in.
+ * A checklist is one of the office's own (`checklists.ts`), attached by its
+ * id, as Jobber's "Add Checklist" attaches one of its own.
  */
-export const VISIT_CHECKLISTS = ['Maintenance', 'HVAC Inspection'] as const;
-export type VisitChecklistName = (typeof VISIT_CHECKLISTS)[number];
-
 export const MAX_VISIT_LINE_ITEMS = 50;
+export const MAX_VISIT_CHECKLISTS = 20;
 
 export const visitLineItemSchema = z.object({
   name: z.string().trim().min(1, 'Give each line item a name.').max(200),
@@ -30,13 +26,27 @@ export const visitLineItemSchema = z.object({
 });
 export type VisitLineItem = z.infer<typeof visitLineItemSchema>;
 
-export const visitExtrasSchema = z.object({
-  checklists: z
-    .array(z.enum(VISIT_CHECKLISTS))
-    .refine((names) => new Set(names).size === names.length, 'A checklist is on a visit once.'),
+/** What Edit visit saves: the checklists by id, and the lines whole. */
+export const visitExtrasInputSchema = z.object({
+  checklistIds: z
+    .array(z.string().uuid())
+    .max(MAX_VISIT_CHECKLISTS)
+    .refine((ids) => new Set(ids).size === ids.length, 'A checklist is on a visit once.'),
   lineItems: z.array(visitLineItemSchema).max(MAX_VISIT_LINE_ITEMS, `A visit holds at most ${MAX_VISIT_LINE_ITEMS} line items.`),
 });
-export type VisitExtras = z.infer<typeof visitExtrasSchema>;
+export type VisitExtrasInput = z.infer<typeof visitExtrasInputSchema>;
+
+/** A checklist on a visit: which, its name now, and how many questions it asks. */
+export interface VisitChecklist {
+  id: string;
+  name: string;
+  questions: number;
+}
+
+export interface VisitExtras {
+  checklists: VisitChecklist[];
+  lineItems: VisitLineItem[];
+}
 
 export const NO_VISIT_EXTRAS: VisitExtras = { checklists: [], lineItems: [] };
 

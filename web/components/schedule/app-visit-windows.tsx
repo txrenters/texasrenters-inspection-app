@@ -1,6 +1,6 @@
 'use client';
 
-import { NO_VISIT_EXTRAS, type JobberDayRow, type VisitChecklistName, type VisitExtras } from '@texasrenters/shared';
+import { NO_VISIT_EXTRAS, type JobberDayRow, type VisitChecklist, type VisitExtrasInput } from '@texasrenters/shared';
 import { CalendarIcon, ChevronRightIcon, EllipsisIcon, MapPinIcon, XIcon } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
@@ -363,7 +363,7 @@ function AppVisitEditForm({ row, date, person, onDone }: { row: JobberDayRow; da
    */
   const extras = useVisitExtras(inspectionId);
   const saveExtras = useSaveVisitExtras();
-  const [checklists, setChecklists] = useState<VisitChecklistName[] | null>(null);
+  const [checklists, setChecklists] = useState<VisitChecklist[] | null>(null);
   const [drafts, setDrafts] = useState<LineDraft[] | null>(null);
   const kept = extras.data ?? NO_VISIT_EXTRAS;
   const shownChecklists = checklists ?? kept.checklists;
@@ -371,12 +371,13 @@ function AppVisitEditForm({ row, date, person, onDone }: { row: JobberDayRow; da
 
   const save = async () => {
     setProblem(null);
-    let nextExtras: VisitExtras | null = null;
+    let nextExtras: VisitExtrasInput | null = null;
     if (checklists || drafts) {
       const made = linesOfDrafts(shownDrafts);
       if ('problem' in made) return setProblem(made.problem);
-      const wanted: VisitExtras = { checklists: shownChecklists, lineItems: made.lines };
-      if (JSON.stringify(wanted) !== JSON.stringify(kept)) nextExtras = wanted;
+      const ids = (on: readonly VisitChecklist[]) => on.map((checklist) => checklist.id);
+      const wanted: VisitExtrasInput = { checklistIds: ids(shownChecklists), lineItems: made.lines };
+      if (JSON.stringify(wanted) !== JSON.stringify({ checklistIds: ids(kept.checklists), lineItems: kept.lineItems })) nextExtras = wanted;
     }
     const hoursChanged = start !== before.start || end !== before.end;
     if (hoursChanged && !anytime) {

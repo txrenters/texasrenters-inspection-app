@@ -47,6 +47,8 @@ export const JOBBER_SIDEBAR_SECTIONS: readonly (readonly string[])[] = [
 /** What Jobber keeps behind the gear: the team, the connected apps, the plumbing. */
 export const JOBBER_SETTINGS_SECTIONS: readonly { title: string; hrefs: readonly string[] }[] = [
   { title: 'Team', hrefs: ['/technicians', '/users', '/roles'] },
+  // Jobber's own Settings > Checklists (2026-12-22).
+  { title: 'Work settings', hrefs: ['/checklists'] },
   {
     title: 'Integrations',
     hrefs: [
