@@ -1,6 +1,6 @@
 'use client';
 
-import { plannedVisitDaysOfQuarter, type Quarter, quarterEnd, workingDaysOfQuarter } from '@texasrenters/shared';
+import { planStartRange, type Quarter, quarterFirstDay } from '@texasrenters/shared';
 import { useId, useMemo, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -17,16 +17,16 @@ import {
 import { FieldDescription } from '@/components/ui/field';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Spinner } from '@/components/ui/spinner';
-import { businessToday, shiftDay } from '@/lib/clock';
+import { businessToday } from '@/lib/clock';
 import { formatRelative } from '@/lib/format';
-import { formatShortDay, planStartOptions, planStartValue, type PlanStartOption } from '@/lib/planning';
+import { formatShortDay, latestStartFor, planStartShortcuts, visitDaysFrom } from '@/lib/planning';
 import { useGroupTemplates, usePlanTechnicians, type PlanQuarter } from '@/lib/planning-queries';
 import { cn } from '@/lib/utils';
 
 /** Who to send out and the first day, as the Build dialog hands them over. */
 export interface PlanBuildChoice {
   technicianIds: string[];
-  /** `YYYY-MM-DD`: fifteen days early, on time, or fifteen days late. */
+  /** `YYYY-MM-DD`: any day the office chose (2026-12-19); the plan's own start until then. */
   startsOn: string;
   /**
    * Send the visits out to nobody: not on a phone, and into Jobber's Unassigned
@@ -87,10 +87,11 @@ export const PLAN_ZONES = ['1', '2', '3', '4'] as const;
  *
  * The office (2026-09-19): "before generating ... it should ask for the
  * technicians so a list of technicians will appear then with check box we can
- * select who", "then the +-15 days if we will apply the +15 or -15 or on time
- * quarter schedule". Two questions, no more: the office found a form of visit
- * minutes and closed days confusing (2026-09-16). The first time the crew on the
- * planning profiles is ticked; a rebuild starts from the plan's own choice.
+ * select who", and the first day. Two questions, no more: the office found a
+ * form of visit minutes and closed days confusing (2026-09-16). The first time
+ * the crew on the planning profiles is ticked; a rebuild starts from the plan's
+ * own choice. The first day was one of three, fifteen days either side of the
+ * quarter's, until the office asked for any (2026-12-19).
  */
 export function PlanBuildDialog({
   open,
@@ -107,6 +108,7 @@ export function PlanBuildDialog({
   underWay = false,
   closedDays = [],
   useMondays: planUseMondays = false,
+  visitCount = null,
   pending = false,
   onBuild,
 }: {
@@ -139,17 +141,19 @@ export function PlanBuildDialog({
   closedDays?: readonly string[];
   /** The plan's own answer, so a rebuild opens on it. */
   useMondays?: boolean;
+  /** The plan's visits, for how many days they take; null for a quarter not built yet. */
+  visitCount?: number | null;
   pending?: boolean;
   onBuild: (choice: PlanBuildChoice) => void;
 }) {
   const technicians = usePlanTechnicians(open);
   const today = businessToday();
-  const starts = useMemo(() => planStartOptions(quarter, startsOn, today), [quarter, startsOn, today]);
-  const startName = useId();
+  const startRange = planStartRange(quarter);
+  const shortcuts = planStartShortcuts(quarter, today);
   const daySizeName = useId();
   // What the coordinator changed; until then, the plan's choice or the crew.
   const [picked, setPicked] = useState<Set<string> | null>(null);
-  const [start, setStart] = useState<PlanStartOption['value'] | null>(null);
+  const [start, setStart] = useState<string | null>(null);
   // `null` until it is touched, so the plan's own answer shows through — the
   // same shape as `picked` and `start` above, and for the same reason: this is
   // stored on the plan and so has a previous answer to fall back to.
@@ -185,7 +189,9 @@ export function PlanBuildDialog({
     return new Set(fromPlan.length ? fromPlan : listed.filter((technician) => technician.crewOrder !== null).map((technician) => technician.id));
   }, [chosen, listed]);
   const selected = picked ?? initial;
-  const chosenStart = starts.find((option) => option.value === (start ?? planStartValue(starts, startsOn))) ?? starts[1]!;
+  const planStart = startsOn ?? quarterFirstDay(quarter);
+  // Under way, its start is history: see the fieldset below.
+  const chosenStart = underWay ? planStart : (start ?? planStart);
 
   const close = (next: boolean) => {
     if (!next) {
@@ -213,7 +219,7 @@ export function PlanBuildDialog({
       technicianIds: sendUnassigned
         ? []
         : listed.filter((technician) => selected.has(technician.id)).map((technician) => technician.id),
-      startsOn: chosenStart.date,
+      startsOn: chosenStart,
       jobberUnassigned: sendUnassigned,
       // From a template the template sets each day, and the question was not asked.
       stopsPerDay: chosenTemplate ? null : stopsPerDay,
@@ -236,28 +242,45 @@ export function PlanBuildDialog({
   /** How many days a quarter sent out to nobody runs at once: the benefit-package crew's. */
   const crewSize = listed.filter((technician) => technician.crewOrder !== null).length;
   /**
-   * Roughly when a template's groups are done from the day asked: one group a
-   * day for each person -- or each day group, sent out to nobody -- on the
-   * plan's own visit days (weekdays, less holidays and the Mondays kept for
-   * reschedules). Rough, because a day already holding booked visits, and a
-   * move-out day, change it; the build places them exactly.
+   * Roughly when the quarter is done from the day asked: one group a day for
+   * each person -- or each day group, sent out to nobody -- on the visit days
+   * from it (weekdays, less holidays and the Mondays kept for reschedules). A
+   * template's own groups, or the plan's visits at the size chosen; under way,
+   * only a template says how many are left. Rough, because a day already holding
+   * booked visits, and a move-out day, change it; the build places them exactly.
    */
-  const from = firstDay || today;
+  const from = underWay ? firstDay || today : chosenStart > today ? chosenStart : today;
   const perDay = sendUnassigned ? crewSize : count;
-  const visitDays = useMemo(
-    () =>
-      (useMondays ? workingDaysOfQuarter(quarter, closedDays, startsOn) : plannedVisitDaysOfQuarter(quarter, closedDays, startsOn)).filter(
-        (date) => date >= from,
-      ),
-    [quarter, closedDays, startsOn, from, useMondays],
-  );
-  const reach =
-    underWay && chosenTemplate && perDay > 0
-      ? (() => {
-          const needed = Math.ceil(chosenTemplate.groupCount / perDay);
-          return { needed, first: visitDays[0] ?? null, last: visitDays[needed - 1] ?? null, left: visitDays.length };
-        })()
+  const groups = chosenTemplate
+    ? { count: chosenTemplate.groupCount, words: 'groups' }
+    : !underWay && visitCount
+      ? { count: Math.ceil(visitCount / stopsPerDay), words: `days of ${stopsPerDay} visits` }
       : null;
+  const visitDays = useMemo(
+    () => visitDaysFrom(quarter, closedDays, chosenStart, useMondays).filter((date) => date >= from),
+    [quarter, closedDays, chosenStart, from, useMondays],
+  );
+  const needed = groups && perDay > 0 ? Math.ceil(groups.count / perDay) : 0;
+  const first = visitDays[0];
+  const last = visitDays[needed - 1];
+  const latestStart =
+    !underWay && needed > 0 && !last ? latestStartFor(needed, { quarter, closedDays, useMondays, from: today }) : null;
+  const reach =
+    groups && needed > 0 ? (
+      <div className="grid justify-items-start gap-2">
+        <p className="text-sm" role="status">
+          {first && last
+            ? `${groups.count.toLocaleString()} ${groups.words}, ${perDay} a day: about ${formatShortDay(first)} – ${formatShortDay(last)} (${needed.toLocaleString()} working ${needed === 1 ? 'day' : 'days'}${useMondays ? ', Mondays included' : '; Mondays are kept for reschedules'}).`
+            : `${groups.count.toLocaleString()} ${groups.words} at ${perDay} a day need ${needed.toLocaleString()} working days, and the quarter has ${visitDays.length.toLocaleString()} left from ${formatShortDay(from)}.${underWay ? '' : ' The rest would have no day.'}`}
+          {sendUnassigned ? '' : perDay === 1 ? ' Tick more technicians for more groups a day.' : ''}
+        </p>
+        {latestStart ? (
+          <Button onClick={() => setStart(latestStart)} size="sm" type="button" variant="outline">
+            Start {formatShortDay(latestStart)}
+          </Button>
+        ) : null}
+      </div>
+    ) : null;
 
   return (
     <Dialog onOpenChange={close} open={open}>
@@ -368,8 +391,7 @@ export function PlanBuildDialog({
             <legend className="mb-2 text-sm font-medium">Schedule from</legend>
             <DatePicker
               aria-label="First day for the visits without one"
-              // The quarter's last day: its end is the next one's first.
-              max={shiftDay(quarterEnd(quarter).toISOString().slice(0, 10), -1)}
+              max={startRange.latest}
               min={today}
               onChange={setFirstDay}
               placeholder={`Today, ${formatShortDay(today)}`}
@@ -381,14 +403,7 @@ export function PlanBuildDialog({
               {firstDay && firstDay > today ? ', and the days before it keep what they hold' : ''}. Then &ldquo;Publish
               the rest&rdquo; books them, in Jobber on the visits already waiting there.
             </FieldDescription>
-            {reach ? (
-              <p className="text-sm" role="status">
-                {reach.last && reach.first
-                  ? `${chosenTemplate!.groupCount.toLocaleString()} groups, ${perDay} a day: about ${formatShortDay(reach.first)} – ${formatShortDay(reach.last)} (${reach.needed.toLocaleString()} working ${reach.needed === 1 ? 'day' : 'days'}${useMondays ? ', Mondays included' : '; Mondays are kept for reschedules'}).`
-                  : `${chosenTemplate!.groupCount.toLocaleString()} groups at ${perDay} a day need ${reach.needed.toLocaleString()} working days, and the quarter has ${reach.left.toLocaleString()} left from ${formatShortDay(from)}.`}
-                {sendUnassigned ? '' : perDay === 1 ? ' Tick more technicians for more groups a day.' : ''}
-              </p>
-            ) : null}
+            {reach}
           </fieldset>
         ) : null}
 
@@ -455,36 +470,41 @@ export function PlanBuildDialog({
         {underWay ? null : (
         <fieldset className="grid min-w-0 gap-2">
           <legend className="mb-2 text-sm font-medium">Start</legend>
-          <div className="grid gap-2 sm:grid-cols-3">
-            {starts.map((option) => (
-              <label
-                className={cn(
-                  'hover:bg-accent/60 grid cursor-pointer gap-0.5 rounded-lg border px-3 py-2',
-                  option.value === chosenStart.value && 'border-ring bg-accent',
-                )}
-                key={option.value}
+          <DatePicker
+            aria-label="First visit day"
+            max={startRange.latest}
+            min={startRange.earliest > today ? startRange.earliest : today}
+            // Cleared, it is the plan's own again: a quarter always starts on some day.
+            onChange={(date) => setStart(date || null)}
+            value={chosenStart}
+          />
+          <div className="flex flex-wrap gap-2">
+            {shortcuts.map((shortcut) => (
+              <Button
+                aria-pressed={shortcut.date === chosenStart}
+                className={cn(shortcut.date === chosenStart && 'border-ring bg-accent')}
+                key={shortcut.date}
+                onClick={() => setStart(shortcut.date)}
+                size="sm"
+                type="button"
+                variant="outline"
               >
-                <span className="flex items-center gap-2">
-                  <input
-                    checked={option.value === chosenStart.value}
-                    className="accent-primary"
-                    name={startName}
-                    onChange={() => setStart(option.value)}
-                    type="radio"
-                    value={option.value}
-                  />
-                  <span className="text-sm font-medium">{option.label}</span>
-                </span>
-                <span className="text-muted-foreground text-xs">
-                  {formatShortDay(option.date)}
-                  {option.past ? ' · days already gone are skipped' : ''}
-                </span>
-              </label>
+                {shortcut.label} · {formatShortDay(shortcut.date)}
+              </Button>
             ))}
           </div>
           <FieldDescription>
-            Days before the quarter take its first month’s visits. The second and third months keep their own.
+            {[
+              chosenStart < today
+                ? 'Days already gone are skipped.'
+                : `No visit is planned before ${formatShortDay(chosenStart)}.`,
+              chosenStart < quarterFirstDay(quarter) ? 'Days before the quarter take its first month’s visits.' : null,
+              rebuild && chosenStart > planStart ? 'A visit placed by hand on an earlier day is laid out again.' : null,
+            ]
+              .filter(Boolean)
+              .join(' ')}
           </FieldDescription>
+          {reach}
         </fieldset>
         )}
 

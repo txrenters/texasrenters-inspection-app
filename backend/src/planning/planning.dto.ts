@@ -1,6 +1,6 @@
 import { TbpStopStatus } from '@prisma/client';
 import { TBP_INSPECTION_TYPES, type TbpInspectionType } from '@texasrenters/shared';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   IsBoolean,
   ArrayMaxSize,
@@ -88,9 +88,9 @@ export class PlanRoutingSettingsDto {
   holidays?: string[];
 
   /**
-   * The plan's first day, `YYYY-MM-DD`: up to fifteen days either side of the
-   * quarter's first (the office, 2026-09-19: "for the q4 we can start as early
-   * as september").
+   * The plan's first day, `YYYY-MM-DD`: any from the quarter before it to the
+   * quarter's last (`planStartRange`; the office, 2026-12-19: "a full control
+   * to the date"). Fifteen days either side of the quarter's first until then.
    */
   @IsOptional() @IsString() @Matches(/^\d{4}-\d{2}-\d{2}$/) startsOn?: string;
 
@@ -187,6 +187,23 @@ export class PlanUnscheduleDto {
 /** What unscheduling from a day on would do, before anybody confirms it. */
 export class PlanUnschedulePreviewQueryDto {
   @IsString() @Matches(/^\d{4}-\d{2}-\d{2}$/) from!: string;
+}
+
+/** The day a plan is to start on, its days moved as they are (`PlanStartService`). */
+export class PlanStartDto {
+  @IsString() @Matches(/^\d{4}-\d{2}-\d{2}$/) startsOn!: string;
+  /** Visit on Mondays too. Left out: whatever the plan already says. */
+  @IsOptional() @IsBoolean() useMondays?: boolean;
+}
+
+/** What starting on a day would do. With no day: the plan's own first, or the next one still to come. */
+export class PlanStartPreviewQueryDto {
+  @IsOptional() @IsString() @Matches(/^\d{4}-\d{2}-\d{2}$/) startsOn?: string;
+  // A query string has no booleans: only these two words are one, and anything else is refused.
+  @IsOptional()
+  @Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value))
+  @IsBoolean()
+  useMondays?: boolean;
 }
 
 /** A visit clicked on the Days map, to join the day picked in the list. */

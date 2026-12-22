@@ -114,6 +114,92 @@ describe('building with the planner’s own grouping', () => {
 });
 
 /**
+ * The office, 2026-12-19: "we should have a full control to the date like for
+ * example we wanted to move the date start, it should have no problem, same
+ * goes with the rebuild". Three fixed choices until then.
+ */
+describe('the day a quarter starts on', () => {
+  const on = (today: string, run: () => void) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(`${today}T18:00:00.000Z`));
+    try {
+      run();
+    } finally {
+      vi.useRealTimers();
+    }
+  };
+  const start = () => screen.getByRole('button', { name: 'First visit day' });
+  /** The day's own button in the open calendar, as it is read out. */
+  const day = (name: RegExp) => within(screen.getByRole('grid')).getByRole('button', { name }) as HTMLButtonElement;
+
+  it('is any day on the calendar from today on', () =>
+    on('2026-12-18', () => {
+      const { onBuild, build } = open({ rebuild: true, startsOn: '2026-12-22' });
+
+      fireEvent.click(start());
+      expect(day(/December 17th/).disabled).toBe(true);
+      fireEvent.click(day(/December 29th/));
+      build();
+
+      expect(onBuild.mock.calls[0]![0]).toMatchObject({ startsOn: '2026-12-29' });
+    }));
+
+  it('offers the usual starts at a click', () =>
+    on('2026-12-18', () => {
+      const { onBuild, build } = open({ rebuild: true });
+
+      fireEvent.click(screen.getByRole('button', { name: /15 days late/ }));
+      expect(start().textContent).toContain('January 16, 2027');
+      build();
+
+      expect(onBuild.mock.calls[0]![0]).toMatchObject({ startsOn: '2027-01-16' });
+      expect(screen.queryByRole('button', { name: /15 days early/ })).toBeNull();
+    }));
+
+  it('opens a rebuild on the start the plan has, and keeps it when nothing is chosen', () =>
+    on('2026-12-18', () => {
+      const { onBuild, build } = open({ rebuild: true, startsOn: '2026-12-17' });
+
+      expect(screen.getByText(/Days already gone are skipped/)).toBeTruthy();
+      build();
+
+      expect(onBuild.mock.calls[0]![0]).toMatchObject({ startsOn: '2026-12-17' });
+    }));
+
+  it('says a visit placed by hand before the new start is laid out again', () =>
+    on('2026-12-18', () => {
+      open({ rebuild: true, startsOn: '2026-12-17' });
+      expect(screen.queryByText(/placed by hand/)).toBeNull();
+
+      fireEvent.click(screen.getByRole('button', { name: /On time/ }));
+
+      expect(screen.getByText(/A visit placed by hand on an earlier day is laid out again/)).toBeTruthy();
+    }));
+
+  it('says roughly when the quarter is done from that start', () =>
+    on('2026-12-18', () => {
+      open({ rebuild: true, visitCount: 397, startsOn: '2027-01-04' });
+
+      // 397 visits at nine a day are 45 days, one a day for the one technician.
+      expect(screen.getByRole('status').textContent).toMatch(
+        /^45 days of 9 visits, 1 a day: about Jan 4 – Mar \d+ \(45 working days; Mondays are kept for reschedules\)/,
+      );
+    }));
+
+  it('says so when the quarter is too short from that start, and starts on the latest that fits at a click', () =>
+    on('2026-12-18', () => {
+      const { onBuild, build } = open({ rebuild: true, visitCount: 397, startsOn: '2027-02-01' });
+
+      expect(screen.getByRole('status').textContent).toMatch(/^45 days of 9 visits at 1 a day need 45 working days, and the quarter has 35 left from Feb 1\./);
+      fireEvent.click(screen.getByRole('button', { name: 'Start Jan 13' }));
+      expect(screen.getByRole('status').textContent).toMatch(/^45 days of 9 visits, 1 a day: about Jan 13 – Mar 31/);
+      build();
+
+      expect(onBuild.mock.calls[0]![0]).toMatchObject({ startsOn: '2027-01-13' });
+    }));
+});
+
+/**
  * A quarter under way, scheduled again from the day the office chooses (the
  * office, 2026-10-15: "how should I be able to schedule it on the remaining
  * days of october ... I should be able to schedule it starting from the date I

@@ -46,7 +46,8 @@ export interface CalendarMonth {
 /**
  * The quarter's three months as weeks of weekdays, and the days before them of
  * a plan that starts early (the office, 2026-09-19: "for the q4 we can start as
- * early as september") -- from its first day to the end of that month.
+ * early as september") -- from its first day, however many months before
+ * (2026-12-19: any day from the quarter before).
  *
  * Monday to Friday only: nothing is ever planned on a weekend, and five columns
  * leave each day room for every technician out on it.
@@ -66,8 +67,13 @@ export function quarterMonths(quarter: Quarter, startsOn?: string | null): Calen
     }
     return { key: isoDate(first), label: MONTH.format(first), weeks };
   };
-  const early = startsOn && startsOn < quarterFirstDay(quarter) ? [monthOf(-1, Date.parse(`${startsOn}T00:00:00Z`))] : [];
-  return [...early, ...[0, 1, 2].map((offset) => monthOf(offset))];
+  const early =
+    startsOn && startsOn < quarterFirstDay(quarter)
+      ? (quarter.year - Number(startsOn.slice(0, 4))) * 12 + (quarter.quarter - 1) * 3 - (Number(startsOn.slice(5, 7)) - 1)
+      : 0;
+  return Array.from({ length: early + 3 }, (_, index) =>
+    monthOf(index - early, early > 0 && index === 0 ? Date.parse(`${startsOn}T00:00:00Z`) : undefined),
+  );
 }
 
 /** Every weekday the quarter's calendar shows, first to last. */
