@@ -24,6 +24,7 @@ import {
   checklistTemplateFor,
   layoutAreasFor,
   inspectionComparesToBaseline,
+  inspectionIsWorkOrder,
   inspectionSeedsStandardLayout,
   keywordsFromLabel,
 } from '@texasrenters/shared';
@@ -297,6 +298,16 @@ export function leaseSnapshot(lease: {
  * whether a visit is bookable yet — without creating a row.
  */
 /** What the duplicate check reads of the booking it found: enough to point at it. */
+/**
+ * Whether the same-day rule holds a visit of this type: an inspection, and
+ * never a repair job (the office, 2026-12-22, refused a second job at one
+ * address from the Schedule: "doesnt matter if the same, user can still
+ * assigned"). Two repairs at one property on one day are two jobs, whether
+ * the maintenance app handed them over or the office wrote them here; the
+ * booking index leaves the same rows out (202612220002).
+ */
+export const sameDayRuleHolds = (inspectionType: string | null | undefined): boolean => !inspectionIsWorkOrder(inspectionType);
+
 export const DUPLICATE_BOOKING_SELECT = {
   id: true,
   assignments: {
@@ -599,7 +610,8 @@ export async function resolveInspectionPlan(
    * that job, not a second copy of it. Only that one visit is left out; any
    * other live booking of the type that day still refuses.
    */
-  const duplicate = input.skipDuplicateCheck
+  const duplicate =
+    input.skipDuplicateCheck || !sameDayRuleHolds(input.inspectionType)
     ? null
     : await tx.inspection.findFirst({
         where: {

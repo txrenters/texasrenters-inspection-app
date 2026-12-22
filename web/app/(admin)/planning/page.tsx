@@ -24,6 +24,7 @@ import type { AttentionMapStop } from '@/components/planning/plan-attention-map'
 import { PlanBuildDialog, type PlanBuildChoice } from '@/components/planning/plan-build-dialog';
 import { bookedProblem, type CalendarView } from '@/components/planning/plan-calendar';
 import { LateMoveOutsPanel } from '@/components/planning/late-move-outs';
+import { PlanPublishDialog } from '@/components/planning/plan-publish-dialog';
 import { PlanRules } from '@/components/planning/plan-rules';
 import { PlanSchedule } from '@/components/planning/plan-schedule';
 import { PlanStopDialog } from '@/components/planning/plan-stop-dialog';
@@ -33,16 +34,6 @@ import { QuarterPackageChangesView } from '@/components/planning/quarter-package
 import { KEPT_REASON, PlanUnscheduleDialog, type UnscheduleOne } from '@/components/planning/plan-unschedule-dialog';
 import { PageHeader } from '@/components/page-header';
 import { EmptyState, ErrorState, PageSkeleton } from '@/components/states';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -80,6 +71,7 @@ import {
   usePlanRotation,
   usePlanStops,
   usePlanningMutations,
+  type PlanStartInput,
   type PlanStatus,
 } from '@/lib/planning-queries';
 import { useUrlState } from '@/lib/url-state';
@@ -100,12 +92,12 @@ import { useUrlState } from '@/lib/url-state';
  * is a trip of days in a row for whoever lives nearest; visits go on weekdays
  * that are not US holidays, with Mondays from the second week kept for
  * rescheduled visits. Building a quarter asks two things only -- who goes out,
- * and the first day, up to fifteen days either side of the quarter's
- * (2026-09-19) -- and applies the rest (the office found a form of minutes and
+ * and the first day (2026-09-19), any day from the quarter before it on
+ * (2026-12-19) -- and applies the rest (the office found a form of minutes and
  * closed days confusing, 2026-09-16). This page is where a coordinator checks
  * the days, changes any draft visit in its window -- the day, technician, unit,
- * title, Details -- and publishes, which creates the inspections and queues
- * their visits for Jobber.
+ * title, Details -- and publishes, from the first day they choose then, which
+ * creates the inspections and queues their visits for Jobber.
  *
  * Two tabs since 2026-10-05, when the office found seven too many: the
  * Schedule -- the calendar beside the map, as Jobber's -- and the Visits, one
@@ -515,9 +507,45 @@ export default function PlanningPage() {
     );
   };
 
-  const publish = () => {
+  /** The days moved to another start, as they are, and nothing published: to look at first. */
+  const moveDays = (start: PlanStartInput) => {
     if (!plan) return;
-    mutations.publish.mutate(plan.id, {
+    mutations.moveStart.mutate(
+      { planId: plan.id, ...start },
+      {
+        onSuccess: (result) => {
+          setPublishing(false);
+          toast.success(`${choice.label} starts ${formatShortDay(result.first ?? start.startsOn)}`, {
+            description: `${
+              result.moved === 0
+                ? 'Each technician’s days stay where they were'
+                : `${result.moved.toLocaleString()} ${result.moved === 1 ? 'day' : 'days'} moved${
+                    result.last ? `, the last to ${formatShortDay(result.last)}` : ''
+                  }`
+            }. Nothing was published.`,
+          });
+        },
+        onError: (error) => toast.error(`${choice.label} could not be moved`, { description: error.message }),
+      },
+    );
+  };
+
+  /** Books the quarter, its days moved to the start chosen first. Not moved, nothing is booked on the old ones. */
+  const publish = (start: PlanStartInput | null) => {
+    if (!plan) return;
+    if (!start) return bookVisits(plan.id);
+    mutations.moveStart.mutate(
+      { planId: plan.id, ...start },
+      {
+        onSuccess: () => bookVisits(plan.id),
+        onError: (error) =>
+          toast.error(`${choice.label} was not published: its days could not be moved`, { description: error.message }),
+      },
+    );
+  };
+
+  const bookVisits = (planId: string) => {
+    mutations.publish.mutate(planId, {
       onSuccess: (result) => {
         setPublishing(false);
         if (result.failed)
@@ -1048,44 +1076,29 @@ export default function PlanningPage() {
         quarter={quarter}
         rebuild={Boolean(plan)}
         startsOn={startsOn}
+        visitCount={plan ? plan.hvacStopCount + plan.occupiedStopCount : null}
         // Published: a rebuild groups the visits without a day, from the day asked (2026-10-15).
         underWay={plan?.status === 'PUBLISHED' || plan?.status === 'PUBLISH_FAILED'}
         closedDays={plan?.holidays ?? []}
         useMondays={plan?.useMondays ?? false}
       />
 
-      <AlertDialog onOpenChange={setPublishing} open={publishing}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Publish {choice.label}?</AlertDialogTitle>
-            <AlertDialogDescription>
-              This creates {planned.length.toLocaleString()} inspections —{' '}
-              {planned.filter((stop) => stop.inspectionType === 'HVAC').length.toLocaleString()} HVAC and{' '}
-              {planned.filter((stop) => stop.inspectionType === 'OCCUPIED').length.toLocaleString()} occupied — on their
-              planned days, assigned to their technicians, and queues each visit to be booked in Jobber with the
-              office&rsquo;s Details.
-              {unplaced.length
-                ? ` The ${unplaced.length.toLocaleString()} visits with no day go to Jobber with no day on them, for you to schedule there; each comes back here as an inspection once it has one.`
-                : ''}{' '}
-              There is no bulk undo.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Not yet</AlertDialogCancel>
-            <AlertDialogAction
-              disabled={mutations.publish.isPending}
-              onClick={(event) => {
-                event.preventDefault();
-                publish();
-              }}
-            >
-              {mutations.publish.isPending ? <Spinner /> : null}
-              Publish {planned.length.toLocaleString()} inspections
-              {unplaced.length ? ` and ${unplaced.length.toLocaleString()} unscheduled` : ''}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <PlanPublishDialog
+        label={choice.label}
+        onMove={moveDays}
+        onOpenChange={setPublishing}
+        onPublish={publish}
+        open={publishing}
+        pending={mutations.publish.isPending || mutations.moveStart.isPending}
+        planId={plan?.id}
+        planned={{
+          total: planned.length,
+          hvac: planned.filter((stop) => stop.inspectionType === 'HVAC').length,
+          occupied: planned.filter((stop) => stop.inspectionType === 'OCCUPIED').length,
+        }}
+        unplaced={unplaced.length}
+        useMondays={plan?.useMondays ?? false}
+      />
     </>
   );
 }

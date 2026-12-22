@@ -1637,7 +1637,9 @@ model Inspection {
   /// at length why it is scoped to SCHEDULED rather than to every non-terminal
   /// status — re-created by 202611190010 to leave work orders out: two repairs
   /// at one property on one day are two work orders, told apart by
-  /// workOrderKey. Do not "restore" it as an @@unique here: the unscoped
+  /// workOrderKey -- and by 202612220002 to leave every MAINTENANCE and
+  /// PEST_CONTROL row out, so a repair job the office writes here is not held
+  /// to one a property a day either. Do not "restore" it as an @@unique here: the unscoped
   /// version breaks reopening.
   @@index([organizationId, status, scheduledAt])
   @@index([organizationId, scheduledAt(sort: Desc)])
@@ -4920,10 +4922,10 @@ model TbpQuarterPlan {
   maxLegMinutes        Int      @default(20)
   /// The days the office is closed this quarter, `YYYY-MM-DD`.
   holidays             String[] @default([])
-  /// The plan's first day, when it is not the quarter's: up to fifteen days
-  /// either side of it (the office, 2026-09-19, "for the q4 we can start as
-  /// early as september"). Days before the quarter take its first month's
-  /// visits. Null: the quarter's first day.
+  /// The plan's first day, when it is not the quarter's: any from the quarter
+  /// before it to its own last (the office, 2026-12-19, "a full control to the
+  /// date"; fifteen days either side of its first until then). Days before the
+  /// quarter take its first month's visits. Null: the quarter's first day.
   startsOn             DateTime? @db.Date
   /// Who the coordinator chose to send out on this plan's days, asked each time
   /// it is built (2026-09-19). Empty: the benefit-package crew set on the

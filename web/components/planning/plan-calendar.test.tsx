@@ -118,6 +118,21 @@ describe('the quarter as months of weekdays', () => {
     ]);
     expect(quarterMonths(Q4, '2026-10-05').map((month) => month.label)).toEqual(['October 2026', 'November 2026', 'December 2026']);
   });
+
+  /** A start may be any day of the quarter before (the office, 2026-12-19): none of its days is off the calendar. */
+  it('shows every month from a start well before the quarter, over a new year', () => {
+    const months = quarterMonths({ year: 2027, quarter: 1 }, '2026-11-18');
+
+    expect(months.map((month) => month.label)).toEqual([
+      'November 2026',
+      'December 2026',
+      'January 2027',
+      'February 2027',
+      'March 2027',
+    ]);
+    expect(months[0]!.weeks[0]).toEqual([null, null, '2026-11-18', '2026-11-19', '2026-11-20']);
+    expect(months[1]!.weeks[0]).toEqual([null, '2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04']);
+  });
 });
 
 describe('moving through the quarter', () => {

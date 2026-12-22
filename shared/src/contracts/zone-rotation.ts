@@ -59,9 +59,8 @@ export function weekStartOf(date: string): string {
  * The week of the plan a day falls in, counting from 0.
  *
  * Calendar weeks, Monday to Sunday, from the week the plan starts in: the
- * quarter's first day, unless the plan starts up to fifteen days either side of
- * it (`startsOn`, the office, 2026-09-19). So the first week is whatever is left
- * of the week it starts in: Q4 2026 starts on a Thursday, so its first week is
+ * quarter's first day, unless the plan starts on another (`startsOn`). So the
+ * first week is whatever is left of the week it starts in: Q4 2026 starts on a Thursday, so its first week is
  * 1-2 October and its second starts on Monday 5 October.
  */
 export function quarterWeekIndex(date: string, quarter: Quarter, startsOn?: string | null): number {

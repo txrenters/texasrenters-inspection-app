@@ -9,6 +9,7 @@ import { useRef, useState, type CSSProperties } from 'react';
 import { Button } from '@/components/ui/button';
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { isWorkOrderVisit } from '@/components/work-order-dialog';
 import { businessTimeOfDay } from '@/lib/clock';
 import { formatScheduledDate, humanize } from '@/lib/format';
 import { typeTitle, typeTone } from '@/lib/inspection-type-tone';
@@ -308,7 +309,8 @@ export function CalendarVisit({
                   </DropdownMenuItem>
                 ) : null}
                 <DropdownMenuItem asChild>
-                  <Link href={`/inspections/${row.inspectionId}`}>Open inspection</Link>
+                  {/* A repair job is not an inspection, and its page is its job page (2026-12-22). */}
+                  <Link href={`/inspections/${row.inspectionId}`}>{isWorkOrderVisit(row) ? 'Open job' : 'Open inspection'}</Link>
                 </DropdownMenuItem>
                 <DropdownMenuItem asChild>
                   <Link href={`/schedule?mode=compare&view=day&date=${date}`}>See it against Jobber</Link>

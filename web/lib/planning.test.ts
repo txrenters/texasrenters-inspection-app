@@ -11,12 +11,12 @@ import {
   formatClock,
   formatMinutes,
   formatShortDay,
+  latestStartFor,
   leaveAt,
   limitState,
   parseCsv,
-  planStartOptions,
+  planStartShortcuts,
   planStartText,
-  planStartValue,
   quarterChoices,
   readOfficeSheet,
 } from './planning';
@@ -130,32 +130,30 @@ describe('what a visit is waiting for', () => {
 describe('the first day of a plan', () => {
   const Q4 = { year: 2026, quarter: 4 as const };
 
-  it('is fifteen days early, on time, or fifteen days late', () => {
-    expect(planStartOptions(Q4, null, '2026-09-10').map((option) => [option.label, option.date, option.past])).toEqual([
-      ['15 days early', '2026-09-16', false],
-      ['On time', '2026-10-01', false],
-      ['15 days late', '2026-10-16', false],
+  it('is offered at a click fifteen days early, on time, or fifteen days late', () => {
+    expect(planStartShortcuts(Q4, '2026-09-10')).toEqual([
+      { label: '15 days early', date: '2026-09-16' },
+      { label: 'On time', date: '2026-10-01' },
+      { label: '15 days late', date: '2026-10-16' },
     ]);
   });
 
-  /** A start already gone is still offered: the plan begins from it and the days gone are not planned. */
-  it('says which of them are past', () => {
-    expect(planStartOptions(Q4, null, '2026-09-20').map((option) => option.past)).toEqual([true, false, false]);
+  /** A day that has gone by is a day nobody can be sent out on. */
+  it('is never offered on a day gone by: today stands in for the early one', () => {
+    const labels = (today: string) => planStartShortcuts(Q4, today).map((shortcut) => `${shortcut.label} ${shortcut.date}`);
+
+    expect(labels('2026-09-20')).toEqual(['Today 2026-09-20', 'On time 2026-10-01', '15 days late 2026-10-16']);
+    expect(labels('2026-10-01')).toEqual(['Today 2026-10-01', '15 days late 2026-10-16']);
+    expect(labels('2026-11-02')).toEqual(['Today 2026-11-02']);
   });
 
-  it('keeps a plan’s own first day as a fourth choice, so a rebuild never moves it by accident', () => {
-    const options = planStartOptions(Q4, '2026-09-21T00:00:00.000Z', '2026-09-20');
+  /** The office's Q1 2027, 45 days for one technician, as the server's preview works it out. */
+  it('can be no later than leaves every day a date', () => {
+    const asked = { quarter: { year: 2027, quarter: 1 as const }, closedDays: [], from: '2026-12-18' };
 
-    expect(options.map((option) => option.value)).toEqual(['EARLY', 'ON_TIME', 'LATE', 'KEPT']);
-    expect(options.at(-1)).toMatchObject({ date: '2026-09-21', label: 'As built' });
-    expect(planStartValue(options, '2026-09-21T00:00:00.000Z')).toBe('KEPT');
-  });
-
-  it('starts a plan that has none on time', () => {
-    const options = planStartOptions(Q4, null, '2026-09-20');
-
-    expect(planStartValue(options, null)).toBe('ON_TIME');
-    expect(planStartValue(options, '2026-09-16')).toBe('EARLY');
+    expect(latestStartFor(45, { ...asked, useMondays: false })).toBe('2027-01-13');
+    expect(latestStartFor(45, { ...asked, useMondays: true })).toBe('2027-01-27');
+    expect(latestStartFor(400, { ...asked, useMondays: true })).toBeNull();
   });
 
   it('says the first day in words', () => {

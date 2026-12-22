@@ -11,7 +11,7 @@ import { titleForInspectionType } from '@texasrenters/shared';
 
 import { ApplicationError } from '../common/errors';
 import { isDoneInspectionStatus } from '../common/inspection-done';
-import { DUPLICATE_BOOKING_SELECT, duplicateBooking, resolveLifecycleBaseline } from './inspection-creation';
+import { DUPLICATE_BOOKING_SELECT, duplicateBooking, resolveLifecycleBaseline, sameDayRuleHolds } from './inspection-creation';
 
 /**
  * A move-in made a move-out, or a move-out made a move-in, by the office (the
@@ -120,7 +120,7 @@ export async function retypeInspection(
    * while this one is still scheduled. A visit already walked is a record, not
    * a booking (`inspection-clash-rule`), so it is not held to it.
    */
-  if (!isDoneInspectionStatus(inspection.status)) {
+  if (!isDoneInspectionStatus(inspection.status) && sameDayRuleHolds(to)) {
     const duplicate = await tx.inspection.findFirst({
       where: {
         id: { not: inspection.id },

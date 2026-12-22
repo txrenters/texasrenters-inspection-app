@@ -1267,12 +1267,52 @@ describe('the crew and the start chosen for a plan', () => {
     });
   });
 
-  it('refuses a start more than fifteen days from the quarter’s first day', async () => {
-    const { service } = build([stop('s1', 1)]);
+  /** The office, 2026-12-19: "we should have a full control to the date". Fifteen days either side until then. */
+  it('starts on whatever day the office names, weeks into the quarter', async () => {
+    const { service, stopUpdate, planUpdate } = build([stop('s1', 1)]);
 
-    await expect(service.route('org-1', 'plan-1', { startsOn: '2026-09-15' })).rejects.toMatchObject({ code: 'INVALID_PLAN_START' });
-    await expect(service.route('org-1', 'plan-1', { startsOn: '2026-10-17' })).rejects.toMatchObject({ code: 'INVALID_PLAN_START' });
+    await service.route('org-1', 'plan-1', { startsOn: '2026-11-18' });
+
+    expect(updateFor(stopUpdate, 's1')!.scheduledOn).toEqual(new Date('2026-11-18T00:00:00.000Z'));
+    expect(planUpdate.mock.calls[0][0].data.startsOn).toEqual(new Date('2026-11-18T00:00:00.000Z'));
+    expect(routingSettings(SETTINGS, { startsOn: '2026-07-01' }, Q4).startsOn).toBe('2026-07-01');
+    expect(routingSettings(SETTINGS, { startsOn: '2026-12-31' }, Q4).startsOn).toBe('2026-12-31');
     expect(routingSettings(SETTINGS, { startsOn: '2026-10-01' }, Q4).startsOn).toBeNull();
+  });
+
+  it('refuses a start before the quarter before it, or after its own last day', async () => {
+    const { service, planUpdate } = build([stop('s1', 1)]);
+
+    await expect(service.route('org-1', 'plan-1', { startsOn: '2026-06-30' })).rejects.toMatchObject({ code: 'INVALID_PLAN_START' });
+    await expect(service.route('org-1', 'plan-1', { startsOn: '2027-01-01' })).rejects.toMatchObject({ code: 'INVALID_PLAN_START' });
+    expect(planUpdate).not.toHaveBeenCalled();
+  });
+
+  /** A day before the plan's first is no day of the plan: left pinned there, the visit would be published on it. */
+  it('lays out again a visit placed by hand on a day before the new start, and no other', async () => {
+    const placed = (id: string, sequence: number, scheduledOn: string, inspectionId?: string): StopRow => ({
+      ...stop(id, sequence),
+      scheduledOn,
+      assignedTechnicianId: 'moses',
+      scheduleOverriddenAt: new Date('2026-09-16'),
+      technicianOverriddenAt: new Date('2026-09-16'),
+      ...(inspectionId ? { inspectionId } : {}),
+    });
+    const { service, stopUpdate, stopUpdateMany } = build(
+      [placed('before', 1, '2026-10-06'), placed('after', 2, '2026-10-15'), placed('booked', 3, '2026-10-07', 'inspection-1')],
+      { technicians: PEOPLE.slice(0, 1) },
+    );
+
+    await service.route('org-1', 'plan-1', { startsOn: '2026-10-13' });
+
+    expect((updateFor(stopUpdate, 'before')!.scheduledOn as Date).toISOString().slice(0, 10) >= '2026-10-13').toBe(true);
+    expect(updateFor(stopUpdate, 'after')!.scheduledOn).toEqual(new Date('2026-10-15T00:00:00.000Z'));
+    expect(updateFor(stopUpdate, 'booked')!.scheduledOn).toEqual(new Date('2026-10-07T00:00:00.000Z'));
+    // No longer a person's choice, so the next rebuild is free to move it too.
+    expect(stopUpdateMany).toHaveBeenCalledWith({
+      where: { id: { in: ['before'] }, planId: 'plan-1', organizationId: 'org-1', inspectionId: null },
+      data: { scheduleOverriddenAt: null, technicianOverriddenAt: null },
+    });
   });
 
   it('never lays a day out before today', async () => {
