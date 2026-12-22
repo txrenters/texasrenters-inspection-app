@@ -526,6 +526,10 @@ describe("what this app knows of a visit, for its popup (2026-12-21)", () => {
 
     expect(row.jobber).toBeNull();
     expect(row.here).toMatchObject({ details: 'Water is not getting hot', address: '12 Sample St, Houston, TX 77002' });
+    // No title of its own until the office gives it one (2026-12-22): it goes by its job or its property.
+    expect(row.here?.title ?? null).toBeNull();
+    const named = day({ inspections: [inspection({ jobberVisitId: null, title: 'Water heater - second look' })], visits: [] });
+    expect(named.rows[0]!.here).toMatchObject({ title: 'Water heater - second look' });
   });
 
   it('says null, not nothing, for a visit with neither', () => {
