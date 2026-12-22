@@ -59,7 +59,7 @@ export class JobberDayService {
     const date = businessDate(instant);
     const { start, end } = businessDayBounds(instant);
 
-    const [inspections, connection, technicians] = await Promise.all([
+    const [onTheDay, connection, technicians] = await Promise.all([
       this.prisma.inspection.findMany({
         // `scheduledAt` is the day itself, held as its UTC midnight. Not a
         // visit's second job (`jobberCompanionOfId`): it has no visit of its
@@ -130,6 +130,22 @@ export class JobberDayService {
       }),
       this.technicians(organizationId),
     ]);
+
+    // "Schedule later" on a visit only this app has (2026-12-22): its day is not meant, so the day does not
+    // show it -- it is a card in Unscheduled, with whoever is on it. One small read of this app's own rows,
+    // and none on a day with no visit of this app's own.
+    const ownIds = onTheDay.filter((row) => !row.jobberVisitId).map((row) => row.id);
+    const setAside = ownIds.length
+      ? new Set(
+          (
+            await this.prisma.visitExtras.findMany({
+              where: { organizationId, scheduleLater: true, inspectionId: { in: ownIds } },
+              select: { inspectionId: true },
+            })
+          ).map((row) => row.inspectionId),
+        )
+      : new Set<string>();
+    const inspections = setAside.size ? onTheDay.filter((row) => !setAside.has(row.id)) : onTheDay;
 
     // The Jobber visit each work order of the day follows (2026-12-04): its row names the work
     // order, which has no visit of its own, so the two are compared and drawn as one card.

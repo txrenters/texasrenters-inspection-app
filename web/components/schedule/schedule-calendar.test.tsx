@@ -637,7 +637,7 @@ describe('the Unassigned panel', () => {
     // A row opens the visit's popup, not the inspection page; the popup is unassigned-panel.test's.
     expect(within(panel).getByRole('button', { name: /5 Unassigned Way/ })).toBeTruthy();
     expect(within(panel).queryByRole('link', { name: /5 Unassigned Way/ })).toBeNull();
-    expect(lists.calls[0]).toEqual({ unassignedOnly: true, page: 1, pageSize: 50, scheduledOrder: 'asc' });
+    expect(lists.calls[0]).toEqual({ unassignedOnly: true, withScheduledLater: true, page: 1, pageSize: 50, scheduledOrder: 'asc' });
   });
 
   it('is put away by its own button and by its close', async () => {

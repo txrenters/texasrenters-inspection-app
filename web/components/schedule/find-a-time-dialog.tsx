@@ -20,6 +20,8 @@ import { jobberDayQuery } from '@/lib/queries';
 import { weekdayOf } from '@/lib/schedule-calendar';
 import { cn } from '@/lib/utils';
 
+import { useSaveVisitScheduleLater, useVisitScheduleLater } from '@/lib/visit-schedule-later';
+
 import { appVisitTitle } from './app-visit-popup';
 import { PersonDisc } from './person-disc';
 
@@ -101,6 +103,10 @@ function FindATime({ row, date, startOn, onDone }: { row: JobberDayRow; date: st
     setProblem(null);
   };
 
+  // Whether this visit was scheduled later (2026-12-22): only this app's own can be, so only those are asked about.
+  const setAside = useVisitScheduleLater(inspectionId, !row.jobberVisitId && !row.jobber);
+  const saveLater = useSaveVisitScheduleLater();
+
   const book = async () => {
     if (!picked) return;
     const start = minuteOfValue(picked.start);
@@ -121,6 +127,8 @@ function FindATime({ row, date, startOn, onDone }: { row: JobberDayRow; date: st
       });
       if (picked.technicianId !== row.technicianId)
         await team.mutateAsync({ inspectionId, technicianId: picked.technicianId, assigned: Boolean(row.technicianId) });
+      // One that was scheduled later is booked now, even into the hours it already had.
+      if (setAside.later) await saveLater.mutateAsync({ inspectionId, later: false });
       onDone();
     } catch (error) {
       setProblem(error instanceof Error ? error.message : 'The visit could not be booked.');

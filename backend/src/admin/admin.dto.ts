@@ -160,6 +160,11 @@ export class InspectionListQueryDto extends PaginationDto {
   @IsOptional() @IsDateString() scheduledTo?: string;
   @IsOptional() @IsIn(['true', 'false']) unassignedOnly?: string;
   /**
+   * With `unassignedOnly`, for the Schedule's Unscheduled panel (2026-12-22): also the visits of this app's own
+   * that were scheduled later, whoever is on them -- Jobber's "Schedule later" keeps the team.
+   */
+  @IsOptional() @IsIn(['true', 'false']) withScheduledLater?: string;
+  /**
    * Only the work orders the maintenance app has as finished whose Jobber job
    * nobody completed (2026-12-08), for the Work orders list.
    */

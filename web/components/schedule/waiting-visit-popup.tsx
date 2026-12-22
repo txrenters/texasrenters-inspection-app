@@ -89,7 +89,8 @@ const waitingRow = (inspection: AdminInspection): JobberDayRow => ({
   property: placeOf(inspection),
   inspectionType: inspection.inspectionType,
   status: inspection.status,
-  technicianId: null,
+  // Nobody, but for a visit scheduled later (2026-12-22), which keeps whoever was on it.
+  technicianId: inspection.assignments?.find((assignment) => assignment.isCurrent)?.technicianId ?? null,
   here: { startAt: null, technician: null, title: titleOf(inspection) },
   jobber: null,
   state: 'NOT_IN_JOBBER',

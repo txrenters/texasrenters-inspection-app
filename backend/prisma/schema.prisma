@@ -7672,6 +7672,10 @@ model VisitExtras {
   /// The start the reminder was last sent for: a visit moved to another hour is reminded of again, no start twice.
   /// NOT DECLARED HERE: the partial index over rows that have a reminder, in migration 202612220009_visit_reminders.
   reminderSentFor DateTime?
+  /// Jobber's "Schedule later" (2026-12-22): its day is not meant. Off the calendar and in Unscheduled, with whoever
+  /// is on it, until it is given a day again. NOT DECLARED HERE: the partial index, and the two triggers that take the
+  /// mark off when the visit gets a day, an hour or a person again, in 202612220010_visit_schedule_later.
+  scheduleLater  Boolean      @default(false)
   updatedAt      DateTime     @updatedAt
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   inspection     Inspection   @relation(fields: [inspectionId], references: [id], onDelete: Cascade)

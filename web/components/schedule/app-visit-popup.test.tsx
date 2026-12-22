@@ -19,6 +19,8 @@ const sent = vi.hoisted(() => ({ calls: [] as Array<{ path: string; method: stri
 const kept = vi.hoisted(() => ({ extras: { checklists: [] as Array<{ id: string; name: string; questions: number }>, lineItems: [] as unknown[] } }));
 /** IT tools > Switches, as the server has them. */
 const switches = vi.hoisted(() => ({ appVisitScheduleLater: false }));
+/** Whether the visit is scheduled later, as the server holds it. */
+const setAside = vi.hoisted(() => ({ later: false }));
 /** The visit's team reminder as the server holds it. */
 const reminder = vi.hoisted(() => ({ minutesBefore: null as number | null }));
 vi.mock('@/lib/api', () => ({
@@ -33,6 +35,7 @@ vi.mock('@/lib/api', () => ({
         ],
       };
     if (!init.method && path.endsWith('/visit-extras')) return kept.extras;
+    if (!init.method && path.endsWith('/schedule-later')) return { later: setAside.later };
     if (!init.method && path.endsWith('/visit-reminder')) return { minutesBefore: reminder.minutesBefore, sentFor: null };
     if (!init.method && path.endsWith('/admin/checklists'))
       return [
@@ -98,6 +101,7 @@ beforeEach(() => {
   sent.calls = [];
   sent.reads = [];
   switches.appVisitScheduleLater = false;
+  setAside.later = false;
   kept.extras = { checklists: [], lineItems: [] };
 });
 
@@ -408,21 +412,24 @@ describe('the popup of a visit only this app has', () => {
       expect(within(window).getByText(/A visit here has to be on a day/)).toBeInTheDocument();
     });
 
-    it('with the switch on, takes the technician off when Save is pressed, and leaves the day and hours alone', async () => {
+    // The office, 2026-12-22, with Jobber's Edit visit beside this one: "when i click unscheduled later, it
+    // should not take off the assign technician".
+    it('with the switch on, marks the visit for later when Save is pressed, and leaves whoever is on it on it', async () => {
       switches.appVisitScheduleLater = true;
       const window = await edit();
       await waitFor(() => expect(later(window)).toBeEnabled());
       fireEvent.click(later(window));
-      expect(within(window).getByText('Saving takes Ada Lane off this visit, and it goes to Unscheduled.')).toBeInTheDocument();
-      // No day and no hours are its to give once it is for later.
+      expect(within(window).getByText(/Off the calendar and in Unscheduled, with Ada Lane still on it/)).toBeInTheDocument();
+      // No day and no hours are its to give once it is for later; the team is as it was.
       expect(within(window).getByLabelText('Start date')).toBeDisabled();
       expect(within(window).getByLabelText('Start time')).toBeDisabled();
       expect(within(window).getByRole('checkbox', { name: 'Anytime' })).toBeDisabled();
+      expect(within(window).getByRole('button', { name: 'Remove Ada Lane' })).toBeInTheDocument();
       expect(sent.calls).toEqual([]);
       fireEvent.click(within(window).getByRole('button', { name: 'Save' }));
 
       await waitFor(() => expect(sent.calls).toHaveLength(1));
-      expect(sent.calls[0]).toMatchObject({ path: '/api/v1/admin/inspections/visit-1/unassign', method: 'POST' });
+      expect(sent.calls).toEqual([{ path: '/api/v1/admin/inspections/visit-1/schedule-later', method: 'PUT', body: { later: true } }]);
     });
 
     it('with the switch on, sends nothing when the tick is taken back', async () => {
@@ -436,11 +443,25 @@ describe('the popup of a visit only this app has', () => {
       expect(sent.calls).toEqual([]);
     });
 
-    it('with the switch on, has nothing to tick on a visit nobody is on', async () => {
+    it('with the switch on, can be ticked on a visit nobody is on, as Jobber’s can', async () => {
       switches.appVisitScheduleLater = true;
       const window = await edit(row({ technicianId: null, here: { startAt: null, technician: null } }));
-      expect(await within(window).findByText('Nobody is on this visit: it is in Unscheduled already.')).toBeInTheDocument();
-      expect(later(window)).toBeDisabled();
+      await waitFor(() => expect(later(window)).toBeEnabled());
+      fireEvent.click(later(window));
+      fireEvent.click(within(window).getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(sent.calls).toHaveLength(1));
+      expect(sent.calls[0]).toMatchObject({ path: '/api/v1/admin/inspections/visit-1/schedule-later', body: { later: true } });
+    });
+
+    it('opens ticked on a visit already scheduled later, and puts it back on its day when unticked', async () => {
+      switches.appVisitScheduleLater = true;
+      setAside.later = true;
+      const window = await edit();
+      await waitFor(() => expect(later(window)).toBeChecked());
+      fireEvent.click(later(window));
+      fireEvent.click(within(window).getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(sent.calls).toHaveLength(1));
+      expect(sent.calls[0]).toMatchObject({ path: '/api/v1/admin/inspections/visit-1/schedule-later', body: { later: false } });
     });
   });
 
