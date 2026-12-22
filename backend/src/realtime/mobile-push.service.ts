@@ -91,6 +91,16 @@ export class MobilePushService {
       body: 'One of your inspections was cancelled and is off your schedule.',
       channelId: 'assignments',
     },
+    /**
+     * Jobber's "Team reminder", set on a visit only this app has (2026-12-22):
+     * the office asked for it, for this visit, so it is not queue churn. The
+     * body names the visit and its hour; this is what is said when it cannot.
+     */
+    VISIT_REMINDER: {
+      title: 'Visit reminder',
+      body: 'One of your visits is coming up.',
+      channelId: 'assignments',
+    },
   };
 
   /** The copy for one event, naming the job when the event says which. */
@@ -99,6 +109,7 @@ export class MobilePushService {
     if (!copy) return undefined;
     if (kind === 'CANCELLED' && detail)
       return { ...copy, body: `${detail} was cancelled and is off your schedule.` };
+    if (kind === 'VISIT_REMINDER' && detail) return { ...copy, body: detail };
     return copy;
   }
 

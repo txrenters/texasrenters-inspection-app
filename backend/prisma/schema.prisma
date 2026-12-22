@@ -7667,6 +7667,11 @@ model VisitExtras {
   checklists     String[]     @default([])
   /// `VisitLineItem[]`, validated on the way in and on the way out.
   lineItems      Json         @default("[]")
+  /// Jobber's "Team reminder" (2026-12-22): minutes before the start to remind whoever is on the visit; null for none.
+  reminderMinutes Int?
+  /// The start the reminder was last sent for: a visit moved to another hour is reminded of again, no start twice.
+  /// NOT DECLARED HERE: the partial index over rows that have a reminder, in migration 202612220009_visit_reminders.
+  reminderSentFor DateTime?
   updatedAt      DateTime     @updatedAt
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   inspection     Inspection   @relation(fields: [inspectionId], references: [id], onDelete: Cascade)
