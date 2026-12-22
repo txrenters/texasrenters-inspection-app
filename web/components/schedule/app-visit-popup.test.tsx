@@ -15,6 +15,8 @@ import { CalendarVisit } from './calendar-visit';
  */
 
 const sent = vi.hoisted(() => ({ calls: [] as Array<{ path: string; method: string | undefined; body: unknown }> }));
+/** IT tools > Switches, as the server has them. */
+const switches = vi.hoisted(() => ({ appVisitScheduleLater: false }));
 vi.mock('@/lib/api', () => ({
   queryString: () => '',
   api: async (path: string, init: { method?: string; body?: string } = {}) => {
@@ -26,6 +28,7 @@ vi.mock('@/lib/api', () => ({
           { label: 'Lockbox Code', value: '77' },
         ],
       };
+    if (!init.method && path.endsWith('/it-switches')) return { ...switches };
     if (!init.method) return { team: [{ technicianId: 't-ada', name: 'Ada Lane' }, { technicianId: 't-zoe', name: 'Zoe Park' }] };
     sent.calls.push({ path, method: init.method, body: init.body ? JSON.parse(init.body) : null });
     return {};
@@ -63,6 +66,7 @@ const open = (visit: JobberDayRow) => {
 
 beforeEach(() => {
   sent.calls = [];
+  switches.appVisitScheduleLater = false;
 });
 
 describe('the popup of a visit only this app has', () => {
@@ -302,5 +306,57 @@ describe('the popup of a visit only this app has', () => {
     const window = await screen.findByRole('dialog', { name: 'Edit visit' });
     expect(within(window).getByLabelText('Instructions')).toHaveValue('Park on the street');
     expect(within(within(window).getByRole('region', { name: 'Details' })).getByText('Water is not getting hot')).toBeInTheDocument();
+  });
+
+  // The office, 2026-12-22, of the box drawn and not tickable: "why schedule later is not working?", then
+  // "can we have toggle button on for switching on ... put it in it tools".
+  describe('Schedule later in Edit', () => {
+    const edit = async (visit = row()) => {
+      const popup = open(visit);
+      fireEvent.click(within(popup).getByRole('button', { name: 'Edit' }));
+      return screen.findByRole('dialog', { name: 'Edit visit' });
+    };
+    const later = (window_: HTMLElement) => within(window_).getByRole('checkbox', { name: /Schedule later/ });
+
+    it('cannot be ticked while its switch in IT tools is off', async () => {
+      const window = await edit();
+      expect(later(window)).toBeDisabled();
+      expect(within(window).getByText(/A visit here has to be on a day/)).toBeInTheDocument();
+    });
+
+    it('with the switch on, takes the technician off when Save is pressed, and leaves the day and hours alone', async () => {
+      switches.appVisitScheduleLater = true;
+      const window = await edit();
+      await waitFor(() => expect(later(window)).toBeEnabled());
+      fireEvent.click(later(window));
+      expect(within(window).getByText('Saving takes Ada Lane off this visit, and it goes to Unscheduled.')).toBeInTheDocument();
+      // No day and no hours are its to give once it is for later.
+      expect(within(window).getByLabelText('Start date')).toBeDisabled();
+      expect(within(window).getByLabelText('Start time')).toBeDisabled();
+      expect(within(window).getByRole('checkbox', { name: 'Anytime' })).toBeDisabled();
+      expect(sent.calls).toEqual([]);
+      fireEvent.click(within(window).getByRole('button', { name: 'Save' }));
+
+      await waitFor(() => expect(sent.calls).toHaveLength(1));
+      expect(sent.calls[0]).toMatchObject({ path: '/api/v1/admin/inspections/visit-1/unassign', method: 'POST' });
+    });
+
+    it('with the switch on, sends nothing when the tick is taken back', async () => {
+      switches.appVisitScheduleLater = true;
+      const window = await edit();
+      await waitFor(() => expect(later(window)).toBeEnabled());
+      fireEvent.click(later(window));
+      fireEvent.click(later(window));
+      fireEvent.click(within(window).getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit visit' })).not.toBeInTheDocument());
+      expect(sent.calls).toEqual([]);
+    });
+
+    it('with the switch on, has nothing to tick on a visit nobody is on', async () => {
+      switches.appVisitScheduleLater = true;
+      const window = await edit(row({ technicianId: null, here: { startAt: null, technician: null } }));
+      expect(await within(window).findByText('Nobody is on this visit: it is in Unscheduled already.')).toBeInTheDocument();
+      expect(later(window)).toBeDisabled();
+    });
   });
 });
