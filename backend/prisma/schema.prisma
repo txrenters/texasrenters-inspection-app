@@ -492,6 +492,7 @@ model Organization {
   scheduleJobberRequests ScheduleJobberRequest[]
   jobberClientCreations JobberClientCreation[]
   visitClockEvents VisitClockEvent[]
+  visitExtras VisitExtras[]
   jobberOutboundTasks  JobberOutboundTask[]
   workOrderImports     WorkOrderImport[]
   workOrderTriages     WorkOrderTriage[]
@@ -1463,6 +1464,7 @@ model Inspection {
   workOrderTriage            WorkOrderTriage?
   workOrderDoneReading       WorkOrderDoneReading?
   visitClockEvents           VisitClockEvent[]
+  visitExtras                VisitExtras?
   /// The Jobber visit this inspection was created from, and the job it belongs
   /// to. Null for anything booked here.
   jobberVisitId              String?
@@ -7647,4 +7649,20 @@ model MapboxMonthlyUsage {
   updatedAt DateTime @default(now())
 
   @@id([month, metric])
+}
+
+/// The checklists and line items of a visit only this app has (2026-12-22), written whole by its Edit
+/// visit window. Kept here only: nothing is sent to Jobber and no invoice reads it. See `visit-extras.service.ts`.
+model VisitExtras {
+  inspectionId   String       @id @db.Uuid
+  organizationId String       @db.Uuid
+  /// Checklists attached, by name: one of `VISIT_CHECKLISTS`.
+  checklists     String[]     @default([])
+  /// `VisitLineItem[]`, validated on the way in and on the way out.
+  lineItems      Json         @default("[]")
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  inspection     Inspection   @relation(fields: [inspectionId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
 }
