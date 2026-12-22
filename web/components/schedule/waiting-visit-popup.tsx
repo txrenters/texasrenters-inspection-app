@@ -1,6 +1,6 @@
 'use client';
 
-import type { AdminInspection, WorkOrderSuggestion } from '@texasrenters/shared';
+import type { AdminInspection, JobberDayRow, WorkOrderSuggestion } from '@texasrenters/shared';
 import { ClockIcon, EllipsisIcon, GripIcon, PlusIcon, SparklesIcon, XIcon } from 'lucide-react';
 import Link from 'next/link';
 import { useState, type PointerEvent as ReactPointerEvent } from 'react';
@@ -22,12 +22,14 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { isWorkOrderVisit, WorkOrderDialog } from '@/components/work-order-dialog';
 import { sentToJobberWords } from '@/lib/jobber-day';
 import { usePermissions } from '@/lib/auth';
+import { businessToday } from '@/lib/clock';
 import { formatScheduledDate } from '@/lib/format';
 import { typeTitle } from '@/lib/inspection-type-tone';
 import { jobberClientHref, jobberJobHref } from '@/lib/jobber-jobs';
 import { useAssignSuggestedWorkOrder, useInspection, useInspectionWorkOrder } from '@/lib/queries';
 import { cn } from '@/lib/utils';
 
+import { FindATimeDialog } from './find-a-time-dialog';
 import { NOT_HERE_YET, useDragged } from './jobber-visit-popup';
 import { PersonDisc } from './person-disc';
 import { POPUP_EDGE_PX } from './popup-placement';
@@ -50,8 +52,20 @@ export function useVisitWindows() {
   const [workOrderId, setWorkOrderId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [completingId, setCompletingId] = useState<string | null>(null);
+  // Find a time (2026-12-22), for one waiting: the window a visit on the calendar has, opened on today
+  // when the day it was booked for has gone by.
+  const [finding, setFinding] = useState<AdminInspection | null>(null);
   const windows = (
     <>
+      {finding ? (
+        <FindATimeDialog
+          date={finding.scheduledAt.slice(0, 10)}
+          onOpenChange={(open) => (open ? undefined : setFinding(null))}
+          open
+          row={waitingRow(finding)}
+          startOn={finding.scheduledAt.slice(0, 10) < businessToday() ? businessToday() : finding.scheduledAt.slice(0, 10)}
+        />
+      ) : null}
       {assigning ? (
         <AssignmentDialog
           inspectionId={assigning.id}
@@ -64,8 +78,25 @@ export function useVisitWindows() {
       {completingId ? <MarkCompleteDialog inspectionId={completingId} onClose={() => setCompletingId(null)} /> : null}
     </>
   );
-  return { assign: setAssigning, workOrder: setWorkOrderId, edit: setEditingId, complete: setCompletingId, windows };
+  return { assign: setAssigning, workOrder: setWorkOrderId, edit: setEditingId, complete: setCompletingId, findTime: setFinding, windows };
 }
+
+/** A waiting visit as Find a time reads one: nobody on it, no hours, called what its card is called. */
+const waitingRow = (inspection: AdminInspection): JobberDayRow => ({
+  key: inspection.id,
+  inspectionId: inspection.id,
+  jobberVisitId: null,
+  property: placeOf(inspection),
+  inspectionType: inspection.inspectionType,
+  status: inspection.status,
+  technicianId: null,
+  here: { startAt: null, technician: null, title: titleOf(inspection) },
+  jobber: null,
+  state: 'NOT_IN_JOBBER',
+  differences: [],
+  waitingToSend: false,
+  importNote: null,
+});
 
 export const placeOf = (inspection: AdminInspection) =>
   `${inspection.propertywareBuilding?.name ?? 'Property snapshot'}${
@@ -202,6 +233,7 @@ function UnassignedPopup({
   onClose,
   onComplete,
   onEdit,
+  onFindTime,
   onHandle,
   onWorkOrder,
   suggestion = null,
@@ -216,6 +248,8 @@ function UnassignedPopup({
   onClose: () => void;
   onComplete: () => void;
   onEdit: () => void;
+  /** Find a time was pressed, by somebody who may change the visit and give it to a person. Without it, the popup says it is not here yet. */
+  onFindTime?: () => void;
   onHandle: (event: ReactPointerEvent<HTMLElement>) => void;
   onWorkOrder: () => void;
 }) {
@@ -366,7 +400,7 @@ function UnassignedPopup({
             )}
           </DropdownMenuContent>
         </DropdownMenu>
-        <Button className="min-w-0 flex-1 shrink has-[>svg]:px-2" onClick={() => setNotice(true)} size="sm" variant="outline">
+        <Button className="min-w-0 flex-1 shrink has-[>svg]:px-2" onClick={onFindTime && canAssign && has('inspections:manage') ? onFindTime : () => setNotice(true)} size="sm" variant="outline">
           <ClockIcon className="size-4" />
           <span className="truncate">Find a time</span>
         </Button>

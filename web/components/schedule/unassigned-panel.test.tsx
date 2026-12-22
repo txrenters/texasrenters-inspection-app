@@ -127,6 +127,13 @@ vi.mock('@/components/assignment-dialog', () => ({
 vi.mock('@/components/inspection-actions-dialogs', () => ({
   InspectionEditDialog: ({ inspection }: { inspection: { id: string } }) => <div>editing {inspection.id}</div>,
 }));
+vi.mock('./find-a-time-dialog', () => ({
+  FindATimeDialog: ({ row }: { row: { inspectionId: string; technicianId: string | null } }) => (
+    <div>
+      finding a time for {row.inspectionId}, on it: {row.technicianId ?? 'nobody'}
+    </div>
+  ),
+}));
 vi.mock('@/components/inspection-workflow', () => ({
   MarkCompleteDialog: ({ inspectionId }: { inspectionId: string }) => <div>marking {inspectionId} done</div>,
 }));
@@ -469,10 +476,19 @@ describe('a work order’s popup', () => {
     expect(screen.getByText('marking repair-1 done')).toBeInTheDocument();
   });
 
-  it('says Find a time is not in this app yet', () => {
+  // It said "Not in this app yet" until 2026-12-22: "we are putting jobber experience to inspection app".
+  it('opens Find a time for the waiting visit, with nobody on it', () => {
+    const popup = openRepair();
+    fireEvent.click(popup.getByRole('button', { name: 'Find a time' }));
+    expect(screen.getByText('finding a time for repair-1, on it: nobody')).toBeInTheDocument();
+  });
+
+  it('still says Find a time is not here for somebody who may not give a visit to a person', () => {
+    state.permissions = new Set(['inspections:read', 'inspections:manage']);
     const popup = openRepair();
     fireEvent.click(popup.getByRole('button', { name: 'Find a time' }));
     expect(popup.getByRole('status')).toHaveTextContent(/Not in this app yet/);
+    expect(screen.queryByText(/finding a time/)).toBeNull();
   });
 
   it('offers only what this person may do', () => {

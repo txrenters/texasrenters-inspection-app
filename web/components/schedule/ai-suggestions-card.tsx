@@ -285,6 +285,7 @@ function SuggestionPopover({ item, onClose, windows }: { item: WorkOrderSuggesti
       onClose={onClose}
       onComplete={from(() => windows.complete(inspection.id))}
       onEdit={from(() => windows.edit(inspection.id))}
+      onFindTime={from(() => windows.findTime(inspection))}
       onWorkOrder={from(() => windows.workOrder(inspection.id))}
       suggestion={isReady(item) ? item : null}
       team={team}
