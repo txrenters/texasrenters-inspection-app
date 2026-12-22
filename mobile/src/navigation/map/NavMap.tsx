@@ -160,6 +160,7 @@ export function NavMap({
   tileHeaders,
   attribution,
   onGesture,
+  tileOverscan,
 }: NavMapProps) {
   const theme = useThemeColors();
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
@@ -268,6 +269,7 @@ export function NavMap({
         camera={camera}
         height={viewport.height}
         headers={tileHeaders}
+        overscan={tileOverscan}
         urlTemplate={tileUrlTemplate}
         width={viewport.width}
       />

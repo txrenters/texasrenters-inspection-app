@@ -1,4 +1,5 @@
 import { router } from 'expo-router';
+import { useEffect } from 'react';
 import {
   CheckCircle2Icon,
   ChevronRightIcon,
@@ -9,10 +10,6 @@ import {
 import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 
 import type { Inspection } from '@/src/domain/models';
-import {
-  InspectionUrgencyBadge,
-  useInspectionUrgency,
-} from '@/src/components/InspectionUrgencyBadge';
 import {
   useCurrentUser,
   useDashboard,
@@ -25,6 +22,10 @@ import { InspectionListSkeleton } from '@/src/components/ui/Skeleton';
 import { HomeEmptyState } from '@/src/components/HomeEmptyState';
 import { DayRouteSummary } from '@/src/components/DayRouteSummary';
 import { MyTruckCard } from '@/src/components/MyTruckCard';
+import { UpcomingVisits } from '@/src/components/UpcomingVisits';
+import { saveTimerVisits } from '@/src/location/location-timer';
+import { timerVisitsOf } from '@/src/utils/location-timer';
+import { upcomingVisits } from '@/src/utils/next-visit';
 import { TruckCountCard } from '@/src/components/TruckCountCard';
 import { DayTasks } from '@/src/components/TaskRow';
 import { LocationNoticeCard } from '@/src/components/LocationNoticeCard';
@@ -56,55 +57,6 @@ function inspectionDate(inspection: Inspection, includeTime = false) {
     day: 'numeric',
   });
   return includeTime ? formatVisitDateAndWindow(inspection, date) : date;
-}
-
-/**
- * One upcoming assignment. Its own component so the urgency hook — which ticks
- * on the minute — re-renders just this row rather than the whole dashboard.
- */
-function AssignedInspectionRow({ inspection }: { inspection: Inspection }) {
-  const urgency = useInspectionUrgency(inspection);
-  return (
-    <Pressable
-      accessibilityLabel={[
-        inspection.property.address,
-        inspection.unitName ?? 'Entire property',
-        inspectionDate(inspection, true),
-        // The badge sits in a hidden subtree, so the row's label is the only
-        // route to a screen reader.
-        urgency?.spoken ?? '',
-      ]
-        .filter(Boolean)
-        .join(', ')}
-      accessibilityRole="button"
-      accessibilityHint="Opens this job"
-      className="mx-5 min-h-14 flex-row items-center gap-3 border-b border-border py-3.5 active:opacity-60"
-      onPress={() => router.push(`/inspections/${inspection.id}`)}
-    >
-      <View
-        importantForAccessibility="no-hide-descendants"
-        className="flex-1 flex-row items-center gap-3"
-      >
-        <View
-          className={`h-2 w-2 rounded-full ${urgency?.overdue ? 'bg-destructive' : 'bg-chart-4'}`}
-        />
-        <View className="min-w-0 flex-1">
-          <Text numberOfLines={1} className="text-base font-medium text-foreground">
-            {inspection.property.address}
-          </Text>
-          <Text numberOfLines={1} className="mt-0.5 text-xs text-muted-foreground">
-            {inspection.unitName ?? 'Entire property'} · {inspectionDate(inspection, true)}
-          </Text>
-          {urgency ? (
-            <View className="mt-1 flex-row">
-              <InspectionUrgencyBadge inspection={inspection} />
-            </View>
-          ) : null}
-        </View>
-        <ChevronRightIcon size={16} className="text-muted-foreground" />
-      </View>
-    </Pressable>
-  );
 }
 
 export default function HomeScreen() {
@@ -143,6 +95,15 @@ export default function HomeScreen() {
   const assigned = assignments.filter((item) => item.status === 'SCHEDULED');
   const inProgress = assignments.filter((item) => item.status === 'IN_PROGRESS');
   const completed = dashboard.data?.recent ?? [];
+  // What Home swipes through under its map: the job started, then what is assigned.
+  const upcoming = upcomingVisits(inProgress, assigned);
+  // The work orders the location timer watches (2026-12-21), kept where the
+  // recording task can read them with the app closed. Written when the list
+  // changes, and never emptied by a list that has not loaded.
+  const watched = dashboard.data ? JSON.stringify(timerVisitsOf(upcoming)) : null;
+  useEffect(() => {
+    if (watched !== null) void saveTimerVisits(JSON.parse(watched) as ReturnType<typeof timerVisitsOf>);
+  }, [watched]);
   // Only meaningful once the dashboard has answered: mid-load every count is
   // zero, which would flash the welcome screen at an established technician on
   // every cold start.
@@ -194,6 +155,34 @@ export default function HomeScreen() {
           </Text>
         </View>
 
+        {/* Upcoming, as Jobber's home has it (2026-12-21): a map with one pin, and the
+            visits under it as cards to swipe through, the map moving to each. It was a
+            list at the foot of the screen. */}
+        <View className="mt-4">
+          <SectionHeader
+            action={
+              <Pressable
+                accessibilityLabel="See today's jobs"
+                accessibilityRole="button"
+                className={`min-h-11 justify-center px-1 ${PRESS_ROW}`}
+                // Today's schedule, wherever the Jobs calendar was left.
+                onPress={() => router.navigate({ pathname: '/inspections', params: { day: 'today' } })}
+              >
+                <Text className="text-sm font-semibold text-primary">See all</Text>
+              </Pressable>
+            }
+            title="Upcoming"
+          />
+          <UpcomingVisits
+            onOpen={(inspectionId) => router.push(`/inspections/${inspectionId}`)}
+            route={dayRoute.data}
+            visits={upcoming}
+          />
+          {dashboard.isLoading && upcoming.length === 0 ? <InspectionListSkeleton rows={3} /> : null}
+          {!dashboard.isLoading && upcoming.length === 0 ? (
+            <HomeEmptyState neverAssigned={neverAssigned} />
+          ) : null}
+        </View>
         {/* The office cannot see this phone on the map (2026-12-09): nothing at all when it can, or outside office hours. */}
         <LocationNoticeCard className="mx-5 mt-3" now={now} />
         {/* What the office asked for on a job already done (2026-12-12): nothing at all when it is waiting on nothing. */}
@@ -303,32 +292,6 @@ export default function HomeScreen() {
             bugs and small adjustments first. Put `<StartDrivingButton
             route={dayRoute.data} />` back here to bring it back; the
             `/navigate` screen itself is untouched. */}
-
-        <View className="mt-6">
-          <SectionHeader
-            action={
-              <Pressable
-                accessibilityLabel="See today's jobs"
-                accessibilityRole="button"
-                className={`min-h-11 justify-center px-1 ${PRESS_ROW}`}
-                // Today's schedule, wherever the Jobs calendar was left.
-                onPress={() => router.navigate({ pathname: '/inspections', params: { day: 'today' } })}
-              >
-                <Text className="text-sm font-semibold text-primary">See all</Text>
-              </Pressable>
-            }
-            title="Upcoming"
-          />
-          {assigned.map((inspection) => (
-            <AssignedInspectionRow inspection={inspection} key={inspection.id} />
-          ))}
-          {dashboard.isLoading && assigned.length === 0 ? (
-            <InspectionListSkeleton rows={3} />
-          ) : null}
-          {!dashboard.isLoading && assigned.length === 0 ? (
-            <HomeEmptyState neverAssigned={neverAssigned} />
-          ) : null}
-        </View>
 
         {completed.length > 0 ? (
           <View className="mb-2 mt-6">

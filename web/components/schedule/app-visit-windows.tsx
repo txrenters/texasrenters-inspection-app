@@ -27,6 +27,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { useAppVisitActions } from '@/lib/app-visit-actions';
 import { BUSINESS_TIME_ZONE, businessTimeOfDay } from '@/lib/clock';
 import { formatScheduledDate } from '@/lib/format';
+import { useItSwitch } from '@/lib/it-switches';
 
 import { appVisitTitle, TechnicianPicker, VisitOnFile } from './app-visit-popup';
 import { COMING_NEXT } from './edit-visit-dialog';
@@ -342,19 +343,31 @@ function AppVisitEditForm({ row, date, person, onDone }: { row: JobberDayRow; da
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const anytime = start === null && end === null;
+  /**
+   * Schedule later (the office, 2026-12-22: "why schedule later is not
+   * working?", then "can we have toggle button on for switching on ... put it
+   * in it tools"). A visit here is always on a day, and its Unscheduled is the
+   * work nobody is on -- so, with the switch on, a tick takes the technician
+   * off as it is saved, and the day and hours stay as they were. Nothing to
+   * tick on one nobody is on: it is in Unscheduled already.
+   */
+  const laterAllowed = useItSwitch('appVisitScheduleLater');
+  const [laterTicked, setLaterTicked] = useState(false);
+  const later = laterAllowed && laterTicked && Boolean(before.technicianId);
 
   const save = async () => {
     setProblem(null);
-    const hoursChanged = start !== before.start || end !== before.end;
+    const hoursChanged = !later && (start !== before.start || end !== before.end);
     if (hoursChanged && !anytime) {
       if (!start || !end) return setProblem('Give both a start time and an end time, or tick Anytime.');
       if (end <= start) return setProblem('The end time has to be after the start time.');
     }
     const changes = {
-      ...(day && day !== date ? { scheduledAt: day } : {}),
+      ...(!later && day && day !== date ? { scheduledAt: day } : {}),
       ...(hoursChanged ? (anytime ? { anytime: true } : { startTime: start!, endTime: end! }) : {}),
     };
-    const teamChanged = (onIt?.technicianId ?? null) !== before.technicianId;
+    const nextTechnicianId = later ? null : (onIt?.technicianId ?? null);
+    const teamChanged = nextTechnicianId !== before.technicianId;
     const notesChanged = notes.trim() !== before.notes.trim();
     if (!inspectionId || (!Object.keys(changes).length && !teamChanged && !notesChanged)) return onDone();
 
@@ -364,7 +377,7 @@ function AppVisitEditForm({ row, date, person, onDone }: { row: JobberDayRow; da
       if (Object.keys(changes).length) await edit.mutateAsync({ inspectionId, ...changes });
       if (notesChanged) await instructions.mutateAsync({ inspectionId, instructions: notes.trim() });
       if (teamChanged)
-        await team.mutateAsync({ inspectionId, technicianId: onIt?.technicianId ?? null, assigned: Boolean(before.technicianId) });
+        await team.mutateAsync({ inspectionId, technicianId: nextTechnicianId, assigned: Boolean(before.technicianId) });
       onDone();
     } catch (error) {
       setProblem(error instanceof Error ? error.message : 'The change could not be saved.');
@@ -439,7 +452,7 @@ function AppVisitEditForm({ row, date, person, onDone }: { row: JobberDayRow; da
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1">
                 <Label htmlFor="app-visit-start-date">Start date</Label>
-                <DatePicker format="short" id="app-visit-start-date" onChange={(next) => next && setDay(next)} value={day} />
+                <DatePicker disabled={later} format="short" id="app-visit-start-date" onChange={(next) => next && setDay(next)} value={day} />
               </div>
               <div className="space-y-1">
                 <Label htmlFor="app-visit-end-date">End date</Label>
@@ -447,16 +460,36 @@ function AppVisitEditForm({ row, date, person, onDone }: { row: JobberDayRow; da
                 <DatePicker disabled format="short" id="app-visit-end-date" onChange={() => undefined} value={day} />
               </div>
             </div>
-            <label className="text-muted-foreground flex w-fit items-center gap-2">
-              <Checkbox checked={false} disabled />
-              Schedule later
-            </label>
-            <p className="text-muted-foreground text-xs">A visit here has to be on a day: take the technician off it to leave it waiting.</p>
+            {laterAllowed && before.technicianId ? (
+              <>
+                <label className="flex w-fit cursor-pointer items-center gap-2">
+                  <Checkbox checked={later} onCheckedChange={(ticked) => setLaterTicked(ticked === true)} />
+                  Schedule later
+                </label>
+                <p className="text-muted-foreground text-xs">
+                  {later
+                    ? `Saving takes ${person ?? 'the technician'} off this visit, and it goes to Unscheduled.`
+                    : 'Tick to take the technician off this visit and leave it in Unscheduled.'}
+                </p>
+              </>
+            ) : (
+              <>
+                <label className="text-muted-foreground flex w-fit items-center gap-2">
+                  <Checkbox checked={false} disabled />
+                  Schedule later
+                </label>
+                <p className="text-muted-foreground text-xs">
+                  {laterAllowed
+                    ? 'Nobody is on this visit: it is in Unscheduled already.'
+                    : 'A visit here has to be on a day: take the technician off it to leave it waiting.'}
+                </p>
+              </>
+            )}
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1">
                 <Label htmlFor="app-visit-start-time">Start time</Label>
                 <Input
-                  disabled={anytime}
+                  disabled={anytime || later}
                   id="app-visit-start-time"
                   onChange={(event) => setStart(event.target.value || null)}
                   type="time"
@@ -466,7 +499,7 @@ function AppVisitEditForm({ row, date, person, onDone }: { row: JobberDayRow; da
               <div className="space-y-1">
                 <Label htmlFor="app-visit-end-time">End time</Label>
                 <Input
-                  disabled={anytime}
+                  disabled={anytime || later}
                   id="app-visit-end-time"
                   onChange={(event) => setEnd(event.target.value || null)}
                   type="time"
@@ -477,6 +510,7 @@ function AppVisitEditForm({ row, date, person, onDone }: { row: JobberDayRow; da
             <label className="flex w-fit cursor-pointer items-center gap-2">
               <Checkbox
                 checked={anytime}
+                disabled={later}
                 onCheckedChange={(ticked) => {
                   setStart(ticked === true ? null : '09:00');
                   setEnd(ticked === true ? null : '10:00');

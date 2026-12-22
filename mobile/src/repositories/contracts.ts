@@ -317,6 +317,14 @@ export interface InspectionRepository {
   serviceArea(id: string, service: ReportableVisitService): Promise<string>;
   /** Nobody let the technician in, so the office books the whole visit again. */
   couldNotAccess(id: string, reason: string): Promise<Inspection>;
+  /**
+   * A press on a work order visit's clock (2026-12-21): Pause, Resume, or the
+   * place of its start or end. Answers the visit's pauses as they now stand.
+   */
+  visitClock(
+    id: string,
+    press: { kind: 'START' | 'PAUSE' | 'RESUME' | 'COMPLETE'; latitude?: number; longitude?: number; accuracyMeters?: number },
+  ): Promise<{ startedAt: string; endedAt: string | null }[]>;
   rooms(inspectionId: string): Promise<InspectionRoom[]>;
   room(roomId: string): Promise<InspectionRoom>;
   addArea(inspectionId: string, input: AddAreaInput): Promise<InspectionRoom>;

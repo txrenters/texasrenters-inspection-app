@@ -100,6 +100,8 @@ import { InvoicesController, PaymentsController } from './invoices.controller';
 import { InvoicesService } from './invoices.service';
 import { InspectionNotesController } from './inspection-notes.controller';
 import { InspectionNotesService } from './inspection-notes.service';
+import { ItSwitchesController } from './it-switches.controller';
+import { ItSwitchesService } from './it-switches.service';
 import { RescheduleRequestsController } from './reschedule-requests.controller';
 import { RescheduleRequestsService } from './reschedule-requests.service';
 import { RescheduleSweepScheduler } from './reschedule-sweep.scheduler';
@@ -138,6 +140,7 @@ import { TechnicianSkillsService } from './technician-skills.service';
     ReportsController,
     RescheduleRequestsController,
     InspectionNotesController,
+    ItSwitchesController,
     InvoicesController,
     InvoiceEditsController,
     InvoiceDeliveryController,
@@ -176,6 +179,7 @@ import { TechnicianSkillsService } from './technician-skills.service';
   providers: [
     AdminService,
     InspectionNotesService,
+    ItSwitchesService,
     PropertyGeocodingService,
     TechnicianTimelineService,
     PropertyGeocodeScheduler,
