@@ -518,8 +518,14 @@ describe('the popup of a visit only this app has', () => {
     it('attaches one of the office’s own checklists from Add Checklist, by its id', async () => {
       const window_ = await edit();
       const add = within(window_).getByRole('button', { name: /Add Checklist/ });
-      fireEvent.pointerDown(add, { button: 0, pointerId: 1, pointerType: 'mouse' });
-      fireEvent.click(await screen.findByRole('menuitem', { name: 'HVAC Inspection' }));
+      fireEvent.click(add);
+      // Jobber's list, inside the window: a search box over the names, and no menu drawn over the page.
+      const list = within(window_).getByRole('list', { name: 'Checklists to add' });
+      fireEvent.change(within(window_).getByLabelText('Search checklists'), { target: { value: 'zzz' } });
+      expect(within(list).getByText('No checklist by that name')).toBeInTheDocument();
+      fireEvent.change(within(window_).getByLabelText('Search checklists'), { target: { value: 'hvac' } });
+      fireEvent.click(within(list).getByRole('button', { name: 'HVAC Inspection' }));
+      expect(within(window_).queryByLabelText('Search checklists')).not.toBeInTheDocument();
       expect(within(within(window_).getByRole('list', { name: 'Checklists on this visit' })).getByText('HVAC Inspection')).toBeInTheDocument();
       fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
 
