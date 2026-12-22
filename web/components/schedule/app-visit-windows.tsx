@@ -277,7 +277,7 @@ function AppVisitDetailsDialog({
               {row.inspectionId ? <VisitNotes inspectionId={row.inspectionId} /> : <p className="text-muted-foreground">No notes</p>}
             </TabsContent>
             <TabsContent className="pt-3" value="checklists">
-              <VisitChecklistsRead extras={extras.data} />
+              <VisitChecklistsRead extras={extras.data} inspectionId={row.inspectionId} />
             </TabsContent>
           </Tabs>
         </div>

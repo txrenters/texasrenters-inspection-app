@@ -160,3 +160,4 @@ export * from './visit-extras.js';
 export * from './checklists.js';
 export * from './it-switches.js';
 export * from './route-order.js';
+export * from './checklist-answers.js';

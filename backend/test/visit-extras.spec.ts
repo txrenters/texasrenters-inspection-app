@@ -56,7 +56,13 @@ function harness({ visit = { id: VISIT, jobberVisitId: null as string | null } a
     findMany: jest.fn(async ({ where }: { where: { id?: { in: string[] } } }) => within(where)),
   };
   const auditLog = { create: jest.fn().mockResolvedValue({}) };
-  const tx = { inspection, visitExtras, checklist, auditLog };
+  // What has been filled in on the visit: one answer on HVAC that stands, one against a line that is not there.
+  const visitChecklistAnswers = {
+    findMany: jest.fn(async () => [
+      { checklistId: HVAC, answers: [{ index: 0, label: 'Filter size', value: '16x25x1' }, { index: 7, label: 'Gone', value: 'x' }] },
+    ]),
+  };
+  const tx = { inspection, visitExtras, checklist, visitChecklistAnswers, auditLog };
   const prisma = { ...tx, $transaction: jest.fn(async (work: (db: typeof tx) => Promise<void>) => work(tx)) };
   return { service: new VisitExtrasService(prisma as never), inspection, visitExtras, checklist, auditLog };
 }
@@ -80,7 +86,7 @@ describe('a visit’s checklists and line items', () => {
     const lineItems = [line(), line({ name: 'Example Labor', description: 'Hourly labor charge', quantity: 1.5, unitPriceCents: 6000 })];
     const to = { checklistIds: [MAINTENANCE], lineItems };
     await expect(service.save(user, VISIT, to)).resolves.toEqual({
-      checklists: [{ id: MAINTENANCE, name: 'Maintenance', questions: 2 }],
+      checklists: [{ id: MAINTENANCE, name: 'Maintenance', questions: 2, answered: 0 }],
       lineItems,
     });
     // Only the organization's own checklists are counted as known.
@@ -146,7 +152,8 @@ describe('a visit’s checklists and line items', () => {
       row: { checklists: [HVAC, '30000000-0000-4000-8000-000000000099'], lineItems: [line(), { name: 'Broken', quantity: 'two' }] },
     });
     await expect(service.read(user, VISIT)).resolves.toEqual({
-      checklists: [{ id: HVAC, name: 'HVAC Inspection', questions: 1 }],
+      // One of its answers still stands; the other was for a line the checklist no longer has.
+      checklists: [{ id: HVAC, name: 'HVAC Inspection', questions: 1, answered: 1 }],
       lineItems: [line()],
     });
   });
