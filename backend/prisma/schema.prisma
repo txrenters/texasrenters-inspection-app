@@ -495,6 +495,8 @@ model Organization {
   visitClockEvents VisitClockEvent[]
   visitExtras VisitExtras[]
   checklists Checklist[]
+  visitRouteOrders VisitRouteOrder[]
+  visitChecklistAnswers VisitChecklistAnswers[]
   jobberOutboundTasks  JobberOutboundTask[]
   workOrderImports     WorkOrderImport[]
   workOrderTriages     WorkOrderTriage[]
@@ -1467,6 +1469,7 @@ model Inspection {
   workOrderDoneReading       WorkOrderDoneReading?
   visitClockEvents           VisitClockEvent[]
   visitExtras                VisitExtras?
+  visitChecklistAnswers      VisitChecklistAnswers[]
   /// The Jobber visit this inspection was created from, and the job it belongs
   /// to. Null for anything booked here.
   jobberVisitId              String?
@@ -7683,6 +7686,7 @@ model Checklist {
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  answers        VisitChecklistAnswers[]
 
   @@index([organizationId])
 }
@@ -7696,4 +7700,39 @@ model ItSwitches {
   updatedAt      DateTime @updatedAt
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+}
+
+/// The order a technician's Anytime visits are driven in on a day, as "Optimize route" found it (2026-12-22).
+/// `stopsKey` names the stops it was worked out for: the same stops asked again read this row. Straight-line
+/// distance, worked out here; no map provider. See `route-order.service.ts`.
+model VisitRouteOrder {
+  organizationId String       @db.Uuid
+  technicianId   String       @db.Uuid
+  date           DateTime     @db.Date
+  inspectionIds  String[]     @default([])
+  stopsKey       String
+  placed         Int          @default(0)
+  meters         Int          @default(0)
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@id([organizationId, technicianId, date])
+  @@index([organizationId, date])
+}
+
+/// A checklist filled in on a visit (2026-12-22): one row a checklist a visit, the answers as the window
+/// wrote them (`ChecklistAnswer[]`) and who saved it last. See `checklist-answers.service.ts`.
+model VisitChecklistAnswers {
+  inspectionId   String       @db.Uuid
+  checklistId    String       @db.Uuid
+  organizationId String       @db.Uuid
+  answers        Json         @default("[]")
+  savedById      String?      @db.Uuid
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  inspection     Inspection   @relation(fields: [inspectionId], references: [id], onDelete: Cascade)
+  checklist      Checklist    @relation(fields: [checklistId], references: [id], onDelete: Cascade)
+
+  @@id([inspectionId, checklistId])
+  @@index([organizationId])
 }

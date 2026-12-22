@@ -67,6 +67,7 @@ import { AddClientDialog, NewClientFlow, pickedAddressLine, type PickedAddress }
 import { cn } from '@/lib/utils';
 
 import { COMING_NEXT } from './edit-visit-dialog';
+import { minutesOfForm, ShowAvailability } from './show-availability';
 import { POPUP_EDGE_PX, keptOnScreen, popupSide } from './popup-placement';
 import { PersonDisc } from './person-disc';
 
@@ -706,9 +707,15 @@ function JobForm({
         onStartTime={setStartTime}
         startTime={startTime}
       />
-      <p className="text-muted-foreground text-xs">
-        Show availability <span className="italic">({COMING_NEXT})</span>
-      </p>
+      <ShowAvailability
+        day={day}
+        minutes={minutesOfForm(startTime, hours)}
+        onPick={(start, who) => {
+          setStartTime(start);
+          setTechnician(who);
+        }}
+        people={technician ? [technician] : []}
+      />
       <label className="flex w-fit cursor-pointer items-center gap-2">
         <Checkbox
           checked={toJobber}
@@ -1086,9 +1093,15 @@ function RequestForm({ date, person, onDone }: { date: string; person: Person | 
         onStartTime={setStartTime}
         startTime={startTime}
       />
-      <p className="text-muted-foreground text-xs">
-        Show availability <span className="italic">({COMING_NEXT})</span>
-      </p>
+      <ShowAvailability
+        day={day}
+        minutes={minutesOfForm(startTime, hours)}
+        onPick={(start, who) => {
+          setStartTime(start);
+          setTechnician(who);
+        }}
+        people={technician ? [technician] : []}
+      />
       {pressed && blocker ? (
         <p className="text-destructive text-xs" role="alert">
           {blocker}
@@ -1536,9 +1549,16 @@ function ItemForm({
           </p>
         </>
       ) : null}
-      <p className="text-muted-foreground text-xs">
-        Show availability <span className="italic">({COMING_NEXT})</span>
-      </p>
+      <ShowAvailability
+        day={day}
+        minutes={minutesOfForm(startTime, hours)}
+        onPick={(start, who) => {
+          setStartTime(start);
+          // An event is everybody's and names nobody; a task goes to whoever was free.
+          if (task && !team.some((member) => member.id === who.id)) setTeam([...team, who]);
+        }}
+        people={team}
+      />
       {problem ? (
         <p className="text-destructive text-xs" role="alert">
           {problem}

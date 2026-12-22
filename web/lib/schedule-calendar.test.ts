@@ -70,6 +70,9 @@ describe('the calendar’s days', () => {
   it('steps a day, a week or a month, keeping the day of the month where it can', () => {
     expect(stepAnchor('day', '2026-11-04', 1)).toBe('2026-11-05');
     expect(stepAnchor('week', '2026-11-04', -1)).toBe('2026-10-28');
+    // Jobber's List (2026-12-22) reads a week and steps a week, as the Week view does.
+    expect(daysToRead('list', '2026-11-04')).toEqual(daysToRead('week', '2026-11-04'));
+    expect(stepAnchor('list', '2026-11-04', 1)).toBe('2026-11-11');
     expect(stepAnchor('month', '2026-10-31', 1)).toBe('2026-11-30');
     expect(stepAnchor('month', '2026-01-15', -1)).toBe('2025-12-15');
   });
@@ -216,6 +219,21 @@ describe('the Day view’s columns', () => {
     const kevin = visit('kevin', '3301 Omega B - Zone 1 - General Maintenance - WO#44805', 5, 'kevin granados');
     const person = (entry: JobberDayRow) => entry.jobber?.technician ?? '';
     expect(ids(sortVisits([lavaca, kevin, wilkins], visitName, person))).toEqual(['wilkins', 'lavaca', 'kevin']);
+  });
+
+  // "Optimize route" (2026-12-22): the order it saved is the order the day is read in.
+  it('reads Anytime visits in the route order saved for them, before any that has none, and a timed one still by its hour', () => {
+    const saved = (id: string, order: number | null) =>
+      row({ inspectionId: id, property: id, here: { startAt: null, technician: 'Ada Lane', order } });
+    const timed = row({ inspectionId: 'timed', here: { startAt: '2026-11-24T14:00:00.000Z', technician: 'Ada Lane', order: null } });
+    const ids = (rows: JobberDayRow[]) => rows.map((entry) => entry.inspectionId);
+    expect(ids(sortVisits([saved('c', 2), saved('zz-unordered', null), timed, saved('a', 0), saved('b', 1)], visitName))).toEqual([
+      'timed',
+      'a',
+      'b',
+      'c',
+      'zz-unordered',
+    ]);
   });
 });
 

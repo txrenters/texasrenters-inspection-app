@@ -36,11 +36,13 @@ export const visitExtrasInputSchema = z.object({
 });
 export type VisitExtrasInput = z.infer<typeof visitExtrasInputSchema>;
 
-/** A checklist on a visit: which, its name now, and how many questions it asks. */
+/** A checklist on a visit: which, its name now, how many questions it asks, and how many are answered. */
 export interface VisitChecklist {
   id: string;
   name: string;
   questions: number;
+  /** Answers saved on this visit that still stand against the checklist as it is. Absent from a server that keeps none. */
+  answered?: number;
 }
 
 export interface VisitExtras {

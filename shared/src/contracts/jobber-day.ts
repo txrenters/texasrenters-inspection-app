@@ -210,6 +210,11 @@ export interface JobberDayHereExtras {
   title?: string | null;
   /** The property's whole address, as the popup's Location. */
   address?: string | null;
+  /**
+   * Its place among its technician's Anytime visits that day, as "Optimize route" saved it (2026-12-22):
+   * 0 first. Null when no order was saved, or it is not in the one that was.
+   */
+  order?: number | null;
   /** ISO instant its hours end, with `startAt`: what Edit visit opens with. Null for Anytime. */
   endAt?: string | null;
 }

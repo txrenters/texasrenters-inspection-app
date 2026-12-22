@@ -60,6 +60,8 @@ export interface DayInspection {
   instructions?: string | null;
   /** The title the office gave the visit, when it gave one. */
   title?: string | null;
+  /** Its place in its technician's saved route order that day; null with none. */
+  order?: number | null;
   address?: string | null;
 }
 
@@ -358,6 +360,7 @@ export function compareJobberDay(input: DayInput): JobberDayComparison {
         details: inspection.details ?? null,
         instructions: inspection.instructions ?? null,
         title: inspection.title ?? null,
+        order: inspection.order ?? null,
         address: inspection.address ?? null,
         endAt: inspection.scheduledEndAt?.toISOString() ?? null,
       },

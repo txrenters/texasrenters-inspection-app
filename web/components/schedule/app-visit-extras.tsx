@@ -15,6 +15,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ClipboardListIcon, PlusIcon, Trash2Icon } from 'lucide-react';
 import Link from 'next/link';
+import { useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -22,6 +23,8 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { api } from '@/lib/api';
 import { useChecklists } from '@/lib/checklists';
+
+import { ChecklistFillDialog } from './checklist-fill-dialog';
 
 /**
  * The checklists and line items of a visit only this app has (the office,
@@ -332,21 +335,31 @@ export function VisitLineItemsRead({ extras }: { extras: VisitExtras | undefined
   );
 }
 
-/** Visit details' Checklists tab, read only. */
-export function VisitChecklistsRead({ extras }: { extras: VisitExtras | undefined }) {
+/**
+ * Visit details' Checklists tab: each checklist on the visit with how much of it is answered, and the
+ * window that fills it in (2026-12-22). `inspectionId`: the visit; without one there is nothing to fill in.
+ */
+export function VisitChecklistsRead({ extras, inspectionId }: { extras: VisitExtras | undefined; inspectionId?: string | null }) {
   const on = (extras ?? NO_VISIT_EXTRAS).checklists;
+  const [filling, setFilling] = useState<{ id: string; name: string } | null>(null);
   if (!on.length) return <p className="text-muted-foreground">No checklists to fill in</p>;
   return (
     <ul aria-label="Checklists on this visit" className="space-y-1.5">
       {on.map((checklist) => (
         <li className="flex items-center gap-2" key={checklist.id}>
           <ClipboardListIcon className="text-muted-foreground size-4 shrink-0" />
-          <span>{checklist.name}</span>
-          <span className="text-muted-foreground text-xs">
-            {checklist.questions} {checklist.questions === 1 ? 'question' : 'questions'}
+          <span className="min-w-0 flex-1 truncate">{checklist.name}</span>
+          <span className="text-muted-foreground shrink-0 text-xs">
+            {checklist.answered ?? 0} of {checklist.questions} answered
           </span>
+          {inspectionId ? (
+            <Button onClick={() => setFilling({ id: checklist.id, name: checklist.name })} size="sm" type="button" variant="outline">
+              {checklist.answered ? 'Open' : 'Fill in'}
+            </Button>
+          ) : null}
         </li>
       ))}
+      {inspectionId ? <ChecklistFillDialog checklist={filling} inspectionId={inspectionId} onClose={() => setFilling(null)} /> : null}
     </ul>
   );
 }

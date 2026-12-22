@@ -49,12 +49,16 @@ interface Pick {
 export function FindATimeDialog({
   row,
   date,
+  startOn,
   open,
   onOpenChange,
   onCloseAutoFocus,
 }: {
   row: JobberDayRow;
+  /** The day the visit is on now. */
   date: string;
+  /** The day the window opens on, when not the visit's own: today, for one waiting since a day gone by. */
+  startOn?: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onCloseAutoFocus?: (event: Event) => void;
@@ -70,20 +74,20 @@ export function FindATimeDialog({
           <p className="text-muted-foreground mt-0.5 text-sm">{appVisitTitle(row)}</p>
         </div>
         {/* Mounted as it opens, so it starts from the visit and not from what was picked last. */}
-        {open ? <FindATime date={date} onDone={() => onOpenChange(false)} row={row} /> : null}
+        {open ? <FindATime date={date} onDone={() => onOpenChange(false)} row={row} startOn={startOn ?? date} /> : null}
       </DialogContent>
     </Dialog>
   );
 }
 
-function FindATime({ row, date, onDone }: { row: JobberDayRow; date: string; onDone: () => void }) {
+function FindATime({ row, date, startOn, onDone }: { row: JobberDayRow; date: string; startOn: string; onDone: () => void }) {
   const { edit, team } = useAppVisitActions();
   const inspectionId = row.inspectionId ?? '';
   // The length it has now, when it has hours; an hour otherwise.
   const has =
     row.here?.startAt && row.here.endAt ? texasMinute(row.here.endAt) - texasMinute(row.here.startAt) : null;
   const [minutes, setMinutes] = useState<number>(has && (DURATIONS as readonly number[]).includes(has) ? has : 60);
-  const [day, setDay] = useState(date);
+  const [day, setDay] = useState(startOn);
   const [picked, setPicked] = useState<Pick | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);

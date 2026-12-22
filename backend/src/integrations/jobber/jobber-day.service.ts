@@ -192,6 +192,16 @@ export class JobberDayService {
     ]);
     const items = [...jobberTasks, ...made];
 
+    // The order "Optimize route" saved for anybody that day (2026-12-22): one small read of this app's own
+    // rows, usually none. A visit's place is its place in the order of whoever it is with now.
+    const routeOrders = await this.prisma.visitRouteOrder.findMany({
+      where: { organizationId, date: new Date(`${date}T00:00:00.000Z`) },
+      select: { technicianId: true, inspectionIds: true },
+    });
+    const placeOf = new Map(
+      routeOrders.flatMap((order) => order.inspectionIds.map((id, index) => [`${order.technicianId}|${id}`, index] as const)),
+    );
+
     const comparison = compareJobberDay({
       date,
       inspections: inspections.map((row) => ({
@@ -212,6 +222,7 @@ export class JobberDayService {
             : row.internalNotes?.trim() || null,
         instructions: row.jobberVisitDetails?.trim() || null,
         title: row.jobberVisitTitle?.trim() || null,
+        order: placeOf.get(`${row.assignments[0]?.technician?.id ?? ''}|${row.id}`) ?? null,
         address: wholeAddress(row.propertywareBuilding),
         technician: row.assignments[0]?.technician ?? null,
         waitingKinds: row.jobberOutboundTasks.filter((task) => WAITING.has(task.status)).map((task) => task.kind),

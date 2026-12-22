@@ -23,6 +23,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { SegmentedControl } from '@/components/ui/segmented';
 import { Skeleton } from '@/components/ui/skeleton';
 import { usePermissions } from '@/lib/auth';
+import { routeOrderWords, useRouteOrder } from '@/lib/route-order';
 import { businessToday } from '@/lib/clock';
 import { fromDateValue, toDateValue } from '@/lib/date-range';
 import { formatDay } from '@/lib/format';
@@ -71,6 +72,7 @@ import { cn } from '@/lib/utils';
 import { AiSuggestionsButton, AiSuggestionsCard } from './ai-suggestions-card';
 import { CalendarVisit, PersonDisc, personOf } from './calendar-visit';
 import { NewWorkGround, NewWorkHost } from './new-work-popover';
+import { ListView } from './schedule-list-view';
 import { ScheduleMap } from './schedule-map';
 import { UnassignedButton, UnassignedPanel } from './unassigned-panel';
 import { useWaitingDrag, WaitingDragProvider, waitingGround } from './waiting-drag';
@@ -277,7 +279,35 @@ export function ScheduleCalendar({
    * What a right click on a day offers (2026-11-20): a new job on it -- for
    * the technician whose column it is, on the Day view -- and the day itself.
    */
+  // "Optimize route" (2026-12-22): a person's Anytime visits of the day in the shortest order, by straight
+  // line, worked out and saved by this app's own server. No map provider is asked.
+  const routeOrder = useRouteOrder();
+  const canOrderRoutes = has('inspections:assign');
   const dayMenu: DayMenuActions = {
+    onOptimizeRoute: canOrderRoutes
+      ? (date, technician) =>
+          routeOrder.optimize.mutate(
+            { technicianId: technician.id, date },
+            {
+              onSuccess: (result) => {
+                const words = routeOrderWords(result, technician.name);
+                toast.success(words.title, { description: words.description });
+              },
+              onError: (error) => toast.error('The route could not be put in order', { description: error.message }),
+            },
+          )
+      : undefined,
+    onClearRoute: canOrderRoutes
+      ? (date, technician) =>
+          routeOrder.clear.mutate(
+            { technicianId: technician.id, date },
+            {
+              onSuccess: ({ cleared }) =>
+                toast.success(cleared ? `${technician.name}’s route order was taken off` : `${technician.name} had no route order that day`),
+              onError: (error) => toast.error('The route order could not be taken off', { description: error.message }),
+            },
+          )
+      : undefined,
     canCreate,
     onNewJob: (date, technicianId, more) =>
       openNewJob({ ...more, date, technicianId: technicianId ?? undefined, from: 'from the Schedule' }),
@@ -432,6 +462,8 @@ export function ScheduleCalendar({
               rows={shownOn(anchor)}
               today={today}
             />
+          ) : view === 'list' ? (
+            <ListView days={days} nameOf={nameOf} onOpenDayView={openDayView} shownOn={shownOn} today={today} />
           ) : view === 'week' ? (
             <WeekView
               dayMenu={dayMenu}
@@ -578,6 +610,12 @@ interface DayMenuActions {
   onOpenDayView?: (date: string) => void;
   /** Absent for an account that may not see the map. */
   onShowOnMap?: (date: string) => void;
+  /**
+   * "Optimize route" and taking its order off, for a technician's column on the Day view (2026-12-22).
+   * Absent for an account that may not give work to a person.
+   */
+  onOptimizeRoute?: (date: string, technician: { id: string; name: string }) => void;
+  onClearRoute?: (date: string, technician: { id: string; name: string }) => void;
 }
 
 /**
@@ -598,8 +636,11 @@ function DayMenu({
   technician?: { id: string | null; name: string };
   children: ReactElement;
 }) {
-  const { canCreate, onNewJob, onOpenDayView, onShowOnMap } = actions;
-  if (!canCreate && !onOpenDayView && !onShowOnMap) return children;
+  const { canCreate, onNewJob, onOpenDayView, onShowOnMap, onOptimizeRoute, onClearRoute } = actions;
+  // Whose day it is, when it is somebody's: only a person's day has a route.
+  const person = technician?.id ? { id: technician.id, name: technician.name } : null;
+  const route = person && onOptimizeRoute && onClearRoute ? { optimize: onOptimizeRoute, clear: onClearRoute, person } : null;
+  if (!canCreate && !onOpenDayView && !onShowOnMap && !route) return children;
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
@@ -611,7 +652,14 @@ function DayMenu({
             {technician?.id ? `New job for ${technician.name}` : 'New job on this day'}
           </ContextMenuItem>
         ) : null}
-        {canCreate && (onOpenDayView || onShowOnMap) ? <ContextMenuSeparator /> : null}
+        {route ? (
+          <>
+            {canCreate ? <ContextMenuSeparator /> : null}
+            <ContextMenuItem onSelect={() => route.optimize(date, route.person)}>Optimize route for {route.person.name}</ContextMenuItem>
+            <ContextMenuItem onSelect={() => route.clear(date, route.person)}>Clear the route order</ContextMenuItem>
+          </>
+        ) : null}
+        {(canCreate || route) && (onOpenDayView || onShowOnMap) ? <ContextMenuSeparator /> : null}
         {onOpenDayView ? <ContextMenuItem onSelect={() => onOpenDayView(date)}>Open the day</ContextMenuItem> : null}
         {onShowOnMap ? (
           <ContextMenuItem onSelect={() => onShowOnMap(date)}>Show the day on the map</ContextMenuItem>

@@ -4,6 +4,7 @@ import {
   NO_VISIT_EXTRAS,
   checklistItemSchema,
   checklistQuestionCount,
+  standingAnswers,
   visitExtrasInputSchema,
   visitLineItemSchema,
   type VisitExtras,
@@ -13,8 +14,9 @@ import {
 import { auditActor, type AuthenticatedUser } from '../common/auth';
 import { ApplicationError } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
+import { storedAnswers } from './checklist-answers.service';
 
-type Db = Pick<Prisma.TransactionClient, 'inspection' | 'visitExtras' | 'checklist'>;
+type Db = Pick<Prisma.TransactionClient, 'inspection' | 'visitExtras' | 'checklist' | 'visitChecklistAnswers'>;
 
 /**
  * The checklists and line items of a visit only this app has (the office,
@@ -85,13 +87,18 @@ export class VisitExtrasService {
   }
 
   /** What is stored, in the order it was attached, each checklist by the name it has now. */
-  private async stored(db: Pick<Db, 'visitExtras' | 'checklist'>, organizationId: string, inspectionId: string): Promise<VisitExtras> {
+  private async stored(db: Pick<Db, 'visitExtras' | 'checklist' | 'visitChecklistAnswers'>, organizationId: string, inspectionId: string): Promise<VisitExtras> {
     const row = await db.visitExtras.findFirst({ where: { inspectionId, organizationId }, select: { checklists: true, lineItems: true } });
     if (!row) return NO_VISIT_EXTRAS;
     const found = row.checklists.length
       ? await db.checklist.findMany({ where: { organizationId, id: { in: row.checklists } }, select: { id: true, name: true, items: true } })
       : [];
     const byId = new Map(found.map((checklist) => [checklist.id, checklist] as const));
+    // What has been answered on this visit (2026-12-22), counted against each checklist as it is now.
+    const filled = row.checklists.length
+      ? await db.visitChecklistAnswers.findMany({ where: { inspectionId, organizationId }, select: { checklistId: true, answers: true } })
+      : [];
+    const answersOf = new Map(filled.map((one) => [one.checklistId, storedAnswers(one.answers)] as const));
     return {
       checklists: row.checklists.flatMap((id) => {
         const checklist = byId.get(id);
@@ -100,7 +107,14 @@ export class VisitExtrasService {
           const parsed = checklistItemSchema.safeParse(item);
           return parsed.success ? [parsed.data] : [];
         });
-        return [{ id, name: checklist.name, questions: checklistQuestionCount(items) }];
+        return [
+          {
+            id,
+            name: checklist.name,
+            questions: checklistQuestionCount(items),
+            answered: standingAnswers(items, answersOf.get(id) ?? []).length,
+          },
+        ];
       }),
       lineItems: storedLines(row.lineItems),
     };
