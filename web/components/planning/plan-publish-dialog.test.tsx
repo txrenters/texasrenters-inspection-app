@@ -1,3 +1,4 @@
+import type { PlanPublishCheck } from '@texasrenters/shared';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -9,7 +10,7 @@ import type { PlanStartInput, PlanStartPreview } from '@/lib/planning-queries';
  * to the date". The days go out as they were reviewed; only their dates change.
  */
 
-const hooks = vi.hoisted(() => ({ usePlanStartPreview: vi.fn() }));
+const hooks = vi.hoisted(() => ({ usePlanStartPreview: vi.fn(), usePlanPublishCheck: vi.fn() }));
 vi.mock('@/lib/planning-queries', () => hooks);
 
 const { PlanPublishDialog } = await import('./plan-publish-dialog');
@@ -36,6 +37,20 @@ const PREVIEW: PlanStartPreview = {
   withoutTechnician: { visits: 0, moved: 0 },
 };
 
+/** A plan that still matches the package. */
+const CHECK: PlanPublishCheck = {
+  planId: 'plan-1',
+  builtAt: '2026-10-05T14:00:00.000Z',
+  bookable: 397,
+  joined: 0,
+  left: { properties: 0, stopIds: [] },
+  previousLease: 0,
+};
+
+/** The draft's visits, as the page holds them. */
+const visits = (count: number, inspectionType: 'HVAC' | 'OCCUPIED' = 'OCCUPIED') =>
+  Array.from({ length: count }, (_, index) => ({ id: `${inspectionType}-${index}`, inspectionType }));
+
 interface Answer {
   data?: PlanStartPreview;
   isLoading?: boolean;
@@ -48,7 +63,15 @@ interface Answer {
 function open(
   answer: (asked: Partial<PlanStartInput>) => Answer,
   props: Partial<Parameters<typeof PlanPublishDialog>[0]> = {},
+  check: { data?: PlanPublishCheck; isFetching?: boolean; error?: Error | null; refetch?: () => void } = {},
 ) {
+  hooks.usePlanPublishCheck.mockReturnValue({
+    data: CHECK,
+    isFetching: false,
+    error: null,
+    refetch: vi.fn(),
+    ...check,
+  });
   hooks.usePlanStartPreview.mockImplementation(
     (_planId: string, asked: Partial<PlanStartInput>) => ({
       isLoading: false,
@@ -60,20 +83,22 @@ function open(
   );
   const onPublish = vi.fn();
   const onMove = vi.fn();
+  const onRebuild = vi.fn();
   render(
     <PlanPublishDialog
       label="Q1 2027"
       onMove={onMove}
       onOpenChange={() => {}}
       onPublish={onPublish}
+      onRebuild={onRebuild}
       open
       planId="plan-1"
-      planned={{ total: 397, hvac: 0, occupied: 397 }}
-      unplaced={0}
+      planned={visits(397)}
+      unplaced={[]}
       {...props}
     />,
   );
-  return { onPublish, onMove };
+  return { onPublish, onMove, onRebuild };
 }
 
 // Its spinner is read out before its words while it is at work.
@@ -312,8 +337,8 @@ describe('what the office should know before it publishes', () => {
         },
       }),
       {
-        planned: { total: 0, hvac: 0, occupied: 0 },
-        unplaced: 12,
+        planned: [],
+        unplaced: visits(12),
       },
     );
 
@@ -322,6 +347,102 @@ describe('what the office should know before it publishes', () => {
       screen.getByRole('button', { name: /Publish 0 inspections and 12 unscheduled/ }),
     );
     expect(onPublish).toHaveBeenCalledWith(null);
+  });
+});
+
+/**
+ * The office (2026-12-23): 406 properties in the Group maker, 397 on this
+ * button. The draft was built in October and the package had changed since, and
+ * nothing here said so.
+ */
+describe('a plan the package has changed under', () => {
+  const planned = [...visits(385), ...visits(12, 'HVAC')];
+  const changed: PlanPublishCheck = {
+    ...CHECK,
+    bookable: 385,
+    joined: 23,
+    left: { properties: 10, stopIds: visits(12, 'HVAC').map((visit) => visit.id) },
+    previousLease: 6,
+  };
+  const warning = () => screen.getByRole('alert').textContent;
+
+  it('says who joined and who left since it was built, and what happens to their visits', () => {
+    open(() => ({ data: PREVIEW }), { planned }, { data: changed });
+
+    expect(warning()).toMatch(/The benefit package has changed since this plan was built on Oct 5/);
+    expect(warning()).toMatch(/23 properties joined and have no visit in it/);
+    expect(warning()).toMatch(/10 properties left\. Their 12 visits will not be booked/);
+    expect(warning()).toMatch(/6 visits are for a lease that has ended: they may be refused, or booked with its details/);
+    // A rebuild keeps what somebody changed, so it is not promised to settle everything.
+    expect(warning()).toMatch(/Visits changed by hand stay as they are/);
+  });
+
+  it('counts only the visits it would book', () => {
+    const { onPublish } = open(() => ({ data: PREVIEW }), { planned }, { data: changed });
+
+    expect(screen.getByText(/This creates 385 inspections — 0 HVAC and 385 occupied/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Publish 385 inspections$/ }));
+    expect(onPublish).toHaveBeenCalled();
+  });
+
+  it('leaves the ones with no day out of what goes to Jobber too', () => {
+    open(
+      () => ({ data: PREVIEW }),
+      { planned: visits(3), unplaced: visits(2, 'HVAC') },
+      { data: { ...CHECK, bookable: 4, left: { properties: 1, stopIds: ['HVAC-0'] } } },
+    );
+
+    expect(screen.getByRole('button', { name: /Publish 3 inspections and 1 unscheduled$/ })).toBeTruthy();
+    expect(warning()).toMatch(/1 property left\. Its visit will not be booked/);
+  });
+
+  it('goes to a rebuild from there', () => {
+    const { onRebuild, onPublish } = open(() => ({ data: PREVIEW }), { planned }, { data: changed });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Rebuild' }));
+
+    expect(onRebuild).toHaveBeenCalled();
+    expect(onPublish).not.toHaveBeenCalled();
+  });
+
+  it('says nothing of a plan that still matches', () => {
+    open(() => ({ data: PREVIEW }));
+
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Rebuild' })).toBeNull();
+  });
+
+  /** Every visit's property left -- or the tenant report came in empty: publishing would close the draft with nothing booked. */
+  it('does not publish a plan with nothing left to book', () => {
+    open(
+      () => ({ data: PREVIEW }),
+      { planned: visits(2) },
+      { data: { ...CHECK, bookable: 0, left: { properties: 2, stopIds: ['OCCUPIED-0', 'OCCUPIED-1'] } } },
+    );
+
+    expect((screen.getByRole('button', { name: /Publish 0 inspections/ }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('holds the publish until it has been checked', () => {
+    open(() => ({ data: PREVIEW }), {}, { data: undefined, isFetching: true });
+    expect(publish().disabled).toBe(true);
+  });
+
+  /** Opened again with the server gone: the answer it still holds is the last one, not today's. */
+  it('does not publish on an old answer it could not renew', () => {
+    open(() => ({ data: PREVIEW }), {}, { data: CHECK, error: new Error('The server did not answer.') });
+
+    expect(publish().disabled).toBe(true);
+  });
+
+  it('says why it could not be checked, and asks again', () => {
+    const refetch = vi.fn();
+    open(() => ({ data: PREVIEW }), {}, { data: undefined, error: new Error('The server did not answer.'), refetch });
+
+    expect(warning()).toContain('The server did not answer.');
+    expect(publish().disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(refetch).toHaveBeenCalled();
   });
 });
 

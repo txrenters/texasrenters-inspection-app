@@ -1,8 +1,10 @@
 'use client';
 
+import type { PlanPublishCheck } from '@texasrenters/shared';
+import { RefreshCwIcon, TriangleAlertIcon } from 'lucide-react';
 import { useState } from 'react';
 
-import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { DatePicker } from '@/components/ui/date-picker';
@@ -16,16 +18,19 @@ import {
 } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Spinner } from '@/components/ui/spinner';
+import { businessToday } from '@/lib/clock';
 import { formatShortDay } from '@/lib/planning';
 import {
+  usePlanPublishCheck,
   usePlanStartPreview,
+  type PlanInspectionType,
   type PlanStartInput,
   type PlanStartPreview,
 } from '@/lib/planning-queries';
 
 /** "1 day", "45 days". */
-const counted = (count: number, one: string) =>
-  `${count.toLocaleString()} ${one}${count === 1 ? '' : 's'}`;
+const counted = (count: number, one: string, many = `${one}s`) =>
+  `${count.toLocaleString()} ${count === 1 ? one : many}`;
 
 /** "Dec 22 – Mar 11", or the one day. */
 const span = (first: string, last: string) =>
@@ -42,6 +47,11 @@ const span = (first: string, last: string) =>
  * and only its date moves; what that does is read back as each date is tried.
  * A start too late for every day to fit is held, with the latest that does (the
  * office's choice, 2026-12-19), rather than leaving visits without a day.
+ *
+ * And first, whether the plan still matches the package (2026-12-23: the Group
+ * maker had 406 properties and this button said 397). A plan keeps the visits
+ * it was built with; who joined and left since is said here, with the rebuild
+ * that brings it up to date, and only the visits still to be made are counted.
  */
 export function PlanPublishDialog({
   open,
@@ -54,6 +64,7 @@ export function PlanPublishDialog({
   pending = false,
   onPublish,
   onMove,
+  onRebuild,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -61,9 +72,9 @@ export function PlanPublishDialog({
   /** "Q1 2027". */
   label: string;
   /** The visits that become inspections. */
-  planned: { total: number; hvac: number; occupied: number };
+  planned: readonly { id: string; inspectionType: PlanInspectionType }[];
   /** Visits with no day, which go to Jobber without one. */
-  unplaced: number;
+  unplaced: readonly { id: string }[];
   /** The plan's own answer. */
   useMondays?: boolean;
   pending?: boolean;
@@ -71,11 +82,20 @@ export function PlanPublishDialog({
   onPublish: (start: PlanStartInput | null) => void;
   /** Move the days and publish nothing. */
   onMove: (start: PlanStartInput) => void;
+  /** Go and build the plan again instead. */
+  onRebuild: () => void;
 }) {
   // Left out until the office chooses, so the server answers with the plan's own.
   const [startsOn, setStartsOn] = useState<string>();
   const [mondays, setMondays] = useState<boolean>();
   const preview = usePlanStartPreview(planId, { startsOn, useMondays: mondays }, open);
+  const check = usePlanPublishCheck(planId, open);
+  // An answer that could not be renewed is the last time's, not today's.
+  const unchecked = !check.data || check.isFetching || Boolean(check.error);
+  const left = new Set(check.data?.left.stopIds);
+  const booking = planned.filter((visit) => !left.has(visit.id));
+  const hvac = booking.filter((visit) => visit.inspectionType === 'HVAC').length;
+  const withoutDay = unplaced.filter((visit) => !left.has(visit.id)).length;
   const facts = preview.data;
   const useMondays = mondays ?? facts?.useMondays ?? planUseMondays;
   // The days shown are from another date, or from before this window was opened.
@@ -103,16 +123,42 @@ export function PlanPublishDialog({
         <DialogHeader>
           <DialogTitle>Publish {label}?</DialogTitle>
           <DialogDescription>
-            This creates {planned.total.toLocaleString()} inspections —{' '}
-            {planned.hvac.toLocaleString()} HVAC and {planned.occupied.toLocaleString()} occupied —
+            This creates {booking.length.toLocaleString()} inspections — {hvac.toLocaleString()} HVAC
+            and {(booking.length - hvac).toLocaleString()} occupied —
             on their planned days, assigned to their technicians, and queues each visit to be booked
             in Jobber with the office&rsquo;s Details.
-            {unplaced
-              ? ` The ${unplaced.toLocaleString()} visits with no day go to Jobber with no day on them, for you to schedule there; each comes back here as an inspection once it has one.`
+            {withoutDay
+              ? ` The ${withoutDay.toLocaleString()} visits with no day go to Jobber with no day on them, for you to schedule there; each comes back here as an inspection once it has one.`
               : ''}{' '}
             There is no bulk undo.
           </DialogDescription>
         </DialogHeader>
+
+        {check.error ? (
+          <Alert variant="destructive">
+            <AlertDescription>
+              {check.error.message}
+              <Button
+                className="mt-2"
+                onClick={() => void check.refetch()}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                Try again
+              </Button>
+            </AlertDescription>
+          </Alert>
+        ) : check.data ? (
+          <PackageChanged
+            check={check.data}
+            disabled={pending}
+            onRebuild={() => {
+              close(false);
+              onRebuild();
+            }}
+          />
+        ) : null}
 
         {preview.error ? (
           <Alert variant="destructive">
@@ -193,17 +239,71 @@ export function PlanPublishDialog({
             </Button>
           ) : null}
           <Button
-            disabled={pending || reading || !fits}
+            disabled={pending || reading || !fits || unchecked || check.data?.bookable === 0}
             onClick={() => onPublish(start)}
             type="button"
           >
             {pending ? <Spinner /> : null}
-            Publish {planned.total.toLocaleString()} inspections
-            {unplaced ? ` and ${unplaced.toLocaleString()} unscheduled` : ''}
+            Publish {booking.length.toLocaleString()} inspections
+            {withoutDay ? ` and ${withoutDay.toLocaleString()} unscheduled` : ''}
           </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Who joined and left the package since the plan was built; nothing at all when it still matches. */
+function PackageChanged({
+  check: { builtAt, joined, left, previousLease },
+  disabled,
+  onRebuild,
+}: {
+  check: PlanPublishCheck;
+  disabled: boolean;
+  onRebuild: () => void;
+}) {
+  if (!joined && !left.stopIds.length && !previousLease) return null;
+  return (
+    <Alert variant="warning">
+      <TriangleAlertIcon />
+      <AlertTitle>
+        The benefit package has changed since this plan was built on{' '}
+        {formatShortDay(businessToday(new Date(builtAt)))}
+      </AlertTitle>
+      <AlertDescription>
+        <ul className="list-disc pl-4">
+          {joined ? (
+            <li>
+              {counted(joined, 'property', 'properties')} joined and {joined === 1 ? 'has' : 'have'} no
+              visit in it.
+            </li>
+          ) : null}
+          {left.stopIds.length ? (
+            <li>
+              {counted(left.properties, 'property', 'properties')} left.{' '}
+              {left.properties === 1 ? 'Its' : 'Their'}{' '}
+              {left.stopIds.length === 1 ? 'visit' : `${left.stopIds.length.toLocaleString()} visits`} will
+              not be booked.
+            </li>
+          ) : null}
+          {previousLease ? (
+            <li>
+              {counted(previousLease, 'visit')} {previousLease === 1 ? 'is' : 'are'} for a lease that has
+              ended: {previousLease === 1 ? 'it' : 'they'} may be refused, or booked with its details.
+            </li>
+          ) : null}
+        </ul>
+        <p>
+          Rebuild to bring the plan up to date. Visits changed by hand stay as they are. The Coverage tab
+          lists the properties.
+        </p>
+        <Button className="mt-2" disabled={disabled} onClick={onRebuild} size="sm" type="button" variant="outline">
+          <RefreshCwIcon />
+          Rebuild
+        </Button>
+      </AlertDescription>
+    </Alert>
   );
 }
 

@@ -44,7 +44,7 @@ const UNITS = [
 
 const build = (
   overrides: Record<string, unknown> = {},
-  options: { technicianActive?: boolean; plan?: Record<string, unknown>; assignedTo?: string } = {},
+  options: { technicianActive?: boolean; plan?: Record<string, unknown>; assignedTo?: string; enrolled?: string } = {},
 ) => {
   const stop = {
     id: 's1',
@@ -110,6 +110,13 @@ const build = (
       ),
     },
     propertywareUnit: { findMany: jest.fn().mockResolvedValue(UNITS) },
+    // The property's lease as the tenant report has it now.
+    propertywareTenant: {
+      findMany: jest.fn().mockResolvedValue([
+        { propertywareBuildingId: 'building-1', isActive: true, tbpEnrollment: options.enrolled ?? 'Yes', zone: '1', deactivatedAt: null },
+      ]),
+    },
+    propertyServiceStatus: { findMany: jest.fn().mockResolvedValue([]) },
     inspectionAssignment: { findFirst: jest.fn().mockResolvedValue(options.assignedTo ? { technicianId: options.assignedTo } : null) },
     auditLog: { create: auditCreate },
   } as unknown as PrismaService;
@@ -418,6 +425,35 @@ describe('a coordinator editing a visit in a draft', () => {
 
     expect(publisher.placeOne).toHaveBeenCalledWith(USER, 's1');
     expect(result.placed).toBe(true);
+  });
+
+  /**
+   * Giving a visit a day on a published quarter books it, so it is refused at a
+   * property that left the package (2026-12-23) -- before anything is saved, or
+   * the visit would keep a day nobody is going out on.
+   */
+  it('books nothing at a property that left the package, and leaves the visit as it was', async () => {
+    const { service, publisher, plans, stopUpdate } = build(
+      { scheduledOn: null, assignedTechnicianId: null, status: TbpStopStatus.UNSCHEDULED },
+      { plan: { status: TbpPlanStatus.PUBLISHED }, enrolled: 'No' },
+    );
+
+    await expect(
+      service.edit(USER, 's1', { scheduledOn: '2026-10-06', assignedTechnicianId: 'tech-1', inspectionType: 'HVAC' }),
+    ).rejects.toMatchObject({ code: 'LEFT_PACKAGE' });
+
+    expect(stopUpdate).not.toHaveBeenCalled();
+    expect(plans.setInspectionType).not.toHaveBeenCalled();
+    expect(publisher.placeOne).not.toHaveBeenCalled();
+  });
+
+  it('still takes a change that books nothing there', async () => {
+    const published = build({}, { plan: { status: TbpPlanStatus.PUBLISHED }, enrolled: 'No' });
+    expect((await published.service.edit(USER, 's1', { onSiteMinutes: 60 })).changed).toEqual(['onSiteMinutes']);
+
+    // A draft's days are only a plan: publishing asks again.
+    const draft = build({}, { enrolled: 'No' });
+    expect((await draft.service.edit(USER, 's1', { scheduledOn: '2026-10-08' })).changed).toEqual(['scheduledOn']);
   });
 
   /** A draft's visits are published by the quarter, not one at a time. */
