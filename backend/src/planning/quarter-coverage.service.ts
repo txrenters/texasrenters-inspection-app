@@ -3,6 +3,7 @@ import { InspectionStatus, TbpStopStatus } from '@prisma/client';
 import {
   COVERAGE_DETAILS,
   COVERAGE_GROUPS,
+  isOnlyPlanned,
   isTbpZone,
   type CoverageDetail,
   type CoverageGroup,
@@ -246,6 +247,7 @@ export class QuarterCoverageService {
           scheduledOn: true,
           inspectionType: true,
           jobberVisitId: true,
+          jobberJobId: true,
           blockedMessage: true,
           assignedTechnician: { select: { displayName: true } },
           tenant: { select: { isActive: true, propertywareBuildingId: true } },
@@ -308,7 +310,10 @@ export class QuarterCoverageService {
         inspectionStatus: inspection?.status ?? null,
         finishedOn: inspection ? finishedOn(inspection) : null,
         stopStatus: stop.status,
-        bookedInJobber: Boolean(inspection?.jobberVisitId ?? stop.jobberVisitId),
+        // Its job alone counts until there is an inspection: unscheduled here, a
+        // visit stays on its old day in Jobber until Jobber takes the change, and
+        // only the job is kept on the stop until then.
+        bookedInJobber: Boolean(inspection?.jobberVisitId ?? stop.jobberVisitId ?? (inspection ? null : stop.jobberJobId)),
         fromJobber: false,
         previousLease: !stop.tenant.isActive,
         note: stop.blockedMessage,
@@ -416,12 +421,16 @@ export class QuarterCoverageService {
       };
     });
 
-    const leftWithOpenVisit: QuarterCoverageLeaver[] = leavers.map(({ buildingId, open }) => ({
-      buildingId,
-      address: addressOf(buildingId),
-      city: buildingOf.get(buildingId)?.city?.trim() || null,
-      visit: bestOf(open).visit,
-    }));
+    const leftWithOpenVisit: QuarterCoverageLeaver[] = leavers.map(({ buildingId, open }) => {
+      // One Jobber has is the one to cancel, whatever else is planned there.
+      const inJobber = open.filter(({ visit }) => !isOnlyPlanned(visit));
+      return {
+        buildingId,
+        address: addressOf(buildingId),
+        city: buildingOf.get(buildingId)?.city?.trim() || null,
+        visit: bestOf(inJobber.length ? inJobber : open).visit,
+      };
+    });
 
     const groupOrder = (group: CoverageGroup) => COVERAGE_GROUPS.indexOf(group);
     return {

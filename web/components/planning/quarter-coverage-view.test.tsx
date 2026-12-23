@@ -211,6 +211,51 @@ describe('the quarter’s coverage tab', () => {
     expect(alert.textContent).toContain('booked Wed, Nov 25');
   });
 
+  /**
+   * The Q1 2027 draft (2026-12-23): ten properties read "still in Jobber ...
+   * booked Tue, Dec 22", with nothing published and so nothing there to cancel.
+   */
+  describe('a property that left the package with its visit only planned', () => {
+    const planned = (overrides: Partial<CoverageVisit> = {}) =>
+      visit({ inspectionId: null, inspectionStatus: null, finishedOn: null, bookedInJobber: false, stopStatus: 'PLANNED', scheduledOn: '2026-11-25', ...overrides });
+    const left = (buildingId: string, leaverVisit: CoverageVisit) => ({ buildingId, address: `${buildingId} Gone Ct`, city: 'Houston', visit: leaverVisit });
+
+    it('says it is planned, and that the plan has booked nothing in Jobber', () => {
+      render(<QuarterCoverageView coverage={{ ...COVERAGE, leftWithOpenVisit: [left('1', planned()), left('2', planned({ stopStatus: 'BLOCKED', scheduledOn: null }))] }} />);
+
+      const alert = screen.getByRole('alert');
+      expect(within(alert).getByText('Left the package, not booked (2)')).toBeTruthy();
+      expect(alert.textContent).toContain('this plan has booked nothing for them in Jobber');
+      expect(alert.textContent).not.toContain('Cancel it');
+      expect(within(alert).getAllByRole('listitem').map((row) => row.textContent)).toEqual(['1 Gone Ct · planned Wed, Nov 25', '2 Gone Ct · no day yet']);
+      expect(screen.queryByText(/still in Jobber/)).toBeNull();
+    });
+
+    it('is listed apart from the ones Jobber still has', () => {
+      render(
+        <QuarterCoverageView
+          coverage={{
+            ...COVERAGE,
+            leftWithOpenVisit: [
+              left('1', planned()),
+              left('2', visit({ inspectionStatus: 'SCHEDULED', scheduledOn: '2026-11-26' })),
+              // Sent with no day: on Jobber's list even before its number comes back.
+              left('3', planned({ stopStatus: 'UNSCHEDULED', scheduledOn: null })),
+            ],
+          }}
+        />,
+      );
+
+      const [inJobber, onlyPlanned] = screen.getAllByRole('alert');
+      expect(within(inJobber!).getByText('Left the package, still in Jobber (2)')).toBeTruthy();
+      expect(within(inJobber!).getAllByRole('listitem').map((row) => row.textContent)).toEqual([
+        '2 Gone Ct · booked Thu, Nov 26',
+        '3 Gone Ct · on Jobber’s Unscheduled list',
+      ]);
+      expect(within(onlyPlanned!).getByText('Left the package, not booked (1)')).toBeTruthy();
+    });
+  });
+
   it('exports the rows shown as a spreadsheet', () => {
     render(<QuarterCoverageView coverage={COVERAGE} />);
 
