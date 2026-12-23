@@ -1,4 +1,4 @@
-import { jobberScheduleOf } from '../src/work-orders/work-order-jobber-schedule';
+import { jobberScheduleOf, jobberScheduleOfStored } from '../src/work-orders/work-order-jobber-schedule';
 
 /** Whether a work order is already booked in Jobber (2026-11-26). Places and people invented. */
 const visit = (startAt: string, over: Record<string, unknown> = {}) => ({
@@ -46,5 +46,21 @@ describe('whether a work order is scheduled in Jobber', () => {
 
   it('reads nobody on it as an empty team, never a guess', () => {
     expect(jobberScheduleOf([visit('2026-11-28T06:00:00Z', { assignedUsers: { nodes: [] } })], TODAY).team).toEqual([]);
+  });
+});
+
+/** Work order 45089, 2026-12-23: booked in Jobber for the next day, then taken off there; the list still said booked. */
+describe('a visit deleted in Jobber', () => {
+  it('is not a booking: its row is kept, marked IGNORED, and is left out', () => {
+    const gone = { status: 'IGNORED', payload: visit('2026-11-28T06:00:00Z') };
+    expect(jobberScheduleOfStored([gone], TODAY)).toEqual({ scheduled: false, date: null, startAt: null, team: [], completed: false });
+  });
+
+  it('leaves the job booked on the visit that is still there', () => {
+    const gone = { status: 'IGNORED', payload: visit('2026-11-27T06:00:00Z') };
+    const kept = { status: 'SKIPPED_NOT_SYNCED', payload: visit('2026-11-30T06:00:00Z') };
+    const booked = jobberScheduleOfStored([gone, kept], TODAY);
+    expect(booked.scheduled).toBe(true);
+    expect(booked.date).toBe('2026-11-30');
   });
 });
