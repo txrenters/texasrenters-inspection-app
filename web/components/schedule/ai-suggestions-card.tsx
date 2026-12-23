@@ -52,7 +52,7 @@ export function AiSuggestionsButton({ open, onToggle }: { open: boolean; onToggl
       variant={open ? 'default' : 'outline'}
     >
       <SparklesIcon />
-      AI suggestions
+      Work orders
     </Button>
   );
 }
@@ -133,7 +133,7 @@ export function AiSuggestionsCard({
 
   return (
     <section
-      aria-label="AI suggestions"
+      aria-label="Work orders"
       className={cn(
         // A container, so a suggestion lays its buttons out by the card's own width, not the window's.
         'bg-card @container flex min-h-40 min-w-0 flex-col overflow-hidden rounded-xl border',
@@ -147,7 +147,7 @@ export function AiSuggestionsCard({
       <div className="flex items-center gap-2 border-b px-3 py-2">
         <SparklesIcon aria-hidden className="text-primary size-4 shrink-0" />
         <h2 className="text-heading text-sm font-semibold">
-          AI suggestions
+          Work orders
           {query.data ? <span className="text-muted-foreground font-normal"> · {items.length}{query.data.more ? '+' : ''}</span> : null}
         </h2>
         <button
@@ -158,7 +158,7 @@ export function AiSuggestionsCard({
         >
           {query.isFetching ? 'Reading…' : 'Refresh'}
         </button>
-        <button aria-label="Close AI suggestions" className="text-muted-foreground hover:text-heading rounded p-1" onClick={onClose} type="button">
+        <button aria-label="Close Work orders" className="text-muted-foreground hover:text-heading rounded p-1" onClick={onClose} type="button">
           <XIcon className="size-4" />
         </button>
       </div>
@@ -170,7 +170,7 @@ export function AiSuggestionsCard({
         <div className="relative border-b px-2 py-1.5">
           <SearchIcon aria-hidden className="text-muted-foreground pointer-events-none absolute top-1/2 left-4 size-3.5 -translate-y-1/2" />
           <Input
-            aria-label="Search AI suggestions"
+            aria-label="Search Work orders"
             className="h-8 pl-7 text-sm"
             onChange={(event) => setSearch(event.target.value)}
             // Short enough to read whole in the card's narrowest column, 16rem.

@@ -51,6 +51,8 @@ type Glyph = keyof typeof ICONS;
 const STATUS: Record<string, { label: string; tone: Tone; glyph: Glyph }> = {
   // Inspection lifecycle
   SCHEDULED: { label: 'Scheduled', tone: 'default', glyph: 'pending' },
+  // A work order nobody is on and Jobber has no visit for (2026-12-23): only the Work orders list says it.
+  UNSCHEDULED: { label: 'Unscheduled', tone: 'warning', glyph: 'warning' },
   IN_PROGRESS: { label: 'In progress', tone: 'default', glyph: 'processing' },
   TECHNICIAN_SUBMITTED: { label: 'Submitted', tone: 'default', glyph: 'pending' },
   PROCESSING: { label: 'Processing', tone: 'default', glyph: 'processing' },

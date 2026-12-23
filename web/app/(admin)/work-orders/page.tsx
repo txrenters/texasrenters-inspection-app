@@ -31,6 +31,8 @@ import {
   downloadWorkOrdersPdf,
   fetchWorkOrdersForExport,
   techVisited,
+  workOrderScheduledDay,
+  workOrderState,
 } from '@/lib/work-order-export/work-order-export';
 
 /**
@@ -110,11 +112,11 @@ const columns: Array<Column<WorkOrderRow>> = [
       row.reportedDone ? (
         // Its notes or messages say the work was done (2026-12-10): said here, with the sentence.
         <div className="grid gap-1.5">
-          <StatusBadge value={visitStateOf(row)} />
+          <StatusBadge value={workOrderState(row)} />
           <WorkOrderReportedDoneNote inspectionId={row.id} reportedDone={row.reportedDone} />
         </div>
       ) : (
-        <StatusBadge value={visitStateOf(row)} />
+        <StatusBadge value={workOrderState(row)} />
       ),
   },
   {
@@ -141,7 +143,8 @@ const columns: Array<Column<WorkOrderRow>> = [
     key: 'scheduled',
     header: 'Scheduled',
     hideBelow: 'md',
-    cell: (row) => formatScheduledDate(row.scheduledAt),
+    // No day for one on nobody's day: the day it is filed on is only the day it arrived (2026-12-23).
+    cell: (row) => { const day = workOrderScheduledDay(row); return day ? formatScheduledDate(day) : <span className="text-muted-foreground text-xs">{EMPTY}</span>; },
   },
   {
     key: 'technician',

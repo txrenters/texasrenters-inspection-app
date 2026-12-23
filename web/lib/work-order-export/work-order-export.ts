@@ -56,9 +56,26 @@ export const workOrderExportFileName = (extension: 'csv' | 'pdf', now = new Date
 /** Whoever is on it now, as the page's Technician column. */
 const technician = (row: AdminInspection) => row.assignments?.find((assignment) => assignment.isCurrent)?.technician?.displayName ?? '';
 
-/** The Status column's word: "Scheduled", "Complete", "Could not get in". */
+/**
+ * A work order that is on nobody's day: still to be started, nobody on it here, and no visit booked for it
+ * in Jobber. Every work order is filed on a day as it arrives -- the day the maintenance app gave, else
+ * the day it came -- so its status read "Scheduled" and its Scheduled column showed that day, beside
+ * "Unassigned" and "Not scheduled" (the office, 2026-12-22: "scheduled but not scheduled lol"; 2026-12-23,
+ * with the Unscheduled filter on: "it says scheduled on december 23 yet on unscheduled"). The day is kept
+ * as it is stored; this list alone says what it means.
+ */
+export const workOrderUnscheduled = (row: AdminInspection) =>
+  visitStateOf(row) === 'SCHEDULED' && !row.assignments?.some((assignment) => assignment.isCurrent) && !row.jobberSchedule?.scheduled;
+
+/** What the Status badge is given: the visit's state, or "UNSCHEDULED" for one on nobody's day. */
+export const workOrderState = (row: AdminInspection) => (workOrderUnscheduled(row) ? 'UNSCHEDULED' : visitStateOf(row));
+
+/** The Scheduled column's day: none for a work order on nobody's day. */
+export const workOrderScheduledDay = (row: AdminInspection) => (workOrderUnscheduled(row) || !row.scheduledAt ? null : row.scheduledAt);
+
+/** The Status column's word: "Scheduled", "Unscheduled", "Complete", "Could not get in". */
 export const workOrderStatus = (row: AdminInspection) => {
-  const state = visitStateOf(row);
+  const state = workOrderState(row);
   return STATUS_MAP[state]?.label ?? humanize(state);
 };
 
@@ -114,7 +131,7 @@ const CSV_COLUMNS: Array<{ header: string; value: (row: AdminInspection) => CsvC
   { header: 'Jobber time', value: (row) => jobberTime(row.jobberSchedule) },
   { header: 'Jobber team', value: (row) => row.jobberSchedule?.team.join(', ') },
   // Blank with no day, as a spreadsheet wants it, not the page's "—".
-  { header: 'Scheduled', value: (row) => (row.scheduledAt ? formatScheduledDate(row.scheduledAt) : '') },
+  { header: 'Scheduled', value: (row) => { const day = workOrderScheduledDay(row); return day ? formatScheduledDate(day) : ''; } },
   { header: 'Technician', value: technician },
   // The day it arrived in Texas: `createdAt` is a moment, not a day.
   { header: 'Received', value: (row) => formatDate(row.createdAt) },

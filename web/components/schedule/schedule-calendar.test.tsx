@@ -102,7 +102,7 @@ vi.mock('./ai-suggestions-card', async () => {
     dayWords: () => '',
     AiSuggestionsButton: ({ onToggle }: { onToggle: () => void }) => (
       <button onClick={onToggle} type="button">
-        AI suggestions
+        Work orders
       </button>
     ),
     AiSuggestionsCard,
@@ -653,9 +653,9 @@ describe('the Unassigned panel', () => {
     expect(screen.queryByRole('region', { name: 'Unscheduled' })).toBeNull();
   });
 
-  it('shares its column with the AI suggestions: opening one puts the other away', async () => {
+  it('shares its column with the Work orders: opening one puts the other away', async () => {
     mount();
-    fireEvent.click(screen.getByRole('button', { name: 'AI suggestions' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Work orders' }));
     fireEvent.click(screen.getByRole('button', { name: /Unscheduled\s*3/ }));
     expect(await screen.findByRole('region', { name: 'Unscheduled' })).toBeTruthy();
     expect(screen.getByRole('button', { name: /Unscheduled\s*3/ }).getAttribute('aria-pressed')).toBe('true');
@@ -873,7 +873,7 @@ describe('a suggestion picked, on the map', () => {
     expect(await screen.findByText('map of 2026-11-04')).toBeTruthy();
     expect(asked.dates).not.toContain('2026-11-06');
 
-    fireEvent.click(screen.getByRole('button', { name: 'AI suggestions' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Work orders' }));
     fireEvent.click(screen.getByRole('button', { name: 'pick the suggestion' }));
 
     expect(await screen.findByText('map of 2026-11-06')).toBeTruthy();
@@ -892,7 +892,7 @@ describe('a suggestion picked, on the map', () => {
   it('leaves the map on the calendar’s day for a suggestion with nobody to send', async () => {
     pickFor(null);
     mount({ map: true });
-    fireEvent.click(await screen.findByRole('button', { name: 'AI suggestions' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Work orders' }));
     fireEvent.click(screen.getByRole('button', { name: 'pick the suggestion' }));
 
     expect(await screen.findByText('map of 2026-11-04')).toBeTruthy();
@@ -1395,7 +1395,7 @@ describe('a waiting work order dragged from the panel beside the calendar', () =
   const data = () => ({ dataTransfer: { setData: vi.fn(), effectAllowed: '', dropEffect: '' } });
   const grounds = () => [...document.querySelectorAll('[data-drop-waiting]')].map((ground) => ground.getAttribute('data-drop-waiting'));
   const pickUp = async () => {
-    fireEvent.click(await screen.findByRole('button', { name: 'AI suggestions' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Work orders' }));
     fireEvent.dragStart(screen.getByText('drag the suggestion'), data());
   };
 
