@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDraftStore, ScheduleDraftContext } from '@/lib/schedule-draft';
 import { createHoverStore, ScheduleHoverContext } from '@/lib/schedule-hover';
 
-import { allInView, bearing, dayRuns, hoverLabelPlace, joinedOutOfView, pinsOf, runArrows, ScheduleMap, techniciansNow } from './schedule-map';
+import { allInView, arrowHeads, bearing, dayRuns, hoverLabelPlace, joinedOutOfView, pinsOf, runArrows, ScheduleMap, techniciansNow } from './schedule-map';
 
 /**
  * The map beside the Schedule: only the shown day's properties, drawn as
@@ -465,6 +465,19 @@ describe("Jobber's arrows", () => {
       [[29.8, -95.5], [29.7, -95.4]],
       [[30.4, -95.9], [30.3, -95.9]],
     ]);
+  });
+
+  // The office, 2026-12-23, with the morning's wide lines one over another: "make it the same as jobber".
+  it('have a head half way along each leg and one where it arrives, as Jobber draws them', () => {
+    const heads = arrowHeads(runArrows([{ technicianId: 'a', name: 'Ada', stops: [[30, -96], [29, -95]] }]));
+    expect(heads.map((head) => [head.at, head.arriving])).toEqual([
+      [[29.5, -95.5], false],
+      [[29, -95], true],
+    ]);
+    // Out to a stop and back over the same line: four heads, two each way, so the two legs are told apart.
+    const back = arrowHeads(runArrows([{ technicianId: 'a', name: 'Ada', stops: [[30, -96], [29, -95], [30, -96]] }]));
+    expect(back).toHaveLength(4);
+    expect(new Set(back.map((head) => Math.round(head.bearing))).size).toBe(2);
   });
 
   it('draw nothing for one stop, or between two visits at one property', () => {

@@ -71,10 +71,15 @@ export function techniciansNow(
 /**
  * Jobber's blue: every arrow on its map is this one colour. It was a teal two pixels wide (2026-12-01),
  * which the roads' own orange and the pins lay over (the office, 2026-12-23, with one technician picked:
- * "the route or visit ... cannot be seen on map"); Jobber's is a strong blue, and wider.
+ * "the route or visit ... cannot be seen on map"); Jobber's is a strong blue.
+ *
+ * And thin, as Jobber's (the same day, with the wide lines of that morning one over another where two
+ * routes crossed: "can we fix the line??? make it the same as jobber"): Jobber draws a fine line with a
+ * small open arrowhead half way along each leg and another where it arrives, so two legs over one
+ * another -- out to a stop and back -- are still read as two.
  */
 export const ARROW_BLUE = '#4338f5';
-const ARROW_WIDTH = 3.5;
+const ARROW_WIDTH = 1.75;
 
 /**
  * How near the map goes to frame a day. One technician with one stop was framed at the streets round it
@@ -707,9 +712,9 @@ function PointTo({ place, points }: { place: PropertyPosition | null; points: re
 
 const ARROW_IMAGE = 'schedule-arrow-head';
 /** The head as drawn, in screen pixels, and at twice that for a sharp edge. */
-const HEAD = 18;
+const HEAD = 12;
 
-/** An arrowhead pointing north, in Jobber's teal: the symbol layer turns it to each line's bearing. */
+/** Jobber's arrowhead, pointing north: two open strokes, not a filled head. The symbol layer turns it to each line's bearing. */
 function arrowHead(): ImageData | null {
   const size = HEAD * 2;
   const canvas = document.createElement('canvas');
@@ -717,19 +722,28 @@ function arrowHead(): ImageData | null {
   canvas.height = size;
   const pen = canvas.getContext('2d');
   if (!pen) return null;
-  pen.fillStyle = ARROW_BLUE;
+  pen.strokeStyle = ARROW_BLUE;
+  pen.lineWidth = ARROW_WIDTH * 2;
+  pen.lineCap = 'round';
+  pen.lineJoin = 'round';
   pen.beginPath();
-  pen.moveTo(size / 2, 2);
-  pen.lineTo(size - 5, size - 4);
-  pen.lineTo(size / 2, size - 10);
-  pen.lineTo(5, size - 4);
-  pen.closePath();
-  pen.fill();
+  pen.moveTo(5, size - 7);
+  pen.lineTo(size / 2, 5);
+  pen.lineTo(size - 5, size - 7);
+  pen.stroke();
   return pen.getImageData(0, 0, size, size);
 }
 
+/** Where a leg's arrowheads go, as Jobber's: half way along it, and where it arrives. */
+export function arrowHeads(arrows: readonly { from: Point; to: Point; bearing: number }[]) {
+  return arrows.flatMap((arrow) => [
+    { at: [(arrow.from[0] + arrow.to[0]) / 2, (arrow.from[1] + arrow.to[1]) / 2] as Point, bearing: arrow.bearing, arriving: false },
+    { at: arrow.to, bearing: arrow.bearing, arriving: true },
+  ]);
+}
+
 /**
- * The arrows: a line a leg, and a head where it arrives. Drawn by the map from
+ * The arrows: a fine line a leg, with a head half way and one where it arrives. Drawn by the map from
  * what it is given -- nothing is asked of Mapbox for them.
  *
  * The head is an image the map is handed when it asks for one, which it does
@@ -771,7 +785,7 @@ const ArrowsLayer = memo(function ArrowsLayer({
         ...extra.map((arrow) => lineFeature([arrow.from, arrow.to], { suggested: true })),
       ]),
       heads: featureCollection(
-        [...arrows, ...extra].map((arrow) => pointFeature(arrow.to[0], arrow.to[1], { bearing: arrow.bearing })),
+        arrowHeads([...arrows, ...extra]).map((head) => pointFeature(head.at[0], head.at[1], { bearing: head.bearing, arriving: head.arriving })),
       ),
     };
   }, [runs, suggested]);
@@ -801,8 +815,8 @@ const ArrowsLayer = memo(function ArrowsLayer({
             'icon-image': ARROW_IMAGE,
             'icon-rotate': ['get', 'bearing'],
             'icon-rotation-alignment': 'map',
-            // Back from the stop it arrives at, so the head shows beside the pin and not under it.
-            'icon-offset': [0, HEAD + 6],
+            // Back from the stop it arrives at, so the head shows beside the pin and not under it; the one half way is on its spot.
+            'icon-offset': ['case', ['get', 'arriving'], ['literal', [0, HEAD + 10]], ['literal', [0, 0]]],
             'icon-allow-overlap': true,
             'icon-ignore-placement': true,
           }}
