@@ -2724,7 +2724,7 @@ export class JobberSyncWorker {
         organizationId,
         jobberJobId: { not: null },
         status: { not: JobberVisitImportStatus.IGNORED },
-        OR: unlinked.map((order) => ({ payload: { path: ['title'], string_ends_with: `#${order.workOrderNumber}` } })),
+        OR: unlinked.map((order) => ({ payload: { path: ['title'], string_ends_with: String(order.workOrderNumber) } })),
       },
       select: { jobberJobId: true, status: true, payload: true },
     });

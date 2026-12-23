@@ -72,9 +72,17 @@ export interface ChangedJob {
   notes?: { nodes?: Array<{ message?: string | null; createdAt?: string | null } | null> | null } | null;
 }
 
-/** The work order number a job's title ends in: "7718 Sagemark Ridge Dr - Zone 2 - HVAC - #45022" is 45022. */
+/**
+ * The work order number a job's title ends in: "7718 Sagemark Ridge Dr - Zone 2 - HVAC - #45022" is 45022.
+ *
+ * And with no "#" (2026-12-23): Jobber job 21795 was titled "Zone 1 - General Maintenance - 45099", booked
+ * for the next day with a technician, and work order 45099 stayed under "No Jobber job". A bare number is
+ * read only as the title's last part after " - ", and only at five or six digits, the length of a work
+ * order number: "Zone 4", "Unit 601" and a zip code after a comma are not one. Whether there is a work
+ * order with that number, and only one job for it, is still the caller's to check.
+ */
 export function workOrderNumberIn(title: string | null | undefined): number | null {
-  const match = /#\s*(\d{3,8})\s*$/.exec(title ?? '');
+  const match = /#\s*(\d{3,8})\s*$/.exec(title ?? '') ?? /\s-\s+(\d{5,6})\s*$/.exec(title ?? '');
   return match ? Number(match[1]) : null;
 }
 
