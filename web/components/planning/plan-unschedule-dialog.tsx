@@ -18,14 +18,35 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Spinner } from '@/components/ui/spinner';
 import { businessToday, shiftDay } from '@/lib/clock';
 import { formatShortDay } from '@/lib/planning';
-import { usePlanUnschedulePreview, type UnscheduleKeptReason } from '@/lib/planning-queries';
+import { usePlanUnschedulePreview, type UnscheduleKept, type UnscheduleKeptReason } from '@/lib/planning-queries';
 
 /** Why a visit stays on its day, in the office's words. */
 export const KEPT_REASON: Record<UnscheduleKeptReason, string> = {
   IN_USE: 'started, recorded on or done',
   CANCELLED: 'called off, and kept as the record',
   COMPANION_IN_USE: 'the other job on its visit has work on it',
+  AT_JOBBER: 'Jobber is still booking it: try again in a few minutes, and if it stays, look for it in Jobber',
 };
+
+/** The visits left on their days, folded away: how many, then each with its day and why. */
+export function KeptVisits({ kept }: { kept: UnscheduleKept[] }) {
+  if (!kept.length) return null;
+  return (
+    <details className="text-muted-foreground">
+      <summary className="cursor-pointer">
+        {kept.length.toLocaleString()} {kept.length === 1 ? 'stays on its day' : 'stay on their days'}
+      </summary>
+      <ul className="mt-1 grid max-h-40 gap-0.5 overflow-y-auto text-xs">
+        {kept.map((row) => (
+          <li key={row.stopId}>
+            {row.date ? `${formatShortDay(row.date)} · ` : ''}
+            {row.address ?? 'A visit'} — {KEPT_REASON[row.reason]}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
 
 /** One visit, unscheduled from its own window. */
 export interface UnscheduleOne {
@@ -156,21 +177,7 @@ export function PlanUnscheduleDialog({
                 ) : null}
               </ul>
             )}
-            {facts.kept.length ? (
-              <details className="text-muted-foreground">
-                <summary className="cursor-pointer">
-                  {facts.kept.length.toLocaleString()} {facts.kept.length === 1 ? 'stays' : 'stay'} on {facts.kept.length === 1 ? 'its day' : 'their days'}
-                </summary>
-                <ul className="mt-1 grid max-h-40 gap-0.5 overflow-y-auto text-xs">
-                  {facts.kept.map((row) => (
-                    <li key={row.stopId}>
-                      {row.date ? `${formatShortDay(row.date)} · ` : ''}
-                      {row.address ?? 'A visit'} — {KEPT_REASON[row.reason]}
-                    </li>
-                  ))}
-                </ul>
-              </details>
-            ) : null}
+            <KeptVisits kept={facts.kept} />
             {facts.jobberSwitchedOff ? (
               <Alert variant="destructive">
                 <AlertDescription>

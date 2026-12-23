@@ -88,11 +88,25 @@ function harness(
     worked?: string[];
     claimed?: number;
     leftOnDay?: { onSiteMinutes: number; inspectionType: string }[];
+    /** The booking still queued for the visit, as the worker last wrote it. */
+    booking?: Record<string, unknown>;
   } = {},
 ) {
   const tx = {
-    inspection: { updateMany: jest.fn().mockResolvedValue({ count: options.claimed ?? 1 }) },
-    jobberOutboundTask: { upsert: jest.fn().mockResolvedValue({}) },
+    inspection: {
+      updateMany: jest.fn().mockResolvedValue({ count: options.claimed ?? 1 }),
+      // Read again under its lock: what Jobber has of it now.
+      findUnique: jest.fn(
+        async ({ where }: { where: { id: string } }) => stops.find((stop) => stop.inspection?.id === where.id)?.inspection,
+      ),
+    },
+    jobberOutboundTask: {
+      upsert: jest.fn().mockResolvedValue({}),
+      updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+      findMany: jest.fn().mockResolvedValue(options.booking ? [options.booking] : []),
+      deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
+      create: jest.fn().mockResolvedValue({}),
+    },
     jobberVisitImport: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
     timeSegment: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
     tbpQuarterPlanStop: { update: jest.fn().mockResolvedValue({}) },
@@ -194,6 +208,44 @@ describe('unscheduling a published quarter’s visits in the console', () => {
       status: TbpStopStatus.PLANNED,
       jobberJobId: null,
     });
+  });
+
+  const booking = {
+    id: 'booking-1',
+    kind: JobberOutboundKind.TBP_VISIT_CREATE,
+    status: 'FAILED',
+    jobberVisitId: null,
+    jobberJobId: null,
+    jobCreateUnansweredAt: null,
+    visitCreateUnansweredAt: null,
+  };
+
+  it('closes the job of a booking Jobber had only half made', async () => {
+    const { service, tx } = harness([booked('s1', {}, { jobberVisitId: null, jobberJobId: null })], {
+      booking: { ...booking, jobberJobId: 'job-half' },
+    });
+
+    const summary = await withEnvironment(JOBBER_ON, () => service.unschedule(USER, 'plan-1', { from: FAR_DAY }));
+
+    expect(summary).toMatchObject({ unscheduled: 0, removed: 1 });
+    expect(tx.jobberOutboundTask.deleteMany.mock.calls[0][0].where).toEqual({ id: { in: ['booking-1'] } });
+    expect(tx.jobberOutboundTask.create.mock.calls[0][0].data).toMatchObject({
+      kind: JobberOutboundKind.VISIT_CANCEL,
+      jobberVisitId: null,
+      jobberJobId: 'job-half',
+    });
+  });
+
+  it('keeps a visit Jobber was asked to make and has not answered about', async () => {
+    const { service, tx } = harness([booked('s1', {}, { jobberVisitId: null, jobberJobId: null })], {
+      booking: { ...booking, jobCreateUnansweredAt: new Date() },
+    });
+
+    const summary = await withEnvironment(JOBBER_ON, () => service.unschedule(USER, 'plan-1', { from: FAR_DAY }));
+
+    expect(summary).toMatchObject({ removed: 0, kept: [{ stopId: 's1', reason: 'AT_JOBBER' }] });
+    expect(erase.eraseInspectionRows).not.toHaveBeenCalled();
+    expect(tx.tbpQuarterPlanStop.update).not.toHaveBeenCalled();
   });
 
   it('only takes the day off a visit that was never booked', async () => {

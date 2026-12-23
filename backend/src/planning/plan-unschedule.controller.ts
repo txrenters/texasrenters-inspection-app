@@ -15,7 +15,8 @@ import { TbpUnscheduleService } from './tbp-unschedule.service';
 
 /**
  * Taking a quarter's visits off their days (the office, 2026-10-15), so a
- * Rebuild can group them again. See `TbpUnscheduleService`.
+ * Rebuild can group them again; and taking its publishing back altogether, out
+ * of the schedule and out of Jobber (2026-12-24). See `TbpUnscheduleService`.
  *
  * Its own controller, as the Days view's is, so `PlanningController`'s
  * constructor -- built positionally in its specs -- stays as it is. It deletes
@@ -54,6 +55,34 @@ export class PlanUnscheduleController {
     @Param('planId', ParseUUIDPipe) planId: string,
     @Body() body: PlanUnscheduleDto,
   ) {
+    return this.alone(request, planId, () => this.unscheduling.unschedule(request.user, planId, body));
+  }
+
+  /** What unpublishing from a day on would do, changing nothing. */
+  @Get('quarters/:planId/unpublish')
+  @RequirePermissions('planning:publish')
+  previewUnpublish(
+    @Req() request: AuthenticatedRequest,
+    @Param('planId', ParseUUIDPipe) planId: string,
+    @Query() query: PlanUnschedulePreviewQueryDto,
+  ) {
+    return this.unscheduling.previewUnpublish(request.user, planId, { from: query.from });
+  }
+
+  /** Takes the publishing back: off the schedule, out of Jobber, and planned again. */
+  @Post('quarters/:planId/unpublish')
+  @RequirePermissions('planning:publish', 'inspections:manage')
+  @HttpCode(200)
+  async unpublish(
+    @Req() request: AuthenticatedRequest,
+    @Param('planId', ParseUUIDPipe) planId: string,
+    @Body() body: PlanUnscheduleDto,
+  ) {
+    return this.alone(request, planId, () => this.unscheduling.unpublish(request.user, planId, body));
+  }
+
+  /** With no build of the organization's running, and none starting until it is done. */
+  private async alone<T>(request: AuthenticatedRequest, planId: string, work: () => Promise<T>) {
     const plan = await this.prisma.tbpQuarterPlan.findFirst({
       where: { id: planId, organizationId: request.user.organizationId },
       select: { quarterYear: true, quarterNumber: true },
@@ -64,7 +93,7 @@ export class PlanUnscheduleController {
     return this.builds.run(
       request.user.organizationId,
       quarterLabel({ year: plan.quarterYear, quarter: plan.quarterNumber as Quarter['quarter'] }),
-      () => this.unscheduling.unschedule(request.user, planId, body),
+      work,
     );
   }
 }

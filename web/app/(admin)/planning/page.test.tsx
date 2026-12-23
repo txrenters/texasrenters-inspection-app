@@ -20,6 +20,7 @@ const hooks = vi.hoisted(() => ({
   useGroupFileOnServer: vi.fn(),
   useGroupTemplates: vi.fn(),
   usePlanUnschedulePreview: vi.fn(),
+  usePlanUnpublishPreview: vi.fn(),
   usePlanStartPreview: vi.fn(),
   usePlanPublishCheck: vi.fn(),
 }));
@@ -250,6 +251,8 @@ function mount({
   unschedule = idle as unknown,
   addToQuarter = idle as unknown,
   unschedulePreview = { isLoading: false, data: undefined } as unknown,
+  unpublish = idle as unknown,
+  unpublishPreview = { isLoading: false, data: undefined } as unknown,
   startPreview = START as unknown,
   publishCheck = CHECK as unknown,
   publish = idle as unknown,
@@ -258,6 +261,7 @@ function mount({
   hooks.usePlanStartPreview.mockReturnValue({ isLoading: false, isFetching: false, isPlaceholderData: false, error: null, data: startPreview });
   hooks.usePlanPublishCheck.mockReturnValue({ isFetching: false, error: null, data: publishCheck });
   hooks.usePlanUnschedulePreview.mockReturnValue(unschedulePreview);
+  hooks.usePlanUnpublishPreview.mockReturnValue(unpublishPreview);
   hooks.usePlanLateMoveOuts.mockReturnValue({ data: lateMoveOuts });
   hooks.usePlanPackageChanges.mockReturnValue({ isLoading: false, isError: false, data: packageChanges });
   hooks.usePlanCoverage.mockReturnValue({ isLoading: false, isError: false, data: coverage });
@@ -294,6 +298,7 @@ function mount({
     optimizeDays,
     moveToDay,
     unschedule,
+    unpublish,
     addToQuarter,
   });
   return render(<PlanningPage />);
@@ -1671,6 +1676,102 @@ describe('unscheduling a published quarter’s visits', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Details of stop 2, 2 Any St' }));
     const window = await screen.findByRole('dialog');
     expect(within(window).queryByRole('button', { name: 'Unschedule' })).toBeNull();
+  });
+});
+
+/**
+ * What Publish did, taken back (the office, 2026-12-24): "an option to
+ * unschedule/unbook or remove the published TBP too" -- off the schedule and out
+ * of Jobber.
+ */
+describe('unpublishing a quarter', () => {
+  const PUBLISHED = { ...PLAN, status: 'PUBLISHED' };
+  const booking = { status: 'SCHEDULED', changeable: true, title: null, details: null };
+  const FACTS = {
+    booked: 12,
+    waiting: 2,
+    kept: [] as unknown[],
+    firstDay: '2026-10-20',
+    lastDay: '2026-12-31',
+    backToDraft: true,
+    jobberSwitchedOff: false,
+  };
+  const openDialog = () => {
+    openMenu('More');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Unpublish and remove from Jobber…' }));
+    return screen.getByRole('dialog');
+  };
+  const preview = (facts: Record<string, unknown> = {}) => ({ isLoading: false, data: { ...FACTS, ...facts } });
+
+  it('reads back what leaves the schedule and Jobber, and that the quarter is a draft again, before doing it', () => {
+    const unpublish = { mutate: vi.fn(), isPending: false };
+    mount({ plans: [PUBLISHED], unpublish, unpublishPreview: preview() });
+
+    const dialog = openDialog();
+    expect(within(dialog).getByText(/booked visits leave the schedule and Jobber/)).toBeTruthy();
+    expect(within(dialog).getByText(/with no day leave Jobber’s Unscheduled list/)).toBeTruthy();
+    expect(within(dialog).getByText(/so it becomes a draft again/)).toBeTruthy();
+    // Nothing goes until it is confirmed.
+    expect(unpublish.mutate).not.toHaveBeenCalled();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Unpublish 14 visits' }));
+    expect(unpublish.mutate).toHaveBeenCalledWith({ planId: PLAN.id, from: '2026-09-20' }, expect.anything());
+  });
+
+  it('says the quarter stays published when some of its visits stay booked, and why they do', () => {
+    mount({
+      plans: [PUBLISHED],
+      unpublishPreview: preview({
+        backToDraft: false,
+        kept: [{ stopId: 's9', address: '9 Any St', date: '2026-10-21', reason: 'AT_JOBBER' }],
+      }),
+    });
+
+    const dialog = openDialog();
+    expect(within(dialog).getByText(/stays published/)).toBeTruthy();
+    expect(within(dialog).getByText(/9 Any St — Jobber is still booking it/)).toBeTruthy();
+  });
+
+  it('refuses while Jobber cannot be told', () => {
+    mount({ plans: [PUBLISHED], unpublishPreview: preview({ jobberSwitchedOff: true }) });
+
+    const dialog = openDialog();
+    expect(within(dialog).getByText(/does not send changes to Jobber/)).toBeTruthy();
+    expect((within(dialog).getByRole('button', { name: 'Unpublish 14 visits' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('is not offered on a draft, which has nothing published', () => {
+    mount();
+
+    openMenu('More');
+    expect(screen.queryByRole('menuitem', { name: 'Unpublish and remove from Jobber…' })).toBeNull();
+  });
+
+  it('unpublishes one booked visit from its window', async () => {
+    const unpublish = { mutate: vi.fn(), isPending: false };
+    mount({
+      plans: [PUBLISHED],
+      unpublish,
+      stops: [stop('s1'), stop('s2', { status: 'PUBLISHED', inspectionId: 'insp-1', jobberVisitId: 'jv-2', booking }), stop('s3')],
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Details of stop 2, 2 Any St' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Unpublish' }));
+
+    const confirm = (await screen.findAllByRole('dialog')).at(-1)!;
+    expect(within(confirm).getByText(/removed from Jobber with its job closed/)).toBeTruthy();
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Unpublish' }));
+    expect(unpublish.mutate).toHaveBeenCalledWith({ planId: PLAN.id, stopIds: ['s2'] }, expect.anything());
+  });
+
+  it.each([
+    ['somebody has started', { status: 'PUBLISHED', inspectionId: 'insp-1', booking: { ...booking, status: 'IN_PROGRESS', changeable: false } }],
+    ['was never published', { status: 'PLANNED' }],
+  ])('offers nothing to take back for a visit that %s', async (_which, overrides) => {
+    mount({ plans: [PUBLISHED], stops: [stop('s1'), stop('s2', overrides), stop('s3')] });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Details of stop 2, 2 Any St' }));
+    expect(within(await screen.findByRole('dialog')).queryByRole('button', { name: 'Unpublish' })).toBeNull();
   });
 });
 

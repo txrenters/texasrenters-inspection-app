@@ -408,8 +408,11 @@ export interface PublishSummary {
   status: PlanStatus;
 }
 
-/** Why unscheduling left a visit on its day: work somebody did, or a decision somebody made. */
-export type UnscheduleKeptReason = 'IN_USE' | 'CANCELLED' | 'COMPANION_IN_USE';
+/**
+ * Why unscheduling or unpublishing left a visit on its day: work somebody did, a
+ * decision somebody made, or Jobber in the middle of booking it.
+ */
+export type UnscheduleKeptReason = 'IN_USE' | 'CANCELLED' | 'COMPANION_IN_USE' | 'AT_JOBBER';
 
 export interface UnscheduleKept {
   stopId: string;
@@ -440,6 +443,33 @@ export interface UnscheduleSummary {
   /** Never booked: only the day was taken off. */
   daysCleared: number;
   kept: UnscheduleKept[];
+}
+
+/** What unpublishing a quarter from a day on would do (2026-12-24). */
+export interface UnpublishPreview {
+  /** Booked visits deleted from the schedule and removed from Jobber. */
+  booked: number;
+  /** Published with no day: removed from Jobber's Unscheduled list. */
+  waiting: number;
+  kept: UnscheduleKept[];
+  firstDay: string | null;
+  lastDay: string | null;
+  /** Nothing of the quarter would stay booked, so it is a draft again. */
+  backToDraft: boolean;
+  /** Some are in Jobber, and this server cannot tell Jobber: unpublishing is refused. */
+  jobberSwitchedOff: boolean;
+}
+
+export interface UnpublishSummary {
+  planId: string;
+  /** Taken off the schedule: their inspections were deleted. */
+  unpublished: number;
+  /** Taken out of Jobber's Unscheduled list. */
+  waitingRemoved: number;
+  /** How many of them Jobber is being told to remove. */
+  toldJobber: number;
+  kept: UnscheduleKept[];
+  backToDraft: boolean;
 }
 
 /** The day a plan is to start on, and whether its days go on Mondays too (the office, 2026-12-19). */
@@ -509,6 +539,7 @@ export const planningKeys = {
   packageChanges: (planId: string) => ['admin', 'planning', planId, 'package-changes'] as const,
   coverage: (planId: string) => ['admin', 'planning', planId, 'coverage'] as const,
   unschedulePreview: (planId: string, from: string) => ['admin', 'planning', planId, 'unschedule', from] as const,
+  unpublishPreview: (planId: string, from: string) => ['admin', 'planning', planId, 'unpublish', from] as const,
   publishCheck: (planId: string) => ['admin', 'planning', planId, 'publish-check'] as const,
   startPreview: (planId: string, asked: Partial<PlanStartInput>) =>
     ['admin', 'planning', planId, 'start', asked.startsOn ?? '', asked.useMondays ?? null] as const,
@@ -556,6 +587,17 @@ export const usePlanUnschedulePreview = (planId: string | undefined, from: strin
     queryFn: ({ signal }) =>
       api<UnschedulePreview>(`${PLANNING}/quarters/${planId}/unschedule?from=${encodeURIComponent(from)}`, { signal }),
     enabled: Boolean(planId && from) && enabled,
+  });
+
+/** What unpublishing from a day on would take back. From the database alone: Jobber is not asked. */
+export const usePlanUnpublishPreview = (planId: string | undefined, from: string, enabled = true) =>
+  useQuery({
+    queryKey: planningKeys.unpublishPreview(planId ?? '', from),
+    queryFn: ({ signal }) =>
+      api<UnpublishPreview>(`${PLANNING}/quarters/${planId}/unpublish?from=${encodeURIComponent(from)}`, { signal }),
+    enabled: Boolean(planId && from) && enabled,
+    // What is about to be deleted is read as it is now, never from a minute ago.
+    staleTime: 0,
   });
 
 /**
@@ -1000,6 +1042,16 @@ export function usePlanningMutations() {
       mutationFn: ({ planId, ...input }: { planId: string; from?: string; stopIds?: string[] }) =>
         post<UnscheduleSummary>(`/quarters/${planId}/unschedule`, input),
       onSuccess: refresh,
+    }),
+    /**
+     * What Publish did, taken back (2026-12-24): the visits off the schedule and
+     * out of Jobber, still planned, and the quarter a draft once none is booked.
+     */
+    unpublish: useMutation({
+      mutationFn: ({ planId, ...input }: { planId: string; from?: string; stopIds?: string[] }) =>
+        post<UnpublishSummary>(`/quarters/${planId}/unpublish`, input),
+      // Some may have gone before it failed: the page shows what is left.
+      onSettled: refresh,
     }),
     // A crowded day's visits to the Monday after, here and in Jobber, once the office confirmed them.
     moveToMonday: useMutation({

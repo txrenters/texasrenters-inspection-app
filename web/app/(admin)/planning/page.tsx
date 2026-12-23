@@ -3,6 +3,7 @@
 import { closedDaysOfQuarter, zoneNumberOf, type Quarter } from '@texasrenters/shared';
 import {
   CalendarMinusIcon,
+  CalendarX2Icon,
   CalendarRangeIcon,
   EllipsisIcon,
   FileSpreadsheetIcon,
@@ -31,6 +32,7 @@ import { PlanStopDialog } from '@/components/planning/plan-stop-dialog';
 import { PlanStopsTable } from '@/components/planning/plan-stops-table';
 import { QuarterCoverageView } from '@/components/planning/quarter-coverage-view';
 import { QuarterPackageChangesView } from '@/components/planning/quarter-package-changes-view';
+import { PlanUnpublishDialog, type UnpublishOne } from '@/components/planning/plan-unpublish-dialog';
 import { KEPT_REASON, PlanUnscheduleDialog, type UnscheduleOne } from '@/components/planning/plan-unschedule-dialog';
 import { PageHeader } from '@/components/page-header';
 import { EmptyState, ErrorState, PageSkeleton } from '@/components/states';
@@ -73,6 +75,7 @@ import {
   usePlanningMutations,
   type PlanStartInput,
   type PlanStatus,
+  type UnscheduleKept,
 } from '@/lib/planning-queries';
 import { useUrlState } from '@/lib/url-state';
 
@@ -179,6 +182,8 @@ export default function PlanningPage() {
    * a day on, or the one open in its window.
    */
   const [unscheduling, setUnscheduling] = useState<false | 'from' | UnscheduleOne>(false);
+  /** Visits being taken back out of the schedule and Jobber (the office, 2026-12-24), the same two ways. */
+  const [unpublishing, setUnpublishing] = useState<false | 'from' | UnpublishOne>(false);
   // The visit whose details are open, from its pin, its row in a day, or the table.
   const [openStopId, setOpenStopId] = useState<string | null>(null);
   /** Every visit as the schedule's map draws it: with its day, or none yet. */
@@ -461,6 +466,18 @@ export default function PlanningPage() {
     });
   };
 
+  /** The visits left on their days, and why each was. */
+  const sayKept = (kept: UnscheduleKept[]) => {
+    if (!kept.length) return;
+    toast.info(`${kept.length.toLocaleString()} ${kept.length === 1 ? 'stayed on its day' : 'stayed on their days'}`, {
+      description: kept
+        .slice(0, 5)
+        .map((row) => `${row.address ?? 'A visit'}: ${KEPT_REASON[row.reason]}`)
+        .join('; '),
+      duration: 12_000,
+    });
+  };
+
   /**
    * Visits off their days (2026-10-15): the booked ones' inspections deleted
    * and their Jobber visits sent to its Unscheduled list. Said in full -- how
@@ -492,19 +509,45 @@ export default function PlanningPage() {
             },
             duration: 15_000,
           });
-          if (result.kept.length)
-            toast.info(
-              `${result.kept.length.toLocaleString()} ${result.kept.length === 1 ? 'stayed on its day' : 'stayed on their days'}`,
-              {
-                description: result.kept
-                  .slice(0, 5)
-                  .map((row) => `${row.address ?? 'A visit'}: ${KEPT_REASON[row.reason]}`)
-                  .join('; '),
-                duration: 12_000,
-              },
-            );
+          sayKept(result.kept);
         },
         onError: (error) => toast.error('The visits were not unscheduled', { description: error.message }),
+      },
+    );
+  };
+
+  /**
+   * What Publish did, taken back (2026-12-24): the inspections deleted, the
+   * visits out of Jobber, and the quarter a draft again once none is booked.
+   */
+  const unpublish = (input: { from: string } | { stopIds: string[] }) => {
+    if (!plan) return;
+    mutations.unpublish.mutate(
+      { planId: plan.id, ...input },
+      {
+        onSuccess: (result) => {
+          setUnpublishing(false);
+          if ('stopIds' in input) setOpenStopId(null);
+          const taken = result.unpublished + result.waitingRemoved;
+          if (taken)
+            toast.success(`${taken.toLocaleString()} ${taken === 1 ? 'visit' : 'visits'} unpublished`, {
+              description: [
+                result.toldJobber
+                  ? `Jobber removes ${result.toldJobber < taken ? `${result.toldJobber.toLocaleString()} of them` : taken === 1 ? 'it' : 'them'}${result.toldJobber > 25 ? ' too, 25 on each sync' : ' on its next sync'}.`
+                  : null,
+                result.backToDraft
+                  ? `${choice.label} is a draft again.`
+                  : `${choice.label} stays published: “Publish the rest” would book ${taken === 1 ? 'it' : 'them'} again.`,
+              ]
+                .filter(Boolean)
+                .join(' '),
+              duration: 15_000,
+            });
+          sayKept(result.kept);
+        },
+        // Each visit goes on its own, so one that failed may have come after others.
+        onError: (error) =>
+          toast.error('Not everything was unpublished', { description: `${error.message} The plan shows what is still booked.` }),
       },
     );
   };
@@ -652,6 +695,9 @@ export default function PlanningPage() {
       })()
     : 'Each quarter’s Tenant Benefit Package visits, planned into days and published to Jobber.';
 
+  // One at a time: the server refuses a second while the first is taking visits off.
+  const takingOff = mutations.unschedule.isPending || mutations.unpublish.isPending;
+
   const header = (
     <PageHeader
       actions={
@@ -700,10 +746,16 @@ export default function PlanningPage() {
                       Refresh filter sizes
                     </DropdownMenuItem>
                     {!draft && canMoveVisits ? (
-                      <DropdownMenuItem disabled={building || mutations.unschedule.isPending} onSelect={() => setUnscheduling('from')}>
-                        <CalendarMinusIcon />
-                        Unschedule pending visits…
-                      </DropdownMenuItem>
+                      <>
+                        <DropdownMenuItem disabled={building || takingOff} onSelect={() => setUnscheduling('from')}>
+                          <CalendarMinusIcon />
+                          Unschedule pending visits…
+                        </DropdownMenuItem>
+                        <DropdownMenuItem disabled={building || takingOff} onSelect={() => setUnpublishing('from')}>
+                          <CalendarX2Icon />
+                          Unpublish and remove from Jobber…
+                        </DropdownMenuItem>
+                      </>
                     ) : null}
                     <DropdownMenuSeparator />
                   </>
@@ -1050,6 +1102,17 @@ export default function PlanningPage() {
                 })
             : undefined
         }
+        // Out of the schedule and out of Jobber (2026-12-24).
+        onUnpublish={
+          openStop && !draft && canMoveVisits
+            ? () =>
+                setUnpublishing({
+                  stopId: openStop.id,
+                  address: openStop.propertywareUnit?.addressLine1 ?? openStop.tenant.addressLine1,
+                  booked: Boolean(openStop.inspectionId),
+                })
+            : undefined
+        }
         quarter={quarter}
         startsOn={startsOn}
         stop={openStop}
@@ -1062,6 +1125,16 @@ export default function PlanningPage() {
         one={typeof unscheduling === 'object' ? unscheduling : null}
         open={unscheduling !== false}
         pending={mutations.unschedule.isPending}
+        planId={plan?.id}
+      />
+
+      <PlanUnpublishDialog
+        label={choice.label}
+        onConfirm={unpublish}
+        onOpenChange={(open) => !open && setUnpublishing(false)}
+        one={typeof unpublishing === 'object' ? unpublishing : null}
+        open={unpublishing !== false}
+        pending={mutations.unpublish.isPending}
         planId={plan?.id}
       />
 
