@@ -12,6 +12,7 @@ import {
   monthTitle,
   NO_FILTERS,
   oneCardPerJob,
+  onTheMap,
   peopleOf,
   sortVisits,
   STATUS_GROUPS,
@@ -342,5 +343,43 @@ describe('a visit with two people on it (2026-11-25)', () => {
       otherWork: [{ jobberVisitId: 'v', title: 'Key information', property: '1 A St', technician: 'A, B', technicianId: 'tech-a', technicianIds: ['tech-a', 'tech-b'], startAt: null, completed: false, reason: 'x' }],
     } as unknown as JobberDayComparison);
     expect(peopleOf(card)).toEqual(['tech-a', 'tech-b']);
+  });
+});
+
+// The office, 2026-12-23, with a task first in a technician's column and two visits under it: "the arrow is
+// based who is first in card ... key is first then next next, the arrow in map start in 3rd".
+describe('a task with an address on the map', () => {
+  const task = (over: Record<string, unknown> = {}) => ({
+    id: 'task-1',
+    kind: 'TASK',
+    title: 'key',
+    details: '',
+    date: '2026-12-23',
+    startAt: null,
+    durationMinutes: 60,
+    team: [{ technicianId: 'tech-a', name: 'Ada Lane' }],
+    completed: false,
+    address: '12 Sample St, Houston, TX 77043',
+    buildingId: 'b-office',
+    mode: 'test',
+    ...over,
+  });
+  const day = (items: unknown[]) =>
+    ({
+      date: '2026-12-23',
+      rows: [row({ inspectionId: 'inspection-1', property: 'test', technicianId: 'tech-a', buildingId: 'b-2' })],
+      technicians: [{ technicianId: 'tech-a', name: 'Ada Lane', here: 1, inJobber: 0, done: 0, differences: 0 }],
+      items,
+    }) as unknown as JobberDayComparison;
+
+  it('is a stop of the day, before the visits its card is above', () => {
+    const shown = sortVisits(calendarRows(day([task()])).filter(onTheMap), visitName);
+    expect(shown.map((entry) => entry.buildingId)).toEqual(['b-office', 'b-2']);
+  });
+
+  it('is left off the map with no address, as an event is, and is not one the map calls unplaced', () => {
+    const rows = calendarRows(day([task({ address: null, buildingId: null }), task({ id: 'event-1', kind: 'EVENT', title: 'Holiday', team: [] })]));
+    expect(rows).toHaveLength(3);
+    expect(rows.filter(onTheMap).map((entry) => entry.key)).toEqual(['inspection-1']);
   });
 });

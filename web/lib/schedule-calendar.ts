@@ -310,7 +310,10 @@ function itemRow(item: ScheduleDayItem, everyone: readonly string[]): JobberDayR
     inspectionId: null,
     jobberVisitId: null,
     property: item.title,
-    buildingId: null,
+    // Where a task is, when the office gave it an address that is a property here: it is a stop of the
+    // day like any other (the office, 2026-12-23, with a task first in a column and the map's arrow
+    // starting at the card under it). An event is everybody's and is nowhere.
+    buildingId: item.kind === 'EVENT' ? null : (item.buildingId ?? null),
     inspectionType: null,
     status: null,
     technicianId: people[0] ?? null,
@@ -324,6 +327,12 @@ function itemRow(item: ScheduleDayItem, everyone: readonly string[]): JobberDayR
     item,
   };
 }
+
+/**
+ * What the Schedule's map is given of a day: every visit, and a task that has a place. A task or an event
+ * with none is not one the map says is missing a place -- it was never going to have one.
+ */
+export const onTheMap = (row: JobberDayRow) => !row.item || Boolean(row.buildingId);
 
 export function calendarRows(day: JobberDayComparison | undefined): JobberDayRow[] {
   if (!day) return [];

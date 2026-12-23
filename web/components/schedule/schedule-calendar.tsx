@@ -53,6 +53,7 @@ import {
   NOBODY,
   oneCardPerJob,
   peopleOf,
+  onTheMap,
   sortVisits,
   STATUS_GROUPS,
   stepAnchor,
@@ -506,7 +507,7 @@ export function ScheduleCalendar({
               hiddenTechnicians={hidden.technicians}
               names={names}
               only={suggestedOnMap ?? onlyOnMap}
-              rows={shownOn(mapDate).filter((row) => !row.item)}
+              rows={shownOn(mapDate).filter(onTheMap)}
               unscheduled={unassignedOn ? unscheduledPlaces : undefined}
             />
           </div>
@@ -515,13 +516,13 @@ export function ScheduleCalendar({
         ) : cardOn ? (
           <AiSuggestionsCard onClose={closeCard} onPick={pick} pickedId={picked?.inspectionId ?? null} />
         ) : mapOn ? (
-          // A task or an event has no place, so it is not one the map says is missing one.
+          // A task with an address is a stop; one with none, or an event, is not one the map says is missing a place.
           <ScheduleMap
             date={anchor}
             hiddenTechnicians={hidden.technicians}
             names={names}
             only={onlyOnMap}
-            rows={shownOn(anchor).filter((row) => !row.item)}
+            rows={shownOn(anchor).filter(onTheMap)}
           />
         ) : null}
       </div>
