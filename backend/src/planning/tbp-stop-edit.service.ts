@@ -13,6 +13,7 @@ import {
 
 import { AdminService } from '../admin/admin.service';
 import { type AuthenticatedUser, auditActor } from '../common/auth';
+import { packageMembership } from '../common/benefit-package';
 import { businessDate } from '../common/business-day';
 import { ApplicationError } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
@@ -20,7 +21,7 @@ import { getJobberConfig } from '../integrations/jobber/jobber.config';
 import { benefitPackageInspectionInDetails } from '../integrations/jobber/jobber.visit-type';
 import { movableInspection, QuarterPlannerService } from './quarter-planner.service';
 import { TbpPlanService, planVisitDetails, visitTitle } from './tbp-plan.service';
-import { TbpPublishService, webOrigin } from './tbp-publish.service';
+import { hasLeftPackage, TbpPublishService, webOrigin } from './tbp-publish.service';
 
 /** A coordinator's change to one visit in a draft; anything left out stays as it is. */
 export interface PlanStopEdit {
@@ -249,6 +250,19 @@ export class TbpStopEditService {
         : undefined;
     const inspectionType = (input.inspectionType ?? stop.inspectionType) as TbpInspectionType;
     const details = input.visitDetails === undefined ? undefined : this.details(input.visitDetails, inspectionType);
+    const before = { date: dateOf(stop.scheduledOn), technicianId: stop.assignedTechnicianId };
+    const moved = date !== before.date || technicianId !== before.technicianId;
+    // On a quarter already published, giving a visit its day books it (below).
+    const books = stop.plan.status !== TbpPlanStatus.DRAFT && moved && Boolean(date && technicianId);
+    if (books && stop.propertywareBuildingId) {
+      const membership = await packageMembership(this.prisma, organizationId, [stop.propertywareBuildingId]);
+      if (hasLeftPackage(membership, stop.propertywareBuildingId))
+        throw new ApplicationError(
+          409,
+          'LEFT_PACKAGE',
+          'This property is no longer in the benefit package, so its visit cannot be booked. Nothing was changed.',
+        );
+    }
 
     // The kind of visit first: its Details and length follow it, and anything
     // else this edit sets is laid over them.
@@ -263,8 +277,6 @@ export class TbpStopEditService {
 
     // When, and with whom: placed by a person as a whole, so the day and the
     // technician stay together through a rebuild, whichever was changed.
-    const before = { date: dateOf(stop.scheduledOn), technicianId: stop.assignedTechnicianId };
-    const moved = date !== before.date || technicianId !== before.technicianId;
     if (date !== before.date) {
       data.scheduledOn = new Date(`${date}T00:00:00.000Z`);
       changed.push('scheduledOn');
@@ -380,10 +392,7 @@ export class TbpStopEditService {
     // A quarter that has already been published: a visit given a day and a
     // technician here becomes its inspection at once, and its Jobber visit is
     // queued, because no later publish will come for it (2026-09-20).
-    const placed =
-      stop.plan.status !== TbpPlanStatus.DRAFT && moved && date && technicianId
-        ? await this.publisher.placeOne(user, stop.id)
-        : null;
+    const placed = books ? await this.publisher.placeOne(user, stop.id) : null;
 
     return {
       id: stop.id,

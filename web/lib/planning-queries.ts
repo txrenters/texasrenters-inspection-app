@@ -4,6 +4,7 @@ import type {
   AddToQuarterResult,
   GroupTemplateChanges,
   GroupTemplateOp,
+  PlanPublishCheck,
   QuarterCoverage,
   QuarterPackageChanges,
 } from '@texasrenters/shared';
@@ -401,6 +402,8 @@ export interface PublishSummary {
    * a server older than this.
    */
   waiting?: number;
+  /** Not booked: their properties are out of the benefit package now. Absent from a server older than this. */
+  leftPackage?: number;
   failed: number;
   status: PlanStatus;
 }
@@ -506,6 +509,7 @@ export const planningKeys = {
   packageChanges: (planId: string) => ['admin', 'planning', planId, 'package-changes'] as const,
   coverage: (planId: string) => ['admin', 'planning', planId, 'coverage'] as const,
   unschedulePreview: (planId: string, from: string) => ['admin', 'planning', planId, 'unschedule', from] as const,
+  publishCheck: (planId: string) => ['admin', 'planning', planId, 'publish-check'] as const,
   startPreview: (planId: string, asked: Partial<PlanStartInput>) =>
     ['admin', 'planning', planId, 'start', asked.startsOn ?? '', asked.useMondays ?? null] as const,
 };
@@ -530,6 +534,19 @@ export const usePlanStartPreview = (planId: string | undefined, asked: Partial<P
     staleTime: 0,
     // The last answer stays up while the next date is worked out -- this plan's, never another quarter's.
     placeholderData: (previous, query) => (query?.queryKey[2] === planId ? previous : undefined),
+  });
+
+/**
+ * Whether the plan still matches the benefit package, read as the Publish
+ * window opens (the office, 2026-12-23). From the database alone: no billed call.
+ */
+export const usePlanPublishCheck = (planId: string | undefined, enabled = true) =>
+  useQuery({
+    queryKey: planningKeys.publishCheck(planId ?? ''),
+    queryFn: ({ signal }) => api<PlanPublishCheck>(`${PLANNING}/quarters/${planId}/publish-check`, { signal }),
+    enabled: Boolean(planId) && enabled,
+    // The tenant report changes it, not only this page.
+    staleTime: 0,
   });
 
 /** What unscheduling from a day on would take off, read while the office chooses the day. */

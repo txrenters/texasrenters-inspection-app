@@ -22,6 +22,7 @@ import { getJobberConfig } from '../integrations/jobber/jobber.config';
 import { requestVisitPush, type VisitEditKind } from '../integrations/jobber/jobber.outbound';
 import { allowsTechnicianCapture } from '../integrations/jobber/jobber.visit-type';
 import { type AuthenticatedUser, auditActor } from '../common/auth';
+import { packageMembership, type PackageStanding } from '../common/benefit-package';
 import { ApplicationError } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
 
@@ -53,6 +54,29 @@ const PUBLISHABLE_STOP = {
 
 type PublishableStop = Prisma.TbpQuarterPlanStopGetPayload<{ select: typeof PUBLISHABLE_STOP }>;
 
+/** The visits publishing makes real, of the ones with no inspection yet. */
+export const PUBLISHABLE = [
+  // A visit the planner could not place is published too, with no day
+  // on it (the office, 2026-09-20). Only one a coordinator excluded
+  // deliberately stays out.
+  { status: { in: [TbpStopStatus.PLANNED, TbpStopStatus.BLOCKED] } },
+  // One in Jobber's Unscheduled list given a day here since: that
+  // visit is given the day (2026-10-15).
+  { status: TbpStopStatus.UNSCHEDULED, scheduledOn: { not: null } },
+] satisfies Prisma.TbpQuarterPlanStopWhereInput[];
+
+/**
+ * Whether a visit's property is out of the benefit package now, so nothing is
+ * booked there (the office, 2026-12-23): a draft built in October still had 12
+ * visits at 10 properties that had left it by December.
+ *
+ * Asked of the property, not the lease the visit was made for: one whose tenant
+ * changed is still in the package through its new lease, and is still visited.
+ * A visit with no property at all has its own refusal (`NOT_ROUTED`).
+ */
+export const hasLeftPackage = (membership: ReadonlyMap<string, PackageStanding>, buildingId: string | null): boolean =>
+  buildingId !== null && membership.get(buildingId)?.inPackage !== true;
+
 /**
  * Where the console is, for the link a visit's Details carry back to its inspection.
  *
@@ -76,6 +100,8 @@ export interface PublishSummary {
    * by the next "Publish the rest", once Jobber has the visit there to re-date.
    */
   waiting: number;
+  /** Not booked: their properties have left the benefit package since the quarter was built. */
+  leftPackage: number;
   failed: number;
   status: TbpPlanStatus;
 }
@@ -101,6 +127,11 @@ export class TbpPublishService {
    * ten statements each is far beyond one transaction, so each stop commits on
    * its own and the plan's own status is the lock. Re-running after a failure
    * selects only stops with no inspection yet, so nothing is created twice.
+   *
+   * A visit at a property that has left the package is passed over, as it is:
+   * failing it would fail the quarter over a visit nobody should make, and
+   * leaving it out for good would outlast the lease coming back. A rebuild
+   * takes it out, unless somebody changed it by hand.
    */
   async publish(user: AuthenticatedUser, planId: string): Promise<PublishSummary> {
     await this.claim(user, planId);
@@ -111,26 +142,20 @@ export class TbpPublishService {
     let failed = 0;
     // Left as they are this run, so the next round must not read them again.
     const waiting = new Set<string>();
+    const left = new Map<string, { buildingId: string; reason: string | null }>();
 
     // Re-read each round rather than paging a snapshot: a stop published in the
     // previous round must drop out of the next query, and a `skip`/`take` over
     // a shrinking set silently steps past rows.
     for (;;) {
+      const passedOver = [...waiting, ...left.keys()];
       const batch = await this.prisma.tbpQuarterPlanStop.findMany({
         where: {
           planId,
           organizationId: user.organizationId,
           inspectionId: null,
-          OR: [
-            // A visit the planner could not place is published too, with no day
-            // on it (the office, 2026-09-20). Only one a coordinator excluded
-            // deliberately stays out.
-            { status: { in: [TbpStopStatus.PLANNED, TbpStopStatus.BLOCKED] } },
-            // One in Jobber's Unscheduled list given a day here since: that
-            // visit is given the day (2026-10-15).
-            { status: TbpStopStatus.UNSCHEDULED, scheduledOn: { not: null } },
-          ],
-          ...(waiting.size ? { id: { notIn: [...waiting] } } : {}),
+          OR: PUBLISHABLE,
+          ...(passedOver.length ? { id: { notIn: passedOver } } : {}),
         },
         orderBy: { sequence: 'asc' },
         take: PROGRESS_CHUNK,
@@ -138,7 +163,17 @@ export class TbpPublishService {
       });
       if (batch.length === 0) break;
 
+      // As the package is now, a batch at a time: publishing a quarter takes minutes.
+      const membership = await packageMembership(this.prisma, user.organizationId, [
+        ...new Set(batch.flatMap((stop) => stop.propertywareBuildingId ?? [])),
+      ]);
+
       for (const stop of batch) {
+        const buildingId = stop.propertywareBuildingId;
+        if (buildingId && hasLeftPackage(membership, buildingId)) {
+          left.set(stop.id, { buildingId, reason: membership.get(buildingId)?.reasons[0]?.code ?? null });
+          continue;
+        }
         const outcome: StopOutcome = stop.scheduledOn
           ? await this.publishStop(user, planId, stop)
           : await this.queueUnscheduled(user, planId, stop);
@@ -167,6 +202,18 @@ export class TbpPublishService {
       },
     });
 
+    if (left.size)
+      await this.prisma.auditLog.create({
+        data: {
+          organizationId: user.organizationId,
+          ...auditActor(user),
+          action: 'TBP_PLAN_STOPS_LEFT_PACKAGE',
+          entityType: 'TbpQuarterPlan',
+          entityId: planId,
+          metadata: { stops: [...left].map(([stopId, why]) => ({ stopId, ...why })) },
+        },
+      });
+
     this.logger.log({
       event: 'tbp_plan_published',
       organizationId: user.organizationId,
@@ -175,11 +222,12 @@ export class TbpPublishService {
       adopted,
       unscheduled,
       waiting: waiting.size,
+      leftPackage: left.size,
       failed,
       status,
     });
 
-    return { planId, published, adopted, unscheduled, waiting: waiting.size, failed, status };
+    return { planId, published, adopted, unscheduled, waiting: waiting.size, leftPackage: left.size, failed, status };
   }
 
   /**
@@ -237,6 +285,9 @@ export class TbpPublishService {
    * its own visit is re-dated, on its own job, rather than a second job made
    * (the office, 2026-10-15). It used to be refused here -- "give it a day in
    * Jobber" -- which left the console no way to group those visits again.
+   *
+   * Whether its property is still in the package is asked before the day is
+   * saved, not here (`TbpStopEditService.edit`).
    */
   async placeOne(user: AuthenticatedUser, stopId: string): Promise<'PUBLISHED' | 'ADOPTED' | 'WAITING' | 'FAILED' | null> {
     const stop = await this.prisma.tbpQuarterPlanStop.findFirst({

@@ -20,6 +20,8 @@ import { TbpPlanScheduler } from './tbp-plan.scheduler';
 import { PlanBuildGuard } from './plan-build-guard';
 import { PlanDayMoveService } from './plan-day-move.service';
 import { PlanDayRouteController } from './plan-day-route.controller';
+import { PlanPublishCheckController } from './plan-publish-check.controller';
+import { PlanPublishCheckService } from './plan-publish-check.service';
 import { PlanStartController } from './plan-start.controller';
 import { PlanStartService } from './plan-start.service';
 import { PlanningController } from './planning.controller';
@@ -50,6 +52,8 @@ import { TbpUnscheduleService } from './tbp-unschedule.service';
     PlanUnscheduleController,
     // The day a quarter starts on, moved with its days as they are (2026-12-19).
     PlanStartController,
+    // Who joined and left the package since a quarter was built, before it is published (2026-12-23).
+    PlanPublishCheckController,
     // Where every property in the package stands for the quarter (2026-11-20).
     QuarterCoverageController,
   ],
@@ -72,6 +76,7 @@ import { TbpUnscheduleService } from './tbp-unschedule.service';
     QuarterCoverageService,
     TbpUnscheduleService,
     PlanStartService,
+    PlanPublishCheckService,
   ],
   exports: [TbpPlanService, QuarterPlannerService, TbpPublishService, TbpPlanScheduler],
 })

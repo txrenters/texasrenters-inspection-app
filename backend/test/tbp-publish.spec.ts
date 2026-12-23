@@ -69,6 +69,15 @@ const aStop = (id: string, sequence: number, overrides: Partial<StopRow> = {}): 
   ...overrides,
 });
 
+/** A lease as the tenant report has it now: enrolled, in a zone the package covers. */
+const aLease = (propertywareBuildingId: string, overrides: { isActive?: boolean; tbpEnrollment?: string } = {}) => ({
+  propertywareBuildingId,
+  isActive: true,
+  tbpEnrollment: 'Yes',
+  zone: 'Zone 1',
+  ...overrides,
+});
+
 const build = (
   stops: StopRow[],
   options: {
@@ -80,6 +89,8 @@ const build = (
     jobberUnassigned?: boolean;
     /** A TBP_VISIT_UNSCHEDULE task for every stop, in this status. */
     unscheduleTask?: string | null;
+    /** The leases Propertyware has now; one in the package at every stop's property unless said. */
+    tenancies?: { propertywareBuildingId: string; isActive: boolean; tbpEnrollment: string; zone: string }[];
   } = {},
 ) => {
   const remaining = new Map(stops.map((row) => [row.id, row]));
@@ -116,6 +127,15 @@ const build = (
     auditLog: { create: auditCreate },
   };
 
+  const tenancies = options.tenancies ?? [...new Set(stops.map((row) => row.propertywareBuildingId))].map((id) => aLease(id!));
+  const tenancyFindMany = jest.fn(({ where }: { where: { propertywareBuildingId: { in: string[] } } }) =>
+    Promise.resolve(
+      tenancies
+        .filter((row) => where.propertywareBuildingId.in.includes(row.propertywareBuildingId))
+        .map((row) => ({ ...row, deactivatedAt: null })),
+    ),
+  );
+
   const taskDeleteMany = jest.fn().mockResolvedValue({ count: 1 });
   const taskUpdateMany = jest.fn().mockResolvedValue({ count: 1 });
   const prisma = {
@@ -138,6 +158,8 @@ const build = (
       updateMany: stopUpdateMany,
     },
     tbpQuarterPlan: { updateMany: planUpdateMany, update: planUpdate },
+    propertywareTenant: { findMany: tenancyFindMany },
+    propertyServiceStatus: { findMany: jest.fn().mockResolvedValue([]) },
     auditLog: { create: auditCreate },
     inspection: {
       findFirst: jest
@@ -163,6 +185,7 @@ const build = (
     taskUpdateMany,
     importUpsert,
     pushUpsert,
+    tenancyFindMany,
   };
 };
 
@@ -428,6 +451,101 @@ describe('publishing a reviewed quarter', () => {
 
     expect(summary.published).toBe(1);
     expect(assignmentCreate).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * The office (2026-12-23): the Group maker had 406 properties and Publish said
+ * 397. The draft was built in October, and the package had changed since: 23
+ * properties had joined it and 10 had left, and publishing would have booked
+ * the 12 visits at the ones that left.
+ */
+describe('a property that left the package after the quarter was built', () => {
+  const LEFT = 'bld-left';
+  const stops = () => [
+    aStop('s1', 1),
+    aStop('s2', 2, { propertywareBuildingId: LEFT }),
+    aStop('s3', 3, { propertywareBuildingId: LEFT, scheduledOn: null }),
+    aStop('s4', 4),
+  ];
+  const tenancies = [aLease('bld-1'), aLease(LEFT, { isActive: false })];
+
+  it('is not booked, with a day or without one, and the rest of the quarter is', async () => {
+    const { service, outboundCreate, stopUpdate } = build(stops(), { tenancies });
+
+    const summary = await service.publish(USER, 'plan-1');
+
+    expect(summary).toMatchObject({ published: 2, unscheduled: 0, failed: 0, leftPackage: 2 });
+    expect(summary.status).toBe(TbpPlanStatus.PUBLISHED);
+    expect(creation.insertInspection).toHaveBeenCalledTimes(2);
+    expect(outboundCreate).toHaveBeenCalledTimes(2);
+    // Left as it was: a rebuild takes it out, or books it should the lease come back.
+    expect(stopUpdate.mock.calls.map(([call]) => call.where.id)).toEqual(['s1', 's4']);
+  });
+
+  it.each([
+    ['its lease says No now', [aLease('bld-1'), aLease(LEFT, { tbpEnrollment: 'No' })]],
+    ['no lease is placed there any more', [aLease('bld-1')]],
+  ])('is not booked when %s', async (_why, now) => {
+    const { service } = build(stops(), { tenancies: now });
+
+    expect(await service.publish(USER, 'plan-1')).toMatchObject({ published: 2, leftPackage: 2 });
+  });
+
+  it('is still booked when a new lease at it is in the package', async () => {
+    const { service } = build([aStop('s1', 1)], { tenancies: [aLease('bld-1', { isActive: false }), aLease('bld-1')] });
+
+    expect(await service.publish(USER, 'plan-1')).toMatchObject({ published: 1, leftPackage: 0 });
+  });
+
+  it('writes down which visits were not booked, and who published', async () => {
+    const { service, auditCreate } = build(stops(), { tenancies });
+
+    await service.publish(USER, 'plan-1');
+
+    const audits = auditCreate.mock.calls
+      .map(([call]) => call.data)
+      .filter((data) => data.action === 'TBP_PLAN_STOPS_LEFT_PACKAGE');
+    expect(audits).toHaveLength(1);
+    expect(audits[0]).toMatchObject({
+      organizationId: 'org-1',
+      actorUserId: 'user-1',
+      entityType: 'TbpQuarterPlan',
+      entityId: 'plan-1',
+      metadata: {
+        stops: [
+          { stopId: 's2', buildingId: LEFT, reason: 'NO_ACTIVE_LEASE' },
+          { stopId: 's3', buildingId: LEFT, reason: 'NO_ACTIVE_LEASE' },
+        ],
+      },
+    });
+  });
+
+  it('writes no such line when nobody left', async () => {
+    const { service, auditCreate } = build([aStop('s1', 1)]);
+
+    await service.publish(USER, 'plan-1');
+
+    expect(auditCreate.mock.calls.map(([call]) => call.data.action)).not.toContain('TBP_PLAN_STOPS_LEFT_PACKAGE');
+  });
+
+  it('asks about the caller’s organization only', async () => {
+    const { service, tenancyFindMany } = build([aStop('s1', 1)]);
+
+    await service.publish(USER, 'plan-1');
+
+    expect(tenancyFindMany.mock.calls[0]![0].where).toMatchObject({ organizationId: 'org-1' });
+  });
+
+  /** Skipped rows stay in the table, so a batch made only of them must not end the run, nor repeat for ever. */
+  it('gets past more of them than are read at a time', async () => {
+    const many = [
+      ...Array.from({ length: 60 }, (_, index) => aStop(`left-${index}`, index, { propertywareBuildingId: LEFT })),
+      ...Array.from({ length: 30 }, (_, index) => aStop(`here-${index}`, 100 + index)),
+    ];
+    const { service } = build(many, { tenancies });
+
+    expect(await service.publish(USER, 'plan-1')).toMatchObject({ published: 30, leftPackage: 60, failed: 0 });
   });
 });
 

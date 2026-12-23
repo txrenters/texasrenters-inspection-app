@@ -21,6 +21,7 @@ const hooks = vi.hoisted(() => ({
   useGroupTemplates: vi.fn(),
   usePlanUnschedulePreview: vi.fn(),
   usePlanStartPreview: vi.fn(),
+  usePlanPublishCheck: vi.fn(),
 }));
 
 vi.mock('@/lib/planning-queries', () => hooks);
@@ -221,6 +222,16 @@ const START = {
   withoutTechnician: { visits: 0, moved: 0 },
 };
 
+/** A plan that still matches the package. */
+const CHECK = {
+  planId: 'plan-1',
+  builtAt: '2026-09-17T14:00:00.000Z',
+  bookable: 3,
+  joined: 0,
+  left: { properties: 0, stopIds: [] as string[] },
+  previousLease: 0,
+};
+
 function mount({
   plans = [PLAN],
   stops = [stop('s1'), stop('s2', { inspectionType: 'HVAC' }), stop('s3')],
@@ -240,10 +251,12 @@ function mount({
   addToQuarter = idle as unknown,
   unschedulePreview = { isLoading: false, data: undefined } as unknown,
   startPreview = START as unknown,
+  publishCheck = CHECK as unknown,
   publish = idle as unknown,
   moveStart = idle as unknown,
 } = {}) {
   hooks.usePlanStartPreview.mockReturnValue({ isLoading: false, isFetching: false, isPlaceholderData: false, error: null, data: startPreview });
+  hooks.usePlanPublishCheck.mockReturnValue({ isFetching: false, error: null, data: publishCheck });
   hooks.usePlanUnschedulePreview.mockReturnValue(unschedulePreview);
   hooks.usePlanLateMoveOuts.mockReturnValue({ data: lateMoveOuts });
   hooks.usePlanPackageChanges.mockReturnValue({ isLoading: false, isError: false, data: packageChanges });
@@ -1055,6 +1068,57 @@ describe('the benefit package plan page', () => {
       expect(publish.mutate).not.toHaveBeenCalled();
       expect(success).toHaveBeenCalledWith('Q4 2026 starts Oct 6', { description: '1 day moved, the last to Oct 6. Nothing was published.' });
       expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
+    /** The office (2026-12-23): 406 in the Group maker, 397 to publish. */
+    describe('once the package has changed', () => {
+      const publishCheck = { ...CHECK, bookable: 2, joined: 1, left: { properties: 1, stopIds: ['s2'] } };
+
+      it('books the visits still in it, and says how many were not', () => {
+        const success = vi.spyOn(toast, 'success');
+        const publish = { mutate: vi.fn(), isPending: false };
+        const dialog = openPublish({ publishCheck, publish });
+
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Publish 2 inspections' }));
+        act(() =>
+          publish.mutate.mock.calls[0]![1].onSuccess({
+            planId: 'plan-1', published: 2, adopted: 0, unscheduled: 0, waiting: 0, leftPackage: 1, failed: 0, status: 'PUBLISHED',
+          }),
+        );
+
+        expect(success).toHaveBeenCalledWith('2 inspections created for Q4 2026', {
+          description: '1 visit was not booked: its property is no longer in the benefit package.',
+        });
+      });
+
+      it('opens the rebuild in its place', () => {
+        const dialog = openPublish({ publishCheck });
+
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Rebuild' }));
+
+        expect(screen.queryByRole('dialog', { name: 'Publish Q4 2026?' })).toBeNull();
+        expect(screen.getByRole('dialog', { name: /Rebuild Q4 2026/ })).toBeTruthy();
+      });
+    });
+
+    /** "Publish the rest" books these too, and the button used to say 3 of the 5. */
+    it('counts a visit given a day since, and one that failed before', () => {
+      mount({
+        plans: [{ ...PLAN, status: 'PUBLISH_FAILED' }],
+        stops: [
+          stop('s1'),
+          stop('s2'),
+          stop('s3'),
+          stop('redated', { status: 'UNSCHEDULED' }),
+          stop('failed', { status: 'FAILED' }),
+          stop('failed-no-day', { status: 'FAILED', scheduledOn: null }),
+          // In Jobber's Unscheduled list already, with nothing to publish.
+          stop('in-jobber', { status: 'UNSCHEDULED', scheduledOn: null }),
+        ],
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Publish the rest' }));
+
+      expect(screen.getByRole('button', { name: 'Publish 5 inspections and 1 unscheduled' })).toBeTruthy();
     });
 
     it('publishes at once when the days stay where they are', () => {

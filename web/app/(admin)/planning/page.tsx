@@ -282,6 +282,8 @@ export default function PlanningPage() {
   const planned = (stops.data ?? []).filter((stop) => stop.status === 'PLANNED');
   // In Jobber's Unscheduled list and given a day here since: "Publish the rest" gives that visit the day.
   const redated = (stops.data ?? []).filter((stop) => stop.status === 'UNSCHEDULED' && stop.scheduledOn);
+  // Could not be booked last time, and tried again by the next publish.
+  const retried = (stops.data ?? []).filter((stop) => stop.status === 'FAILED');
   // On a day, whether or not it has been created yet: what the crew is going
   // out to. The office wants the two counts side by side (2026-09-20).
   const scheduled = (stops.data ?? []).filter(
@@ -562,6 +564,11 @@ export default function PlanningPage() {
                 // Unscheduled here a moment ago, and Jobber has not moved them yet.
                 result.waiting
                   ? `${result.waiting.toLocaleString()} are still on their way to Jobber’s Unscheduled list: publish the rest again in a few minutes.`
+                  : null,
+                result.leftPackage
+                  ? result.leftPackage === 1
+                    ? '1 visit was not booked: its property is no longer in the benefit package.'
+                    : `${result.leftPackage.toLocaleString()} visits were not booked: their properties are no longer in the benefit package.`
                   : null,
               ]
                 .filter(Boolean)
@@ -1088,15 +1095,12 @@ export default function PlanningPage() {
         onMove={moveDays}
         onOpenChange={setPublishing}
         onPublish={publish}
+        onRebuild={() => setChoosing(true)}
         open={publishing}
         pending={mutations.publish.isPending || mutations.moveStart.isPending}
         planId={plan?.id}
-        planned={{
-          total: planned.length,
-          hvac: planned.filter((stop) => stop.inspectionType === 'HVAC').length,
-          occupied: planned.filter((stop) => stop.inspectionType === 'OCCUPIED').length,
-        }}
-        unplaced={unplaced.length}
+        planned={[...planned, ...redated, ...retried.filter((stop) => stop.scheduledOn)]}
+        unplaced={[...unplaced, ...retried.filter((stop) => !stop.scheduledOn)]}
         useMondays={plan?.useMondays ?? false}
       />
     </>
