@@ -7,7 +7,7 @@ import { Layer, Marker, Source, useMap } from 'react-map-gl/mapbox';
 
 import { ConsoleMap } from '@/components/console-map';
 import { fitTo } from '@/components/map-camera';
-import type { VisitPinKind } from '@/components/map-discs';
+import { VisitPin, type VisitPinKind } from '@/components/map-discs';
 import { featureCollection, lineFeature, pointFeature } from '@/components/map-geometry';
 import { visitsByProperty } from '@/lib/day-visits';
 import { formatScheduledDate, initials } from '@/lib/format';
@@ -630,6 +630,14 @@ export function HoverMark({
             style={{ border: `4px solid ${tone}`, boxShadow: '0 0 0 2px #fff, 0 0 0 4px rgba(0,0,0,0.3)' }}
           />
         )}
+        {beating ? (
+          // Jobber's pin for work on no day, inside the ring. A suggestion nobody has picked has no pin of
+          // its own on the map, and its ring stood round nothing (the office, 2026-12-23: "make the ui
+          // not just red circle").
+          <span className="absolute inset-0 flex items-center justify-center" data-hover-pin="">
+            <VisitPin kind="unscheduled" />
+          </span>
+        ) : null}
         <span
           className={cn(
             'absolute flex items-center gap-1 rounded-md px-2 py-1 text-xs leading-4 font-bold whitespace-nowrap shadow-lg',
