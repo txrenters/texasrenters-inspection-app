@@ -382,6 +382,8 @@ describe('the card the pointer is on in the calendar (2026-12-01)', () => {
     act(() => store.set({ key: 'suggestion:insp-1', buildingId: 'b-2', date: '', time: null, done: false, label: 'Suggested Mon 21', waiting: true }));
     expect(container.querySelector('[data-hover-mark]')?.getAttribute('data-hover-mark')).toBe('b-2');
     expect(container.querySelector('[data-hover-beat]')).not.toBeNull();
+    // Not a ring round nothing: Jobber's pin for work on no day is drawn in it (2026-12-23).
+    expect(container.querySelector('[data-hover-pin] [data-visit-pin="unscheduled"]')).not.toBeNull();
     expect(screen.getByText('Suggested Mon 21')).toBeTruthy();
     // Jobber's red label for work on no day, not a white one lost among the red pins (2026-12-23).
     expect(screen.getByText('Suggested Mon 21').style.background).toBe('rgb(198, 40, 40)');
@@ -390,6 +392,7 @@ describe('the card the pointer is on in the calendar (2026-12-01)', () => {
     // A calendar card's mark is as it was: still, with its day and time.
     act(() => store.set({ key: 'row-1|2026-11-02', buildingId: 'b-2', date: '2026-11-02', time: null, done: false }));
     expect(container.querySelector('[data-hover-beat]')).toBeNull();
+    expect(container.querySelector('[data-hover-pin]')).toBeNull();
     expect(screen.getByText('Mon 2 Anytime')).toBeTruthy();
   });
 
