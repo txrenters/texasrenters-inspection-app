@@ -355,6 +355,7 @@ describe('the card the pointer is on in the calendar (2026-12-01)', () => {
     act(() => store.set({ key: 'row-1|2026-11-02', buildingId: 'b-2', date: '2026-11-02', time: null, done: false }));
     expect(container.querySelector('[data-hover-mark]')?.getAttribute('data-hover-mark')).toBe('b-2');
     expect(screen.getByText('Mon 2 Anytime')).toBeTruthy();
+    expect(screen.getByText('Mon 2 Anytime').style.background).toBe('rgb(47, 111, 30)');
 
     act(() => store.set({ key: 'row-2|2026-11-02', buildingId: 'b-3', date: '2026-11-02', time: '9:00 AM', done: true }));
     expect(container.querySelector('[data-hover-mark]')?.getAttribute('data-hover-mark')).toBe('b-3');
@@ -377,6 +378,8 @@ describe('the card the pointer is on in the calendar (2026-12-01)', () => {
     expect(container.querySelector('[data-hover-mark]')?.getAttribute('data-hover-mark')).toBe('b-2');
     expect(container.querySelector('[data-hover-beat]')).not.toBeNull();
     expect(screen.getByText('Suggested Mon 21')).toBeTruthy();
+    // Jobber's red label for work on no day, not a white one lost among the red pins (2026-12-23).
+    expect(screen.getByText('Suggested Mon 21').style.background).toBe('rgb(198, 40, 40)');
     expect(seen.routesRead).toBe(0);
 
     // A calendar card's mark is as it was: still, with its day and time.

@@ -74,6 +74,8 @@ export function fitTo(
   points: readonly [number, number][],
   /** Pixels clear of each edge; per edge where something sits over the map there. */
   padding: number | { top: number; bottom: number; left: number; right: number },
+  /** How near the fit may go: a map read as a whole day, not a street, stops sooner. */
+  maxZoom: number = FIT_MAX_ZOOM,
 ) {
   let west = points[0]![1];
   let east = points[0]![1];
@@ -90,7 +92,7 @@ export function fitTo(
       [west, south],
       [east, north],
     ],
-    { padding, maxZoom: FIT_MAX_ZOOM, duration: 0 },
+    { padding, maxZoom, duration: 0 },
   );
 }
 

@@ -2,7 +2,7 @@ import type { PropertyPosition } from '@texasrenters/shared';
 import { render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { CameraDirector, MAP_OVERLAY_ATTRIBUTE, type CameraFocus } from './map-camera';
+import { CameraDirector, fitTo, MAP_OVERLAY_ATTRIBUTE, type CameraFocus } from './map-camera';
 
 /**
  * The map stops pulling the view out from under the reader.
@@ -345,5 +345,26 @@ describe('a picked property', () => {
     rerender(<CameraDirector {...props({ focus: { ...focus }, properties: [{ ...property }] })} />);
 
     expect(map.easeTo).toHaveBeenCalledTimes(1);
+  });
+});
+
+// The office, 2026-12-23, with one technician picked on the Schedule's map: "the route or visit ... cannot be
+// seen on map". Their one stop had been framed at the streets round it.
+describe('fitTo', () => {
+  const fitted = () => {
+    const fitBounds = vi.fn();
+    return { map: { fitBounds } as unknown as Parameters<typeof fitTo>[0], fitBounds };
+  };
+
+  it('goes no nearer than a map asks, so one stop is seen in its part of the city', () => {
+    const { map, fitBounds } = fitted();
+    fitTo(map, [[29.77, -95.4]], 48, 11.5);
+    expect(fitBounds).toHaveBeenCalledWith([[-95.4, 29.77], [-95.4, 29.77]], { padding: 48, maxZoom: 11.5, duration: 0 });
+  });
+
+  it('stops where it always did for a map that asks for nothing', () => {
+    const { map, fitBounds } = fitted();
+    fitTo(map, [[29.77, -95.4], [29.9, -95.2]], 48);
+    expect(fitBounds.mock.calls[0]![1]).toEqual({ padding: 48, maxZoom: 15, duration: 0 });
   });
 });
