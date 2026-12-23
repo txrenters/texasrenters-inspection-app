@@ -4,8 +4,8 @@ import {
   COVERAGE_GROUPS,
   isOnlyPlanned,
   type CoverageGroup,
+  type CoveragePropertyVisit,
   type QuarterCoverage,
-  type QuarterCoverageLeaver,
   type QuarterCoverageProperty,
 } from '@texasrenters/shared';
 import { DownloadIcon, MapPinnedIcon, SearchIcon, TriangleAlertIcon } from 'lucide-react';
@@ -33,6 +33,8 @@ import {
   groupLabel,
   matchesSearch,
   nextStep,
+  NO_REASON,
+  sendText,
   visitTypeLabel,
   zoneLabel,
 } from './quarter-coverage';
@@ -73,8 +75,12 @@ export function QuarterCoverageView({
     [coverage.properties, show, search],
   );
   const visited = counts.total ? Math.round((counts.groups.COMPLETED / counts.total) * 100) : 0;
-  const leftInJobber = coverage.leftWithOpenVisit.filter((leaver) => !isOnlyPlanned(leaver.visit));
+  // `jobberSend` is on nothing Jobber has: a visit published here that is still to reach it.
+  const leftNotSent = coverage.leftWithOpenVisit.filter((leaver) => leaver.visit.jobberSend);
+  const leftInJobber = coverage.leftWithOpenVisit.filter((leaver) => !leaver.visit.jobberSend && !isOnlyPlanned(leaver.visit));
   const leftOnlyPlanned = coverage.leftWithOpenVisit.filter((leaver) => isOnlyPlanned(leaver.visit));
+  // None from an older server, which does not say.
+  const notSent = (coverage as Partial<QuarterCoverage>).notSentToJobber ?? [];
   const daysLeft = daysLeftInQuarter(coverage.today, coverage.quarterYear, coverage.quarterNumber);
 
   const exportShown = () => {
@@ -117,17 +123,35 @@ export function QuarterCoverageView({
         ))}
       </StatGroup>
 
-      <LeaversAlert
+      <VisitsAlert
+        dayWord="planned"
+        noDay="no day"
+        reasonOf={(visit) => visit.jobberSend?.reason ?? NO_REASON}
+        title="Sending to Jobber stopped"
+        visits={notSent}
+      >
+        We tried to put these visits in Jobber and stopped, for the reason beside each. One whose property is not linked is sent by itself once it is linked, unless its day has passed. For any other reason, fix what it says, then look for the job in Jobber: part of it may already be there. Only if nothing is there, unschedule the visit in the plan if it has a day, then give it a day and a technician. That sends it again.
+      </VisitsAlert>
+      <VisitsAlert
         dayWord="booked"
-        leavers={leftInJobber}
         noDay="on Jobber’s Unscheduled list"
         title="Left the package, still in Jobber"
+        visits={leftInJobber}
       >
         These properties are out of the benefit package now, but their visit this quarter is still booked or waiting. Cancel it in Jobber, or keep it.
-      </LeaversAlert>
-      <LeaversAlert dayWord="planned" leavers={leftOnlyPlanned} noDay="no day yet" title="Left the package, not booked">
+      </VisitsAlert>
+      <VisitsAlert
+        dayWord="planned"
+        noDay="no day"
+        reasonOf={(visit) => (visit.jobberSend ? sendText(visit.jobberSend) : null)}
+        title="Left the package, sending to Jobber not finished"
+        visits={leftNotSent}
+      >
+        These properties are out of the benefit package now, and Jobber has not taken their visit yet. One still waiting or being tried again will be booked, so decide whether to keep it.
+      </VisitsAlert>
+      <VisitsAlert dayWord="planned" noDay="no day yet" title="Left the package, not booked" visits={leftOnlyPlanned}>
         These properties are out of the benefit package now. Their visits are only planned: this plan has booked nothing for them in Jobber. Publishing does not book them, and a rebuild takes them out, except any changed by hand or that failed to publish.
-      </LeaversAlert>
+      </VisitsAlert>
 
       <div className="flex flex-wrap items-center gap-2">
         <SegmentedControl
@@ -192,38 +216,46 @@ export function QuarterCoverageView({
   );
 }
 
-/** Properties out of the package with a visit not done yet, and what to do about them; nothing when there are none. */
-function LeaversAlert({
+/** Visits that need a person, each with its property, and what to do about them; nothing when there are none. */
+function VisitsAlert({
   title,
-  leavers,
+  visits,
   dayWord,
   noDay,
+  reasonOf,
   children,
 }: {
   title: string;
-  leavers: readonly QuarterCoverageLeaver[];
+  visits: readonly CoveragePropertyVisit[];
   /** What its day is: "booked Tue, Dec 22". */
   dayWord: string;
   /** Said in place of a day it does not have. */
   noDay: string;
+  /** Why it is listed, when that differs from one to the next. */
+  reasonOf?: (visit: CoveragePropertyVisit['visit']) => string | null;
   children: ReactNode;
 }) {
-  if (!leavers.length) return null;
+  if (!visits.length) return null;
   return (
     <Alert variant="warning">
       <TriangleAlertIcon aria-hidden />
-      <AlertTitle>{`${title} (${leavers.length.toLocaleString()})`}</AlertTitle>
+      <AlertTitle>{`${title} (${visits.length.toLocaleString()})`}</AlertTitle>
       <AlertDescription>
         <p>{children}</p>
-        <ul className="mt-1 grid gap-0.5">
-          {leavers.map((leaver) => (
-            <li key={leaver.buildingId}>
-              <Link className="font-medium hover:underline" href={`/properties/${leaver.buildingId}`}>
-                {leaver.address}
-              </Link>
-              {` · ${leaver.visit.scheduledOn ? `${dayWord} ${dayText(leaver.visit.scheduledOn)}` : noDay}`}
-            </li>
-          ))}
+        {/* Scrolls on its own: an outage while a quarter is being booked can list hundreds. */}
+        <ul className="mt-1 grid max-h-64 gap-0.5 overflow-y-auto">
+          {visits.map(({ buildingId, address, visit }) => {
+            const reason = reasonOf?.(visit);
+            return (
+              <li key={visit.stopId ?? visit.inspectionId ?? buildingId}>
+                <Link className="font-medium hover:underline" href={`/properties/${buildingId}`}>
+                  {address}
+                </Link>
+                {` · ${visit.scheduledOn ? `${dayWord} ${dayText(visit.scheduledOn)}` : noDay}`}
+                {reason ? ` · ${reason}` : null}
+              </li>
+            );
+          })}
         </ul>
       </AlertDescription>
     </Alert>

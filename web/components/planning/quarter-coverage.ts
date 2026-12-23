@@ -3,6 +3,7 @@ import {
   COVERAGE_GROUPS,
   type CoverageDetail,
   type CoverageGroup,
+  type CoverageJobberSend,
   type QuarterCoverage,
   type QuarterCoverageProperty,
 } from '@texasrenters/shared';
@@ -75,9 +76,22 @@ export function groupDetail(group: CoverageGroup, details: Record<CoverageDetail
   return parts.length ? parts.join(' · ') : undefined;
 }
 
+/**
+ * How sending a visit to Jobber stands. "Stopped" and not "not sent": one kind
+ * of failure is Jobber never answering, so it may have the visit after all.
+ */
+export function sendText({ state, reason }: CoverageJobberSend): string {
+  if (state === 'WAITING') return 'Waiting to be sent to Jobber';
+  return `${state === 'RETRYING' ? 'Not in Jobber yet, and will be tried again' : 'Sending to Jobber stopped'}: ${reason ?? NO_REASON}`;
+}
+
+/** Said in place of a reason nobody kept. */
+export const NO_REASON = 'no reason was kept';
+
 /** What to do about a property, or what is true of it, in one line. */
 export function nextStep(property: QuarterCoverageProperty): string {
   const visit = property.visit;
+  const sending = visit?.jobberSend ? sendText(visit.jobberSend) : null;
   // Its only visit was planned for a lease that has ended: move it, not a second beside it.
   if (property.missingLeaseAction === 'CARRY_OVER' && property.group === 'NOT_SCHEDULED')
     return 'Planned for the previous lease, with no booking: move it to the new lease, then give it a day';
@@ -90,15 +104,15 @@ export function nextStep(property: QuarterCoverageProperty): string {
         return `Done in Jobber${visit.doneInJobber.jobNumber ? ` (job #${visit.doneInJobber.jobNumber})` : ''}, with no inspection here`;
       return visit?.previousLease ? 'Visited for the previous lease; report finished' : 'Report finished';
     case 'PAST_DUE':
-      return visit?.bookedInJobber
-        ? 'Its day has passed and nothing was submitted'
-        : 'Never booked in Jobber, so the technician never saw it';
+      if (visit?.bookedInJobber) return 'Its day has passed and nothing was submitted';
+      return sending ? `Its day has passed. ${sending}` : 'Never booked in Jobber, so the technician never saw it';
     case 'UPCOMING':
-      return visit?.bookedInJobber ? 'Booked in Jobber' : 'Not booked in Jobber yet';
+      return visit?.bookedInJobber ? 'Booked in Jobber' : (sending ?? 'Not booked in Jobber yet');
     case 'NEEDS_PERSON':
       return visit?.note ?? 'Something needs fixing before it can be booked';
     case 'NO_DAY':
-      return visit?.previousLease ? 'Planned for the previous lease, with no day' : 'On Jobber’s Unscheduled list: give it a day';
+      if (visit?.previousLease) return ['Planned for the previous lease, with no day', sending].filter(Boolean).join('. ');
+      return sending ?? 'On Jobber’s Unscheduled list: give it a day';
     case 'NOT_SENT':
       return visit?.scheduledOn
         ? 'Has a day but was never booked: publish the rest'
@@ -115,7 +129,7 @@ export function nextStep(property: QuarterCoverageProperty): string {
 /** The smaller facts under a property's next step; empty when there are none. */
 export function extraNotes(property: QuarterCoverageProperty): string[] {
   return [
-    property.visit?.fromJobber ? 'Booked in Jobber, not by the plan' : null,
+    property.visit?.fromJobber ? (property.visit.bookedInJobber ? 'Booked in Jobber, not by the plan' : 'Not made by the plan') : null,
     property.previousLeaseOpen
       ? `${property.previousLeaseOpen === 1 ? 'A visit' : `${property.previousLeaseOpen} visits`} for an ended lease still waiting in Jobber: cancel ${property.previousLeaseOpen === 1 ? 'it' : 'them'}`
       : null,

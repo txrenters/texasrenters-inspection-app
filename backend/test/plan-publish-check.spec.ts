@@ -53,12 +53,13 @@ function build(leases: Lease[], stops: Stop[]) {
     scheduledOn: stop.scheduledOn === null ? null : new Date(`${stop.scheduledOn ?? '2027-01-05'}T00:00:00.000Z`),
     inspectionType: 'OCCUPIED',
     jobberVisitId: null,
+    jobberTasks: [],
     blockedMessage: null,
     assignedTechnician: null,
     inspectionId: stop.inspection ? `i-${stop.id}` : null,
     tenant: { isActive: leaseOf.get(stop.lease)?.isActive ?? true, propertywareBuildingId: stop.building },
     inspection: stop.inspection
-      ? { id: `i-${stop.id}`, status: 'SCHEDULED', scheduledAt: new Date(), submittedAt: null, completedAt: null, jobberVisitId: null, assignments: [] }
+      ? { id: `i-${stop.id}`, status: 'SCHEDULED', scheduledAt: new Date(), submittedAt: null, completedAt: null, jobberVisitId: null, jobberOutboundTasks: [], assignments: [] }
       : null,
   }));
   const tenancies = leases.map((lease) => ({
