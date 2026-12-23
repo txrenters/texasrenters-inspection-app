@@ -328,6 +328,17 @@ export class JobberIntegrationController {
     return this.scheduleItems.complete(request.user, id, body);
   }
 
+  @Post('day/items/:id/move')
+  @HttpCode(200)
+  @RequirePermissions('inspections:manage')
+  moveScheduleItem(
+    @Req() request: AuthenticatedRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: Record<string, unknown>,
+  ) {
+    return this.scheduleItems.move(request.user, id, body);
+  }
+
   @Delete('day/items/:id')
   @RequirePermissions('inspections:manage')
   deleteScheduleItem(@Req() request: AuthenticatedRequest, @Param('id', ParseUUIDPipe) id: string) {

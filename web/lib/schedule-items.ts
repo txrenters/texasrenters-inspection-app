@@ -42,6 +42,29 @@ export const useCreateScheduleItem = () => {
   });
 };
 
+/**
+ * A task or an event dragged on the Schedule (2026-12-23): to another day, another time of day, or -- a
+ * task -- from one person's column to another's. Only what changes is said. One request to this app.
+ */
+export interface ScheduleItemMove {
+  id: string;
+  date?: string;
+  /** "HH:MM" on the Texas clock; null for Anytime. */
+  startTime?: string | null;
+  /** Whose column it was picked up in, null for Unassigned's, and whose it was dropped on. */
+  from?: string | null;
+  to?: string | null;
+}
+
+export const useMoveScheduleItem = () => {
+  const refresh = useRefreshDays();
+  return useMutation({
+    mutationFn: ({ id, ...move }: ScheduleItemMove) =>
+      api<{ moved: boolean }>(`${JOBBER}/day/items/${encodeURIComponent(id)}/move`, { method: 'POST', body: JSON.stringify(move) }),
+    onSuccess: refresh,
+  });
+};
+
 export type ScheduleItemAction = { id: string; action: 'complete'; completed: boolean } | { id: string; action: 'delete' };
 
 export const useScheduleItemAction = () => {

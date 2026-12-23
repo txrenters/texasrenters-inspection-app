@@ -29,6 +29,20 @@ export function droppedClock(minutes: number): string {
   return clock(Math.min(Math.max(snapped, 0), 24 * 60 - DROP_STEP_MINUTES));
 }
 
+/**
+ * A person's Anytime cards after one is dragged to a new place among them (2026-12-23): the ids of this
+ * app's own visits and tasks, top to bottom. `at` is how many of the list's other cards the dragged one
+ * is under. Null when the card has no id of this app's to be placed by, or is let go where it was.
+ */
+export function handOrder(list: readonly { key: string; id: string | null }[], movedKey: string, at: number): string[] | null {
+  const moved = list.find((entry) => entry.key === movedKey);
+  if (!moved?.id) return null;
+  const others = list.filter((entry) => entry.key !== movedKey);
+  const next = [...others.slice(0, at), moved, ...others.slice(at)];
+  if (next.every((entry, index) => entry.key === list[index]?.key)) return null;
+  return next.flatMap((entry) => (entry.id ? [entry.id] : []));
+}
+
 /** The Jobber person a technician's column stands for; null when Jobber has never had them on a visit. */
 export function jobberUserOf(people: readonly JobberPerson[], technicianId: string | null): string | null {
   if (!technicianId) return null;

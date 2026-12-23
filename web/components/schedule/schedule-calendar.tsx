@@ -35,7 +35,8 @@ import {
   useJobberVisitDrop,
   useScheduleEdits,
 } from '@/lib/jobber-visit-changes';
-import { droppedClock, reorderedVisits } from '@/lib/schedule-drag';
+import { droppedClock, handOrder, reorderedVisits } from '@/lib/schedule-drag';
+import { useMoveScheduleItem } from '@/lib/schedule-items';
 import { createDraftStore, ScheduleDraftContext } from '@/lib/schedule-draft';
 import { createHoverStore, ScheduleHoverContext } from '@/lib/schedule-hover';
 import { jobberDayQuery, useWorkOrderCardDrop } from '@/lib/queries';
@@ -704,6 +705,18 @@ const canDragVisit = (row: JobberDayRow, edits: ReturnType<typeof useScheduleEdi
 const canDragHere = (row: JobberDayRow, canCreate: boolean) =>
   canCreate && Boolean(row.inspectionId) && !row.jobberVisitId && !row.item && row.status === 'SCHEDULED';
 
+/**
+ * A task made in this app can be picked up too (the office, 2026-12-23: "why i cant drag task cards
+ * here?"): onto another person's column, another time of day, another day, or up and down its own
+ * Anytime list. Not one of Jobber's own, which is Jobber's to move, nor one that is completed; and not an
+ * event, which is everybody's.
+ */
+const canDragItem = (row: JobberDayRow, canCreate: boolean) =>
+  canCreate && row.item?.kind === 'TASK' && !row.item.completed && row.item.source !== 'jobber';
+
+/** The id this app can keep a card's place by: its own task's, or its visit's. None for a card that is only Jobber's. */
+const placeIdOf = (row: JobberDayRow) => (row.item ? (row.item.source === 'jobber' ? null : row.item.id) : row.inspectionId);
+
 /** What a drop of a visit only here says: a work order's change is owed to its Jobber job, anything else is this app's alone. */
 const hereMoved = (row: JobberDayRow) =>
   row.workOrder ? 'The technician is told, and the change goes to Jobber.' : 'The technician is told. Saved in this app.';
@@ -995,8 +1008,13 @@ function DayView({
   /** `at`: on its own Anytime list, how many of the list's other cards the dragged one is under. */
   const [over, setOver] = useState<{ key: string; start: string | null; at?: number } | null>(null);
   const moveHere = useWorkOrderCardDrop();
+  const moveItem = useMoveScheduleItem();
+  const { setByHand } = useRouteOrder();
   const canDrag = (row: JobberDayRow) =>
-    canDragVisit(row, edits, dayMenu.canCreate) || canReorderDone(row, edits, dayMenu.canCreate) || canDragHere(row, dayMenu.canCreate);
+    canDragVisit(row, edits, dayMenu.canCreate) ||
+    canReorderDone(row, edits, dayMenu.canCreate) ||
+    canDragHere(row, dayMenu.canCreate) ||
+    canDragItem(row, dayMenu.canCreate);
   /**
    * A waiting work order's card dragged here from the AI suggestions or the
    * Unscheduled panel (2026-12-16): let go on a technician's column it is
@@ -1015,6 +1033,7 @@ function DayView({
               dragging?.row.key === row.key ||
               (moveVisit.isPending && moveVisit.variables?.jobberVisitId === row.jobberVisitId) ||
               (moveHere.isPending && moveHere.variables?.inspectionId === row.inspectionId) ||
+              (moveItem.isPending && moveItem.variables?.id === row.item?.id) ||
               (reorder.isPending && reorder.variables?.visits.some((visit) => visit.jobberVisitId === row.jobberVisitId)),
             onStart: () => setDragging({ row, from }),
             onEnd: () => {
@@ -1030,6 +1049,42 @@ function DayView({
     const moved = dragging;
     setDragging(null);
     setOver(null);
+    // A card only this app has -- a visit made here, or a task -- let go on its own Anytime list: a new place in
+    // it (the office, 2026-12-23, of such a column: "why i cant drag? it keeps on coming back"). The order is
+    // this app's, kept where "Optimize route" keeps its own, and the map's arrows follow it.
+    const ownCard = Boolean(moved && (moved.row.item || (!moved.row.jobberVisitId && moved.row.inspectionId)));
+    if (moved && ownCard && moved.from.technicianId === to.technicianId && start === null && !visitStart(moved.row)) {
+      const list = grid.find((column) => column.technicianId === to.technicianId)?.rows.filter((row) => !visitStart(row));
+      if (at === undefined || !list) return;
+      if (!to.technicianId) {
+        toast.info('Unassigned has no order', { description: 'Put it on a technician first: the order is the order they drive it in.' });
+        return;
+      }
+      const ids = handOrder(list.map((row) => ({ key: row.key, id: placeIdOf(row) })), moved.row.key, at);
+      if (!ids) return;
+      setByHand.mutate(
+        { technicianId: to.technicianId, date, ids },
+        {
+          onSuccess: () => toast.success('Order changed', { description: 'Saved in this app.' }),
+          onError: (error) => toast.error(error instanceof Error ? error.message : 'The order could not be changed.'),
+        },
+      );
+      return;
+    }
+    // A task: another person's column gives it to them, and an hour gives it a time. Saved in this app.
+    if (moved?.row.item) {
+      const person = moved.from.technicianId !== to.technicianId;
+      moveItem.mutate(
+        { id: moved.row.item.id, startTime: start, ...(person ? { from: moved.from.technicianId, to: to.technicianId } : {}) },
+        {
+          onSuccess: ({ moved: changed }) => {
+            if (changed) toast.success(person ? (to.technicianId ? `Moved to ${to.name}` : 'Moved to Unassigned') : 'Time changed', { description: 'Saved in this app.' });
+          },
+          onError: (error) => toast.error(error instanceof Error ? error.message : 'The task could not be moved.'),
+        },
+      );
+      return;
+    }
     // A work order only here: another technician's column reassigns it. Its own column changes nothing.
     if (moved && !moved.row.jobberVisitId && moved.row.inspectionId) {
       if (moved.from.technicianId === to.technicianId) return;
@@ -1302,15 +1357,17 @@ function useDayDrag(canCreate: boolean) {
   const edits = useScheduleEdits();
   const moveDay = useJobberVisitDayDrop();
   const moveHere = useWorkOrderCardDrop();
+  const moveItem = useMoveScheduleItem();
   const [dragging, setDragging] = useState<{ row: JobberDayRow; from: string } | null>(null);
   const [over, setOver] = useState<{ date: string; start: string | null } | null>(null);
   const dragFrom =
     (from: string): DragOf =>
     (row) =>
-      canDragVisit(row, edits, canCreate) || canDragHere(row, canCreate)
+      canDragVisit(row, edits, canCreate) || canDragHere(row, canCreate) || canDragItem(row, canCreate)
         ? {
             moving:
               dragging?.row.key === row.key ||
+              (moveItem.isPending && moveItem.variables?.id === row.item?.id) ||
               (moveHere.isPending && moveHere.variables?.inspectionId === row.inspectionId) ||
               (moveDay.isPending && moveDay.variables?.jobberVisitId === row.jobberVisitId),
             onStart: () => setDragging({ row, from }),
@@ -1328,6 +1385,20 @@ function useDayDrag(canCreate: boolean) {
     const moved = dragging;
     setDragging(null);
     setOver(null);
+    // A task: another day moves it, with whoever it is for; an hour, where the view has hours, gives it a time.
+    if (moved?.row.item) {
+      if (unmoved(moved, date, start)) return;
+      moveItem.mutate(
+        { id: moved.row.item.id, date, ...(start !== undefined ? { startTime: start } : {}) },
+        {
+          onSuccess: ({ moved: changed }) => {
+            if (changed) toast.success(moved.from === date ? 'Time changed' : `Moved to ${formatDay(date)}`, { description: 'Saved in this app.' });
+          },
+          onError: (error) => toast.error(error instanceof Error ? error.message : 'The task could not be moved.'),
+        },
+      );
+      return;
+    }
     // A work order only here: another day moves it, with whoever is on it. It has no clock time to take.
     if (moved && !moved.row.jobberVisitId && moved.row.inspectionId) {
       if (moved.from === date) return;

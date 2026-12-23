@@ -1014,18 +1014,25 @@ describe('a card dragged to another column', () => {
     // A visit only here can be picked up too (2026-12-21: "when in app or not in jobber i cant drag it!").
     expect(screen.getByRole('button', { name: /12 Elm Ct/ }).getAttribute('draggable')).toBe('true');
 
-    // Its own column, then Unassigned: nothing is sent.
-    fireEvent.dragStart(card, data());
-    fireEvent.drop(document.querySelector('[data-drop-anytime="tech-a"]')!, data());
+    // Unassigned: nothing is sent.
     fireEvent.dragStart(card, data());
     fireEvent.drop(document.querySelector('[data-drop-anytime="nobody"]')!, data());
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(writes()).toEqual([]);
 
+    // Its own column: never a reassignment. At most its new place in that list is saved (2026-12-23:
+    // "why i cant drag? it keeps on coming back"), as the ids of this app's own cards, top to bottom.
+    fireEvent.dragStart(card, data());
+    fireEvent.drop(document.querySelector('[data-drop-anytime="tech-a"]')!, data());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const placed = writes();
+    expect(placed.every((write) => write.path === '/api/v1/admin/schedule/route-order/by-hand')).toBe(true);
+    for (const write of placed) expect((write.body as { ids: string[] }).ids).toContain('insp-wo');
+
     fireEvent.dragStart(card, data());
     fireEvent.drop(document.querySelector('[data-drop-anytime="tech-z"]')!, data());
-    await waitFor(() => expect(writes()).toHaveLength(1));
-    expect(writes()[0]).toMatchObject({
+    await waitFor(() => expect(writes()).toHaveLength(placed.length + 1));
+    expect(writes().at(-1)).toMatchObject({
       path: '/api/v1/admin/inspections/insp-wo/reassign',
       method: 'POST',
       body: { technicianId: 'tech-z', reason: 'Dragged on the Schedule' },

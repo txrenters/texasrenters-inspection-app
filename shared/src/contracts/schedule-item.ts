@@ -78,6 +78,11 @@ export interface ScheduleDayItem {
   /** Made while the office was testing: here only until go-live, then left behind. */
   mode: 'test' | 'live';
   /**
+   * Its place among its person's Anytime cards, where the office dragged it to (2026-12-23): lowest first,
+   * with the visits of the same day. Absent when nobody has put that day in order.
+   */
+  routeOrder?: number | null;
+  /**
    * It cannot be completed without a photograph (2026-12-08): every task made
    * in this app since then. Absent or false for an older task, an event, and
    * one of Jobber's.
