@@ -13,6 +13,7 @@ import { jobKindsInOrder, type JobberDayComparison } from '@texasrenters/shared'
 
 import { businessDate, businessDayBounds, businessDayFromQuery } from '../../common/business-day';
 import { PrismaService } from '../../common/prisma.service';
+import { placesByAddress, postalCodesOf, type UnlinkedJobberProperty } from './jobber-place-by-address';
 import { workOrderDescription, workOrderStanding } from '../../work-orders/work-order-standing';
 import { compareJobberDay, type StoredJobberVisit } from './jobber-day';
 import {
@@ -449,7 +450,11 @@ export class JobberDayService {
   /**
    * The building each Jobber property is linked to, so Jobber's own work is on
    * the Schedule's map and the technician map too (2026-11-26, 2026-12-03).
-   * Stored links only: nothing is geocoded or asked of Jobber.
+   * Stored links first. A property with none -- Jobber's own work at an address
+   * the sync never put in the mapping queue -- is placed by its address, for the
+   * map alone (`placesByAddress`, 2026-12-23): one more read of this app's own
+   * properties in those ZIP codes, only on a day that has such a visit. Nothing
+   * is written, geocoded or asked of Jobber.
    */
   private async buildingsOf(organizationId: string, visits: StoredJobberVisit[]): Promise<Map<string, string>> {
     const jobberProperties = [
@@ -461,8 +466,34 @@ export class JobberDayService {
           select: { jobberPropertyId: true, propertywareBuildingId: true },
         })
       : [];
-    return new Map(
+    const places = new Map(
       propertyLinks.map((link) => [link.jobberPropertyId, link.propertywareBuildingId!] as [string, string]),
     );
+
+    const unlinked = new Map<string, UnlinkedJobberProperty>();
+    for (const visit of visits) {
+      const property = visit.payload?.property;
+      if (!property?.id || places.has(property.id) || unlinked.has(property.id)) continue;
+      unlinked.set(property.id, {
+        jobberPropertyId: property.id,
+        street1: property.address?.street1,
+        street2: property.address?.street2,
+        postalCode: property.address?.postalCode,
+      });
+    }
+    const zips = postalCodesOf([...unlinked.values()]);
+    if (!zips.length) return places;
+    const buildings = await this.prisma.propertywareBuilding.findMany({
+      where: {
+        organizationId,
+        isActive: true,
+        OR: zips.map((zip) => ({ postalCode: { startsWith: zip } })),
+        // A property of a portfolio that was closed is not one the map shows.
+        AND: [{ OR: [{ portfolioId: null }, { portfolio: { isActive: true } }] }],
+      },
+      select: { id: true, name: true, addressLine1: true, postalCode: true },
+    });
+    for (const [jobberPropertyId, buildingId] of placesByAddress([...unlinked.values()], buildings)) places.set(jobberPropertyId, buildingId);
+    return places;
   }
 }
