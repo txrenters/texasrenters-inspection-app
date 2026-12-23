@@ -84,6 +84,17 @@ describe('the work order number a Jobber job title ends in', () => {
     expect(workOrderNumberIn('18 Lantern Row - HVAC')).toBeNull();
     expect(workOrderNumberIn(null)).toBeNull();
   });
+
+  // Work order 45099, 2026-12-23: Jobber's job was titled "Zone 1 - General Maintenance - 45099".
+  it('is read with no "#" when it is the last part of the title and as long as a work order number', () => {
+    expect(workOrderNumberIn('18 Lantern Row - Zone 1 - General Maintenance - 40001')).toBe(40001);
+    expect(workOrderNumberIn('Zone 1 - General Maintenance - 40001 ')).toBe(40001);
+    expect(workOrderNumberIn('18 Lantern Row - General Maintenance - Zone 4')).toBeNull();
+    expect(workOrderNumberIn('18 Lantern Row - General Maintenance - Unit 601')).toBeNull();
+    expect(workOrderNumberIn('General Maintenance - 601')).toBeNull();
+    expect(workOrderNumberIn('18 Lantern Row, Houston, TX 77043')).toBeNull();
+    expect(workOrderNumberIn('General Maintenance at 40001 Lantern Row')).toBeNull();
+  });
 });
 
 describe('finding the Jobber job of a work order', () => {

@@ -52,6 +52,13 @@ describe("a work order's Jobber job, from the visits the sync stored", () => {
     expect(storedJobLinks([order('wo-1', 40001), order('wo-2', null)], visits, NOBODY)).toEqual([]);
   });
 
+  it('reads a title that ends in the number with no "#", as job 21795 did for work order 45099', () => {
+    const links = storedJobLinks([order('wo-1', 40001)], [visit('job-1', '18 Lantern Row - Zone 1 - General Maintenance - 40001')], NOBODY);
+    expect(links.map((link) => link.jobberJobId)).toEqual(['job-1']);
+    // Not a job whose title ends in another number that only ends the same way.
+    expect(storedJobLinks([order('wo-1', 40001)], [visit('job-2', 'A - #140001')], NOBODY)).toEqual([]);
+  });
+
   it('links each of several work orders to its own job in one pass', () => {
     const links = storedJobLinks(
       [order('wo-1', 40001), order('wo-2', 40002), order('wo-3', 40003)],
