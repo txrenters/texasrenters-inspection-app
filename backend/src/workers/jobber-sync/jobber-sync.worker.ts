@@ -30,6 +30,7 @@ import { businessDate } from '../../common/business-day';
 import { ApplicationError } from '../../common/errors';
 import { isDoneInspectionStatus, UPCOMING_INSPECTION_STATUSES } from '../../common/inspection-done';
 import { PrismaService } from '../../common/prisma.service';
+import { storedJobLinks } from '../../work-orders/work-order-stored-job';
 import { settleMovedInJobber, settleRebookedInJobber } from '../../common/reschedule-requests';
 import { JobberClient } from '../../integrations/jobber/jobber.client';
 import { getJobberConfig } from '../../integrations/jobber/jobber.config';
@@ -2615,6 +2616,13 @@ export class JobberSyncWorker {
     since: Date,
     result: JobberSyncResult,
   ) {
+    // First, a work order with no job takes the one its stored visit names: followed below in this same run.
+    await this.linkWorkOrdersToStoredJobs(organizationId).catch((error) =>
+      this.logger.warn({
+        event: 'jobber_work_orders_link_failed',
+        reason: error instanceof Error ? error.message : String(error),
+      }),
+    );
     const orders = await this.prisma.inspection.findMany({
       where: {
         organizationId,
@@ -2687,6 +2695,92 @@ export class JobberSyncWorker {
       this.logger.log({ event: 'jobber_work_orders_followed', followed });
       await this.cacheInvalidation?.publish({ type: 'inspection.changed', organizationId });
     }
+  }
+
+  /**
+   * An open work order with no Jobber job takes the job of the stored visit whose title ends in its
+   * number (`storedJobLinks`, 2026-12-23). Up to three queries a run while a work order waits for a
+   * job, none otherwise; no call to Jobber. Each link is guarded and audited, as the job finder's.
+   */
+  private async linkWorkOrdersToStoredJobs(organizationId: string) {
+    const unlinked = (
+      await this.prisma.inspection.findMany({
+        where: {
+          organizationId,
+          source: InspectionSource.WORK_ORDER,
+          jobberJobId: null,
+          workOrderNumber: { not: null },
+          status: { in: UPCOMING_INSPECTION_STATUSES },
+        },
+        select: { id: true, workOrderNumber: true },
+        orderBy: { createdAt: 'desc' },
+        take: 200,
+      })
+    ).filter((order) => typeof order.workOrderNumber === 'number');
+    if (!unlinked.length) return;
+
+    const visits = await this.prisma.jobberVisitImport.findMany({
+      where: {
+        organizationId,
+        jobberJobId: { not: null },
+        status: { not: JobberVisitImportStatus.IGNORED },
+        OR: unlinked.map((order) => ({ payload: { path: ['title'], string_ends_with: `#${order.workOrderNumber}` } })),
+      },
+      select: { jobberJobId: true, status: true, payload: true },
+    });
+    if (!visits.length) return;
+
+    const jobIds = [...new Set(visits.map((visit) => visit.jobberJobId!))];
+    const taken = new Set(
+      (
+        await this.prisma.inspection.findMany({
+          where: { organizationId, source: InspectionSource.WORK_ORDER, jobberJobId: { in: jobIds } },
+          select: { jobberJobId: true },
+        })
+      ).map((held) => held.jobberJobId!),
+    );
+    const links = storedJobLinks(
+      unlinked,
+      visits.map((visit) => {
+        const payload = visit.payload as { title?: string | null; job?: { jobNumber?: string | number | null } | null } | null;
+        return { jobberJobId: visit.jobberJobId, status: visit.status, title: payload?.title, jobNumber: payload?.job?.jobNumber };
+      }),
+      taken,
+    );
+
+    let linked = 0;
+    for (const link of links) {
+      const done = await this.prisma.$transaction(async (tx) => {
+        const held = await tx.inspection.findFirst({
+          where: { organizationId, source: InspectionSource.WORK_ORDER, jobberJobId: link.jobberJobId },
+          select: { id: true },
+        });
+        if (held) return false;
+        const { count } = await tx.inspection.updateMany({
+          where: { id: link.inspectionId, organizationId, jobberJobId: null, status: { in: UPCOMING_INSPECTION_STATUSES } },
+          data: { jobberJobId: link.jobberJobId, jobberJobNumber: link.jobberJobNumber ?? undefined },
+        });
+        if (!count) return false;
+        await tx.auditLog.create({
+          data: {
+            organizationId,
+            action: 'WORK_ORDER_LINKED_TO_JOBBER_JOB',
+            entityType: 'Inspection',
+            entityId: link.inspectionId,
+            metadata: {
+              jobberJobId: link.jobberJobId,
+              jobberJobNumber: link.jobberJobNumber,
+              workOrderNumber: link.workOrderNumber,
+              title: link.title,
+              by: 'stored visit',
+            },
+          },
+        });
+        return true;
+      });
+      if (done) linked += 1;
+    }
+    if (linked) this.logger.log({ event: 'jobber_work_orders_linked_from_stored_visits', linked });
   }
 
   /** One work order brought to its Jobber visit; whether anything changed. */
