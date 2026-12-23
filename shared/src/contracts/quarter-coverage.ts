@@ -77,6 +77,21 @@ export interface CoverageVisit {
    * the import never reached. Null for every other visit.
    */
   doneInJobber: { jobNumber: string | null } | null;
+  /**
+   * How sending it to Jobber stands, for a visit still to do that Jobber does
+   * not have; null when Jobber has it, or nothing is owed.
+   */
+  jobberSend: CoverageJobberSend | null;
+}
+
+export interface CoverageJobberSend {
+  /**
+   * WAITING for its first try; RETRYING, refused and tried again by itself;
+   * GAVE_UP, out of tries: it needs a person.
+   */
+  state: 'WAITING' | 'RETRYING' | 'GAVE_UP';
+  /** Why the last try failed, in this app's words, never Jobber's own answer. Null while waiting. */
+  reason: string | null;
 }
 
 const NOT_PUBLISHED_STATUSES: ReadonlySet<string | null> = new Set(['PLANNED', 'BLOCKED', 'FAILED']);
@@ -137,17 +152,20 @@ export interface AddToQuarterResult {
   carried: string[];
 }
 
-/**
- * Out of the package now, with a visit this quarter not done: booked or waiting
- * in Jobber, or only planned (`isOnlyPlanned`). Where a property has both, the
- * one Jobber has, since that is the one to act on.
- */
-export interface QuarterCoverageLeaver {
+/** One visit that needs a person, with the property it is at. */
+export interface CoveragePropertyVisit {
   buildingId: string;
   address: string;
   city: string | null;
   visit: CoverageVisit;
 }
+
+/**
+ * Out of the package now, with a visit this quarter not done: booked or waiting
+ * in Jobber, or only planned (`isOnlyPlanned`). Where a property has both, the
+ * one Jobber has, since that is the one to act on.
+ */
+export type QuarterCoverageLeaver = CoveragePropertyVisit;
 
 export interface QuarterCoverage {
   planId: string;
@@ -159,4 +177,11 @@ export interface QuarterCoverage {
   properties: QuarterCoverageProperty[];
   /** Out of the package now with a visit not done yet: one in Jobber to cancel or keep, or one only planned. */
   leftWithOpenVisit: QuarterCoverageLeaver[];
+  /**
+   * The plan's visits that sending to Jobber gave up on (`jobberSend`) and the
+   * plan can send again: not started, of a property in the package, with no
+   * visit made in its place by hand. The soonest first. Listed apart from
+   * `properties`, where one unit's visit hides another's refusal.
+   */
+  notSentToJobber: CoveragePropertyVisit[];
 }

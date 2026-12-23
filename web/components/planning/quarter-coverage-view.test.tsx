@@ -2,7 +2,7 @@ import type { CoverageVisit, QuarterCoverage, QuarterCoverageProperty } from '@t
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { coverageCsv, daysLeftInQuarter, groupDetail, coverageCounts, nextStep } from './quarter-coverage';
+import { coverageCsv, daysLeftInQuarter, extraNotes, groupDetail, coverageCounts, nextStep } from './quarter-coverage';
 import { QuarterCoverageView } from './quarter-coverage-view';
 
 /**
@@ -29,6 +29,7 @@ const visit = (overrides: Partial<CoverageVisit> = {}): CoverageVisit => ({
   previousLease: false,
   note: null,
   doneInJobber: null,
+  jobberSend: null,
   ...overrides,
 });
 
@@ -99,6 +100,7 @@ const COVERAGE: QuarterCoverage = {
   leftWithOpenVisit: [
     { buildingId: 'gone', address: '9 Gone Ct', city: 'Houston', visit: visit({ inspectionStatus: 'SCHEDULED', scheduledOn: '2026-11-25' }) },
   ],
+  notSentToJobber: [],
 };
 
 const rows = () => screen.getAllByRole('row').slice(1);
@@ -215,6 +217,121 @@ describe('the quarter’s coverage tab', () => {
    * The Q1 2027 draft (2026-12-23): ten properties read "still in Jobber ...
    * booked Tue, Dec 22", with nothing published and so nothing there to cancel.
    */
+  describe('a visit Jobber does not have', () => {
+    const NOT_LINKED = 'This property is not linked to a Jobber property.';
+    const TWO_LINKED = 'This property is linked to more than one Jobber property.';
+    const unbooked = (overrides: Partial<CoverageVisit>) =>
+      visit({ inspectionStatus: 'SCHEDULED', finishedOn: null, scheduledOn: '2026-12-01', bookedInJobber: false, ...overrides });
+    const step = (detail: QuarterCoverageProperty['detail'], overrides: Partial<CoverageVisit>) =>
+      nextStep(property('8', { group: 'SCHEDULED', detail, visit: unbooked(overrides) }));
+
+    it('says on its row how its booking stands, and why it was refused', () => {
+      expect(step('UPCOMING', {})).toBe('Not booked in Jobber yet');
+      expect(step('UPCOMING', { jobberSend: { state: 'WAITING', reason: null } })).toBe('Waiting to be sent to Jobber');
+      expect(step('UPCOMING', { jobberSend: { state: 'RETRYING', reason: NOT_LINKED } })).toBe(
+        `Not in Jobber yet, and will be tried again: ${NOT_LINKED}`,
+      );
+      expect(step('UPCOMING', { jobberSend: { state: 'GAVE_UP', reason: TWO_LINKED } })).toBe(`Sending to Jobber stopped: ${TWO_LINKED}`);
+      expect(step('UPCOMING', { jobberSend: { state: 'GAVE_UP', reason: null } })).toBe('Sending to Jobber stopped: no reason was kept');
+    });
+
+    it('says why, for one whose day has passed and one with no day', () => {
+      expect(step('PAST_DUE', {})).toBe('Never booked in Jobber, so the technician never saw it');
+      expect(step('PAST_DUE', { jobberSend: { state: 'GAVE_UP', reason: NOT_LINKED } })).toBe(
+        `Its day has passed. Sending to Jobber stopped: ${NOT_LINKED}`,
+      );
+      const noDay = { inspectionId: null, inspectionStatus: null, stopStatus: 'UNSCHEDULED', scheduledOn: null };
+      expect(step('NO_DAY', { ...noDay, jobberSend: { state: 'GAVE_UP', reason: NOT_LINKED } })).toBe(`Sending to Jobber stopped: ${NOT_LINKED}`);
+      expect(step('NO_DAY', { ...noDay, jobberSend: { state: 'WAITING', reason: null } })).toBe('Waiting to be sent to Jobber');
+      expect(step('NO_DAY', { ...noDay, previousLease: true, jobberSend: { state: 'GAVE_UP', reason: NOT_LINKED } })).toBe(
+        `Planned for the previous lease, with no day. Sending to Jobber stopped: ${NOT_LINKED}`,
+      );
+    });
+
+    it('does not call one made here "booked in Jobber" while Jobber does not have it', () => {
+      const notes = (overrides: Partial<CoverageVisit>) => extraNotes(property('8', { visit: unbooked({ fromJobber: true, ...overrides }) }));
+      expect(notes({ bookedInJobber: true })).toEqual(['Booked in Jobber, not by the plan']);
+      expect(notes({ bookedInJobber: false })).toEqual(['Not made by the plan']);
+    });
+
+    it('lists the ones given up on above the table, two units of one property apart', () => {
+      const entry = (stopId: string, scheduledOn: string | null, reason: string) => ({
+        buildingId: '8',
+        address: '8 Oak St',
+        city: 'Houston',
+        visit: unbooked({ stopId, scheduledOn, jobberSend: { state: 'GAVE_UP', reason } }),
+      });
+      render(
+        <QuarterCoverageView
+          coverage={{
+            ...COVERAGE,
+            leftWithOpenVisit: [],
+            notSentToJobber: [entry('unit-1', '2026-12-01', NOT_LINKED), entry('unit-2', null, TWO_LINKED)],
+          }}
+        />,
+      );
+
+      const alert = screen.getByRole('alert');
+      expect(within(alert).getByText('Sending to Jobber stopped (2)')).toBeTruthy();
+      expect(within(alert).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+        `8 Oak St · planned Tue, Dec 1 · ${NOT_LINKED}`,
+        `8 Oak St · no day · ${TWO_LINKED}`,
+      ]);
+      // Jobber may hold a job, or the visit itself, from a try that failed part way.
+      expect(alert.textContent).toContain('look for the job in Jobber');
+      expect(alert.textContent).toContain('a day and a technician');
+    });
+
+    it('does not say "still in Jobber" of one that left the package before Jobber had it', () => {
+      const left = (buildingId: string, overrides: Partial<CoverageVisit>) => ({
+        buildingId,
+        address: `${buildingId} Oak St`,
+        city: 'Houston',
+        visit: visit({ stopId: `stop-${buildingId}`, inspectionStatus: 'SCHEDULED', scheduledOn: '2026-12-01', ...overrides }),
+      });
+      render(
+        <QuarterCoverageView
+          coverage={{
+            ...COVERAGE,
+            leftWithOpenVisit: [
+              left('1', {}),
+              left('2', { bookedInJobber: false, jobberSend: { state: 'GAVE_UP', reason: NOT_LINKED } }),
+              left('3', { bookedInJobber: false, jobberSend: { state: 'WAITING', reason: null } }),
+            ],
+          }}
+        />,
+      );
+
+      const [inJobber, notSent] = screen.getAllByRole('alert');
+      expect(within(inJobber!).getByText('Left the package, still in Jobber (1)')).toBeTruthy();
+      expect(within(inJobber!).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['1 Oak St · booked Tue, Dec 1']);
+      expect(within(notSent!).getByText('Left the package, sending to Jobber not finished (2)')).toBeTruthy();
+      expect(within(notSent!).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+        `2 Oak St · planned Tue, Dec 1 · Sending to Jobber stopped: ${NOT_LINKED}`,
+        '3 Oak St · planned Tue, Dec 1 · Waiting to be sent to Jobber',
+      ]);
+    });
+
+    it('says nothing above the table when Jobber took them all, or an older server does not say', () => {
+      const { rerender } = render(<QuarterCoverageView coverage={{ ...COVERAGE, leftWithOpenVisit: [] }} />);
+      expect(screen.queryByRole('alert')).toBeNull();
+
+      const older: Partial<QuarterCoverage> = { ...COVERAGE, leftWithOpenVisit: [] };
+      delete older.notSentToJobber;
+      rerender(<QuarterCoverageView coverage={older as QuarterCoverage} />);
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('carries the reason into the export', () => {
+      const refused = property('8', {
+        group: 'SCHEDULED',
+        detail: 'UPCOMING',
+        visit: unbooked({ jobberSend: { state: 'GAVE_UP', reason: TWO_LINKED } }),
+      });
+      expect(coverageCsv([refused], COVERAGE)).toContain(`Sending to Jobber stopped: ${TWO_LINKED}`);
+    });
+  });
+
   describe('a property that left the package with its visit only planned', () => {
     const planned = (overrides: Partial<CoverageVisit> = {}) =>
       visit({ inspectionId: null, inspectionStatus: null, finishedOn: null, bookedInJobber: false, stopStatus: 'PLANNED', scheduledOn: '2026-11-25', ...overrides });

@@ -16,13 +16,24 @@ const NOW = new Date('2026-11-20T03:00:00Z');
 
 const day = (value: string) => new Date(`${value}T00:00:00.000Z`);
 
-const inspection = (id: string, status: string, scheduledOn: string, jobber = true, submittedAt: string | null = null) => ({
+/** What is still owed to Jobber for a visit, as the worker left it. */
+const unsent = (status: string, lastError: string | null = null) => ({ status, lastError });
+
+const inspection = (
+  id: string,
+  status: string,
+  scheduledOn: string,
+  jobber = true,
+  submittedAt: string | null = null,
+  send: ReturnType<typeof unsent> | null = null,
+) => ({
   id,
   status,
   scheduledAt: day(scheduledOn),
   submittedAt: submittedAt ? new Date(submittedAt) : null,
   completedAt: null,
   jobberVisitId: jobber ? `visit-${id}` : null,
+  jobberOutboundTasks: send ? [send] : [],
   assignments: [{ technician: { displayName: 'Sam Tech' } }],
 });
 
@@ -39,6 +50,7 @@ const stop = (
     note?: string | null;
     type?: string;
     jobberJobId?: string;
+    send?: ReturnType<typeof unsent>;
   } = {},
 ) => ({
   id,
@@ -49,6 +61,7 @@ const stop = (
   inspectionType: options.type ?? 'HVAC',
   jobberVisitId: null,
   jobberJobId: options.jobberJobId ?? null,
+  jobberTasks: options.send ? [options.send] : [],
   blockedMessage: options.note ?? null,
   assignedTechnician: options.scheduledOn ? { displayName: 'Plan Tech' } : null,
   tenant: { isActive: options.leaseActive ?? true, propertywareBuildingId: options.tenantBuildingId ?? buildingId },
@@ -105,6 +118,7 @@ const JOBBER_VISITS = [
     inspectionType: 'HVAC',
     jobberVisitId: 'visit-j-rebooked',
     jobberVisitTitle: 'Somewhere - Zone 1 - Q4 2026 Tenant Benefit Package',
+    jobberOutboundTasks: [],
     assignments: [],
   },
 ];
@@ -450,6 +464,180 @@ describe('a quarter’s coverage', () => {
     ]);
 
     expect((await service.coverage(ORG, Q4.id, NOW)).leftWithOpenVisit.map((leaver) => leaver.visit.stopId)).toEqual(['s-unit-2']);
+  });
+
+  describe('a visit Jobber does not have', () => {
+    const NOT_LINKED = 'This property is not linked to a Jobber property.';
+    const TWO_LINKED = 'This property is linked to more than one Jobber property.';
+    const booked = (id: string, scheduledOn: string, send: ReturnType<typeof unsent> | null, status = 'SCHEDULED') =>
+      inspection(id, status, scheduledOn, false, null, send);
+    const covered = async (stops: unknown[]) => {
+      const { service, prisma } = build();
+      prisma.tbpQuarterPlanStop.findMany.mockResolvedValue(stops);
+      return { coverage: await service.coverage(ORG, Q4.id, NOW), prisma };
+    };
+    const sendAt = (coverage: Awaited<ReturnType<typeof covered>>['coverage'], buildingId: string) =>
+      coverage.properties.find((property) => property.buildingId === buildingId)?.visit?.jobberSend;
+
+    it('says whether it waits its turn, is tried again, or was given up on, and why', async () => {
+      const { coverage } = await covered([
+        stop('s-1', 'REVIEW', 'PUBLISHED', { inspection: booked('i-1', '2026-11-24', unsent('PENDING')) }),
+        stop('s-2', 'CARRY', 'PUBLISHED', { inspection: booked('i-2', '2026-11-24', unsent('FAILED', NOT_LINKED)) }),
+        stop('s-3', 'LATE', 'PUBLISHED', { inspection: booked('i-3', '2026-11-24', unsent('ABANDONED', TWO_LINKED)) }),
+        // Nothing owed: not booked, and nobody can say why.
+        stop('s-4', 'TODAY', 'PUBLISHED', { inspection: booked('i-4', '2026-11-24', null) }),
+      ]);
+
+      expect(sendAt(coverage, 'REVIEW')).toEqual({ state: 'WAITING', reason: null });
+      expect(sendAt(coverage, 'CARRY')).toEqual({ state: 'RETRYING', reason: NOT_LINKED });
+      expect(sendAt(coverage, 'LATE')).toEqual({ state: 'GAVE_UP', reason: TWO_LINKED });
+      expect(sendAt(coverage, 'TODAY')).toBeNull();
+    });
+
+    it('says why one with no day never reached Jobber’s Unscheduled list', async () => {
+      const { coverage } = await covered([stop('s-1', 'NODAY', 'UNSCHEDULED', { send: unsent('ABANDONED', NOT_LINKED) })]);
+
+      expect(sendAt(coverage, 'NODAY')).toEqual({ state: 'GAVE_UP', reason: NOT_LINKED });
+      expect(coverage.notSentToJobber.map((entry) => entry.visit.stopId)).toEqual(['s-1']);
+    });
+
+    it('lists every one given up on, the soonest first, even behind another unit’s booked visit', async () => {
+      const { coverage } = await covered([
+        stop('s-later', 'LATE', 'PUBLISHED', { inspection: booked('i-later', '2026-12-08', unsent('ABANDONED', NOT_LINKED)) }),
+        stop('s-unit-1', 'UNITS', 'PUBLISHED', { inspection: inspection('i-unit-1', 'SCHEDULED', '2026-11-23'), tenantId: 't-UNITS-1' }),
+        stop('s-unit-2', 'UNITS', 'PUBLISHED', {
+          inspection: booked('i-unit-2', '2026-11-30', unsent('ABANDONED', TWO_LINKED)),
+          tenantId: 't-UNITS-2',
+        }),
+        stop('s-again', 'CARRY', 'PUBLISHED', { inspection: booked('i-again', '2026-11-24', unsent('FAILED', NOT_LINKED)) }),
+      ]);
+
+      // The sooner one speaks for the building, so its row says nothing of the other.
+      expect(sendAt(coverage, 'UNITS')).toBeNull();
+      expect(coverage.notSentToJobber.map((entry) => [entry.buildingId, entry.visit.stopId, entry.visit.jobberSend?.reason])).toEqual([
+        ['UNITS', 's-unit-2', TWO_LINKED],
+        ['LATE', 's-later', NOT_LINKED],
+      ]);
+    });
+
+    it('leaves out one done without Jobber, one taken out of the plan, one Jobber has, and a property that left', async () => {
+      const refused = unsent('ABANDONED', NOT_LINKED);
+      const { coverage } = await covered([
+        stop('s-1', 'REVIEW', 'PUBLISHED', { inspection: booked('i-1', '2026-11-10', refused, 'REVIEW_REQUIRED') }),
+        stop('s-2', 'EXCLUDED', 'EXCLUDED', { send: refused }),
+        stop('s-3', 'LATE', 'PUBLISHED', { inspection: inspection('i-3', 'SCHEDULED', '2026-11-24', true, null, refused) }),
+        stop('s-4', 'GONE', 'PUBLISHED', { inspection: booked('i-4', '2026-11-24', refused) }),
+      ]);
+
+      expect(coverage.notSentToJobber).toEqual([]);
+      expect(['REVIEW', 'EXCLUDED', 'LATE'].map((buildingId) => sendAt(coverage, buildingId))).toEqual([null, null, null]);
+    });
+
+    it('leaves out one the office put in Jobber by hand since, waiting there or done: sending it again would send somebody twice', async () => {
+      const refused = (id: string) => booked(id, '2026-11-24', unsent('ABANDONED', TWO_LINKED));
+      const { coverage } = await covered([
+        // `JOBBER_VISITS` and `DONE_IN_JOBBER` hold the ones made by hand.
+        stop('s-1', 'REBOOKED', 'PUBLISHED', { inspection: refused('i-1') }),
+        stop('s-2', 'JOBBERDONE', 'PUBLISHED', { inspection: refused('i-2') }),
+      ]);
+
+      expect(coverage.notSentToJobber).toEqual([]);
+      expect(['REBOOKED', 'JOBBERDONE'].map((buildingId) => sendAt(coverage, buildingId))).toEqual([null, null]);
+    });
+
+    it('shows the visit made by hand, when both still wait for their day', async () => {
+      const { service, prisma } = build();
+      prisma.tbpQuarterPlanStop.findMany.mockResolvedValue([
+        stop('s-1', 'REBOOKED', 'PUBLISHED', { inspection: booked('i-1', '2026-11-24', unsent('ABANDONED', TWO_LINKED)) }),
+      ]);
+      prisma.inspection.findMany.mockResolvedValue([{ ...JOBBER_VISITS[0]!, status: 'SCHEDULED', scheduledAt: day('2026-12-02') }]);
+      const coverage = await service.coverage(ORG, Q4.id, NOW);
+
+      expect(coverage.properties.find((property) => property.buildingId === 'REBOOKED')).toMatchObject({
+        detail: 'UPCOMING',
+        visit: { inspectionId: 'j-rebooked', bookedInJobber: true, jobberSend: null },
+      });
+      expect(coverage.notSentToJobber).toEqual([]);
+    });
+
+    it('keeps a building past its day for a refused unit, whatever the plan booked for another', async () => {
+      const { coverage } = await covered([
+        stop('s-unit-1', 'UNITS', 'PUBLISHED', { inspection: inspection('i-unit-1', 'SCHEDULED', '2026-12-01'), tenantId: 't-UNITS-1' }),
+        stop('s-unit-2', 'UNITS', 'PUBLISHED', {
+          inspection: booked('i-unit-2', '2026-11-10', unsent('ABANDONED', TWO_LINKED)),
+          tenantId: 't-UNITS-2',
+        }),
+      ]);
+
+      expect(coverage.properties.find((property) => property.buildingId === 'UNITS')).toMatchObject({
+        detail: 'PAST_DUE',
+        visit: { stopId: 's-unit-2', jobberSend: { state: 'GAVE_UP', reason: TWO_LINKED } },
+      });
+    });
+
+    it('lists a new tenant’s, though the property was visited for the old one', async () => {
+      const { coverage } = await covered([
+        stop('s-old', 'REVIEW', 'PUBLISHED', {
+          inspection: inspection('i-old', 'COMPLETED', '2026-10-07'),
+          leaseActive: false,
+          tenantId: 't-old',
+        }),
+        stop('s-new', 'REVIEW', 'PUBLISHED', { inspection: booked('i-new', '2026-11-24', unsent('ABANDONED', NOT_LINKED)) }),
+      ]);
+
+      expect(coverage.notSentToJobber.map((entry) => entry.visit.stopId)).toEqual(['s-new']);
+    });
+
+    it('says why on its row, but does not list, one the plan cannot send again: already started, or not the plan’s', async () => {
+      const refused = unsent('ABANDONED', NOT_LINKED);
+      const { service, prisma } = build();
+      prisma.tbpQuarterPlanStop.findMany.mockResolvedValue([
+        stop('s-1', 'REVIEW', 'PUBLISHED', { inspection: booked('i-1', '2026-11-19', refused, 'IN_PROGRESS') }),
+      ]);
+      prisma.inspection.findMany.mockResolvedValue([
+        { ...JOBBER_VISITS[0]!, status: 'SCHEDULED', scheduledAt: day('2026-12-02'), jobberVisitId: null, jobberOutboundTasks: [refused] },
+      ]);
+      const coverage = await service.coverage(ORG, Q4.id, NOW);
+
+      const said = { state: 'GAVE_UP', reason: NOT_LINKED };
+      expect(['REVIEW', 'REBOOKED'].map((buildingId) => sendAt(coverage, buildingId))).toEqual([said, said]);
+      expect(coverage.notSentToJobber).toEqual([]);
+    });
+
+    it('says how it stands for a property that left, and names the one Jobber has when there is one', async () => {
+      const refused = unsent('ABANDONED', NOT_LINKED);
+      const only = await covered([stop('s-1', 'GONE', 'PUBLISHED', { inspection: booked('i-1', '2026-11-24', refused) })]);
+      expect(only.coverage.leftWithOpenVisit.map((entry) => entry.visit.jobberSend)).toEqual([{ state: 'GAVE_UP', reason: NOT_LINKED }]);
+
+      const both = await covered([
+        stop('s-1', 'GONE', 'PUBLISHED', { inspection: booked('i-1', '2026-11-24', refused) }),
+        stop('s-2', 'GONE', 'PUBLISHED', { inspection: inspection('i-2', 'SCHEDULED', '2026-12-08'), tenantId: 't-GONE-2' }),
+      ]);
+      expect(both.coverage.leftWithOpenVisit.map((entry) => entry.visit.stopId)).toEqual(['s-2']);
+    });
+
+    it('leaves out an ended lease’s, unless it is the only visit its property has', async () => {
+      const refused = (id: string, day: string) => booked(id, day, unsent('ABANDONED', NOT_LINKED));
+      const ended = { leaseActive: false, tenantId: 't-old' };
+      const { coverage } = await covered([
+        stop('s-now', 'REVIEW', 'PUBLISHED', { inspection: inspection('i-now', 'SCHEDULED', '2026-11-23') }),
+        stop('s-old', 'REVIEW', 'PUBLISHED', { inspection: refused('i-old', '2026-11-24'), ...ended }),
+        stop('s-only', 'CARRY', 'PUBLISHED', { inspection: refused('i-only', '2026-11-25'), ...ended }),
+      ]);
+
+      expect(coverage.notSentToJobber.map((entry) => entry.visit.stopId)).toEqual(['s-only']);
+    });
+
+    it('reads only this organization’s bookings still owed, never a note or a completion', async () => {
+      const { prisma } = await covered([]);
+      const { select } = prisma.tbpQuarterPlanStop.findMany.mock.calls[0]![0];
+      const direct = prisma.inspection.findMany.mock.calls[0]![0].select;
+
+      const bookings = { organizationId: ORG, kind: { in: ['TBP_VISIT_CREATE', 'VISIT_CREATE'] }, status: { not: 'SENT' } };
+      expect(select.inspection.select.jobberOutboundTasks.where).toEqual(bookings);
+      expect(direct.jobberOutboundTasks.where).toEqual(bookings);
+      expect(select.jobberTasks.where).toEqual({ ...bookings, kind: { in: ['TBP_JOB_UNSCHEDULED'] } });
+    });
   });
 
   /** Unscheduled here, and Jobber never took it: the stop keeps its job but has no visit number, and Jobber still has the old day. */

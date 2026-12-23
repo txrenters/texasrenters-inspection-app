@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { InspectionStatus, TbpStopStatus } from '@prisma/client';
+import { InspectionStatus, JobberOutboundKind, JobberOutboundStatus, TbpStopStatus, type Prisma } from '@prisma/client';
 import {
   COVERAGE_DETAILS,
   COVERAGE_GROUPS,
@@ -7,6 +7,8 @@ import {
   isTbpZone,
   type CoverageDetail,
   type CoverageGroup,
+  type CoverageJobberSend,
+  type CoveragePropertyVisit,
   type CoverageVisit,
   type QuarterCoverage,
   type QuarterCoverageLeaver,
@@ -78,6 +80,41 @@ const GROUP_OF_RANK: Record<Candidate['rank'], CoverageGroup> = {
 
 const dayOf = (date: Date | null | undefined) => date?.toISOString().slice(0, 10) ?? null;
 
+/**
+ * What is still owed to Jobber, of these kinds: at most one, since a visit is
+ * booked one way. The organization is named though the visit is already its
+ * own: every index on these tasks begins with it.
+ */
+const unsent = (organizationId: string, ...kinds: JobberOutboundKind[]) =>
+  ({
+    where: { organizationId, kind: { in: kinds }, status: { not: JobberOutboundStatus.SENT } },
+    select: { status: true, lastError: true },
+    orderBy: { updatedAt: 'desc' },
+    take: 1,
+  }) satisfies Prisma.JobberOutboundTaskFindManyArgs;
+
+/** Why Jobber does not have a visit, as the outbound worker left it (`JobberOutboundWorker.run`). */
+function jobberSend(task: { status: JobberOutboundStatus; lastError: string | null } | undefined): CoverageJobberSend | null {
+  switch (task?.status) {
+    case JobberOutboundStatus.PENDING:
+      return { state: 'WAITING', reason: null };
+    case JobberOutboundStatus.FAILED:
+      return { state: 'RETRYING', reason: task.lastError };
+    case JobberOutboundStatus.ABANDONED:
+      return { state: 'GAVE_UP', reason: task.lastError };
+    default:
+      return null;
+  }
+}
+
+/** The same for an inspection: nothing once Jobber has its visit, or it was done without one. */
+const inspectionSend = (inspection: {
+  status: InspectionStatus;
+  jobberVisitId: string | null;
+  jobberOutboundTasks: { status: JobberOutboundStatus; lastError: string | null }[];
+}) =>
+  inspection.jobberVisitId || isDoneInspectionStatus(inspection.status) ? null : jobberSend(inspection.jobberOutboundTasks[0]);
+
 function rankOf(visit: CoverageVisit): Candidate['rank'] {
   if (visit.doneInJobber) return 1;
   if (visit.inspectionStatus && isDoneInspectionStatus(visit.inspectionStatus as InspectionStatus)) return 1;
@@ -108,19 +145,31 @@ function detailOf(candidate: Candidate, today: string): CoverageDetail {
 /**
  * Whether `next` speaks for its property better than `best`: the furthest
  * along first; then an inspection over a visit done only in Jobber, which has
- * no report; then the current lease's over an ended one; then, among done
- * visits the latest, and among the rest the soonest.
+ * no report; then the current lease's over an ended one; then one made by hand
+ * in Jobber over one of ours that sending gave up on, which it stands in for;
+ * then, among done visits the latest, and among the rest the soonest.
  */
 function betterThan(next: Candidate, best: Candidate): boolean {
   if (next.rank !== best.rank) return next.rank < best.rank;
   if (Boolean(next.visit.doneInJobber) !== Boolean(best.visit.doneInJobber)) return !next.visit.doneInJobber;
   if (next.visit.previousLease !== best.visit.previousLease) return !next.visit.previousLease;
+  if (madeByHand(next.visit) && gaveUp(best.visit)) return true;
+  if (madeByHand(best.visit) && gaveUp(next.visit)) return false;
   const a = next.visit.scheduledOn ?? '';
   const b = best.visit.scheduledOn ?? '';
   if (a === b) return false;
   if (!a || !b) return Boolean(a);
   return next.rank === 1 ? a > b : a < b;
 }
+
+/** Sending it to Jobber ran out of tries. */
+const gaveUp = (visit: CoverageVisit) => visit.jobberSend?.state === 'GAVE_UP';
+
+const madeByHand = (visit: CoverageVisit) => visit.fromJobber && visit.bookedInJobber;
+
+/** Given up on, and the plan can send it again: a visit of the plan's that nobody has started. */
+const canSendAgain = (visit: CoverageVisit) =>
+  gaveUp(visit) && visit.stopId !== null && (visit.inspectionStatus ?? InspectionStatus.SCHEDULED) === InspectionStatus.SCHEDULED;
 
 /** Still going ahead: booked, or waiting in the plan or on Jobber's Unscheduled list. */
 const isOpen = (candidate: Candidate) => candidate.rank === 2 || candidate.rank === 3;
@@ -234,6 +283,7 @@ export class QuarterCoverageService {
     if (!plan) throw new ApplicationError(404, 'PLAN_NOT_FOUND', 'This plan does not exist.');
     const label = `Q${plan.quarterNumber} ${plan.quarterYear}`;
     const today = businessDate(now);
+    const unsentBooking = unsent(organizationId, JobberOutboundKind.TBP_VISIT_CREATE, JobberOutboundKind.VISIT_CREATE);
 
     const [membership, stops, jobberVisits, doneInJobber] = await Promise.all([
       packageMembership(this.prisma, organizationId),
@@ -248,6 +298,7 @@ export class QuarterCoverageService {
           inspectionType: true,
           jobberVisitId: true,
           jobberJobId: true,
+          jobberTasks: unsent(organizationId, JobberOutboundKind.TBP_JOB_UNSCHEDULED),
           blockedMessage: true,
           assignedTechnician: { select: { displayName: true } },
           tenant: { select: { isActive: true, propertywareBuildingId: true } },
@@ -259,6 +310,7 @@ export class QuarterCoverageService {
               submittedAt: true,
               completedAt: true,
               jobberVisitId: true,
+              jobberOutboundTasks: unsentBooking,
               assignments: { where: { isCurrent: true }, select: { technician: { select: { displayName: true } } }, take: 1 },
             },
           },
@@ -287,6 +339,7 @@ export class QuarterCoverageService {
           inspectionType: true,
           jobberVisitId: true,
           jobberVisitTitle: true,
+          jobberOutboundTasks: unsentBooking,
           assignments: { where: { isCurrent: true }, select: { technician: { select: { displayName: true } } }, take: 1 },
         },
       }),
@@ -301,6 +354,13 @@ export class QuarterCoverageService {
       if (!buildingId) continue;
       // A cancelled inspection is no visit: the stop is what is left.
       const inspection = stop.inspection && stop.inspection.status !== InspectionStatus.CANCELLED ? stop.inspection : null;
+      // Its job alone counts until there is an inspection: unscheduled here, a
+      // visit stays on its old day in Jobber until Jobber takes the change, and
+      // only the job is kept on the stop until then.
+      const bookedInJobber = Boolean(inspection?.jobberVisitId ?? stop.jobberVisitId ?? (inspection ? null : stop.jobberJobId));
+      // Sent with no day only while it has none: given one, or taken out of the
+      // plan, what is left of that task says nothing about the visit.
+      const stopSend = stop.status === TbpStopStatus.UNSCHEDULED ? jobberSend(stop.jobberTasks[0]) : null;
       add(buildingId, {
         stopId: stop.id,
         inspectionId: inspection?.id ?? null,
@@ -310,14 +370,12 @@ export class QuarterCoverageService {
         inspectionStatus: inspection?.status ?? null,
         finishedOn: inspection ? finishedOn(inspection) : null,
         stopStatus: stop.status,
-        // Its job alone counts until there is an inspection: unscheduled here, a
-        // visit stays on its old day in Jobber until Jobber takes the change, and
-        // only the job is kept on the stop until then.
-        bookedInJobber: Boolean(inspection?.jobberVisitId ?? stop.jobberVisitId ?? (inspection ? null : stop.jobberJobId)),
+        bookedInJobber,
         fromJobber: false,
         previousLease: !stop.tenant.isActive,
         note: stop.blockedMessage,
         doneInJobber: null,
+        jobberSend: bookedInJobber ? null : inspection ? inspectionSend(inspection) : stopSend,
       }, !stop.tenant.isActive && !stop.inspection && CARRIABLE_STOP_STATUSES.has(stop.status));
     }
     for (const inspection of jobberVisits) {
@@ -337,6 +395,7 @@ export class QuarterCoverageService {
         previousLease: false,
         note: null,
         doneInJobber: null,
+        jobberSend: inspectionSend(inspection),
       });
     }
     for (const visit of doneInJobber) {
@@ -356,6 +415,7 @@ export class QuarterCoverageService {
         previousLease: false,
         note: null,
         doneInJobber: { jobNumber: visit.jobNumber },
+        jobberSend: null,
       });
     }
 
@@ -422,16 +482,31 @@ export class QuarterCoverageService {
     });
 
     const leftWithOpenVisit: QuarterCoverageLeaver[] = leavers.map(({ buildingId, open }) => {
-      // One Jobber has is the one to cancel, whatever else is planned there.
-      const inJobber = open.filter(({ visit }) => !isOnlyPlanned(visit));
+      // One Jobber has is the one to cancel, whatever else is planned there; then one on its way to it.
+      const booked = open.filter(({ visit }) => visit.bookedInJobber);
+      const published = open.filter(({ visit }) => !isOnlyPlanned(visit));
       return {
         buildingId,
         address: addressOf(buildingId),
         city: buildingOf.get(buildingId)?.city?.trim() || null,
-        visit: bestOf(inJobber.length ? inJobber : open).visit,
+        visit: bestOf([booked, published, open].find((list) => list.length)!).visit,
       };
     });
 
+    // One hidden behind another visit counts only for a lease that visit was not
+    // for: another unit's, or the tenant after the one it was for. Otherwise the
+    // other was made in its place, and sending this again would send somebody twice.
+    const notSentToJobber: CoveragePropertyVisit[] = properties.flatMap(({ buildingId, address, city, leases, visit: best }) =>
+      (byBuilding.get(buildingId) ?? [])
+        .filter(
+          ({ visit }) =>
+            canSendAgain(visit) && (visit === best || (!visit.previousLease && (leases > 1 || Boolean(best?.previousLease)))),
+        )
+        .map(({ visit }) => ({ buildingId, address, city, visit })),
+    );
+
+    const soonestFirst = (a: CoveragePropertyVisit, b: CoveragePropertyVisit) =>
+      (a.visit.scheduledOn ?? '9999').localeCompare(b.visit.scheduledOn ?? '9999') || a.address.localeCompare(b.address);
     const groupOrder = (group: CoverageGroup) => COVERAGE_GROUPS.indexOf(group);
     return {
       planId: plan.id,
@@ -445,9 +520,8 @@ export class QuarterCoverageService {
           (a.visit?.scheduledOn ?? '9999').localeCompare(b.visit?.scheduledOn ?? '9999') ||
           a.address.localeCompare(b.address),
       ),
-      leftWithOpenVisit: leftWithOpenVisit.sort(
-        (a, b) => (a.visit.scheduledOn ?? '9999').localeCompare(b.visit.scheduledOn ?? '9999') || a.address.localeCompare(b.address),
-      ),
+      leftWithOpenVisit: leftWithOpenVisit.sort(soonestFirst),
+      notSentToJobber: notSentToJobber.sort(soonestFirst),
     };
   }
 }
