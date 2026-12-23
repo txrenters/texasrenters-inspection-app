@@ -79,6 +79,16 @@ export interface CoverageVisit {
   doneInJobber: { jobNumber: string | null } | null;
 }
 
+const NOT_PUBLISHED_STATUSES: ReadonlySet<string | null> = new Set(['PLANNED', 'BLOCKED', 'FAILED']);
+
+/**
+ * Only in the plan: publishing has made nothing of it, here or in Jobber. Every
+ * visit of a draft is one. A stop sent to Jobber with no day is not, even
+ * before Jobber's number for it comes back.
+ */
+export const isOnlyPlanned = (visit: CoverageVisit): boolean =>
+  !visit.inspectionId && !visit.bookedInJobber && NOT_PUBLISHED_STATUSES.has(visit.stopStatus);
+
 export interface QuarterCoverageProperty {
   buildingId: string;
   address: string;
@@ -127,7 +137,11 @@ export interface AddToQuarterResult {
   carried: string[];
 }
 
-/** Out of the package now, with a visit this quarter still going ahead. */
+/**
+ * Out of the package now, with a visit this quarter not done: booked or waiting
+ * in Jobber, or only planned (`isOnlyPlanned`). Where a property has both, the
+ * one Jobber has, since that is the one to act on.
+ */
 export interface QuarterCoverageLeaver {
   buildingId: string;
   address: string;
@@ -143,6 +157,6 @@ export interface QuarterCoverage {
   today: string;
   /** Every property in the package now, by group, then by day, then by address. */
   properties: QuarterCoverageProperty[];
-  /** Out of the package now with a visit still booked or waiting in Jobber: cancel it or keep it. */
+  /** Out of the package now with a visit not done yet: one in Jobber to cancel or keep, or one only planned. */
   leftWithOpenVisit: QuarterCoverageLeaver[];
 }

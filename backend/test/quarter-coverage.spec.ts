@@ -38,6 +38,7 @@ const stop = (
     tenantId?: string;
     note?: string | null;
     type?: string;
+    jobberJobId?: string;
   } = {},
 ) => ({
   id,
@@ -47,6 +48,7 @@ const stop = (
   scheduledOn: options.scheduledOn ? day(options.scheduledOn) : null,
   inspectionType: options.type ?? 'HVAC',
   jobberVisitId: null,
+  jobberJobId: options.jobberJobId ?? null,
   blockedMessage: options.note ?? null,
   assignedTechnician: options.scheduledOn ? { displayName: 'Plan Tech' } : null,
   tenant: { isActive: options.leaseActive ?? true, propertywareBuildingId: options.tenantBuildingId ?? buildingId },
@@ -436,6 +438,42 @@ describe('a quarter’s coverage', () => {
         city: 'Houston',
         visit: expect.objectContaining({ inspectionId: 'i-gone', scheduledOn: '2026-11-25' }),
       },
+    ]);
+  });
+
+  /** The tab says a planned visit has nothing in Jobber to cancel, so one that is there must speak for the property. */
+  it('names the visit Jobber has over one only planned, at a property out of the package', async () => {
+    const { service, prisma } = build();
+    prisma.tbpQuarterPlanStop.findMany.mockResolvedValue([
+      stop('s-unit-1', 'GONE', 'PLANNED', { scheduledOn: '2026-11-20' }),
+      stop('s-unit-2', 'GONE', 'UNSCHEDULED'),
+    ]);
+
+    expect((await service.coverage(ORG, Q4.id, NOW)).leftWithOpenVisit.map((leaver) => leaver.visit.stopId)).toEqual(['s-unit-2']);
+  });
+
+  /** Unscheduled here, and Jobber never took it: the stop keeps its job but has no visit number, and Jobber still has the old day. */
+  it.each(['FAILED', 'PLANNED'])('counts a %s visit Jobber was asked to take off its day, and has not, as in Jobber', async (status) => {
+    const { service, prisma } = build();
+    prisma.tbpQuarterPlanStop.findMany.mockResolvedValue([
+      stop('s-unit-1', 'GONE', 'PLANNED', { scheduledOn: '2026-11-20' }),
+      stop('s-unit-2', 'GONE', status, { scheduledOn: '2026-12-01', jobberJobId: 'job-2' }),
+    ]);
+
+    expect((await service.coverage(ORG, Q4.id, NOW)).leftWithOpenVisit.map((leaver) => leaver.visit)).toEqual([
+      expect.objectContaining({ stopId: 's-unit-2', bookedInJobber: true }),
+    ]);
+  });
+
+  it('still lists one whose visits are all only planned, by the soonest', async () => {
+    const { service, prisma } = build();
+    prisma.tbpQuarterPlanStop.findMany.mockResolvedValue([
+      stop('s-unit-1', 'GONE', 'PLANNED', { scheduledOn: '2026-12-01' }),
+      stop('s-unit-2', 'GONE', 'PLANNED', { scheduledOn: '2026-11-20' }),
+    ]);
+
+    expect((await service.coverage(ORG, Q4.id, NOW)).leftWithOpenVisit).toEqual([
+      expect.objectContaining({ buildingId: 'GONE', visit: expect.objectContaining({ stopId: 's-unit-2', inspectionId: null, bookedInJobber: false }) }),
     ]);
   });
 

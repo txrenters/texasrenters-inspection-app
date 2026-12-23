@@ -1,9 +1,16 @@
 'use client';
 
-import { COVERAGE_GROUPS, type CoverageGroup, type QuarterCoverage, type QuarterCoverageProperty } from '@texasrenters/shared';
+import {
+  COVERAGE_GROUPS,
+  isOnlyPlanned,
+  type CoverageGroup,
+  type QuarterCoverage,
+  type QuarterCoverageLeaver,
+  type QuarterCoverageProperty,
+} from '@texasrenters/shared';
 import { DownloadIcon, MapPinnedIcon, SearchIcon, TriangleAlertIcon } from 'lucide-react';
 import Link from 'next/link';
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 
 import { Stat, StatGroup } from '@/components/stat-card';
 import { EmptyState } from '@/components/states';
@@ -66,6 +73,8 @@ export function QuarterCoverageView({
     [coverage.properties, show, search],
   );
   const visited = counts.total ? Math.round((counts.groups.COMPLETED / counts.total) * 100) : 0;
+  const leftInJobber = coverage.leftWithOpenVisit.filter((leaver) => !isOnlyPlanned(leaver.visit));
+  const leftOnlyPlanned = coverage.leftWithOpenVisit.filter((leaver) => isOnlyPlanned(leaver.visit));
   const daysLeft = daysLeftInQuarter(coverage.today, coverage.quarterYear, coverage.quarterNumber);
 
   const exportShown = () => {
@@ -108,25 +117,17 @@ export function QuarterCoverageView({
         ))}
       </StatGroup>
 
-      {coverage.leftWithOpenVisit.length ? (
-        <Alert variant="warning">
-          <TriangleAlertIcon aria-hidden />
-          <AlertTitle>{`Left the package, still in Jobber (${coverage.leftWithOpenVisit.length.toLocaleString()})`}</AlertTitle>
-          <AlertDescription>
-            <p>These properties are out of the benefit package now, but their visit this quarter is still booked or waiting. Cancel it in Jobber, or keep it.</p>
-            <ul className="mt-1 grid gap-0.5">
-              {coverage.leftWithOpenVisit.map((leaver) => (
-                <li key={leaver.buildingId}>
-                  <Link className="font-medium hover:underline" href={`/properties/${leaver.buildingId}`}>
-                    {leaver.address}
-                  </Link>
-                  {` · ${leaver.visit.scheduledOn ? `booked ${dayText(leaver.visit.scheduledOn)}` : 'on Jobber’s Unscheduled list'}`}
-                </li>
-              ))}
-            </ul>
-          </AlertDescription>
-        </Alert>
-      ) : null}
+      <LeaversAlert
+        dayWord="booked"
+        leavers={leftInJobber}
+        noDay="on Jobber’s Unscheduled list"
+        title="Left the package, still in Jobber"
+      >
+        These properties are out of the benefit package now, but their visit this quarter is still booked or waiting. Cancel it in Jobber, or keep it.
+      </LeaversAlert>
+      <LeaversAlert dayWord="planned" leavers={leftOnlyPlanned} noDay="no day yet" title="Left the package, not booked">
+        These properties are out of the benefit package now. Their visits are only planned: this plan has booked nothing for them in Jobber. Publishing does not book them, and a rebuild takes them out, except any changed by hand or that failed to publish.
+      </LeaversAlert>
 
       <div className="flex flex-wrap items-center gap-2">
         <SegmentedControl
@@ -188,6 +189,44 @@ export function QuarterCoverageView({
         />
       )}
     </div>
+  );
+}
+
+/** Properties out of the package with a visit not done yet, and what to do about them; nothing when there are none. */
+function LeaversAlert({
+  title,
+  leavers,
+  dayWord,
+  noDay,
+  children,
+}: {
+  title: string;
+  leavers: readonly QuarterCoverageLeaver[];
+  /** What its day is: "booked Tue, Dec 22". */
+  dayWord: string;
+  /** Said in place of a day it does not have. */
+  noDay: string;
+  children: ReactNode;
+}) {
+  if (!leavers.length) return null;
+  return (
+    <Alert variant="warning">
+      <TriangleAlertIcon aria-hidden />
+      <AlertTitle>{`${title} (${leavers.length.toLocaleString()})`}</AlertTitle>
+      <AlertDescription>
+        <p>{children}</p>
+        <ul className="mt-1 grid gap-0.5">
+          {leavers.map((leaver) => (
+            <li key={leaver.buildingId}>
+              <Link className="font-medium hover:underline" href={`/properties/${leaver.buildingId}`}>
+                {leaver.address}
+              </Link>
+              {` · ${leaver.visit.scheduledOn ? `${dayWord} ${dayText(leaver.visit.scheduledOn)}` : noDay}`}
+            </li>
+          ))}
+        </ul>
+      </AlertDescription>
+    </Alert>
   );
 }
 
