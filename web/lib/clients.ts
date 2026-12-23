@@ -17,6 +17,7 @@ import type {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { api, queryString } from './api';
+import { keys } from './queries';
 
 /**
  * Clients made in this app and the addresses work is done at for them (the
@@ -56,6 +57,11 @@ function useNewPlace() {
     void client.invalidateQueries({ queryKey: ['admin', 'properties'] });
     void client.invalidateQueries({ queryKey: ['admin', 'property-options'] });
     void client.invalidateQueries({ queryKey: ['admin', 'jobber-addresses'] });
+    // The maps' own list of where the properties are. It is read once and kept half an hour, since a
+    // building does not move -- so an address added here was on no map until the page was loaded again
+    // (the office, 2026-12-23: "i add new address but it is not visible to map"). One read of this app's
+    // own database for each place added; no map provider is asked.
+    void client.invalidateQueries({ queryKey: keys.propertyLocations });
   };
 }
 
