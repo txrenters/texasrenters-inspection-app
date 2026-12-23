@@ -13,7 +13,7 @@ import { WaitingDragProvider } from './waiting-drag';
 vi.mock('@/lib/auth', () => ({ usePermissions: () => ({ has: () => true }) }));
 
 /**
- * The Schedule's "AI suggestions" card (2026-12-01), where Jobber has
+ * The Schedule's "Work orders" card (2026-12-01), where Jobber has
  * Unscheduled: who the matcher would send to each work order nobody is on.
  * It reads the stored suggestions once when opened and on Refresh -- never
  * while closed, never on a timer -- and it assigns nobody.
@@ -125,8 +125,8 @@ const visitPopup = async () => {
   return within(screen.getByRole('dialog'));
 };
 const open = async () => {
-  fireEvent.click(screen.getByRole('button', { name: /AI suggestions/ }));
-  return screen.findByRole('region', { name: 'AI suggestions' });
+  fireEvent.click(screen.getByRole('button', { name: /Work orders/ }));
+  return screen.findByRole('region', { name: 'Work orders' });
 };
 
 beforeEach(() => {
@@ -186,7 +186,7 @@ describe('a suggestion the pointer is on', () => {
   });
 });
 
-describe('the AI suggestions card', () => {
+describe('the Work orders card', () => {
   it('reads nothing until it is opened, then once', async () => {
     mount();
     expect(calls.made).toEqual([]);
@@ -262,7 +262,7 @@ describe('the AI suggestions card', () => {
     ];
     mount();
     const card = await open();
-    const box = await within(card).findByRole('searchbox', { name: 'Search AI suggestions' });
+    const box = await within(card).findByRole('searchbox', { name: 'Search Work orders' });
     const shown = () => within(card).getAllByRole('listitem').map((item) => item.textContent ?? '');
     expect(shown()).toHaveLength(3);
     const asked = calls.made.length;
@@ -411,8 +411,8 @@ describe('the AI suggestions card', () => {
     mount();
     const card = await open();
     await within(card).findByText('12 Sample St');
-    fireEvent.click(within(card).getByRole('button', { name: 'Close AI suggestions' }));
-    expect(screen.queryByRole('region', { name: 'AI suggestions' })).toBeNull();
+    fireEvent.click(within(card).getByRole('button', { name: 'Close Work orders' }));
+    expect(screen.queryByRole('region', { name: 'Work orders' })).toBeNull();
     expect(calls.made).toHaveLength(1);
   });
 });
@@ -451,7 +451,7 @@ describe('a suggestion dragged onto the calendar', () => {
 
   it('stays where it is anywhere else: with no calendar to drop it on, nothing is assigned from the card', async () => {
     mount();
-    fireEvent.click(screen.getByRole('button', { name: /AI suggestions/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Work orders/ }));
 
     expect((await screen.findByRole('listitem')).getAttribute('draggable')).toBeNull();
     expect(screen.getByText(/Nothing is assigned from here/)).toBeTruthy();

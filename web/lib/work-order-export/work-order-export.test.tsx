@@ -29,7 +29,10 @@ import {
   workOrderExportFileName,
   workOrdersCsv,
   workOrderStatus,
+  workOrderScheduledDay,
+  workOrderUnscheduled,
 } from './work-order-export';
+import { formatScheduledDate } from '@/lib/format';
 
 /** A handed-over work order. Every number, name and address invented. */
 const workOrder = (over: Record<string, unknown> = {}) =>
@@ -97,6 +100,35 @@ describe('the words', () => {
     expect(workOrderStatus(workOrder())).toBe('Scheduled');
     expect(workOrderStatus(workOrder({ status: 'COMPLETED' }))).toBe('Complete');
     expect(workOrderStatus(workOrder({ status: 'CANCELLED' }))).toBe('Cancelled');
+  });
+});
+
+// The office, 2026-12-23, with the Unscheduled filter on: "it says scheduled on december 23 yet on unscheduled".
+describe("a work order on nobody's day", () => {
+  const waiting = () => workOrder({ assignments: [], jobberSchedule: { scheduled: false, date: null, startAt: null, team: [], completed: false } });
+
+  it('is Unscheduled, with no day: nobody is on it and Jobber has no visit for it', () => {
+    expect(workOrderUnscheduled(waiting())).toBe(true);
+    expect(workOrderStatus(waiting())).toBe('Unscheduled');
+    expect(workOrderScheduledDay(waiting())).toBeNull();
+    expect(workOrderUnscheduled(workOrder({ assignments: [], jobberSchedule: null }))).toBe(true);
+  });
+
+  it('is Scheduled, on its day, once somebody is on it here or Jobber has a visit booked', () => {
+    const assigned = workOrder({ jobberSchedule: null });
+    const booked = workOrder({ assignments: [] });
+    for (const row of [assigned, booked, workOrder()]) {
+      expect(workOrderUnscheduled(row)).toBe(false);
+      expect(workOrderStatus(row)).toBe('Scheduled');
+      expect(workOrderScheduledDay(row)).toBe(row.scheduledAt);
+    }
+  });
+
+  it('leaves the Scheduled cell of the file empty, and says Unscheduled in it', () => {
+    const [header, cells] = workOrdersCsv([waiting()]).split('\r\n');
+    expect(header).toContain('Scheduled');
+    expect(cells).toContain('Unscheduled');
+    expect(cells).not.toContain(formatScheduledDate(waiting().scheduledAt));
   });
 });
 
