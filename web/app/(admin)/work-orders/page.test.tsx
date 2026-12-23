@@ -245,6 +245,26 @@ describe('each row', () => {
     expect(screen.getByText('Unassigned')).toBeInTheDocument();
   });
 
+  // The office, 2026-12-23: a work order on nobody's day shows no day -- but a day the maintenance app asked for is not lost.
+  it('says the day the maintenance app asked for as asked for, not as booked, while nobody is on it', () => {
+    mount({}, [
+      row({ id: 'wo-asked', workOrderNumber: 44931, assignments: [], workOrder: { approved: true, estimate: null, emergency: false, requestedDay: '2026-11-26' } }),
+      row({ id: 'wo-plain', workOrderNumber: 44932, assignments: [], workOrder: { approved: true, estimate: null, emergency: false, requestedDay: null } }),
+    ]);
+
+    expect(screen.getByText('Requested Nov 26, 2026')).toBeInTheDocument();
+    expect(screen.getAllByText('Unscheduled').length).toBeGreaterThanOrEqual(2);
+    // Neither shows the day it is filed on, which is only the day it arrived.
+    expect(screen.queryByText('Nov 20, 2026')).toBeNull();
+  });
+
+  it('says its own day, and not the day asked for, once somebody is on it', () => {
+    mount({}, [row({ workOrder: { approved: true, estimate: null, emergency: false, requestedDay: '2026-11-26' } })]);
+
+    expect(screen.getByText('Nov 20, 2026')).toBeInTheDocument();
+    expect(screen.queryByText('Requested Nov 26, 2026')).toBeNull();
+  });
+
   it('says in In Jobber whether its Jobber job is booked -- the day and who -- not booked, or has no Jobber job (2026-11-26)', () => {
     mount({}, [
       row({

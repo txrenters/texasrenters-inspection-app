@@ -156,6 +156,13 @@ export interface JobberDayWorkOrder {
   serviceStatus?: string | null;
   /** The maintenance app has the work as finished: that status says completed, or it has a completed date. */
   finished?: boolean;
+  /**
+   * The day the maintenance app asked for, `YYYY-MM-DD`: the day the tenant allowed entry, else the day it
+   * was to be finished by (2026-12-23). Not a booking -- nobody is on it for that day until the office
+   * schedules it -- and so said apart from the day the visit is filed on, which with no day asked for is
+   * only the day the work order arrived. Null when the hand-off names none; absent on an older copy.
+   */
+  requestedDay?: string | null;
 }
 
 /** A row's job: its number, its title, and every kind of work in it, the lead first. */
