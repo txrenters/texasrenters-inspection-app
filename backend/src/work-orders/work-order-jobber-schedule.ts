@@ -13,6 +13,23 @@ import { jobberVisitSchema } from '../integrations/jobber/jobber.schemas';
  * visits from 7 days back to 60 ahead, so "not scheduled" means none in that
  * window. Reads stored payloads only: no call to Jobber.
  */
+/**
+ * The same, from the sync's own rows: a visit deleted in Jobber, or ruled out by the office, is kept as
+ * a row marked IGNORED and is not a visit of the job any more -- `workOrderVisit` leaves it out when a
+ * work order follows its job, and this did not. Work order 45089 (2026-12-23) was booked for Dec 23 with
+ * Emanuel Hall, the visit was taken off in Jobber the same evening, and the list went on saying
+ * "Scheduled · Dec 23 · Emanuel Hall" beside "Unassigned", and the AI suggestions left it out as booked.
+ */
+export function jobberScheduleOfStored(
+  rows: readonly { status: string; payload: unknown }[],
+  today: string,
+): WorkOrderJobberSchedule {
+  return jobberScheduleOf(
+    rows.filter((row) => row.status !== 'IGNORED').map((row) => row.payload),
+    today,
+  );
+}
+
 export function jobberScheduleOf(payloads: readonly unknown[], today: string): WorkOrderJobberSchedule {
   const visits = payloads
     .map((payload) => jobberVisitSchema.safeParse(payload))

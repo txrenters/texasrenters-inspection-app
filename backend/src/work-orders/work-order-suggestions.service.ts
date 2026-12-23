@@ -14,7 +14,7 @@ import {
   suggestDay,
   type DayStop,
 } from './work-order-day-suggestion';
-import { jobberScheduleOf } from './work-order-jobber-schedule';
+import { jobberScheduleOfStored } from './work-order-jobber-schedule';
 import { workOrderStanding } from './work-order-standing';
 import { autoAssignMode } from './work-order-triage.service';
 
@@ -106,14 +106,14 @@ export class WorkOrderSuggestionsService {
     const jobVisits = jobIds.length
       ? await this.prisma.jobberVisitImport.findMany({
           where: { organizationId, jobberJobId: { in: jobIds } },
-          select: { jobberJobId: true, payload: true },
+          select: { jobberJobId: true, status: true, payload: true },
         })
       : [];
     const inJobber = new Map(
       jobIds.map((jobId) => [
         jobId,
-        jobberScheduleOf(
-          jobVisits.filter((visit) => visit.jobberJobId === jobId).map((visit) => visit.payload),
+        jobberScheduleOfStored(
+          jobVisits.filter((visit) => visit.jobberJobId === jobId),
           today,
         ),
       ]),

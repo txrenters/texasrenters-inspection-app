@@ -97,7 +97,7 @@ import {
   reportedDoneOf,
   unassignedWorkOrdersAlreadyDone,
 } from '../work-orders/work-order-finished';
-import { jobberScheduleOf } from '../work-orders/work-order-jobber-schedule';
+import { jobberScheduleOfStored } from '../work-orders/work-order-jobber-schedule';
 import { maintenanceStatusCounts, workOrdersAtMaintenanceStatus } from '../work-orders/work-order-maintenance-status';
 import { workOrderStanding } from '../work-orders/work-order-standing';
 import { workOrderView } from '../work-orders/work-order-view';
@@ -2168,14 +2168,14 @@ export class AdminService {
     if (query.source === InspectionSource.WORK_ORDER && jobIds.length) {
       const visits = await this.prisma.jobberVisitImport.findMany({
         where: { organizationId: user.organizationId, jobberJobId: { in: jobIds } },
-        select: { jobberJobId: true, payload: true },
+        select: { jobberJobId: true, status: true, payload: true },
       });
       const today = businessDate();
       for (const jobId of jobIds)
         scheduleByJob.set(
           jobId,
-          jobberScheduleOf(
-            visits.filter((visit) => visit.jobberJobId === jobId).map((visit) => visit.payload),
+          jobberScheduleOfStored(
+            visits.filter((visit) => visit.jobberJobId === jobId),
             today,
           ),
         );
