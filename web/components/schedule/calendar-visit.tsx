@@ -124,7 +124,7 @@ export function CalendarVisit({
   const hoverKey = `${row.key}|${date}`;
   const mark =
     hover && row.buildingId
-      ? () => hover.set({ key: hoverKey, buildingId: row.buildingId!, date, time, done })
+      ? () => hover.set({ key: hoverKey, buildingId: row.buildingId!, date, time, done, person })
       : undefined;
   const unmark = hover && row.buildingId ? () => hover.leave(hoverKey) : undefined;
   // An emergency work order is red, whatever kind of work it is (the office, 2026-12-01).

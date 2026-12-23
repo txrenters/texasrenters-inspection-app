@@ -356,6 +356,11 @@ describe('the card the pointer is on in the calendar (2026-12-01)', () => {
     expect(container.querySelector('[data-hover-mark]')?.getAttribute('data-hover-mark')).toBe('b-2');
     expect(screen.getByText('Mon 2 Anytime')).toBeTruthy();
     expect(screen.getByText('Mon 2 Anytime').style.background).toBe('rgb(47, 111, 30)');
+    expect(container.querySelector('[data-hover-initials]')).toBeNull();
+
+    // Jobber's "EH": with somebody on the visit, their initials are on the pin (2026-12-23).
+    act(() => store.set({ key: 'row-9|2026-11-02', buildingId: 'b-2', date: '2026-11-02', time: null, done: false, person: 'Emanuel Hall' }));
+    expect(container.querySelector('[data-hover-initials]')?.textContent).toBe('EH');
 
     act(() => store.set({ key: 'row-2|2026-11-02', buildingId: 'b-3', date: '2026-11-02', time: '9:00 AM', done: true }));
     expect(container.querySelector('[data-hover-mark]')?.getAttribute('data-hover-mark')).toBe('b-3');

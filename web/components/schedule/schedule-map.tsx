@@ -418,6 +418,7 @@ export function ScheduleMap({
             <HoverMark
               done={hovered.done}
               beating={Boolean(hovered.waiting)}
+              person={hovered.person ?? null}
               label={hovered.label ?? `${weekdayOf(hovered.date)} ${dayOfMonth(hovered.date)} ${hovered.time ?? 'Anytime'}`}
               place={hoveredPlace}
             />
@@ -575,7 +576,20 @@ function FrameDay({ date, only, points }: { date: string; only: string | null; p
  * Still for somebody who has asked their system for less motion; the ring and
  * the label are there either way.
  */
-export function HoverMark({ place, label, done, beating = false }: { place: PropertyPosition; label: string; done: boolean; beating?: boolean }) {
+export function HoverMark({
+  place,
+  label,
+  done,
+  beating = false,
+  person = null,
+}: {
+  place: PropertyPosition;
+  label: string;
+  done: boolean;
+  beating?: boolean;
+  /** Who is on the visit: their initials go on the pin, as Jobber's. */
+  person?: string | null;
+}) {
   const { current: map } = useMap();
   const { under, side } = hoverLabelPlace(
     map ? map.project([place.longitude, place.latitude]) : null,
@@ -596,10 +610,21 @@ export function HoverMark({ place, label, done, beating = false }: { place: Prop
             style={{ border: `4px solid ${tone}` }}
           />
         ) : null}
-        <span
-          className="absolute -inset-1 rounded-full"
-          style={{ border: `4px solid ${tone}`, boxShadow: '0 0 0 2px #fff, 0 0 0 4px rgba(0,0,0,0.3)' }}
-        />
+        {person ? (
+          // Jobber's: the pin opens into a larger disc with the initials of whoever is on the visit.
+          <span
+            className="absolute -inset-0.5 flex items-center justify-center rounded-full text-sm leading-none font-semibold"
+            data-hover-initials=""
+            style={{ background: '#5b6b7a', border: '2px solid #fff', boxShadow: '0 1px 4px rgba(0,0,0,0.45)', color: '#fff' }}
+          >
+            {initials(person)}
+          </span>
+        ) : (
+          <span
+            className="absolute -inset-1 rounded-full"
+            style={{ border: `4px solid ${tone}`, boxShadow: '0 0 0 2px #fff, 0 0 0 4px rgba(0,0,0,0.3)' }}
+          />
+        )}
         <span
           className={cn(
             'absolute flex items-center gap-1 rounded-md px-2 py-1 text-xs leading-4 font-bold whitespace-nowrap shadow-lg',
