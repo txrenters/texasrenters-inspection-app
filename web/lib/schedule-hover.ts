@@ -22,6 +22,11 @@ export interface HoveredVisit {
   /** Its clock time as the card shows it; null for Anytime. */
   time: string | null;
   done: boolean;
+  /**
+   * Who is on it, as the card names them: their initials are drawn on the pin, as Jobber's "EH" (the
+   * office, 2026-12-23, with Jobber's map beside ours). None for a card nobody is on.
+   */
+  person?: string | null;
   /** What the mark says instead of the day and time: a card with no day of its own. */
   label?: string;
   /**

@@ -60,7 +60,7 @@ describe('a card the pointer is on', () => {
     const card = screen.getByRole('button', { name: /12 Sample St/ });
 
     fireEvent.mouseEnter(card);
-    expect(store.get()).toEqual({ key: 'insp-1|2026-11-30', buildingId: 'b-1', date: '2026-11-30', time: null, done: false });
+    expect(store.get()).toEqual({ key: 'insp-1|2026-11-30', buildingId: 'b-1', date: '2026-11-30', time: null, done: false, person: 'Ada Lane' });
     fireEvent.mouseLeave(card);
     expect(store.get()).toBeNull();
 
