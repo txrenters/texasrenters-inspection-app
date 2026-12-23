@@ -281,7 +281,12 @@ export class JobberDayService {
       actionsEnabled: getJobberConfig().dayActionsEnabled,
       scheduleEdits: getJobberConfig().scheduleEdits,
     });
-    return { ...comparison, items };
+    // A task's place among its person's Anytime cards, where the office dragged it to (2026-12-23).
+    const placedItems = items.map((item) => {
+      const places = item.team.flatMap((member) => placeOf.get(`${member.technicianId}|${item.id}`) ?? []);
+      return places.length ? { ...item, routeOrder: Math.min(...places) } : item;
+    });
+    return { ...comparison, items: placedItems };
   }
 
   /**

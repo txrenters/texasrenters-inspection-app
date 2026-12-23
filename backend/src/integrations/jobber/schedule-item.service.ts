@@ -7,6 +7,8 @@ import {
   type ScheduleDayItem,
 } from '@texasrenters/shared';
 
+import { z } from 'zod';
+
 import type { AuthenticatedUser } from '../../common/auth';
 import { businessInstant } from '../../common/business-day';
 import { ApplicationError } from '../../common/errors';
@@ -18,6 +20,24 @@ import { getJobberConfig } from './jobber.config';
 const WITH_PHOTOS = {
   photos: { select: { id: true, createdAt: true, takenById: true }, orderBy: { createdAt: 'asc' } },
 } satisfies Prisma.ScheduleItemInclude;
+
+/**
+ * Where a task or an event is dragged to on the Schedule (2026-12-23): another day, another time of day,
+ * or -- a task only -- from one person to another. Each is said only when it changes; `from` is whose
+ * column the card was picked up in, null for Unassigned's, so a task several people share loses only them.
+ */
+const scheduleItemMoveSchema = z
+  .object({
+    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'A day as YYYY-MM-DD.').optional(),
+    startTime: z
+      .string()
+      .regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'A time as HH:MM.')
+      .nullable()
+      .optional(),
+    from: z.string().uuid().nullable().optional(),
+    to: z.string().uuid().nullable().optional(),
+  })
+  .refine((move) => move.date !== undefined || move.startTime !== undefined || move.to !== undefined, 'Say where it goes.');
 
 type ItemPhotos = { photos?: { id: string; createdAt: Date; takenById: string | null }[] };
 
@@ -171,6 +191,69 @@ export class ScheduleItemService {
         },
       });
       return { completed };
+    });
+  }
+
+  /**
+   * A task or an event dragged on the Schedule (the office, 2026-12-23: "why i cant drag task cards
+   * here?" -- there was nothing to move one with). Its day, its time of day, and for a task who it is
+   * for: dropped on another person's column it leaves the one it was picked up in and is theirs.
+   *
+   * Not once it is completed: a finished task is a record of a day and a person. An event has nobody on
+   * it to change. Audited with what it was and what it became. This app's own row: nothing is sent to
+   * Jobber, and no provider is asked anything.
+   */
+  async move(user: AuthenticatedUser, id: string, body: unknown) {
+    const mode = this.requireMode();
+    const parsed = scheduleItemMoveSchema.safeParse(body ?? {});
+    if (!parsed.success)
+      throw new ApplicationError(400, 'SCHEDULE_ITEM_INVALID', parsed.error.issues[0]?.message ?? 'That is not valid.');
+    const move = parsed.data;
+    if (move.to) {
+      const known = new Set((await this.assignees(user.organizationId)).map((person) => person.technicianId));
+      if (!known.has(move.to))
+        throw new ApplicationError(400, 'SCHEDULE_ITEM_PERSON_UNKNOWN', 'Somebody chosen is not an active technician here.');
+    }
+    return this.prisma.$transaction(async (tx) => {
+      const item = await tx.scheduleItem.findFirst({
+        where: { id, organizationId: user.organizationId, mode },
+        select: { kind: true, day: true, startTime: true, technicianIds: true, completedAt: true },
+      });
+      if (!item) throw new ApplicationError(404, 'SCHEDULE_ITEM_NOT_FOUND', 'That task or event is not on the Schedule.');
+      if (item.completedAt)
+        throw new ApplicationError(409, 'SCHEDULE_ITEM_COMPLETED', 'A completed task stays on its day and with its person.');
+      if (move.to !== undefined && item.kind === 'EVENT')
+        throw new ApplicationError(400, 'SCHEDULE_ITEM_INVALID', 'An event is for everyone: nobody is assigned to it.');
+
+      const people =
+        move.to === undefined
+          ? item.technicianIds
+          : [...item.technicianIds.filter((person) => person !== move.from && person !== move.to), ...(move.to ? [move.to] : [])];
+      const before = { date: item.day.toISOString().slice(0, 10), startTime: item.startTime, technicianIds: item.technicianIds };
+      const after = { date: move.date ?? before.date, startTime: move.startTime === undefined ? item.startTime : move.startTime, technicianIds: people };
+      const same =
+        after.date === before.date &&
+        after.startTime === before.startTime &&
+        after.technicianIds.length === before.technicianIds.length &&
+        after.technicianIds.every((person) => before.technicianIds.includes(person));
+      if (same) return { moved: false };
+
+      const { count } = await tx.scheduleItem.updateMany({
+        where: { id, organizationId: user.organizationId, mode, completedAt: null },
+        data: { day: new Date(`${after.date}T00:00:00.000Z`), startTime: after.startTime, technicianIds: after.technicianIds },
+      });
+      if (!count) throw new ApplicationError(409, 'SCHEDULE_ITEM_COMPLETED', 'A completed task stays on its day and with its person.');
+      await tx.auditLog.create({
+        data: {
+          organizationId: user.organizationId,
+          actorUserId: user.id,
+          action: 'SCHEDULE_ITEM_MOVED',
+          entityType: 'ScheduleItem',
+          entityId: id,
+          metadata: { mode, kind: item.kind, before, after },
+        },
+      });
+      return { moved: true };
     });
   }
 

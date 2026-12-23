@@ -318,7 +318,8 @@ function itemRow(item: ScheduleDayItem, everyone: readonly string[]): JobberDayR
     status: null,
     technicianId: people[0] ?? null,
     technicianIds: people,
-    here: { startAt: item.startAt, technician: item.team.map((member) => member.name).join(', ') || null },
+    // Its place among its person's Anytime cards, where the office dragged it to (2026-12-23).
+    here: { startAt: item.startAt, technician: item.team.map((member) => member.name).join(', ') || null, order: item.routeOrder ?? null },
     jobber: null,
     state: 'MATCHES',
     differences: [],

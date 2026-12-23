@@ -95,6 +95,48 @@ export class RouteOrderService {
     return answer(inspectionIds, meters, false);
   }
 
+  /**
+   * The order the office dragged a technician's Anytime cards into (2026-12-23, with a column of visits and
+   * a task only this app has: "why i cant drag? it keeps on coming back"). Jobber's visits had a place to
+   * be dragged to; a visit made here and a task had none, and fell back where they were.
+   *
+   * Kept where "Optimize route" keeps its order, and read the same way: the visits and tasks named, in the
+   * order given, are first on that technician's day. Only this organization's own visits and tasks are
+   * kept; anything else named is left out. Nothing is sent to Jobber and no map provider is asked.
+   */
+  async setByHand(user: AuthenticatedUser, input: { technicianId: string; date: string; ids: string[] }): Promise<{ saved: number }> {
+    const organizationId = user.organizationId;
+    const date = new Date(`${input.date}T00:00:00.000Z`);
+    const technician = await this.prisma.userProfile.findFirst({
+      where: { id: input.technicianId, memberships: { some: { organizationId } } },
+      select: { id: true },
+    });
+    if (!technician) throw new ApplicationError(404, 'TECHNICIAN_NOT_FOUND', 'That technician is not one of yours.');
+    const named = [...new Set(input.ids)];
+    const [visits, tasks] = await Promise.all([
+      this.prisma.inspection.findMany({ where: { organizationId, id: { in: named } }, select: { id: true } }),
+      this.prisma.scheduleItem.findMany({ where: { organizationId, id: { in: named } }, select: { id: true } }),
+    ]);
+    const own = new Set([...visits, ...tasks].map((row) => row.id));
+    const ids = named.filter((id) => own.has(id));
+    const where = { organizationId_technicianId_date: { organizationId, technicianId: input.technicianId, date } };
+    const data = { inspectionIds: ids, stopsKey: 'by-hand', placed: 0, meters: 0 };
+    await this.prisma.$transaction(async (tx) => {
+      await tx.visitRouteOrder.upsert({ where, create: { organizationId, technicianId: input.technicianId, date, ...data }, update: data });
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          ...auditActor(user),
+          action: 'ROUTE_ORDER_SET_BY_HAND',
+          entityType: 'UserProfile',
+          entityId: input.technicianId,
+          metadata: { date: input.date, stops: ids.length },
+        },
+      });
+    });
+    return { saved: ids.length };
+  }
+
   /** Back to the order the day had before: the saved one is deleted. Nothing to do, and nothing written, when there is none. */
   async clear(user: AuthenticatedUser, input: { technicianId: string; date: string }): Promise<{ cleared: boolean }> {
     const organizationId = user.organizationId;

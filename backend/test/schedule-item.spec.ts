@@ -459,3 +459,62 @@ describe('a task since it needs a photograph, and can have its time tracked', ()
     expect(storage.get).toHaveBeenCalledWith('org/schedule-tasks/a.jpg');
   });
 });
+
+// The office, 2026-12-23: "why i cant drag task cards here?" -- there was nothing to move a task with.
+describe('a task dragged on the Schedule', () => {
+  beforeEach(() => edits('test'));
+
+  it('goes from the person it was picked up from to the one it is dropped on, and says what it was', async () => {
+    const { service, prisma, audits } = setup({ existing: stored() });
+    await expect(service.move(user(), ITEM, { from: ADA, to: BEN })).resolves.toEqual({ moved: true });
+    const call = prisma.scheduleItem.updateMany.mock.calls[0][0];
+    expect(call.where).toEqual({ id: ITEM, organizationId: ORG, mode: 'TEST', completedAt: null });
+    expect(call.data.technicianIds).toEqual([BEN]);
+    expect(audits()[0]).toMatchObject({
+      action: 'SCHEDULE_ITEM_MOVED',
+      entityId: ITEM,
+      metadata: { before: { technicianIds: [ADA] }, after: { technicianIds: [BEN], date: '2026-12-01', startTime: null } },
+    });
+  });
+
+  it('keeps the others on a task several people share, and is nobody\'s on Unassigned', async () => {
+    const shared = setup({ existing: stored({ technicianIds: [ADA, BEN] }) });
+    await shared.service.move(user(), ITEM, { from: ADA, to: null });
+    expect(shared.prisma.scheduleItem.updateMany.mock.calls[0][0].data.technicianIds).toEqual([BEN]);
+
+    const taken = setup({ existing: stored({ technicianIds: [] }) });
+    await taken.service.move(user(), ITEM, { from: null, to: BEN });
+    expect(taken.prisma.scheduleItem.updateMany.mock.calls[0][0].data.technicianIds).toEqual([BEN]);
+  });
+
+  it('takes another day and another time of day, and writes nothing when let go where it was', async () => {
+    const { service, prisma, audits } = setup({ existing: stored() });
+    await service.move(user(), ITEM, { date: '2026-12-03', startTime: '09:30' });
+    expect(prisma.scheduleItem.updateMany.mock.calls[0][0].data).toMatchObject({ day: new Date('2026-12-03T00:00:00.000Z'), startTime: '09:30', technicianIds: [ADA] });
+
+    await expect(service.move(user(), ITEM, { date: '2026-12-01', startTime: null, from: ADA, to: ADA })).resolves.toEqual({ moved: false });
+    expect(prisma.scheduleItem.updateMany).toHaveBeenCalledTimes(1);
+    expect(audits()).toHaveLength(1);
+  });
+
+  it('refuses a completed task, an event given to a person, somebody who is not a technician here, and nothing to do', async () => {
+    const done = setup({ existing: stored({ completedAt: new Date('2026-12-01T18:00:00.000Z') }) });
+    await expect(done.service.move(user(), ITEM, { to: BEN, from: ADA })).rejects.toMatchObject({ code: 'SCHEDULE_ITEM_COMPLETED' });
+    expect(done.prisma.scheduleItem.updateMany).not.toHaveBeenCalled();
+
+    const event = setup({ existing: stored({ kind: 'EVENT', technicianIds: [] }) });
+    await expect(event.service.move(user(), ITEM, { from: null, to: BEN })).rejects.toMatchObject({ code: 'SCHEDULE_ITEM_INVALID' });
+
+    const stranger = setup({ existing: stored() });
+    await expect(stranger.service.move(user(), ITEM, { from: ADA, to: '30000000-0000-4000-8000-000000000099' })).rejects.toMatchObject({ code: 'SCHEDULE_ITEM_PERSON_UNKNOWN' });
+    await expect(stranger.service.move(user(), ITEM, {})).rejects.toMatchObject({ code: 'SCHEDULE_ITEM_INVALID' });
+    expect(stranger.prisma.scheduleItem.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('is 404 for a task of another organization or another mode, and refused with the switch off', async () => {
+    const { service } = setup({ existing: null });
+    await expect(service.move(user(OTHER_ORG), ITEM, { date: '2026-12-03' })).rejects.toMatchObject({ code: 'SCHEDULE_ITEM_NOT_FOUND' });
+    edits(undefined);
+    await expect(service.move(user(), ITEM, { date: '2026-12-03' })).rejects.toMatchObject({ code: 'JOBBER_SCHEDULE_EDITS_OFF' });
+  });
+});

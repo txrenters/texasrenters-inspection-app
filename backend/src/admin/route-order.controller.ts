@@ -1,7 +1,7 @@
 /* DTO classes are runtime imports required by Nest metadata. */
 import { Body, Controller, Delete, Inject, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { IsUUID, Matches } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsUUID, Matches } from 'class-validator';
 
 import { ApiAuthGuard, PermissionsGuard, RequirePermissions, type AuthenticatedRequest } from '../common/auth';
 import { RouteOrderService } from './route-order.service';
@@ -9,6 +9,11 @@ import { RouteOrderService } from './route-order.service';
 export class RouteOrderDto {
   @IsUUID() technicianId!: string;
   @Matches(/^\d{4}-\d{2}-\d{2}$/) date!: string;
+}
+
+/** A technician's Anytime cards of a day, in the order the office dragged them into: visits and tasks of this app. */
+export class RouteOrderByHandDto extends RouteOrderDto {
+  @IsArray() @ArrayMaxSize(200) @IsUUID(undefined, { each: true }) ids!: string[];
 }
 
 /**
@@ -28,6 +33,12 @@ export class RouteOrderController {
   @RequirePermissions('inspections:assign')
   optimize(@Req() request: AuthenticatedRequest, @Body() body: RouteOrderDto) {
     return this.routes.optimize(request.user, body);
+  }
+
+  @Post('by-hand')
+  @RequirePermissions('inspections:assign')
+  setByHand(@Req() request: AuthenticatedRequest, @Body() body: RouteOrderByHandDto) {
+    return this.routes.setByHand(request.user, body);
   }
 
   @Delete()

@@ -25,6 +25,12 @@ export function useRouteOrder() {
         api<RouteOrderResult>(`${PATH}/optimize`, { method: 'POST', body: JSON.stringify(input) }),
       onSuccess,
     }),
+    // The order the office dragged a person's Anytime cards into (2026-12-23): visits and tasks of this app.
+    setByHand: useMutation({
+      mutationFn: (input: { technicianId: string; date: string; ids: string[] }) =>
+        api<{ saved: number }>(`${PATH}/by-hand`, { method: 'POST', body: JSON.stringify(input) }),
+      onSuccess,
+    }),
     clear: useMutation({
       mutationFn: (input: { technicianId: string; date: string }) => api<{ cleared: boolean }>(`${PATH}${queryString(input)}`, { method: 'DELETE' }),
       onSuccess,

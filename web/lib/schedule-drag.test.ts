@@ -8,6 +8,7 @@ import {
   movedTeam,
   movedToDay,
   reorderedVisits,
+  handOrder,
 } from './schedule-drag';
 
 /** The office, 2026-12-03: "can we make the card likee draggable? the same as in jobber". People invented. */
@@ -226,5 +227,27 @@ describe('a visit on no day, dropped on one', () => {
     expect(movedToDay(later, '2026-12-21', null)).toEqual({ startDate: '2026-12-21', endDate: '2026-12-21', startTime: null, endTime: null });
     expect(movedToDay(later, '2026-12-21', '09:00')).toMatchObject({ startTime: '09:00', endTime: '10:00' });
     expect(movedToDay(later, '2026-12-21', '09:00')).not.toHaveProperty('later');
+  });
+});
+
+// The office, 2026-12-23, of a column of visits and a task only this app has: "why i cant drag? it keeps on coming back".
+describe("a person's Anytime cards put in order by hand", () => {
+  const list = [
+    { key: 'item:key', id: 'task-key' },
+    { key: 'a', id: 'insp-a' },
+    { key: 'jobber:1', id: null },
+    { key: 'b', id: 'insp-b' },
+  ];
+
+  it("is this app's own cards top to bottom, with the dragged one where it was let go", () => {
+    expect(handOrder(list, 'b', 0)).toEqual(['insp-b', 'task-key', 'insp-a']);
+    expect(handOrder(list, 'item:key', 3)).toEqual(['insp-a', 'insp-b', 'task-key']);
+    expect(handOrder(list, 'a', 2)).toEqual(['task-key', 'insp-a', 'insp-b']);
+  });
+
+  it("is nothing for a card let go where it was, and for one that is only Jobber's", () => {
+    expect(handOrder(list, 'a', 1)).toBeNull();
+    expect(handOrder(list, 'jobber:1', 0)).toBeNull();
+    expect(handOrder(list, 'gone', 0)).toBeNull();
   });
 });
