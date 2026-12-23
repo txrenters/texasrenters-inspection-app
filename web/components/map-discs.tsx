@@ -202,7 +202,7 @@ export function popupOffsets([x, y]: [number, number]) {
 
 /**
  * A visit's pin as Jobber's map draws one (the office, 2026-12-01: "also the
- * icons"): a pale green ring for a visit still to do, a dark green disc with a
+ * icons"): a strong green ring round a white centre for a visit still to do, a dark green disc with a
  * tick once it is completed, and a red one, the calendar struck through, for a
  * visit nobody is on yet -- and for one on no day at all, which is Jobber's
  * pin for its Unscheduled (the office, 2026-12-15).
@@ -227,7 +227,12 @@ export const VisitPin = memo(function VisitPin({ kind }: { kind: VisitPinKind })
       width="24"
     >
       {kind === 'todo' ? (
-        <circle cx="12" cy="12" fill="#1f2d27" r="7.5" stroke="#c8efba" strokeWidth="4" />
+        // Jobber's: a white centre in a strong green ring. It was a dark disc in a pale ring, and on the light
+        // roadmap the pale ring was not seen -- a day's stops were small black dots (2026-12-23).
+        <>
+          <circle cx="12" cy="12" fill="#fff" r="11" />
+          <circle cx="12" cy="12" fill="#fff" r="7.5" stroke="#2f7d1f" strokeWidth="5" />
+        </>
       ) : kind === 'done' ? (
         <>
           <circle cx="12" cy="12" fill="#3f6f3c" r="10" stroke="#2f552d" strokeWidth="1" />

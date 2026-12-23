@@ -68,8 +68,20 @@ export function techniciansNow(
   });
 }
 
-/** Jobber's teal: every arrow on its map is this one colour. */
-export const ARROW_TEAL = '#35b8cc';
+/**
+ * Jobber's blue: every arrow on its map is this one colour. It was a teal two pixels wide (2026-12-01),
+ * which the roads' own orange and the pins lay over (the office, 2026-12-23, with one technician picked:
+ * "the route or visit ... cannot be seen on map"); Jobber's is a strong blue, and wider.
+ */
+export const ARROW_BLUE = '#4338f5';
+const ARROW_WIDTH = 3.5;
+
+/**
+ * How near the map goes to frame a day. One technician with one stop was framed at the streets round it
+ * (2026-12-23): a dot on a street corner, with nothing to say where in the city. Jobber's map stays where
+ * the whole area is read.
+ */
+const DAY_MAX_ZOOM = 11.5;
 
 export interface Run {
   technicianId: string;
@@ -352,7 +364,7 @@ export function ScheduleMap({
         ) : null}
         {runs.length ? (
           <span className="flex min-w-0 items-center gap-1.5">
-            <span aria-hidden className="h-0.5 w-4 shrink-0 rounded-full" style={{ backgroundColor: ARROW_TEAL }} />
+            <span aria-hidden className="h-0.5 w-4 shrink-0 rounded-full" style={{ backgroundColor: ARROW_BLUE }} />
             {runs.map((run) => run.name).join(' · ')}
           </span>
         ) : (
@@ -462,7 +474,7 @@ export function NowMark({ person }: { person: TechnicianNow }) {
  */
 const HOVER_LABEL_ROOM_PX = 96;
 /** Half the widest label, "Wed 10 12:30 PM" with its tick: nearer a side of the map than this, a centred label is cut. */
-const HOVER_LABEL_HALF_PX = 60;
+const HOVER_LABEL_HALF_PX = 68;
 
 /**
  * Where a pin's label goes so that all of it is on the map: under the pin when
@@ -528,7 +540,7 @@ function FrameDay({ date, only, points }: { date: string; only: string | null; p
       const bounds = map.getBounds();
       if (bounds && allInView(latest.current, ([latitude, longitude]) => bounds.contains([longitude, latitude]))) return;
     }
-    fitTo(map, latest.current, 48);
+    fitTo(map, latest.current, 48, DAY_MAX_ZOOM);
   }, [map, key, only]);
 
   // The stops themselves, as words: the same stops read again are the same words, and nothing runs.
@@ -542,7 +554,7 @@ function FrameDay({ date, only, points }: { date: string; only: string | null; p
     if (!before || before.key !== key) return;
     const bounds = map.getBounds();
     if (!bounds || !joinedOutOfView(before.stops, latest.current, ([latitude, longitude]) => bounds.contains([longitude, latitude]))) return;
-    fitTo(map, latest.current, 48);
+    fitTo(map, latest.current, 48, DAY_MAX_ZOOM);
   }, [map, key, stops]);
   return null;
 }
@@ -569,30 +581,33 @@ export function HoverMark({ place, label, done, beating = false }: { place: Prop
     map ? map.project([place.longitude, place.latitude]) : null,
     map ? map.getContainer().clientWidth : 0,
   );
+  // Jobber's label, which its pin opens into: dark green for a visit on a day, red for one on none. It was a
+  // thin white ring and a white label, lost among the ninety red pins of Unscheduled (the office, 2026-12-23:
+  // "when i highlight it does not show on map").
+  const tone = beating ? '#c62828' : '#2f6f1e';
   return (
     <Marker anchor="center" latitude={place.latitude} longitude={place.longitude} style={{ zIndex: 120, pointerEvents: 'none' }}>
       <span className="pointer-events-none relative block size-9" data-hover-mark={place.id}>
         {/* The pin's own colours, not the theme's: it is read on the map's ground, light or dark, as the pins are. */}
         {beating ? (
           <span
-            className="absolute inset-0 animate-ping rounded-full motion-reduce:animate-none"
+            className="absolute -inset-1 animate-ping rounded-full motion-reduce:animate-none"
             data-hover-beat=""
-            style={{ border: '3px solid #ef4444' }}
+            style={{ border: `4px solid ${tone}` }}
           />
         ) : null}
-        <span className="absolute inset-0 rounded-full" style={{ border: '3px solid #fff', boxShadow: '0 0 0 2px rgba(0,0,0,0.35)' }} />
+        <span
+          className="absolute -inset-1 rounded-full"
+          style={{ border: `4px solid ${tone}`, boxShadow: '0 0 0 2px #fff, 0 0 0 4px rgba(0,0,0,0.3)' }}
+        />
         <span
           className={cn(
-            'absolute flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-[11px] leading-4 font-medium whitespace-nowrap shadow-md',
-            under ? 'top-full mt-1' : 'bottom-full mb-1',
+            'absolute flex items-center gap-1 rounded-md px-2 py-1 text-xs leading-4 font-bold whitespace-nowrap shadow-lg',
+            under ? 'top-full mt-2' : 'bottom-full mb-2',
             side === 'left' ? 'left-0' : side === 'right' ? 'right-0' : 'left-1/2 -translate-x-1/2',
           )}
           data-hover-label={under ? 'under' : 'over'}
-          style={
-            done
-              ? { border: '1px solid #3f6f3c', background: '#d9f5cf', color: '#234a21' }
-              : { border: '1px solid #cbd5e1', background: '#fff', color: '#1e293b' }
-          }
+          style={{ border: '2px solid #fff', background: tone, color: '#fff' }}
         >
           {done ? <CheckIcon aria-hidden className="size-3" /> : null}
           {label}
@@ -660,14 +675,14 @@ function PointTo({ place, points }: { place: PropertyPosition | null; points: re
     // Never zoomed in (the office, 2026-12-01: "when i click a card ... it should not zoom in"). The map
     // stays as it is while the pin is in view; out of view, it widens to hold the day and the pin together.
     if (map.getBounds()?.contains([to.longitude, to.latitude])) return;
-    fitTo(map, all.length ? [...all] : [[to.latitude, to.longitude]], 48);
+    fitTo(map, all.length ? [...all] : [[to.latitude, to.longitude]], 48, DAY_MAX_ZOOM);
   }, [map, id]);
   return null;
 }
 
 const ARROW_IMAGE = 'schedule-arrow-head';
 /** The head as drawn, in screen pixels, and at twice that for a sharp edge. */
-const HEAD = 14;
+const HEAD = 18;
 
 /** An arrowhead pointing north, in Jobber's teal: the symbol layer turns it to each line's bearing. */
 function arrowHead(): ImageData | null {
@@ -677,7 +692,7 @@ function arrowHead(): ImageData | null {
   canvas.height = size;
   const pen = canvas.getContext('2d');
   if (!pen) return null;
-  pen.fillStyle = ARROW_TEAL;
+  pen.fillStyle = ARROW_BLUE;
   pen.beginPath();
   pen.moveTo(size / 2, 2);
   pen.lineTo(size - 5, size - 4);
@@ -743,14 +758,14 @@ const ArrowsLayer = memo(function ArrowsLayer({
           filter={['!=', ['get', 'suggested'], true]}
           id="schedule-arrow-lines"
           layout={{ 'line-cap': 'round', 'line-join': 'round' }}
-          paint={{ 'line-color': ARROW_TEAL, 'line-width': 2, 'line-opacity': 0.95 }}
+          paint={{ 'line-color': ARROW_BLUE, 'line-width': ARROW_WIDTH, 'line-opacity': 0.95 }}
           type="line"
         />
         <Layer
           filter={['==', ['get', 'suggested'], true]}
           id="schedule-arrow-suggested"
           layout={{ 'line-cap': 'butt', 'line-join': 'round' }}
-          paint={{ 'line-color': ARROW_TEAL, 'line-width': 2.5, 'line-opacity': 0.95, 'line-dasharray': [2, 1.5] }}
+          paint={{ 'line-color': ARROW_BLUE, 'line-width': ARROW_WIDTH, 'line-opacity': 0.95, 'line-dasharray': [2, 1.5] }}
           type="line"
         />
       </Source>
