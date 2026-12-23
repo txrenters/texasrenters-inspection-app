@@ -70,8 +70,19 @@ export const workOrderUnscheduled = (row: AdminInspection) =>
 /** What the Status badge is given: the visit's state, or "UNSCHEDULED" for one on nobody's day. */
 export const workOrderState = (row: AdminInspection) => (workOrderUnscheduled(row) ? 'UNSCHEDULED' : visitStateOf(row));
 
-/** The Scheduled column's day: none for a work order on nobody's day. */
-export const workOrderScheduledDay = (row: AdminInspection) => (workOrderUnscheduled(row) || !row.scheduledAt ? null : row.scheduledAt);
+/**
+ * The Scheduled column's day: none for a work order on nobody's day.
+ *
+ * Booked in Jobber and not yet on anybody's day here, the day is Jobber's (the office, 2026-12-23, of work
+ * order 45099, in Jobber for Dec 24 and not on this app's calendar: "it is scheduled in jobber so it means
+ * scheduled now"). The day stored here is still only the day it arrived until the sync follows the visit.
+ */
+export const workOrderScheduledDay = (row: AdminInspection) => {
+  if (workOrderUnscheduled(row)) return null;
+  const onSomebody = row.assignments?.some((assignment) => assignment.isCurrent);
+  if (!onSomebody && row.jobberSchedule?.scheduled && row.jobberSchedule.date) return row.jobberSchedule.date;
+  return row.scheduledAt || null;
+};
 
 /** The Status column's word: "Scheduled", "Unscheduled", "Complete", "Could not get in". */
 export const workOrderStatus = (row: AdminInspection) => {
