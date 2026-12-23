@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDraftStore, ScheduleDraftContext } from '@/lib/schedule-draft';
 import { createHoverStore, ScheduleHoverContext } from '@/lib/schedule-hover';
 
-import { allInView, arrowHeads, bearing, dayRuns, hoverLabelPlace, joinedOutOfView, pinsOf, runArrows, ScheduleMap, techniciansNow } from './schedule-map';
+import { allInView, arrowHeads, bearing, dayRuns, hoverLabelPlace, joinedOutOfView, notOnMap, NOT_ON_MAP_WORDS, pinsOf, runArrows, ScheduleMap, techniciansNow } from './schedule-map';
 
 /**
  * The map beside the Schedule: only the shown day's properties, drawn as
@@ -107,6 +107,25 @@ describe('the Schedule map', () => {
     render(mapOf(shownAt('b-1', 'b-far', null)));
     expect(seen.portfolio?.properties.map((property) => property.id).sort()).toEqual(['b-1', 'b-far']);
     expect(screen.getByText(/1 on the calendar is not on the map/)).toBeTruthy();
+  });
+
+  // The office, 2026-12-23, of a Jobber visit missing from the map: which card, and why, took a query of the database.
+  it('says which cards have no pin and why: no property here for the address, or a property with no location yet', () => {
+    const positions = new Map([['b-1', { id: 'b-1' }]]) as unknown as Parameters<typeof notOnMap>[1];
+    const rows = [
+      visit('b-1'),
+      visit(null, { key: 'jobber-only', property: '12 Sample Drive', jobber: { title: '12 Sample Drive - Make-ready' } as JobberDayRow['jobber'] }),
+      visit('b-new', { key: 'not-placed', property: '40 Lantern Row' }),
+    ];
+    expect(notOnMap(rows, positions)).toEqual([
+      { key: 'jobber-only', name: '12 Sample Drive - Make-ready', reason: 'NO_PROPERTY' },
+      { key: 'not-placed', name: '40 Lantern Row', reason: 'NO_LOCATION' },
+    ]);
+
+    const { container } = render(mapOf(shownAt('b-1', null)));
+    const note = container.querySelector('[data-testid="not-on-map"]')!;
+    expect(note.querySelectorAll('li')).toHaveLength(1);
+    expect(note.textContent).toContain(NOT_ON_MAP_WORDS.NO_PROPERTY);
   });
 
   it("follows the calendar's Team filter: nobody hidden there is named or drawn (2026-11-26)", () => {
