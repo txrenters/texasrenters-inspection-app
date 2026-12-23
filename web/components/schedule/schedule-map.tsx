@@ -132,6 +132,30 @@ export function dayRuns(
 
 const NO_PLACES: readonly string[] = [];
 
+/** Why a card of the day has no pin. */
+export type NotOnMapReason = 'NO_PROPERTY' | 'NO_LOCATION';
+
+export const NOT_ON_MAP_WORDS: Record<NotOnMapReason, string> = {
+  NO_PROPERTY: 'No single property in this app matches its address: add the address under Properties, or check it is not there twice.',
+  NO_LOCATION: 'Its property has no location on the map yet.',
+};
+
+/**
+ * The day's cards that have no pin, each with why (the office, 2026-12-23, of a Jobber visit missing from
+ * the map: "why it happened, are you sure it will not happen again soon?"). A pin needs the card to be at a
+ * property this app holds, and that property to have a location; the map said only how many had none, and
+ * finding which, and why, took a query of the database. Read from what the map already has.
+ */
+export function notOnMap(
+  rows: readonly JobberDayRow[],
+  positions: ReadonlyMap<string, PropertyPosition>,
+): { key: string; name: string; reason: NotOnMapReason }[] {
+  return rows.flatMap((row) => {
+    if (row.buildingId && positions.has(row.buildingId)) return [];
+    return [{ key: row.key, name: visitName(row), reason: row.buildingId ? ('NO_LOCATION' as const) : ('NO_PROPERTY' as const) }];
+  });
+}
+
 /** The compass bearing from one place to the next, in degrees clockwise from north. */
 export function bearing([fromLatitude, fromLongitude]: Point, [toLatitude, toLongitude]: Point): number {
   const radians = (degrees: number) => (degrees * Math.PI) / 180;
@@ -303,7 +327,7 @@ export function ScheduleMap({
       runs: dayRuns(rows, positions, names, hiddenTechnicians),
       pins,
       // On the calendar but with no place to pin: no building, or one not yet placed.
-      unplaced: locations.data ? rows.filter((row) => !row.buildingId || !positions.has(row.buildingId)).length : 0,
+      unplaced: locations.data ? notOnMap(rows, positions) : [],
     };
   }, [focus?.buildingId, focus?.fromBuildingId, hiddenTechnicians, locations.data, names, rows, shown, unscheduled]);
   // Where each person shown is now. Not framed: the map stays on the day's stops.
@@ -401,10 +425,22 @@ export function ScheduleMap({
             Where {people.length === 1 ? 'the technician is' : 'technicians are'} now
           </span>
         ) : null}
-        {unplaced ? (
-          <span className="text-muted-foreground">
-            {unplaced} on the calendar {unplaced === 1 ? 'is' : 'are'} not on the map: no place for {unplaced === 1 ? 'it' : 'them'} yet
-          </span>
+        {unplaced.length ? (
+          // Which, and why: opened by whoever wants to know, and out of the way otherwise.
+          <details className="text-muted-foreground basis-full" data-testid="not-on-map">
+            <summary className="hover:text-heading cursor-pointer">
+              {unplaced.length} on the calendar {unplaced.length === 1 ? 'is' : 'are'} not on the map: no place for{' '}
+              {unplaced.length === 1 ? 'it' : 'them'} yet
+            </summary>
+            <ul className="mt-1 grid max-h-32 gap-1 overflow-y-auto">
+              {unplaced.map((card) => (
+                <li key={card.key}>
+                  <span className="text-heading font-medium">{card.name}</span>
+                  <span> · {NOT_ON_MAP_WORDS[card.reason]}</span>
+                </li>
+              ))}
+            </ul>
+          </details>
         ) : null}
       </div>
       <div className="min-h-0 flex-1">
