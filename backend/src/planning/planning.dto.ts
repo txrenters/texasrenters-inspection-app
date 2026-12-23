@@ -174,8 +174,8 @@ export class PlanStopEditDto {
 }
 
 /**
- * Which of a quarter's visits to take off their days: every one from a day on,
- * or the ones named. One of the two.
+ * Which of a quarter's visits to take off their days, or to unpublish: every one
+ * from a day on, or the ones named. One of the two.
  */
 export class PlanUnscheduleDto {
   /** `YYYY-MM-DD`: every visit on this day or later, from today on. */
@@ -184,7 +184,7 @@ export class PlanUnscheduleDto {
   @IsOptional() @IsArray() @ArrayMaxSize(1000) @IsUUID('all', { each: true }) stopIds?: string[];
 }
 
-/** What unscheduling from a day on would do, before anybody confirms it. */
+/** What unscheduling, or unpublishing, from a day on would do, before anybody confirms it. */
 export class PlanUnschedulePreviewQueryDto {
   @IsString() @Matches(/^\d{4}-\d{2}-\d{2}$/) from!: string;
 }

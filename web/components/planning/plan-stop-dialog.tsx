@@ -109,6 +109,7 @@ export function PlanStopDialog({
   dayGroups = null,
   booked = null,
   onUnschedule,
+  onUnpublish,
 }: {
   /** The visit to show; null closes the window. */
   stop: PlanStop | null;
@@ -147,6 +148,11 @@ export function PlanStopDialog({
    * Left out where the office may not.
    */
   onUnschedule?: () => void;
+  /**
+   * Takes the visit's publishing back (the office, 2026-12-24): off the schedule
+   * and out of Jobber, its job there closed. Left out where the office may not.
+   */
+  onUnpublish?: () => void;
 }) {
   const { editStop } = usePlanningMutations();
   const isBooked = Boolean(stop?.inspectionId);
@@ -160,7 +166,8 @@ export function PlanStopDialog({
    * Jobber holds where the console's edits are not sent there.
    */
   const started = isBooked && !stop?.booking?.changeable;
-  const jobberOff = isBooked && Boolean(stop?.jobberVisitId) && booked?.jobberEditsPushed === false;
+  const editsOff = Boolean(stop?.jobberVisitId) && booked?.jobberEditsPushed === false;
+  const jobberOff = isBooked && editsOff;
   const bookedBase = Boolean(editable && quarter && isBooked && !started && booked);
   const can = {
     date: canEdit || (bookedBase && !jobberOff && Boolean(booked?.manage)),
@@ -202,6 +209,16 @@ export function PlanStopDialog({
     return result;
   };
   const scheduledOn = stop.scheduledOn ? stop.scheduledOn.slice(0, 10) : null;
+  const canUnschedule = Boolean(
+    onUnschedule && editable && (isBooked ? !started && !jobberOff : scheduledOn && stop.status !== 'EXCLUDED'),
+  );
+  // Booked, or published with no day and waiting in Jobber: only those have anything to take back.
+  const canUnpublish = Boolean(
+    onUnpublish &&
+      editable &&
+      !editsOff &&
+      (isBooked ? !started : stop.status === 'UNSCHEDULED' || (stop.jobberVisitId && stop.status !== 'EXCLUDED')),
+  );
   const severalUnits = stop.buildingUnits.length > 1;
   const note = can.date && scheduledOn && quarter ? dayNote(scheduledOn, quarter, closedDays, startsOn, useMondays) : null;
   // The last day of the quarter: the day before the next one starts.
@@ -497,10 +514,19 @@ export function PlanStopDialog({
         </section>
 
         <DialogFooter>
-          {onUnschedule && editable && (isBooked ? !started && !jobberOff : Boolean(scheduledOn && stop.status !== 'EXCLUDED')) ? (
-            <Button className="sm:mr-auto" onClick={onUnschedule} variant="outline">
-              {isBooked ? 'Unschedule' : 'Take off its day'}
-            </Button>
+          {canUnschedule || canUnpublish ? (
+            <div className="flex flex-col-reverse gap-2 sm:mr-auto sm:flex-row">
+              {canUnschedule ? (
+                <Button onClick={onUnschedule} variant="outline">
+                  {isBooked ? 'Unschedule' : 'Take off its day'}
+                </Button>
+              ) : null}
+              {canUnpublish ? (
+                <Button onClick={onUnpublish} variant="outline">
+                  Unpublish
+                </Button>
+              ) : null}
+            </div>
           ) : null}
           {stop.inspectionId ? (
             <Button asChild variant="outline">

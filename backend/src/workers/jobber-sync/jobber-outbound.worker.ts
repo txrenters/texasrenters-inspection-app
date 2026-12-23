@@ -18,7 +18,7 @@ import {
   JobberVisitImportStatus,
   TbpStopStatus,
   WorkOrderImportStatus,
-  type Prisma,
+  Prisma,
 } from '@prisma/client';
 
 import { businessClockTime, businessDate } from '../../common/business-day';
@@ -295,13 +295,22 @@ export class JobberOutboundWorker {
    * is marked only while it is still the attempt that was read -- otherwise
    * this would mark the newer edit sent without ever sending it. The other
    * kinds are never re-armed, and are marked as they always were.
+   *
+   * A task taken back while the run was on its way to it -- its visit unpublished
+   * or unscheduled in the console -- has no row left to mark. That is nobody's
+   * failure, and thrown from here it would stop everything queued behind it.
    */
-  private mark(
+  private async mark(
     task: { id: string; kind: JobberOutboundKind; attempts: number; nextAttemptAt: Date },
     data: Prisma.JobberOutboundTaskUpdateManyMutationInput,
   ) {
     if (!(VISIT_EDIT_KINDS as readonly JobberOutboundKind[]).includes(task.kind))
-      return this.prisma.jobberOutboundTask.update({ where: { id: task.id }, data });
+      try {
+        return await this.prisma.jobberOutboundTask.update({ where: { id: task.id }, data });
+      } catch (error) {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') return { count: 0 };
+        throw error;
+      }
     return this.prisma.jobberOutboundTask.updateMany({
       where: { id: task.id, attempts: task.attempts, nextAttemptAt: task.nextAttemptAt },
       data,
@@ -1392,12 +1401,18 @@ export class JobberOutboundWorker {
    * the ones imported hold two to five, and closing a job with other work on it
    * would take that work off the schedule too. Then only this visit is deleted,
    * and so it is when the job has more visits than one page shows.
+   *
+   * A visit unpublished before Jobber had made it leaves only its job, and that
+   * is closed the same way -- unless something else is open on it by now, or it
+   * is not in Jobber any more: then there is nothing of ours left to remove.
    */
   private async pushCancellation(
     organizationId: string,
     task: { jobberVisitId: string | null; jobberJobId: string | null },
   ) {
-    const visitId = this.editedVisit(task);
+    const visitId = task.jobberVisitId;
+    if (!visitId && !task.jobberJobId)
+      throw new JobberError('This change has no Jobber visit to apply to.', 'JOBBER_TASK_MISSING_VISIT', 500);
     const job = task.jobberJobId
       ? (
           await this.client.request<{
@@ -1415,6 +1430,19 @@ export class JobberOutboundWorker {
         input: { modifyIncompleteVisitsBy: 'DESTROY_ALL' },
       });
       this.assertNoUserErrors(closed.jobClose);
+      return;
+    }
+    // Only a job, and it is gone or holds other work; or a visit Jobber no longer
+    // lists on a job that does. Asking for it again would only be refused.
+    const listedWhole = job !== null && !job.visits.pageInfo.hasNextPage;
+    if (!visitId || (listedWhole && !job.visits.nodes.some((visit) => visit.id === visitId))) {
+      this.logger.warn({
+        event: 'jobber_cancel_nothing_to_remove',
+        organizationId,
+        jobberVisitId: visitId,
+        jobberJobId: task.jobberJobId,
+        reason: job ? 'OTHER_WORK_ON_JOB' : 'JOB_NOT_IN_JOBBER',
+      });
       return;
     }
     const deleted = await this.client.request<{ visitDelete: JobberUserErrors }>(organizationId, VISIT_DELETE_MUTATION, {

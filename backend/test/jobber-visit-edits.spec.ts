@@ -1,4 +1,4 @@
-import { JobberOutboundKind, JobberOutboundStatus } from '@prisma/client';
+import { JobberOutboundKind, JobberOutboundStatus, Prisma } from '@prisma/client';
 
 import { businessClockTime, businessInstant } from '../src/common/business-day';
 import type { PrismaService } from '../src/common/prisma.service';
@@ -227,6 +227,57 @@ describe('pushing a console edit to Jobber', () => {
 
     await worker.run('org-1');
     expect(request.mock.calls[1][1]).toContain('visitDelete');
+  });
+
+  describe('a benefit-package visit unpublished before Jobber had made it (2026-12-24)', () => {
+    /** Its job is all there is: no visit was ever made on it. */
+    const bareJob = editTask(JobberOutboundKind.VISIT_CANCEL, { inspectionId: null, jobberVisitId: null });
+
+    it('closes the job made for it', async () => {
+      const { worker, request } = build({ task: bareJob });
+      request.mockResolvedValueOnce(jobVisits([])).mockResolvedValueOnce({ jobClose: { userErrors: [] } });
+
+      await expect(worker.run('org-1')).resolves.toMatchObject({ sent: 1 });
+      expect(request.mock.calls[1][1]).toContain('jobClose');
+      expect(request.mock.calls[1][2]).toEqual({ jobId: 'job-9', input: { modifyIncompleteVisitsBy: 'DESTROY_ALL' } });
+    });
+
+    it.each([
+      ['has other work open on it', jobVisits([{ id: 'visit-of-somebody', isComplete: false }])],
+      ['is not in Jobber any more', { job: null }],
+    ])('leaves the job alone when it %s', async (_when, answer) => {
+      const { worker, request } = build({ task: bareJob });
+      request.mockResolvedValueOnce(answer);
+
+      await expect(worker.run('org-1')).resolves.toMatchObject({ sent: 1, failed: 0 });
+      expect(request).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('does not ask for a visit Jobber no longer lists on a job with other work', async () => {
+    const { worker, request } = build({ task: editTask(JobberOutboundKind.VISIT_CANCEL, { inspectionId: null }) });
+    request.mockResolvedValueOnce(jobVisits([{ id: 'visit-10', isComplete: false }]));
+
+    await expect(worker.run('org-1')).resolves.toMatchObject({ sent: 1 });
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it('goes on to the next change when one was taken back while the run was on its way to it', async () => {
+    const taken = editTask(JobberOutboundKind.TBP_JOB_UNSCHEDULED, { id: 'task-taken', inspectionId: null, tbpStopId: null });
+    const { worker, prisma, request } = build({ task: taken });
+    prisma.jobberOutboundTask.findMany.mockResolvedValueOnce([
+      taken,
+      editTask(JobberOutboundKind.VISIT_CANCEL, { inspectionId: null }),
+    ]);
+    // Its row went with the unpublishing: there is nothing to write the outcome on.
+    prisma.jobberOutboundTask.update.mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError('No record was found for an update.', { code: 'P2025', clientVersion: 'test' }),
+    );
+    request
+      .mockResolvedValueOnce(jobVisits([{ id: 'visit-9', isComplete: false }]))
+      .mockResolvedValueOnce({ jobClose: { userErrors: [] } });
+
+    await expect(worker.run('org-1')).resolves.toMatchObject({ processed: 2, sent: 1 });
   });
 
   it('marks an edit sent only if the office has not edited again while it was going', async () => {
