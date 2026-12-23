@@ -144,7 +144,17 @@ const columns: Array<Column<WorkOrderRow>> = [
     header: 'Scheduled',
     hideBelow: 'md',
     // No day for one on nobody's day: the day it is filed on is only the day it arrived (2026-12-23).
-    cell: (row) => { const day = workOrderScheduledDay(row); return day ? formatScheduledDate(day) : <span className="text-muted-foreground text-xs">{EMPTY}</span>; },
+    cell: (row) => {
+      const day = workOrderScheduledDay(row);
+      if (day) return formatScheduledDate(day);
+      // On nobody's day, but the maintenance app asked for one: said as asked for, not as booked.
+      const asked = row.workOrder?.requestedDay;
+      return asked ? (
+        <span className="text-muted-foreground text-xs">Requested {formatScheduledDate(asked)}</span>
+      ) : (
+        <span className="text-muted-foreground text-xs">{EMPTY}</span>
+      );
+    },
   },
   {
     key: 'technician',

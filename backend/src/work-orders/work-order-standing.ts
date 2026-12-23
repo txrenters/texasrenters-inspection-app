@@ -33,6 +33,8 @@ export function workOrderStanding(payload: unknown): JobberDayWorkOrder {
       status?: unknown;
       service_status?: unknown;
       completed_date?: unknown;
+      date_to_enter?: unknown;
+      scheduled_end_date?: unknown;
     };
     approval?: { rule?: unknown } | null;
   } | null;
@@ -51,5 +53,13 @@ export function workOrderStanding(payload: unknown): JobberDayWorkOrder {
     // "Closed" once it has closed the work order, whatever its service status was left at (2026-12-18).
     serviceStatus: maintenanceStatusOf(order),
     finished: isFinishedServiceStatus(serviceStatus) || (typeof order?.completed_date === 'string' && order.completed_date.length > 0),
+    requestedDay: requestedDayOf(order?.date_to_enter) ?? requestedDayOf(order?.scheduled_end_date),
   };
+}
+
+/** The calendar day of a date the maintenance app sent, as it wrote it; null for none or one that is not a date. */
+function requestedDayOf(sent: unknown): string | null {
+  if (typeof sent !== 'string' || !sent.trim()) return null;
+  const parsed = new Date(sent);
+  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString().slice(0, 10);
 }

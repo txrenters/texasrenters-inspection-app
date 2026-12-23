@@ -407,6 +407,15 @@ describe("a work order's approval (2026-11-26)", () => {
     expect(workOrderStanding({ work_order: { approved_date: null, cost_estimate: null } }).approved).toBe(true);
   });
 
+  it('carries the day the maintenance app asked for: entry allowed, else to be finished by, else none (2026-12-23)', () => {
+    const asked = (work_order: Record<string, unknown>) => workOrderStanding({ work_order }).requestedDay;
+    expect(asked({ date_to_enter: '2026-12-26T00:00:00+00:00', scheduled_end_date: '2026-12-30T00:00:00+00:00' })).toBe('2026-12-26');
+    expect(asked({ date_to_enter: null, scheduled_end_date: '2026-12-30T00:00:00+00:00' })).toBe('2026-12-30');
+    expect(asked({ date_to_enter: null, scheduled_end_date: null })).toBeNull();
+    expect(asked({ date_to_enter: 'soon' })).toBeNull();
+    expect(workOrderStanding(null).requestedDay).toBeNull();
+  });
+
   it('is an emergency only when the maintenance app marked it one (2026-12-01)', () => {
     expect(workOrderStanding({ work_order: { is_emergency: true } }).emergency).toBe(true);
     // Not a missing mark, not a word, not a hand-off that never arrived.
