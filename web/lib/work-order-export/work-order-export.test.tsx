@@ -120,8 +120,16 @@ describe("a work order on nobody's day", () => {
     for (const row of [assigned, booked, workOrder()]) {
       expect(workOrderUnscheduled(row)).toBe(false);
       expect(workOrderStatus(row)).toBe('Scheduled');
-      expect(workOrderScheduledDay(row)).toBe(row.scheduledAt);
     }
+    expect(workOrderScheduledDay(assigned)).toBe(assigned.scheduledAt);
+    expect(workOrderScheduledDay(workOrder())).toBe(workOrder().scheduledAt);
+  });
+
+  // Work order 45099, 2026-12-23: in Jobber for the 24th, filed here on the day it arrived, nobody on it here yet.
+  it("is Scheduled on Jobber's day while only Jobber has it", () => {
+    const booked = workOrder({ assignments: [] });
+    expect(workOrderStatus(booked)).toBe('Scheduled');
+    expect(workOrderScheduledDay(booked)).toBe('2026-11-21');
   });
 
   it('leaves the Scheduled cell of the file empty, and says Unscheduled in it', () => {
@@ -163,7 +171,7 @@ describe('the CSV', () => {
 
   it('names nobody when nobody is on it', () => {
     const [, row] = workOrdersCsv([workOrder({ assignments: [] })]).split('\r\n');
-    expect(row).toMatch(/,"Nov 20, 2026",,"Nov 19, 2026"$/);
+    expect(row).toMatch(/,"Nov 21, 2026",,"Nov 19, 2026"$/);
   });
 });
 
