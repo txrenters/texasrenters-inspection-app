@@ -21,7 +21,7 @@ export function PlanRules({
   minStopsPerDay: number;
   maxStopsPerDay: number;
   maxLegMinutes: number;
-  /** "First day", "US holidays", "Crew"… with what this quarter has for each. */
+  /** "First day", "Holidays", "Crew"… with what this quarter has for each. */
   facts: readonly { label: string; value: string }[];
 }) {
   return (
@@ -35,7 +35,8 @@ export function PlanRules({
         <li>A move-out or move-in takes the place of 3 visits.</li>
         <li>Each technician works their own zone each day and moves one zone on the next, furthest from downtown first.</li>
         <li>A zone too far for a day’s drive is a trip of days in a row for whoever lives nearest.</li>
-        <li>Weekdays only. US holidays are off; Mondays from week 2 are kept free for rescheduled visits.</li>
+        <li>From a group template, the groups go out by number from the first day, or on the dates you choose when you rebuild.</li>
+        <li>Weekdays only. US holidays and New Year&rsquo;s Eve are off; Mondays from week 2 are kept free for rescheduled visits.</li>
       </ul>
       {facts.length ? (
         <section className="grid gap-1.5 border-t pt-3">

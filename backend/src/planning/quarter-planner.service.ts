@@ -16,6 +16,7 @@ import {
   type AssignedCrew,
   type DayAnchor,
   type DayLimits,
+  type GroupDate,
   type PlannableDay,
   type PlannableStop,
   type Quarter,
@@ -57,6 +58,7 @@ import type { GeoPoint } from '../routing/osrm.client';
 import { MapboxDirectionsClient } from '../routing/mapbox-directions.client';
 import { BUILDING_POSITION_SELECT, propertyPosition } from '../admin/property-position';
 import { OsrmClient } from '../routing/osrm.client';
+import { askedGroupDates, keptGroupDates, storedGroupDates } from './group-dates';
 import { activeTemplateId, templateForPlanning, type TemplateForPlanning } from './group-template.service';
 
 /**
@@ -231,6 +233,8 @@ export interface RoutingSummary {
   days: number;
   durationSource: DriveTimeSource | null;
   settings: Required<PlanRoutingSettings>;
+  /** The dates chosen for the template's groups that the plan now holds, by each group's number. */
+  groupDates: { position: number; date: string }[];
   /** Move-outs a day was built around. */
   anchored: number;
   /**
@@ -249,6 +253,12 @@ export interface RoutingSummary {
     notInTemplate: number;
     /** Visits move-out days gave up, put on the Monday after with the same person. */
     toMondays: number;
+    /**
+     * The groups whose date the office chose and that are not on it, by number:
+     * nobody was left that day -- it already holds booked visits -- or the plan
+     * has lost the day since. `date` is where the group went, null for nowhere.
+     */
+    offDate: { position: number; name: string; chosen: string; date: string | null }[];
   } | null;
 }
 
@@ -284,6 +294,8 @@ interface MeasuredCrew {
    * Absent or null for a day the planner grouped.
    */
   templateGroup?: { id: string; position: number; name: string; color: string } | null;
+  /** On its date because the office chose it for the group. */
+  dateChosen?: boolean;
   /** In driving order. */
   stops: PlannableStop[];
   /** Seconds from the stop before, per stop; null for the first, or when nothing measured it. */
@@ -452,10 +464,11 @@ export class QuarterPlannerService {
     organizationId: string,
     planId: string,
     /**
-     * With `useMondays` beside the settings: kept on the plan like them, but not
-     * one of them, so the many hand-built settings in the specs stay as they are.
+     * With `useMondays` and `groupDates` beside the settings: kept on the plan
+     * like them, but not among them, so the many hand-built settings in the
+     * specs stay as they are.
      */
-    input: PlanRoutingSettings & { useMondays?: boolean } = {},
+    input: PlanRoutingSettings & { useMondays?: boolean; groupDates?: readonly GroupDate[] } = {},
     options: RouteOptions = {},
   ): Promise<RoutingSummary> {
     const plan = await this.prisma.tbpQuarterPlan.findFirst({
@@ -478,6 +491,7 @@ export class QuarterPlannerService {
         crewTechnicianIds: true,
         jobberUnassigned: true,
         groupTemplateId: true,
+        groupDates: true,
         useMondays: true,
       },
     });
@@ -504,9 +518,34 @@ export class QuarterPlannerService {
     const useMondays = input.useMondays ?? plan.useMondays;
     // So is the template: a quarter is never quietly grouped some other way than the one chosen.
     const template = settings.groupTemplateId ? await this.groupTemplate(organizationId, settings.groupTemplateId) : null;
+    // And the dates chosen for its groups: refused when just asked for, the
+    // plan's own kept where they still stand when the build does not mention them.
+    const openDays = workingDaysOfQuarter(quarter, settings.holidays, settings.startsOn);
+    const datesBefore = storedGroupDates(plan.groupDates);
+    const groupDates = input.groupDates
+      ? askedGroupDates(input.groupDates, {
+          template,
+          quarter,
+          openDays,
+          from: options.today ?? openDays[0] ?? quarterFirstDay(quarter),
+          people: roster.technicianIds.length,
+        })
+      : keptGroupDates(datesBefore, { template, openDays });
+    if (!input.groupDates && groupDates.length < datesBefore.length)
+      this.logger.warn({
+        event: 'tbp_plan_group_dates_dropped',
+        planId,
+        dropped: datesBefore.length - groupDates.length,
+        consequence: 'Their groups go by number: the template or the plan’s days changed since the dates were chosen.',
+      });
     await this.prisma.tbpQuarterPlan.update({
       where: { id: planId },
-      data: { ...planColumns(settings), groupTemplateRevision: template?.revision ?? null, useMondays },
+      data: {
+        ...planColumns(settings),
+        groupTemplateRevision: template?.revision ?? null,
+        useMondays,
+        groupDates: groupDates.map(({ groupId, date }) => ({ groupId, date })),
+      },
     });
 
     // A visit a publish could not create -- no approved areas, no unit -- is
@@ -556,7 +595,7 @@ export class QuarterPlannerService {
     // planned day from its first, so a rebuild today starts where today's turn is.
     // Mondays too, when the office asked for them (2026-10-15): then none is kept free.
     const plannedDays = useMondays
-      ? workingDaysOfQuarter(quarter, settings.holidays, settings.startsOn)
+      ? openDays
       : plannedVisitDaysOfQuarter(quarter, settings.holidays, settings.startsOn);
     const days = await this.availability(
       organizationId,
@@ -581,6 +620,10 @@ export class QuarterPlannerService {
       ? { anchors: [] as DayAnchor[], withoutLocation: [] as string[] }
       : await this.dayAnchors(organizationId, quarter, roster.technicianIds, settings.startsOn);
     const presets = template ? templateStops(template, free, buildings) : null;
+    /** The date chosen for each group, by its place in the template: how the layout knows a group. */
+    const presetDates = new Map(
+      groupDates.map(({ groupId, date }) => [template!.groups.findIndex((group) => group.id === groupId), date]),
+    );
     // From a template, a move-out day's trimmed visits go to the Monday after it (2026-10-01).
     // None when Mondays are visit days: there is no Monday kept to send them to.
     const rescheduleMondays = presets && !useMondays
@@ -603,7 +646,7 @@ export class QuarterPlannerService {
       tripZones: zones.outOfReach,
       rescheduleMondays,
       quarter,
-      ...(presets ? { presetGroups: presets.groups, presetTargets: presets.targets } : {}),
+      ...(presets ? { presetGroups: presets.groups, presetTargets: presets.targets, presetDates } : {}),
     });
     const unplaced: RoutingSummary['unplaced'] = assignment.unplaced;
     // Read before `persist` clears them: a day laid out exactly as before keeps
@@ -630,6 +673,7 @@ export class QuarterPlannerService {
       measured.push({
         ...(await measureCrew(crew)),
         templateGroup: group ? { id: group.id, position: group.position, name: group.name, color: group.color } : null,
+        dateChosen: crew.preset !== undefined && presetDates.get(crew.preset) === crew.date,
       });
     }
     const byHand: MeasuredCrew[] = [];
@@ -664,6 +708,7 @@ export class QuarterPlannerService {
       days: crews.length,
       durationSource: crews.find((crew) => crew.durationSource !== null)?.durationSource ?? null,
       settings,
+      groupDates: [...presetDates].map(([index, date]) => ({ position: template!.groups[index]!.position, date })),
       anchored: assignment.crews.reduce((total, crew) => total + (crew.anchors?.length ?? 0), 0),
       anchorsSkipped: [
         ...booked.withoutLocation.map((inspectionId) => ({ inspectionId, reason: 'NO_LOCATION' as const })),
@@ -681,6 +726,14 @@ export class QuarterPlannerService {
               toMondays: assignment.crews
                 .filter((crew) => crew.rescheduleMonday)
                 .reduce((total, crew) => total + crew.stops.length, 0),
+              // A group with nothing left to plan -- its visits are booked -- was not moved off its date.
+              offDate: [...presetDates].flatMap(([index, chosen]) => {
+                const date = assignment.crews.find((crew) => crew.preset === index)?.date ?? null;
+                const group = template.groups[index]!;
+                return presets.groups[index]!.length === 0 || date === chosen
+                  ? []
+                  : [{ position: group.position, name: group.name, chosen, date }];
+              }),
             }
           : null,
     };
@@ -720,6 +773,8 @@ export class QuarterPlannerService {
       groupTemplateId: summary.template?.id ?? null,
       templateDays: summary.template?.days ?? null,
       notInTemplate: summary.template?.notInTemplate ?? null,
+      groupDates: groupDates.length,
+      groupsOffTheirDate: summary.template?.offDate.length ?? null,
     });
 
     return summary;
@@ -1806,6 +1861,7 @@ export class QuarterPlannerService {
               templateGroupPosition: crew.templateGroup?.position ?? null,
               templateGroupName: crew.templateGroup?.name ?? null,
               templateGroupColor: crew.templateGroup?.color ?? null,
+              dateChosen: crew.dateChosen ?? false,
             },
           });
 

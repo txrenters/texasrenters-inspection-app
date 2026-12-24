@@ -1038,6 +1038,7 @@ describe('the office’s limits on a planned day', () => {
         // The planner's own grouping, as every plan before group templates had.
         groupTemplateId: null,
         groupTemplateRevision: null,
+        groupDates: [],
       },
     });
     expect(summary.settings.hvacVisitMinutes).toBe(60);
@@ -1751,7 +1752,7 @@ describe('a quarter built from a group template', () => {
     expect(even.size).toBe(1);
     expect([...odd][0]).not.toEqual([...even][0]);
     expect(summary.days).toBe(2);
-    expect(summary.template).toEqual({ id: TEMPLATE_ID, name: 'Outside in', revision: 3, days: 2, notInTemplate: 0, toMondays: 0 });
+    expect(summary.template).toEqual({ id: TEMPLATE_ID, name: 'Outside in', revision: 3, days: 2, notInTemplate: 0, toMondays: 0, offDate: [] });
   });
 
   it('keeps the template, and the revision it was built from, on the plan', async () => {
@@ -1902,6 +1903,176 @@ describe('a quarter built from a group template', () => {
   });
 
   /**
+   * The office (2026-12-24): "the first day should start from group 1 cause
+   * right now I rebuilded it but it start at the top group 43". The second group
+   * is the further north of the two, which is what used to put it first.
+   */
+  it('starts at group 1, however far north the others are', async () => {
+    const stops = [
+      ...Array.from({ length: 5 }, (_, index) => stop(`near${index + 1}`, 6 + index, index * 0.05, { buildingId: `near-b${index + 1}` })),
+      ...Array.from({ length: 5 }, (_, index) => stop(`north${index + 1}`, 1 + index, 60 + index * 0.05, { buildingId: `north-b${index + 1}` })),
+    ];
+    const { service, dayCreate } = build(stops, {
+      templates: [
+        template({
+          groups: [
+            { name: 'Near', buildingIds: stops.slice(0, 5).map((row) => row.buildingId!) },
+            { name: 'North', buildingIds: stops.slice(5).map((row) => row.buildingId!) },
+          ],
+        }),
+      ],
+    });
+
+    await service.route('org-1', 'plan-1', { groupTemplateId: TEMPLATE_ID });
+
+    const laidOut = dayCreate.mock.calls.map(([{ data }]) => [data.date.toISOString().slice(0, 10), data.templateGroupPosition]);
+    expect(laidOut).toEqual([
+      ['2026-10-01', 1],
+      ['2026-10-02', 2],
+    ]);
+  });
+
+  /**
+   * The dates chosen by hand in the Rebuild dialog (the office, 2026-12-24: "a
+   * calendar on the rebuild where we can manually click the dates for the groups
+   * too if we have to").
+   */
+  describe('with dates chosen for its groups', () => {
+    const [ODD, EVEN] = ['0dd00000-0000-4000-8000-000000000001', 'e0e00000-0000-4000-8000-000000000002'];
+    const named = () =>
+      template({
+        groups: [
+          { id: ODD, name: 'Odd', buildingIds: ['b1', 'b3', 'b5', 'b7', 'b9'] },
+          { id: EVEN, name: 'Even', buildingIds: ['b2', 'b4', 'b6', 'b8', 'b10'] },
+        ],
+      });
+    const laidOut = (dayCreate: jest.Mock) =>
+      Object.fromEntries(
+        dayCreate.mock.calls.map(([{ data }]) => [data.templateGroupName, [data.date.toISOString().slice(0, 10), data.dateChosen]]),
+      );
+    const route = (built: ReturnType<typeof build>, groupDates: { groupId: string; date: string }[], extra = {}, options = {}) =>
+      built.service.route('org-1', 'plan-1', { groupTemplateId: TEMPLATE_ID, groupDates, ...extra }, options);
+
+    it('puts a group on its date, keeps the date on the plan, and marks the day', async () => {
+      const built = build(tight(), { templates: [named()] });
+
+      const summary = await route(built, [{ groupId: EVEN, date: '2026-10-01' }]);
+
+      expect(laidOut(built.dayCreate)).toEqual({ Even: ['2026-10-01', true], Odd: ['2026-10-02', false] });
+      expect(built.planUpdate.mock.calls[0][0].data.groupDates).toEqual([{ groupId: EVEN, date: '2026-10-01' }]);
+      expect(summary.groupDates).toEqual([{ position: 2, date: '2026-10-01' }]);
+      expect(summary.template?.offDate).toEqual([]);
+    });
+
+    it('takes a Monday kept free for rescheduled visits, chosen by hand', async () => {
+      const built = build(tight(), { templates: [named()] });
+
+      await route(built, [{ groupId: ODD, date: '2026-10-05' }]);
+
+      expect(laidOut(built.dayCreate)).toEqual({ Odd: ['2026-10-05', true], Even: ['2026-10-01', false] });
+    });
+
+    it('keeps them for a rebuild that does not say, and clears them when told', async () => {
+      const held = { groupTemplateId: TEMPLATE_ID, groupDates: [{ groupId: ODD, date: '2026-10-08' }] } as Partial<typeof PLAN>;
+      const nightly = build(tight(), { templates: [named()], plan: held });
+      await nightly.service.route('org-1', 'plan-1', {});
+      expect(laidOut(nightly.dayCreate)).toEqual({ Even: ['2026-10-01', false], Odd: ['2026-10-08', true] });
+
+      const cleared = build(tight(), { templates: [named()], plan: held });
+      await route(cleared, []);
+      expect(laidOut(cleared.dayCreate)).toEqual({ Odd: ['2026-10-01', false], Even: ['2026-10-02', false] });
+      expect(cleared.planUpdate.mock.calls[0][0].data.groupDates).toEqual([]);
+    });
+
+    it('drops the plan’s own for a group the template no longer has, or a day the plan no longer has', async () => {
+      const built = build(tight(), {
+        templates: [named()],
+        plan: {
+          groupTemplateId: TEMPLATE_ID,
+          groupDates: [
+            { groupId: 'gone', date: '2026-10-08' },
+            { groupId: EVEN, date: '2026-12-31' },
+          ],
+        } as Partial<typeof PLAN>,
+      });
+
+      await built.service.route('org-1', 'plan-1', {});
+
+      expect(laidOut(built.dayCreate)).toEqual({ Odd: ['2026-10-01', false], Even: ['2026-10-02', false] });
+      expect(built.planUpdate.mock.calls[0][0].data.groupDates).toEqual([]);
+    });
+
+    it('forgets them when the quarter is grouped some other way', async () => {
+      const built = build(tight(), {
+        templates: [named()],
+        plan: { groupTemplateId: TEMPLATE_ID, groupDates: [{ groupId: ODD, date: '2026-10-08' }] } as Partial<typeof PLAN>,
+      });
+
+      await built.service.route('org-1', 'plan-1', { groupTemplateId: null });
+
+      expect(built.planUpdate.mock.calls[0][0].data.groupDates).toEqual([]);
+    });
+
+    it('says which group could not have its date, and where it went', async () => {
+      // The 1st already holds a visit somebody is booked for.
+      const booked = stop('booked', 20, 0.01, {
+        buildingId: 'b-booked',
+        inspectionId: 'inspection-1',
+        scheduledOn: '2026-10-01',
+        assignedTechnicianId: 'tech-1',
+      });
+      const built = build([...tight(), booked], { templates: [named()] });
+
+      const summary = await route(built, [{ groupId: EVEN, date: '2026-10-01' }]);
+
+      expect(summary.template?.offDate).toEqual([{ position: 2, name: 'Even', chosen: '2026-10-01', date: '2026-10-06' }]);
+    });
+
+    it.each([
+      ['New Year’s Eve', [{ groupId: ODD, date: '2026-12-31' }], 'Group 1 cannot go on 2026-12-31: it is New Year’s Eve.'],
+      ['a weekend', [{ groupId: EVEN, date: '2026-10-03' }], 'Group 2 cannot go on 2026-10-03: it is a weekend.'],
+      ['a day that is none', [{ groupId: ODD, date: '2026-11-31' }], 'Group 1 cannot go on 2026-11-31: it is not a date.'],
+      ['a day after the quarter', [{ groupId: ODD, date: '2027-01-05' }], 'Group 1 cannot go on 2027-01-05: it is after the quarter.'],
+      ['a day before the plan', [{ groupId: ODD, date: '2026-09-30' }], 'Group 1 cannot go on 2026-09-30: it is before the plan starts.'],
+      ['a day gone by', [{ groupId: ODD, date: '2026-10-02' }], 'Group 1 cannot go on 2026-10-02: this build starts on 2026-10-06.'],
+      [
+        'more groups than people',
+        [
+          { groupId: ODD, date: '2026-10-07' },
+          { groupId: EVEN, date: '2026-10-07' },
+        ],
+        '2026-10-07 was given more groups than the 1 technician going out: one group each in a day.',
+      ],
+      [
+        'one group twice',
+        [
+          { groupId: ODD, date: '2026-10-07' },
+          { groupId: ODD, date: '2026-10-08' },
+        ],
+        'Group 1 was given two dates.',
+      ],
+      ['a group of another template', [{ groupId: 'other', date: '2026-10-07' }], 'This template’s groups have changed'],
+    ])('refuses %s, and changes nothing', async (_what, dates, message) => {
+      const built = build(tight(), { templates: [named()] });
+
+      await expect(route(built, dates, {}, { today: '2026-10-06' })).rejects.toMatchObject({
+        status: 422,
+        message: expect.stringContaining(message),
+      });
+      expect(built.planUpdate).not.toHaveBeenCalled();
+      expect(built.dayCreate).not.toHaveBeenCalled();
+    });
+
+    it('refuses dates for a quarter grouped by the planner', async () => {
+      const built = build(tight());
+
+      await expect(
+        built.service.route('org-1', 'plan-1', { groupDates: [{ groupId: ODD, date: '2026-10-07' }] }),
+      ).rejects.toMatchObject({ status: 422, message: 'Dates can only be chosen for the groups of a group template.' });
+    });
+  });
+
+  /**
    * A move-out's day keeps its group whole (the office, 2026-10-15: "should
    * respect the group template we create not make an own rule"). Only what its
    * six hours cannot hold goes to the Monday after -- the day already kept for
@@ -1929,11 +2100,12 @@ describe('a quarter built from a group template', () => {
       const { service, stopUpdate } = build(tight(), { templates: [template()], booked: [MOVE_OUT] });
 
       // Ninety minutes a visit. Five are past six hours before any move-out, so
-      // the group's fifth comes off it and joins the nearest group with time --
-      // never a day of its own. The move-out's hour then leaves room for three.
+      // each group's fifth comes off it; neither group has time for the other's,
+      // so the two make the day after the numbered groups. The move-out's hour
+      // then leaves room for three.
       const summary = await service.route('org-1', 'plan-1', {
         groupTemplateId: TEMPLATE_ID,
-        holidays: onlyOn('2026-10-07', '2026-10-08'),
+        holidays: onlyOn('2026-10-07', '2026-10-08', '2026-10-09'),
         occupiedVisitMinutes: 90,
       });
 
@@ -1942,7 +2114,9 @@ describe('a quarter built from a group template', () => {
       const onMonday = odd.filter((id) => dayOf(stopUpdate, id)?.startsWith('2026-10-19'));
       expect(onMonday).toEqual(['s7']);
       expect(scheduled(stopUpdate, 's7')?.assignedTechnicianId).toBe('tech-1');
-      expect(dayOf(stopUpdate, 's9')).toEqual(dayOf(stopUpdate, 's2'));
+      // The other group whole on the next day, and the two fifths on the one after it.
+      expect(new Set(['s2', 's4', 's6', 's8'].map((id) => dayOf(stopUpdate, id)?.slice(0, 10)))).toEqual(new Set(['2026-10-08']));
+      expect(['s9', 's10'].map((id) => dayOf(stopUpdate, id)?.slice(0, 10))).toEqual(['2026-10-09', '2026-10-09']);
       // Monday 12 October is Columbus Day: the next Monday kept for rescheduled visits takes them.
       expect(odd.some((id) => dayOf(stopUpdate, id)?.startsWith('2026-10-12'))).toBe(false);
       expect(summary.template?.toMondays).toBe(1);
@@ -2084,6 +2258,35 @@ describe('rebuilding a quarter that has not changed', () => {
     const order = (positions: Record<string, unknown>[]) =>
       positions.map((row) => [row.id, row.scheduledOn, row.positionInDay, row.driveSecondsForecast]).sort();
     expect(order(second.positions)).toEqual(order(first.positions));
+  });
+
+  /** A date clicked in the Rebuild calendar moves a day and leaves its road alone (2026-12-24). */
+  it('asks Mapbox for nothing when a group only moves to another date', async () => {
+    delete process.env.PLANNING_ROAD_DRIVE_TIMES;
+    const stops = quarter().map((row) => ({ ...row, buildingId: `b-${row.id}` }));
+    const template: TemplateRow = {
+      id: '6f0c1d2e-0000-4000-8000-000000000001',
+      name: 'Tens',
+      revision: 1,
+      groups: Array.from({ length: 9 }, (_, index) => ({
+        id: `group-${index + 1}`,
+        name: `Group ${index + 1}`,
+        buildingIds: stops.slice(index * 10, index * 10 + 10).map((row) => row.buildingId),
+      })),
+    };
+    const built = build(stops, { mapboxSeconds, templates: [template] });
+    await built.service.route('org-1', 'plan-1', { groupTemplateId: template.id });
+    expect(elements(built.mapbox)).toBeGreaterThan(0);
+
+    await readBack(built);
+    const summary = await built.service.route('org-1', 'plan-1', {
+      groupTemplateId: template.id,
+      groupDates: [{ groupId: 'group-9', date: '2026-10-01' }],
+    });
+
+    expect(heldAfter(built).days[0]).toMatchObject({ templateGroupPosition: 9, dateChosen: true });
+    expect(summary.days).toBe(9);
+    expect(elements(built.mapbox)).toBe(0);
   });
 
   it('measures again only the days a moved property changed', async () => {

@@ -354,6 +354,8 @@ export class PlanStartService {
             where: { planId, organizationId, technicianId, date: at(day.date) },
             data: {
               date: at(to),
+              // The start has passed the date the office chose for it.
+              dateChosen: false,
               // Timed against one morning's traffic, the day still says which,
               // and is measured again the next time anything measures it.
               ...(day.timedByTraffic
@@ -515,7 +517,7 @@ export class PlanStartService {
       }),
       this.prisma.tbpQuarterPlanDay.findMany({
         where: { planId, organizationId },
-        select: { date: true, technicianId: true, durationSource: true },
+        select: { date: true, technicianId: true, durationSource: true, dateChosen: true },
       }),
       this.prisma.tbpQuarterPlanAnchor.findMany({
         where: { planId, organizationId },
@@ -530,6 +532,10 @@ export class PlanStartService {
       dayRows
         .filter((day) => day.durationSource === DriveTimeSource.GOOGLE_TRAFFIC_AWARE)
         .map((day) => keyOf(day.technicianId, dateOf(day.date))),
+    );
+    // On the date the office chose for its group (2026-12-24): a day placed by hand.
+    const chosen = new Set(
+      dayRows.filter((day) => day.dateChosen).map((day) => keyOf(day.technicianId, dateOf(day.date))),
     );
     const booked = new Set<string>();
     const waiting = new Map<string, PendingDay>();
@@ -556,7 +562,7 @@ export class PlanStartService {
         visits: 0,
         planned: 0,
         types: new Set<InspectionType>(),
-        placedByHand: false,
+        placedByHand: chosen.has(key),
         anchored: anchored.has(key),
         timedByTraffic: timedByTraffic.has(key),
       };

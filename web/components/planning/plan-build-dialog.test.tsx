@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { PlanBuildChoice } from './plan-build-dialog';
 
@@ -21,12 +21,35 @@ const TEMPLATE = {
   archivedAt: null,
 };
 
+/** The template as opened: 45 groups by default, as listed. */
+const group = (position: number) => ({
+  id: `group-${position}`,
+  position,
+  name: `Group ${position}`,
+  color: '#3366cc',
+  target: 9,
+  buildingIds: [`building-${position}`],
+});
+const detailOf = (count: number, revision = TEMPLATE.revision) => ({
+  ...TEMPLATE,
+  revision,
+  groups: Array.from({ length: count }, (_, index) => group(index + 1)),
+});
+const queries = vi.hoisted(() => ({ technicians: [] as unknown[], detail: {} as Record<string, unknown>, notBooked: {} as Record<string, unknown> }));
+const MOSES = { id: 'tech-moses', displayName: 'Moses Rodriguez', crewOrder: 1 };
+
+beforeEach(() => {
+  queries.technicians = [MOSES];
+  queries.detail = { data: detailOf(45), isLoading: false, isFetching: false, refetch: vi.fn() };
+  // Nothing booked yet: every group is still to lay out.
+  queries.notBooked = { data: { buildingIds: Array.from({ length: 60 }, (_, index) => `building-${index + 1}`) }, isLoading: false };
+});
+
 vi.mock('@/lib/planning-queries', () => ({
-  usePlanTechnicians: () => ({
-    isLoading: false,
-    data: [{ id: 'tech-moses', displayName: 'Moses Rodriguez', crewOrder: 1 }],
-  }),
+  usePlanTechnicians: () => ({ isLoading: false, data: queries.technicians }),
   useGroupTemplates: () => ({ isLoading: false, data: [TEMPLATE] }),
+  useGroupTemplate: (id: string | null) => (id ? queries.detail : { data: undefined, isLoading: false, isFetching: false, refetch: vi.fn() }),
+  usePlanNotBooked: () => queries.notBooked,
 }));
 
 const { PlanBuildDialog } = await import('./plan-build-dialog');
@@ -303,5 +326,197 @@ describe('visiting on Mondays too', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+/**
+ * The office, 2026-12-24: "the first day should start from group 1", and "make a
+ * calendar on the rebuild where we can manually click the dates for the groups
+ * too if we have to". The first quarter of 2027, from Monday December 28.
+ */
+describe('the dates of a template’s groups', () => {
+  const template = { id: TEMPLATE.id, name: TEMPLATE.name, revision: 692, archivedAt: null };
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-24T15:00:00.000Z'));
+    queries.detail = { ...queries.detail, data: detailOf(8) };
+    return () => void vi.useRealTimers();
+  });
+  const rebuild = (props: Partial<Parameters<typeof PlanBuildDialog>[0]> = {}) =>
+    open({ rebuild: true, startsOn: '2026-12-28', groupTemplate: template, groupTemplateRevision: 692, planId: 'plan-1', ...props });
+  const calendar = () => screen.getByRole('region', { name: /^Group dates, / });
+  /** What each date shown holds: "28: 1", "31: New Year’s Eve". */
+  const shown = () =>
+    within(calendar())
+      .getAllByRole('cell')
+      .map((cell) => cell.textContent)
+      .filter(Boolean);
+  const take = (position: number) => fireEvent.click(within(calendar()).getByRole('button', { name: new RegExp(`^Group ${position}: `) }));
+  const put = (position: number, day: string) => fireEvent.click(screen.getByRole('button', { name: `Put Group ${position} on ${day}` }));
+
+  it('are by number from the first day, past the holidays, which are named', () => {
+    rebuild();
+
+    expect(calendar().getAttribute('aria-label')).toBe('Group dates, December 2026');
+    expect(shown()).toEqual(['281', '292', '303', '31New Year’s Eve']);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Month after' }));
+    // Friday the 1st is New Year's Day; Monday the 4th is kept for rescheduled visits.
+    expect(shown().slice(0, 7)).toEqual(['1New Year’s Day', '4Kept free', '54', '65', '76', '87', '11Kept free']);
+  });
+
+  it('take a group clicked, then its date, and the rest go round it by number', () => {
+    const { onBuild, build } = rebuild();
+
+    take(1);
+    expect(screen.getByText(/is on Dec 28/)).toBeTruthy();
+    put(1, 'Wednesday, December 30');
+
+    expect(shown()).toEqual(['282', '293', '301', '31New Year’s Eve']);
+    expect(within(calendar()).getByRole('button', { name: 'Group 1: Wednesday, December 30, the date chosen for it' })).toBeTruthy();
+    build();
+    expect(onBuild.mock.calls[0]![0]).toMatchObject({ groupDates: [{ groupId: 'group-1', date: '2026-12-30' }] });
+  });
+
+  it('take a Monday kept free, and never a holiday', () => {
+    const { onBuild, build } = rebuild();
+
+    take(3);
+    expect(screen.queryByRole('button', { name: /on Thursday, December 31/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Month after' }));
+    expect(screen.queryByRole('button', { name: /on Friday, January 1$/ })).toBeNull();
+    put(3, 'Monday, January 4');
+
+    // The other Mondays stay free.
+    expect(shown().slice(0, 4)).toEqual(['1New Year’s Day', '43', '55', '66']);
+    build();
+    expect(onBuild.mock.calls[0]![0]).toMatchObject({ groupDates: [{ groupId: 'group-3', date: '2027-01-04' }] });
+  });
+
+  it('open on the plan’s own, and can be given up one at a time or all at once', () => {
+    const planDates = [
+      { groupId: 'group-5', date: '2026-12-28' },
+      { groupId: 'group-6', date: '2026-12-29' },
+    ];
+    const { onBuild, build } = rebuild({ groupDates: planDates });
+    expect(shown().slice(0, 3)).toEqual(['285', '296', '301']);
+
+    take(5);
+    fireEvent.click(screen.getByRole('button', { name: 'Back to its number' }));
+    expect(shown().slice(0, 3)).toEqual(['281', '296', '302']);
+    fireEvent.click(screen.getByRole('button', { name: 'Clear the date' }));
+    expect(shown().slice(0, 3)).toEqual(['281', '292', '303']);
+
+    build();
+    // Said, so the plan's own are cleared rather than kept.
+    expect(onBuild.mock.calls[0]![0]).toMatchObject({ groupDates: [] });
+  });
+
+  it('are not mentioned when none was ever chosen', () => {
+    const { onBuild, build } = rebuild();
+    build();
+
+    expect(onBuild.mock.calls[0]![0]).not.toHaveProperty('groupDates');
+  });
+
+  it('hold a group for each person out, and one more there takes the place of one', () => {
+    queries.technicians = [MOSES, { id: 'tech-kevin', displayName: 'Kevin Granados', crewOrder: 2 }];
+    const { onBuild, build } = rebuild({
+      groupDates: [
+        { groupId: 'group-5', date: '2026-12-28' },
+        { groupId: 'group-6', date: '2026-12-28' },
+      ],
+    });
+    expect(shown().slice(0, 2)).toEqual(['2856', '2912']);
+
+    take(1);
+    put(1, 'Monday, December 28');
+
+    expect(shown().slice(0, 2)).toEqual(['2815', '2923']);
+    build();
+    expect(onBuild.mock.calls[0]![0].groupDates).toEqual([
+      { groupId: 'group-5', date: '2026-12-28' },
+      { groupId: 'group-1', date: '2026-12-28' },
+    ]);
+  });
+
+  it('say which can no longer be had once the start moves past them, and leave those out', () => {
+    const { onBuild, build } = rebuild({
+      groupDates: [
+        { groupId: 'group-5', date: '2026-12-28' },
+        { groupId: 'group-6', date: '2027-01-08' },
+      ],
+    });
+    fireEvent.click(screen.getByRole('button', { name: /On time/ }));
+
+    expect(screen.getByText(/Group 5 \(Dec 28\) cannot have that date any more/)).toBeTruthy();
+    build();
+    expect(onBuild.mock.calls[0]![0].groupDates).toEqual([{ groupId: 'group-6', date: '2027-01-08' }]);
+  });
+
+  it('leave out the groups already booked, and the days that hold them', () => {
+    queries.notBooked = { data: { buildingIds: ['building-3', 'building-4'] }, isLoading: false };
+    const booked = { id: 's1', status: 'PUBLISHED', inspectionId: 'i1', scheduledOn: '2026-12-28T00:00:00.000Z', assignedTechnicianId: MOSES.id };
+    rebuild({ planStops: [booked] as never, planDays: [] });
+
+    expect(shown()).toEqual(['28', '293', '304', '31New Year’s Eve']);
+    // And only those are counted.
+    expect(screen.getByRole('status').textContent).toMatch(/^2 groups, 1 a day/);
+  });
+
+  it('leave a group put on a day by hand where it is', () => {
+    queries.notBooked = { data: { buildingIds: ['building-1', 'building-2'] }, isLoading: false };
+    const byHand = {
+      id: 's1',
+      status: 'PLANNED',
+      inspectionId: null,
+      scheduledOn: '2026-12-29T00:00:00.000Z',
+      assignedTechnicianId: MOSES.id,
+      scheduleOverriddenAt: '2026-12-23T00:00:00.000Z',
+      technicianOverriddenAt: '2026-12-23T00:00:00.000Z',
+    };
+    const days = [{ date: '2026-12-29T00:00:00.000Z', technicianId: MOSES.id, stops: [{ id: 's1', buildingId: 'building-1' }] }];
+    rebuild({ planStops: [byHand] as never, planDays: days as never });
+
+    expect(shown()).toEqual(['282', '29', '30', '31New Year’s Eve']);
+  });
+
+  it('mark the days with a move-out, and say which groups the quarter has no day for', () => {
+    queries.detail = { ...queries.detail, data: detailOf(60) };
+    const moveOut = { date: '2026-12-29T00:00:00.000Z', stops: [], anchors: [{ scheduledOn: '2026-12-29', cancelled: false }] };
+    rebuild({ planDays: [moveOut] as never });
+
+    expect(within(calendar()).getAllByText('A move-out or move-in is booked')).toHaveLength(1);
+    expect(screen.getByText('No day left in the quarter for:')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Group 60: no day left for it' })).toBeTruthy();
+  });
+
+  it('read a template saved since it was opened once more, and once only', () => {
+    const refetch = vi.fn();
+    queries.detail = { data: detailOf(8, 690), isLoading: false, isFetching: false, refetch };
+    rebuild();
+    fireEvent.click(screen.getByRole('checkbox', { name: /Visit on Mondays too/ }));
+
+    expect(refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('keep the plan’s when the groups cannot be read, and say when a chosen group is gone', () => {
+    const planDates = [{ groupId: 'group-5', date: '2026-12-28' }];
+    queries.detail = { data: undefined, isLoading: false, isFetching: false, refetch: vi.fn() };
+    const first = rebuild({ groupDates: planDates });
+    expect(screen.getByText(/groups could not be read/)).toBeTruthy();
+    first.build();
+    expect(first.onBuild.mock.calls[0]![0]).not.toHaveProperty('groupDates');
+    cleanup();
+
+    queries.detail = { data: detailOf(4), isLoading: false, isFetching: false, refetch: vi.fn() };
+    rebuild({ groupDates: planDates });
+    expect(screen.getByText(/A date chosen before was for a group no longer in the template/)).toBeTruthy();
+  });
+
+  it('are not asked with the planner’s own grouping', () => {
+    open({ rebuild: true });
+
+    expect(legends()).not.toContain('Group dates');
   });
 });

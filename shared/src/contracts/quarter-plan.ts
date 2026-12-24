@@ -122,23 +122,57 @@ function nthWeekday(year: number, month: number, weekday: number, nth: number): 
  * is observed on Friday 31 December 2027, and is listed under 2027.
  */
 export function usFederalHolidays(year: number): string[] {
-  return [
-    observed(Date.UTC(year, 0, 1)), // New Year's Day
-    nthWeekday(year, 0, MONDAY, 3), // Martin Luther King Jr. Day
-    nthWeekday(year, 1, MONDAY, 3), // Washington's Birthday
-    nthWeekday(year, 4, MONDAY, -1), // Memorial Day
-    observed(Date.UTC(year, 5, 19)), // Juneteenth
-    observed(Date.UTC(year, 6, 4)), // Independence Day
-    nthWeekday(year, 8, MONDAY, 1), // Labor Day
-    nthWeekday(year, 9, MONDAY, 2), // Columbus Day
-    observed(Date.UTC(year, 10, 11)), // Veterans Day
-    nthWeekday(year, 10, THURSDAY, 4), // Thanksgiving Day
-    observed(Date.UTC(year, 11, 25)), // Christmas Day
-    observed(Date.UTC(year + 1, 0, 1)), // Next New Year's Day, when a Saturday puts it on 31 December
-  ]
-    .map(isoDate)
-    .filter((date) => date.startsWith(`${year}-`))
-    .sort();
+  return federalHolidays(year).map((holiday) => holiday.date);
+}
+
+/** A day off and what it is. */
+export interface Holiday {
+  /** `YYYY-MM-DD`. */
+  date: string;
+  name: string;
+}
+
+/** The federal holidays of a year with their names, in date order. */
+function federalHolidays(year: number): Holiday[] {
+  const days: [number, string][] = [
+    [observed(Date.UTC(year, 0, 1)), 'New Year’s Day'],
+    [nthWeekday(year, 0, MONDAY, 3), 'Martin Luther King Jr. Day'],
+    [nthWeekday(year, 1, MONDAY, 3), 'Presidents’ Day'],
+    [nthWeekday(year, 4, MONDAY, -1), 'Memorial Day'],
+    [observed(Date.UTC(year, 5, 19)), 'Juneteenth'],
+    [observed(Date.UTC(year, 6, 4)), 'Independence Day'],
+    [nthWeekday(year, 8, MONDAY, 1), 'Labor Day'],
+    [nthWeekday(year, 9, MONDAY, 2), 'Columbus Day'],
+    [observed(Date.UTC(year, 10, 11)), 'Veterans Day'],
+    [nthWeekday(year, 10, THURSDAY, 4), 'Thanksgiving Day'],
+    [observed(Date.UTC(year, 11, 25)), 'Christmas Day'],
+    // The next year's, when a Saturday puts it on 31 December.
+    [observed(Date.UTC(year + 1, 0, 1)), 'New Year’s Day'],
+  ];
+  return days
+    .map(([time, name]) => ({ date: isoDate(time), name }))
+    .filter(({ date }) => date.startsWith(`${year}-`))
+    .sort((one, other) => one.date.localeCompare(other.date));
+}
+
+/**
+ * The days off a benefit-package plan keeps in a year: the federal holidays,
+ * and New Year's Eve (the office, 2026-12-24: "schedule still book the 31th").
+ *
+ * New Year's Eve is not a federal holiday, so it is the plan's own day off and
+ * not in `usFederalHolidays`: that list also says when phones share their
+ * location and which days a move-in or move-out can be booked, and the office
+ * asked for neither to change.
+ */
+export function planHolidays(year: number): Holiday[] {
+  const federal = federalHolidays(year);
+  const eve = `${year}-12-31`;
+  return federal.some((holiday) => holiday.date === eve) ? federal : [...federal, { date: eve, name: 'New Year’s Eve' }];
+}
+
+/** What a day off is ("New Year’s Eve"), or null for a day a plan works. */
+export function holidayName(date: string): string | null {
+  return planHolidays(Number(date.slice(0, 4))).find((holiday) => holiday.date === date)?.name ?? null;
 }
 
 /** The quarter's first day, `YYYY-MM-DD`. */
@@ -188,7 +222,7 @@ export function planStartRange(quarter: Quarter): { earliest: string; latest: st
 }
 
 /**
- * The weekdays a plan loses, `YYYY-MM-DD` in order: the US federal holidays
+ * The weekdays a plan loses, `YYYY-MM-DD` in order: its days off (`planHolidays`)
  * and any other day the office names as closed, from the plan's first day --
  * the quarter's, unless the plan starts on some other (`startsOn`) -- to the
  * quarter's last. A named day on a weekend or outside that loses nothing, so it
@@ -203,7 +237,7 @@ export function closedDaysOfQuarter(
   const end = isoDate(quarterEnd(quarter).getTime());
   // A plan for January can start in December: that year's holidays count too.
   const years = [...new Set([Number(start.slice(0, 4)), quarter.year])];
-  return [...new Set([...years.flatMap(usFederalHolidays), ...closedDays])]
+  return [...new Set([...years.flatMap(planHolidays).map((holiday) => holiday.date), ...closedDays])]
     .filter((date) => {
       const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
       return date >= start && date < end && weekday !== 0 && weekday !== 6;

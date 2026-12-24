@@ -44,6 +44,7 @@ interface Day {
   departureAssumedAt: Date | null;
   durationSource: DriveTimeSource | null;
   measuredFor: string | null;
+  dateChosen: boolean;
 }
 
 /** Two visits on a day, named for it, so a test can say which day's visits went where. */
@@ -82,6 +83,8 @@ function harness(
     /** Days somebody is not qualified for, `technician:date`. */
     unqualified?: string[];
     daySource?: DriveTimeSource;
+    /** Dates the office chose for a group in the Rebuild dialog. */
+    chosen?: string[];
     /** Day rows with no visit of the plan on them. */
     extraDays?: { date: string; technicianId: string }[];
   } = {},
@@ -112,6 +115,7 @@ function harness(
     departureAssumedAt: null,
     durationSource: options.daySource ?? DriveTimeSource.MAPBOX_FREE_FLOW,
     measuredFor: `${technicianId}:${date}`,
+    dateChosen: options.chosen?.includes(date) ?? false,
   }));
   let anchors = (options.anchors ?? []).map((anchor) => ({ ...anchor, date: on(anchor.date) }));
   const audits: Record<string, unknown>[] = [];
@@ -621,6 +625,31 @@ describe('what stays where it is', () => {
   });
 
   /** Nobody chose the day it lands on, so the next build is free to move it: pinned there, it would stay for good. */
+  /** The office, 2026-12-24: a date clicked for a group in the Rebuild dialog is the group's. */
+  it('leaves a group on the date chosen for it, unless the start passes it', async () => {
+    const stops = () => [...visits('2026-12-17'), ...visits('2027-01-06'), ...visits('2027-01-07')];
+    const before = harness(stops(), { chosen: ['2027-01-06'] });
+    const preview = await before.service.preview('org-1', 'plan-1', { startsOn: '2027-01-05' });
+    expect(preview.kept.placedByHand).toBe(1);
+    await before.service.move(USER, 'plan-1', { startsOn: '2027-01-05' });
+    expect(before.moved()).toEqual({
+      'moses:2026-12-17': '2027-01-05',
+      'moses:2027-01-06': '2027-01-06',
+      'moses:2027-01-07': '2027-01-07',
+    });
+    expect(before.dayRows.map((day) => day.dateChosen).filter(Boolean)).toHaveLength(1);
+
+    const after = harness(stops(), { chosen: ['2027-01-06'] });
+    await after.service.move(USER, 'plan-1', { startsOn: '2027-01-12' });
+    expect(after.moved()).toEqual({
+      'moses:2026-12-17': '2027-01-12',
+      'moses:2027-01-06': '2027-01-13',
+      'moses:2027-01-07': '2027-01-14',
+    });
+    // No longer on a date anybody chose.
+    expect(after.dayRows.some((day) => day.dateChosen)).toBe(false);
+  });
+
   it('does not call a day somebody’s own once the start has moved it', async () => {
     const stops = visits('2027-01-06', 'moses', byHand);
     const plan = harness(stops);

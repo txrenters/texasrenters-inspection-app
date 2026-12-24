@@ -4964,6 +4964,12 @@ model TbpQuarterPlan {
   /// The template's `revision` when the days were last laid out from it, so the
   /// console can say the template has changed since.
   groupTemplateRevision Int?
+  /// The dates the office chose for that template's groups in the Rebuild
+  /// dialog (2026-12-24: "manually click the dates for the groups"):
+  /// `[{ groupId, date }]`, date as `YYYY-MM-DD`. The rest go by number. Kept for
+  /// the next rebuild; a group the template no longer has, or a date the plan
+  /// no longer has, is dropped by it.
+  groupDates            Json @default("[]")
 
   /// The office's sheet of visit Details for the quarter, as imported:
   /// `[{ address, city, postalCode, details }]`. Kept whole rather than only
@@ -5273,6 +5279,9 @@ model TbpQuarterPlanDay {
   templateGroupPosition Int?
   templateGroupName     String?
   templateGroupColor    String?
+  /// On this date because the office chose it for the group (2026-12-24), so
+  /// moving the plan's start leaves it here, as it does a day placed by hand.
+  dateChosen            Boolean @default(false)
 
   /// What the day was measured from, as one key (`measuredFor` in the
   /// planner): where it starts, the longest leg its order allows, and every

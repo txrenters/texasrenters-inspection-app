@@ -1,6 +1,6 @@
 'use client';
 
-import { planStartRange, type Quarter, quarterFirstDay } from '@texasrenters/shared';
+import { type GroupDate, planStartRange, type Quarter, quarterFirstDay } from '@texasrenters/shared';
 import { useId, useMemo, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -20,8 +20,10 @@ import { Spinner } from '@/components/ui/spinner';
 import { businessToday } from '@/lib/clock';
 import { formatRelative } from '@/lib/format';
 import { formatShortDay, latestStartFor, planStartShortcuts, visitDaysFrom } from '@/lib/planning';
-import { useGroupTemplates, usePlanTechnicians, type PlanQuarter } from '@/lib/planning-queries';
+import { useGroupTemplates, usePlanTechnicians, type PlanDay, type PlanQuarter, type PlanStop } from '@/lib/planning-queries';
 import { cn } from '@/lib/utils';
+
+import { bookedMoveDates, PlanGroupDates, useGroupDates } from './plan-group-dates';
 
 /** Who to send out and the first day, as the Build dialog hands them over. */
 export interface PlanBuildChoice {
@@ -51,6 +53,12 @@ export interface PlanBuildChoice {
    * office, 2026-09-30); null for the planner's own grouping.
    */
   groupTemplateId: string | null;
+  /**
+   * The dates chosen for the template's groups (the office, 2026-12-24); an
+   * empty list clears the plan's. Left out when there is nothing to say, or
+   * the groups could not be read, and the plan keeps what it has.
+   */
+  groupDates?: GroupDate[];
   /**
    * For a quarter under way, the first day a regrouped visit may be given
    * (the office, 2026-10-15: regroup "starting next week"); left out, today.
@@ -82,6 +90,10 @@ export const DAY_SIZES = [9, 10, 12] as const;
  */
 export const PLAN_ZONES = ['1', '2', '3', '4'] as const;
 
+const NO_DATES: readonly GroupDate[] = [];
+const NO_DAYS: readonly PlanDay[] = [];
+const NO_STOPS: readonly PlanStop[] = [];
+
 /**
  * Who to send out, and from which day, asked before a quarter is built.
  *
@@ -104,6 +116,10 @@ export function PlanBuildDialog({
   jobberUnassigned = false,
   groupTemplate = null,
   groupTemplateRevision = null,
+  groupDates: planGroupDates = NO_DATES,
+  planId = null,
+  planDays = NO_DAYS,
+  planStops = NO_STOPS,
   stopsPerDay: planStopsPerDay = null,
   underWay = false,
   closedDays = [],
@@ -129,6 +145,12 @@ export function PlanBuildDialog({
   groupTemplate?: PlanQuarter['groupTemplate'];
   /** That template's revision when it was. */
   groupTemplateRevision?: number | null;
+  /** The dates chosen for that template's groups, so a rebuild opens on them. */
+  groupDates?: readonly GroupDate[];
+  /** The plan itself, its days and its visits: which groups are left to lay out, and which days have room. */
+  planId?: string | null;
+  planDays?: readonly PlanDay[];
+  planStops?: readonly PlanStop[];
   /** The plan's own visits a day, so a rebuild opens on the last one given rather than on nine. */
   stopsPerDay?: number | null;
   /**
@@ -182,6 +204,10 @@ export function PlanBuildDialog({
   const [grouping, setGrouping] = useState<string | null | undefined>(undefined);
   const chosenGrouping = grouping === undefined ? (groupTemplate && !groupTemplate.archivedAt ? groupTemplate.id : null) : grouping;
   const chosenTemplate = usable.find((template) => template.id === chosenGrouping) ?? null;
+  // `null` until touched, so the plan's own dates show through; another template's groups have none.
+  const [dates, setDates] = useState<readonly GroupDate[] | null>(null);
+  const planDates = chosenTemplate && chosenTemplate.id === groupTemplate?.id ? planGroupDates : NO_DATES;
+  const chosenDates = dates ?? planDates;
 
   const listed = useMemo(() => technicians.data ?? [], [technicians.data]);
   const initial = useMemo(() => {
@@ -193,17 +219,19 @@ export function PlanBuildDialog({
   // Under way, its start is history: see the fieldset below.
   const chosenStart = underWay ? planStart : (start ?? planStart);
 
+  const reset = () => {
+    setPicked(null);
+    setStart(null);
+    setUnassigned(null);
+    setStopsPerDay(null);
+    setSkipped(new Set());
+    setGrouping(undefined);
+    setDates(null);
+    setFirstDay('');
+    setMondays(null);
+  };
   const close = (next: boolean) => {
-    if (!next) {
-      setPicked(null);
-      setStart(null);
-      setUnassigned(null);
-      setStopsPerDay(null);
-      setSkipped(new Set());
-      setGrouping(undefined);
-      setFirstDay('');
-      setMondays(null);
-    }
+    if (!next) reset();
     onOpenChange(next);
   };
   const toggle = (technicianId: string, on: boolean) => {
@@ -228,19 +256,19 @@ export function PlanBuildDialog({
       groupTemplateId: chosenGrouping,
       ...(underWay && firstDay ? { firstDay } : {}),
       useMondays,
+      ...(chosenTemplate && !groupPlan.loading && !groupPlan.failed && (chosenDates.length || planDates.length)
+        ? { groupDates: groupPlan.standing }
+        : {}),
     });
-    setFirstDay('');
-    setMondays(null);
-    setGrouping(undefined);
-    setPicked(null);
-    setStart(null);
-    setUnassigned(null);
-    setStopsPerDay(null);
-    setSkipped(new Set());
+    reset();
   };
   const count = listed.filter((technician) => selected.has(technician.id)).length;
   /** How many days a quarter sent out to nobody runs at once: the benefit-package crew's. */
   const crewSize = listed.filter((technician) => technician.crewOrder !== null).length;
+  const goingOut = useMemo(
+    () => listed.filter((technician) => (sendUnassigned ? technician.crewOrder !== null : selected.has(technician.id))).map(({ id }) => id),
+    [listed, sendUnassigned, selected],
+  );
   /**
    * Roughly when the quarter is done from the day asked: one group a day for
    * each person -- or each day group, sent out to nobody -- on the visit days
@@ -251,8 +279,23 @@ export function PlanBuildDialog({
    */
   const from = underWay ? firstDay || today : chosenStart > today ? chosenStart : today;
   const perDay = sendUnassigned ? crewSize : count;
+  const groupPlan = useGroupDates({
+    planId,
+    template: open ? chosenTemplate : null,
+    chosen: chosenDates,
+    quarter,
+    closedDays,
+    startsOn: chosenStart,
+    from,
+    useMondays,
+    crew: goingOut,
+    planDays,
+    planStops,
+  });
+  const bookedMoves = useMemo(() => bookedMoveDates(planDays), [planDays]);
   const groups = chosenTemplate
-    ? { count: chosenTemplate.groupCount, words: 'groups' }
+    ? // The ones still to lay out, once they are read: under way, most are booked.
+      { count: groupPlan.loading || groupPlan.failed ? chosenTemplate.groupCount : groupPlan.groups.length, words: 'groups' }
     : !underWay && visitCount
       ? { count: Math.ceil(visitCount / stopsPerDay), words: `days of ${stopsPerDay} visits` }
       : null;
@@ -284,7 +327,8 @@ export function PlanBuildDialog({
 
   return (
     <Dialog onOpenChange={close} open={open}>
-      <DialogContent className="sm:max-w-md">
+      {/* Room for five days across when there is a calendar in it. */}
+      <DialogContent className={chosenTemplate ? 'sm:max-w-2xl' : 'sm:max-w-md'}>
         <DialogHeader>
           <DialogTitle>{rebuild ? `Rebuild ${label}` : `Build the ${label} plan`}</DialogTitle>
           <DialogDescription>
@@ -351,7 +395,10 @@ export function PlanBuildDialog({
                     checked={option.id === chosenGrouping}
                     className="accent-primary"
                     name={groupingName}
-                    onChange={() => setGrouping(option.id)}
+                    onChange={() => {
+                      setGrouping(option.id);
+                      setDates(null);
+                    }}
                     type="radio"
                     value={option.id ?? ''}
                   />
@@ -364,7 +411,7 @@ export function PlanBuildDialog({
           </div>
           <FieldDescription>
             {chosenTemplate
-              ? 'Each of its groups is a day, as drawn in the Group maker. A property new since it was saved joins the nearest group still under its target; where there is a day’s worth they make days of 9 of their own. A day with a move-out gives up the three stops furthest from it.'
+              ? 'Each of its groups is a day, as drawn in the Group maker. A property new since it was saved joins the nearest group still under its target; where there is a day’s worth they make days of 9 of their own.'
               : 'Groupings made in the Group maker are listed here to build from.'}
           </FieldDescription>
           {groupTemplate?.archivedAt ? (
@@ -458,8 +505,10 @@ export function PlanBuildDialog({
           )}
           {sendUnassigned ? null : (
             <p className="text-muted-foreground text-xs">
-              {count} chosen. Each works every day until the month&rsquo;s visits are done, in a zone of their
-              own each day, moving one zone on each day.
+              {count} chosen.{' '}
+              {chosenTemplate
+                ? 'The groups go out by number from the first day, one for each technician a day.'
+                : 'Each works every day until the month’s visits are done, in a zone of their own each day, moving one zone on each day.'}
             </p>
           )}
         </fieldset>
@@ -593,12 +642,32 @@ export function PlanBuildDialog({
         </fieldset>
         )}
 
+        {/* The office, 2026-12-24: "make a calendar on the rebuild where we can
+            manually click the dates for the groups too if we have to". Last,
+            because who goes out, the start and the Mondays decide what it shows. */}
+        {chosenTemplate ? (
+          <fieldset className="grid min-w-0 gap-2">
+            <legend className="mb-2 text-sm font-medium">Group dates</legend>
+            <PlanGroupDates
+              bookedMoves={bookedMoves}
+              chosen={chosenDates}
+              from={from}
+              onChange={setDates}
+              people={goingOut.length}
+              plan={groupPlan}
+              quarter={quarter}
+              startsOn={chosenStart}
+            />
+          </fieldset>
+        ) : null}
+
         <DialogFooter>
           <Button onClick={() => close(false)} type="button" variant="outline">
             Cancel
           </Button>
           <Button
-            disabled={pending || technicians.isLoading || (!sendUnassigned && count === 0)}
+            // Not before the groups are read: a date just chosen would be left out.
+            disabled={pending || technicians.isLoading || (!sendUnassigned && count === 0) || (chosenDates.length > 0 && groupPlan.loading)}
             onClick={build}
             type="button"
           >

@@ -19,6 +19,8 @@ const hooks = vi.hoisted(() => ({
   usePlanningMutations: vi.fn(),
   useGroupFileOnServer: vi.fn(),
   useGroupTemplates: vi.fn(),
+  useGroupTemplate: vi.fn(),
+  usePlanNotBooked: vi.fn(),
   usePlanUnschedulePreview: vi.fn(),
   usePlanUnpublishPreview: vi.fn(),
   usePlanStartPreview: vi.fn(),
@@ -241,6 +243,7 @@ function mount({
   editStop = idle as unknown,
   groupFile = null as unknown,
   templates = [] as unknown[],
+  templateDetail = undefined as unknown,
   lateMoveOuts = { conflicts: [], jobberEditsPushed: true } as unknown,
   packageChanges = null as unknown,
   coverage = null as unknown,
@@ -284,6 +287,8 @@ function mount({
   });
   hooks.usePlanTechnicians.mockReturnValue({ data: TECHNICIANS, isLoading: false });
   hooks.useGroupTemplates.mockReturnValue({ data: templates, isLoading: false });
+  hooks.useGroupTemplate.mockReturnValue({ data: templateDetail, isLoading: false, isFetching: false, refetch: vi.fn() });
+  hooks.usePlanNotBooked.mockReturnValue({ data: { buildingIds: ['building-1', 'building-2', 'building-3'] }, isLoading: false });
   hooks.usePlanningMutations.mockReturnValue({
     build,
     editStop,
@@ -681,6 +686,56 @@ describe('the benefit package plan page', () => {
       expect(build.mutate.mock.calls[1][0]).toMatchObject({ groupTemplateId: null });
     });
 
+    /** The office (2026-12-24): "make a calendar on the rebuild where we can manually click the dates for the groups". */
+    it('rebuilds with a date clicked for a group, and says which groups could not have theirs', () => {
+      const plan = {
+        ...PLAN,
+        groupTemplateId: TEMPLATE.id,
+        groupTemplateRevision: 4,
+        groupTemplate: { id: TEMPLATE.id, name: TEMPLATE.name, revision: 4, archivedAt: null },
+        groupDates: [{ groupId: 'group-2', date: '2026-10-07' }],
+      };
+      const groups = [1, 2, 3].map((position) => ({
+        id: `group-${position}`,
+        position,
+        name: `Group ${position}`,
+        color: '#3366cc',
+        target: 9,
+        buildingIds: [`building-${position}`],
+      }));
+      mount({ plans: [plan], templates: [TEMPLATE], templateDetail: { ...TEMPLATE, groups } });
+
+      fireEvent.click(screen.getByRole('button', { name: 'Rebuild' }));
+      const dialog = screen.getByRole('dialog', { name: 'Rebuild Q4 2026' });
+      // The one the plan has shows as chosen.
+      expect(within(dialog).getByRole('button', { name: 'Group 2: Wednesday, October 7, the date chosen for it' })).toBeTruthy();
+      fireEvent.click(within(dialog).getByRole('button', { name: /^Group 3: / }));
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Put Group 3 on Friday, October 9' }));
+      fireEvent.click(within(dialog).getByRole('button', { name: /^Rebuild for/ }));
+
+      expect(build.mutate.mock.calls[0][0]).toMatchObject({
+        groupTemplateId: TEMPLATE.id,
+        groupDates: [
+          { groupId: 'group-2', date: '2026-10-07' },
+          { groupId: 'group-3', date: '2026-10-09' },
+        ],
+      });
+
+      const success = vi.spyOn(toast, 'success').mockReturnValue('id');
+      const template = { id: TEMPLATE.id, name: TEMPLATE.name, revision: 4, days: 3, notInTemplate: 0 };
+      const routing = { placed: 27, unplaced: [], days: 3 };
+      act(() =>
+        build.mutate.mock.calls[0][1].onSuccess({
+          routing: { ...routing, template: { ...template, offDate: [{ position: 3, name: 'Group 3', chosen: '2026-10-09', date: '2026-10-13' }] } },
+        }),
+      );
+      expect(success.mock.calls[0]![1]!.description).toMatch(/Not on the date chosen: group 3 \(Oct 9\) went to Oct 13\.$/);
+      // From a server older than the question, nothing is said of it.
+      act(() => build.mutate.mock.calls[0][1].onSuccess({ routing: { ...routing, template } }));
+      expect(success.mock.calls[1]![1]!.description).not.toMatch(/date chosen/);
+      success.mockRestore();
+    });
+
     it('does not rebuild quietly from a template that has been archived', () => {
       const plan = {
         ...PLAN,
@@ -874,8 +929,8 @@ describe('the benefit package plan page', () => {
     // No day is counted outside the rules any more (the office, 2026-10-17), so there is nothing to explain.
     expect(screen.queryByText(/outside the rules/)).toBeNull();
 
-    // The quarter's US holidays, found by the planner rather than typed in.
-    expect(screen.getByText('Oct 12, Nov 11, Nov 26, Dec 25')).toBeTruthy();
+    // The quarter's holidays and New Year's Eve, found by the planner rather than typed in.
+    expect(screen.getByText('Oct 12, Nov 11, Nov 26, Dec 25, Dec 31')).toBeTruthy();
     expect(screen.getByText("Oct 1, the quarter's first day")).toBeTruthy();
     // Days of nine, room for the office's own, and no drive over twenty minutes between properties (2026-09-19).
     expect(screen.getByText('9 visits a day, up to 10 where the properties are within 5 minutes of each other.')).toBeTruthy();

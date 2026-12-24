@@ -14,6 +14,7 @@ import {
   latestStartFor,
   leaveAt,
   limitState,
+  offDateInWords,
   parseCsv,
   planStartShortcuts,
   planStartText,
@@ -250,5 +251,19 @@ describe('reading the office’s sheet', () => {
       'an address column (Street1)',
       'a Details column (Instruction)',
     ]);
+  });
+});
+
+describe('groups a build could not put on the date chosen for them', () => {
+  const group = (position: number, date: string | null) => ({ position, chosen: '2027-01-05', date });
+
+  it('says where each went, or that it has no day', () => {
+    expect(offDateInWords([group(4, '2027-01-06')])).toBe(' Not on the date chosen: group 4 (Jan 5) went to Jan 6.');
+    expect(offDateInWords([group(4, null)])).toBe(' Not on the date chosen: group 4 (Jan 5) has no day.');
+  });
+
+  it('names three and counts the rest, and says nothing of none', () => {
+    expect(offDateInWords([1, 2, 3, 4, 5].map((position) => group(position, null)))).toMatch(/group 3 \(Jan 5\) has no day; 2 more\.$/);
+    expect(offDateInWords([])).toBe('');
   });
 });

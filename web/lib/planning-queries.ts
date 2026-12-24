@@ -2,6 +2,7 @@
 
 import type {
   AddToQuarterResult,
+  GroupDate,
   GroupTemplateChanges,
   GroupTemplateOp,
   PlanPublishCheck,
@@ -80,6 +81,8 @@ export interface PlanQuarter extends PlanSettings {
   /** The template's revision when the days were laid out from it. */
   groupTemplateRevision?: number | null;
   groupTemplate?: { id: string; name: string; revision: number; archivedAt: string | null } | null;
+  /** The dates the office chose for that template's groups; absent from a server older than this. */
+  groupDates?: GroupDate[];
 }
 
 export interface PlanStop {
@@ -252,6 +255,8 @@ export interface PlanRoutingSummary {
     notInTemplate: number;
     /** Visits move-out days gave up, put on the Monday after; absent from a server older than this. */
     toMondays?: number;
+    /** Groups that are not on the date chosen for them, and where they went; absent from a server older than this. */
+    offDate?: { position: number; name: string; chosen: string; date: string | null }[];
   } | null;
 }
 
@@ -369,6 +374,8 @@ export interface PlanBuildInput {
    * the planner's own grouping. Left out, the plan keeps what it had.
    */
   groupTemplateId?: string | null;
+  /** Dates for that template's groups; an empty list clears them. Left out, the plan keeps what it had. */
+  groupDates?: GroupDate[];
   /**
    * The first day this build may give a visit, `YYYY-MM-DD`: for a quarter
    * under way, grouped again from a later day (2026-10-15). Never kept on the plan.

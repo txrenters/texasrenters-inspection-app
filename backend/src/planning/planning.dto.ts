@@ -18,6 +18,12 @@ import {
   ValidateNested,
 } from 'class-validator';
 
+/** A date the office chose for one of the template's groups. */
+export class PlanGroupDateDto {
+  @IsUUID('all') groupId!: string;
+  @IsString() @Matches(/^\d{4}-\d{2}-\d{2}$/) date!: string;
+}
+
 /**
  * The office's rules for a technician-day and the visit lengths they are
  * measured with. Any left out keep the plan's current values.
@@ -131,6 +137,18 @@ export class PlanRoutingSettingsDto {
    * whatever the plan already says.
    */
   @IsOptional() @IsBoolean() useMondays?: boolean;
+
+  /**
+   * The dates chosen for the template's groups (the office, 2026-12-24); the
+   * rest go in number order. Every one there is, so an empty list clears them.
+   * Left out: whatever the plan already says.
+   */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(200)
+  @ValidateNested({ each: true })
+  @Type(() => PlanGroupDateDto)
+  groupDates?: PlanGroupDateDto[];
 }
 
 export class PlanQuarterDto extends PlanRoutingSettingsDto {
