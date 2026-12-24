@@ -33,6 +33,7 @@ export function PlanRules({
         <li>Never more than {maxLegMinutes} minutes from one property to the next.</li>
         <li>A property within 5 minutes of a group joins it, whatever its zone.</li>
         <li>A move-out or move-in takes the place of 3 visits.</li>
+        <li>From a group template, a day with one takes the group nearest it, or no visits when every group is too far for a day&rsquo;s drive.</li>
         <li>Each technician works their own zone each day and moves one zone on the next, furthest from downtown first.</li>
         <li>A zone too far for a day’s drive is a trip of days in a row for whoever lives nearest.</li>
         <li>From a group template, the groups go out by number from the first day, or on the dates you choose when you rebuild.</li>

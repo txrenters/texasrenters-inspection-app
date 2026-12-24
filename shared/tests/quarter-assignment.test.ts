@@ -902,6 +902,98 @@ describe('a quarter built from the office’s own groups', () => {
   });
 
   /**
+   * Q1 2027 on production (2026-12-24): a move-out 157 km from the nearest
+   * visit of the quarter took a whole group of nine, with 218 minutes of
+   * driving between them and the drive home on top. The office: "Give it its
+   * own day".
+   */
+  describe('a move-out too far from every group', () => {
+    const groups = Array.from({ length: 3 }, (_, index) => cluster(`g${index + 1}-`, 9, index * 9 + 1, {}, 29.8 + index * 0.1));
+    const presetGroups = groups.map(ids);
+    const moveOut = (id: string, latitude: number, date = '2026-10-02'): DayAnchor => ({
+      id,
+      date,
+      technicianId: 'moses',
+      latitude,
+      longitude: -95.37,
+      onSiteMinutes: 60,
+    });
+    /** Some 145 km north of the last group. */
+    const FAR = 31.3;
+    const presetsOf = (crews: readonly AssignedCrew[]) => crews.map((day) => day.preset);
+
+    it('has the day to itself, and the groups go on by number the day after', () => {
+      const { crews, unplaced, skippedAnchors } = layoutEveryDay(groups.flat(), days(6, ['moses']), {
+        anchors: [moveOut('far', FAR)],
+        presetGroups,
+        anchorReachMinutes: 90,
+      });
+
+      expect(presetsOf(crews)).toEqual([0, undefined, 1, 2]);
+      expect(crews[1]).toMatchObject({ date: '2026-10-02', stops: [], onSiteMinutes: 60, driveMinutes: 0 });
+      expect(crews[1]!.anchors!.map((anchor) => anchor.id)).toEqual(['far']);
+      // Nobody goes without a visit for it.
+      expect(unplaced).toEqual([]);
+      expect(skippedAnchors).toEqual([]);
+      expect(crews.flatMap((day) => day.stops)).toHaveLength(27);
+    });
+
+    it('takes its nearest group up to the limit, and not past it', () => {
+      const minutes = Math.min(...groups[2]!.map((stop) => estimatedDriveMinutes({ latitude: 30.4, longitude: -95.37 }, stop)));
+      const withReach = (anchorReachMinutes: number) =>
+        presetsOf(
+          layoutEveryDay(groups.flat(), days(6, ['moses']), {
+            anchors: [moveOut('edge', 30.4)],
+            presetGroups,
+            anchorReachMinutes,
+          }).crews,
+        );
+
+      expect(withReach(minutes)).toEqual([0, 2, 1]);
+      expect(withReach(minutes - 0.01)).toEqual([0, undefined, 1, 2]);
+    });
+
+    it('keeps the visits off a day that has a near move-out as well', () => {
+      const { crews } = layoutEveryDay(groups.flat(), days(6, ['moses']), {
+        // One beside group 1, and one that takes the day whatever else is on it.
+        anchors: [moveOut('near', 29.8), moveOut('far', FAR)],
+        presetGroups,
+        anchorReachMinutes: 90,
+      });
+
+      expect(presetsOf(crews)).toEqual([0, undefined, 1, 2]);
+      expect(crews[1]).toMatchObject({ stops: [], onSiteMinutes: 120 });
+    });
+
+    it('leaves the others out that day their groups', () => {
+      const { crews } = layoutEveryDay(groups.flat(), days(3, ['moses', 'kevin']), {
+        anchors: [moveOut('far', FAR, '2026-10-01')],
+        presetGroups,
+        anchorReachMinutes: 90,
+      });
+
+      expect(crews.map((day) => [day.date.slice(5), day.technicianId, day.preset])).toEqual([
+        ['10-01', 'kevin', 0],
+        ['10-01', 'moses', undefined],
+        ['10-02', 'kevin', 2],
+        ['10-02', 'moses', 1],
+      ]);
+    });
+
+    it('still takes the group the office chose for its date', () => {
+      const { crews } = layoutEveryDay(groups.flat(), days(6, ['moses']), {
+        anchors: [moveOut('far', FAR)],
+        presetGroups,
+        presetDates: new Map([[2, '2026-10-02']]),
+        anchorReachMinutes: 90,
+      });
+
+      expect(presetsOf(crews)).toEqual([0, 2, 1]);
+      expect(crews[1]!.stops).toHaveLength(9);
+    });
+  });
+
+  /**
    * The office (2026-12-24): "make a calendar on the rebuild where we can
    * manually click the dates for the groups too if we have to".
    */

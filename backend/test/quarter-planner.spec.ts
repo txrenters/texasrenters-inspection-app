@@ -2122,6 +2122,29 @@ describe('a quarter built from a group template', () => {
       expect(summary.template?.toMondays).toBe(1);
     });
 
+    /** The office (2026-12-24), of a move-out two hours from the last visit of its day: "Give it its own day". */
+    it('is left for the next day when the move-out is further than a day’s drive from every group', async () => {
+      const far = { ...MOVE_OUT, latitude: 31.6 };
+      const route = async (settings: Record<string, unknown>) => {
+        const built = build(tight(), { templates: [template()], booked: [far] });
+        const summary = await built.service.route('org-1', 'plan-1', {
+          groupTemplateId: TEMPLATE_ID,
+          holidays: onlyOn('2026-10-07', '2026-10-08', '2026-10-09'),
+          ...settings,
+        });
+        return { ...built, summary, days: new Set(tight().map((row) => dayOf(built.stopUpdate, row.id)?.slice(0, 10))) };
+      };
+
+      const { summary, days, dayCreate } = await route({});
+      expect(days).toEqual(new Set(['2026-10-08', '2026-10-09']));
+      expect(summary).toMatchObject({ placed: 10, unplaced: [], anchored: 1, anchorsSkipped: [] });
+      const own = dayCreate.mock.calls.map(([call]) => call.data).find((day) => day.date.toISOString().startsWith('2026-10-07'));
+      expect(own).toMatchObject({ stopCount: 0, onSiteMinutes: 60 });
+
+      // The day's own drive limit is what decides it: with a longer one the move-out takes its group again.
+      expect((await route({ maxDriveMinutes: 480 })).days).toEqual(new Set(['2026-10-07', '2026-10-08']));
+    });
+
     it('leave the rest of the group on the move-out’s day', async () => {
       const { service, stopUpdate } = build(tight(), { templates: [template()], booked: [MOVE_OUT] });
 

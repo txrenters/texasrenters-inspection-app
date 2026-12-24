@@ -464,8 +464,8 @@ export function PlanGroupDates({
       ) : null}
       <FieldDescription>
         {people === 1 ? 'One group a day.' : `${people} groups a day, one for each person out.`} A day with a move-out or
-        move-in takes the group nearest it instead, unless you choose its group here. The dates are kept for the next
-        rebuild.
+        move-in takes the group nearest it instead, or none when every group is too far, unless you choose its group
+        here. The dates are kept for the next rebuild.
       </FieldDescription>
     </div>
   );
