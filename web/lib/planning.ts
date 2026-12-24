@@ -94,6 +94,16 @@ const SHORT_DAY = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numer
 /** "Oct 12" for `2026-10-12`. A calendar date, so read in UTC: in Manila, local time would show the day before. */
 export const formatShortDay = (date: string) => SHORT_DAY.format(new Date(`${date}T00:00:00Z`));
 
+/** The groups a build could not put on the date chosen for them, in a sentence after the rest; nothing when there are none. */
+export function offDateInWords(groups: readonly { position: number; chosen: string; date: string | null }[]): string {
+  if (!groups.length) return '';
+  const each = groups
+    .slice(0, 3)
+    .map((group) => `group ${group.position} (${formatShortDay(group.chosen)}) ${group.date ? `went to ${formatShortDay(group.date)}` : 'has no day'}`);
+  const more = groups.length > 3 ? `; ${groups.length - 3} more` : '';
+  return ` Not on the date chosen: ${each.join('; ')}${more}.`;
+}
+
 /** Whether a drive between two properties is longer than the plan allows (the office, 2026-09-19: twenty minutes). */
 export const legOverLimit = (seconds: number | null, maxLegMinutes: number) =>
   seconds !== null && Math.round(seconds / 60) > maxLegMinutes;

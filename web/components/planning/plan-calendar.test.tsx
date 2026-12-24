@@ -206,19 +206,29 @@ describe('the month', () => {
     expect(screen.queryByRole('region', { name: 'October 2026' })).toBeNull();
   });
 
-  it('marks US holidays, days the office closed, and the Mondays kept free', () => {
+  it('names the holidays, and marks days the office closed and the Mondays kept free', () => {
     const { unmount } = calendar({ cursor: '2026-10-01' });
 
     const october = screen.getByRole('region', { name: 'October 2026' });
     // Oct 12 is a US holiday; Oct 5, 19 and 26 are kept for rescheduled visits.
-    expect(within(october).getAllByText('US holiday')).toHaveLength(1);
+    expect(within(october).getByText('Columbus Day')).toBeTruthy();
     expect(within(october).getAllByText('Kept free')).toHaveLength(3);
     unmount();
 
     calendar({ cursor: '2026-11-02' });
     const november = screen.getByRole('region', { name: 'November 2026' });
-    expect(within(november).getAllByText('US holiday')).toHaveLength(2);
+    expect(within(november).getByText('Veterans Day')).toBeTruthy();
+    expect(within(november).getByText('Thanksgiving Day')).toBeTruthy();
     expect(within(november).getByText('Closed')).toBeTruthy();
+  });
+
+  /** The office (2026-12-24): "US holiday is not showing for example the Dec. 31, schedule still book the 31th". */
+  it('says why nobody goes out on December 31', () => {
+    calendar({ cursor: '2026-12-31' });
+
+    const december = screen.getByRole('region', { name: 'December 2026' });
+    expect(within(december).getByText('Christmas Day')).toBeTruthy();
+    expect(within(december).getByText('New Year’s Eve')).toBeTruthy();
   });
 
   /** The office (2026-10-17): no day is marked as outside the rules, however long its drives or many its visits. */

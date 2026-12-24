@@ -382,8 +382,11 @@ export interface LayoutOptions {
    * group -- a building new since the template was saved -- join the group
    * they add least driving to, or make days of their own only where there are a
    * day's worth together; never a day of one (`looseIntoGroups`).
-   * Everything after the grouping is the same: the zone of the day, the crew,
-   * the calendar, trips, and the visits nothing could take (`squeezeIn`).
+   * They are handed out in this order too, from the first day on -- the group
+   * numbered 1, then 2 (the office, 2026-12-24: "the first day should start
+   * from group 1") -- where the planner's own go round the zones, furthest out
+   * first. The rest is the same: the crew, the calendar, trips, and the visits
+   * nothing could take (`squeezeIn`).
    */
   presetGroups?: readonly (readonly string[])[];
   /**
@@ -392,6 +395,18 @@ export interface LayoutOptions {
    * one only while it is under this, rather than up to the plan's most a day.
    */
   presetTargets?: readonly number[];
+  /**
+   * The date the office chose for a group, `YYYY-MM-DD`, by its index in
+   * `presetGroups` (2026-12-24: "a calendar on the rebuild where we can
+   * manually click the dates for the groups"). The group goes on that date and
+   * on no other, and the rest go round it in number order.
+   *
+   * A Monday kept for rescheduled visits (`rescheduleMondays`) may be chosen:
+   * it then takes the groups chosen for it and nothing else. A group its date
+   * cannot take -- nobody left that day, or no day of the plan -- goes by its
+   * number like the rest; the caller sees it on another date and can say so.
+   */
+  presetDates?: ReadonlyMap<number, string>;
 }
 
 const DAY_MS = 86_400_000;
@@ -1430,7 +1445,9 @@ function presetAroundAnchors(
  * The groups are made once from everything left, and made again only after a
  * move-out's day took visits out of them. From a group template
  * (`presetGroups`) they are the office's, and never made again: a move-out's
- * day takes the group nearest it, less what the day cannot hold.
+ * day takes the group nearest it, less what the day cannot hold, and everyone
+ * else the next by number, whatever its zone -- but for a group with a date the
+ * office chose (`presetDates`), which goes on that date.
  */
 export function layoutEveryDay(
   stops: readonly PlannableStop[],
@@ -1475,8 +1492,24 @@ export function layoutEveryDay(
     else left.add(stop);
   }
 
+  /**
+   * The dates the office chose for its groups, by each group's index: those on
+   * a day of the plan, or on a Monday kept for rescheduled visits, which is then
+   * opened for them (`opened`). One its day cannot take is let go here.
+   */
+  const opened = (options.rescheduleMondays ?? []).filter((monday) =>
+    [...(options.presetDates?.values() ?? [])].includes(monday.date),
+  );
+  const planned = opened.length
+    ? [...days, ...opened].sort((one, other) => one.date.localeCompare(other.date))
+    : days;
+  const chosenDates = new Map(
+    [...(options.presetDates ?? [])].filter(([, date]) => planned.some((day) => day.date === date)),
+  );
+  const chosenDate = (group: Group) => (group.preset === undefined ? undefined : chosenDates.get(group.preset));
+
   // The move-outs a day can be built around; the rest say why not.
-  const dayOn = new Map(days.map((day) => [day.date, day]));
+  const dayOn = new Map(planned.map((day) => [day.date, day]));
   const byDay = new Map<string, DayAnchor[]>();
   for (const anchor of options.anchors ?? []) {
     const key = crewKey(anchor.date, anchor.technicianId);
@@ -1523,7 +1556,10 @@ export function layoutEveryDay(
    * six hours. A Monday somebody placed visits on by hand is theirs; what no
    * Monday takes is handed back, to be placed like a visit in no group.
    */
-  const mondays = [...(options.rescheduleMondays ?? [])].sort((one, other) => one.date.localeCompare(other.date));
+  // Less one the office gave a group: that day is the group's.
+  const mondays = (options.rescheduleMondays ?? [])
+    .filter((monday) => !opened.includes(monday))
+    .sort((one, other) => one.date.localeCompare(other.date));
   const mondayDays = new Map<string, { date: string; technicianId: string; stops: PlannableStop[]; onSite: number }>();
   const toMonday = (date: string, technicianId: string, trimmed: readonly PlannableStop[]): PlannableStop[] => {
     const monday = mondays.find((candidate) => candidate.date > date);
@@ -1553,7 +1589,10 @@ export function layoutEveryDay(
   const onTrip = new Set<string>();
   for (const zone of [...new Set(options.tripZones ?? [])].sort()) {
     // From a template, a far zone's days are the groups mostly in it, whole, and its visits in no group.
-    const tripGroups = presets ? presets.groups.filter((group) => mainZone(group.path) === zone) : [];
+    // But for one with a date the office chose, which goes on it and not on the trip.
+    const tripGroups = presets
+      ? presets.groups.filter((group) => mainZone(group.path) === zone && chosenDate(group) === undefined)
+      : [];
     const looseHere = presets ? presets.loose.filter((stop) => zoneOf(stop) === zone) : [];
     const members = presets
       ? [...tripGroups.flatMap((group) => group.path), ...looseHere]
@@ -1566,7 +1605,12 @@ export function layoutEveryDay(
     }
     const trip = planTrip(zone, members, days, crew, {
       rules: { ...rules, zoned: false },
-      unavailable: (key) => Boolean(options.taken?.has(key)) || anchored.has(key) || onTrip.has(key),
+      unavailable: (key) =>
+        Boolean(options.taken?.has(key)) ||
+        anchored.has(key) ||
+        onTrip.has(key) ||
+        // A date the office chose for a group is kept for it.
+        [...chosenDates.values()].some((date) => key.startsWith(`${date}|`)),
       ...(presets ? { groups: [...tripGroups, ...groupsOf(looseHere, { ...rules, zoned: false })] } : {}),
     });
     if (!trip) {
@@ -1602,18 +1646,43 @@ export function layoutEveryDay(
   // What is left, grouped: kept while days take whole groups of it, made again when a move-out's day breaks one.
   // From a template, the office's groups -- made once, and never made again.
   let groups: Group[] | null = presets ? looseIntoGroups(presets.loose, presets.groups, rules) : null;
-  for (const day of days) {
+  // The office's by number, then any day made from visits in none of its groups.
+  const byNumber = (one: Group, other: Group) =>
+    (one.preset ?? Number.MAX_SAFE_INTEGER) - (other.preset ?? Number.MAX_SAFE_INTEGER) || rank(one) - rank(other);
+  for (const day of planned) {
     const free = day.technicianIds.filter((technicianId) => {
       const key = crewKey(day.date, technicianId);
       return !options.taken?.has(key) && !onTrip.has(key);
     });
+    // Who takes each group the office chose this date for: somebody with no
+    // move-out first, so the move-out's day keeps the group nearest it.
+    const chosen = new Map<string, Group>();
+    for (const group of (groups ?? []).filter((one) => chosenDate(one) === day.date).sort(byNumber)) {
+      const technicianId = [
+        ...free.filter((one) => !anchored.has(crewKey(day.date, one))),
+        ...free.filter((one) => anchored.has(crewKey(day.date, one))),
+      ].find((one) => !chosen.has(one) && group.path.every((stop) => qualified(day, one, stop)));
+      if (technicianId === undefined) chosenDates.delete(group.preset!);
+      else chosen.set(technicianId, group);
+    }
+    const isOpened = opened.includes(day);
     for (const technicianId of free) {
       const dayAnchors = anchored.get(crewKey(day.date, technicianId));
       if (!dayAnchors) continue;
+      if (isOpened && !chosen.has(technicianId)) {
+        // Still a Monday kept free for everybody with no group chosen for it.
+        for (const anchor of dayAnchors) skippedAnchors.push({ anchorId: anchor.id, reason: 'NOT_A_PLANNED_DAY' });
+        continue;
+      }
       if (presets && groups) {
+        const theirs = chosen.get(technicianId);
         const fromGroup = presetAroundAnchors(
           dayAnchors,
-          groups.filter((group) => group.path.every((stop) => qualified(day, technicianId, stop))),
+          theirs
+            ? [theirs]
+            : groups.filter(
+                (group) => chosenDate(group) === undefined && group.path.every((stop) => qualified(day, technicianId, stop)),
+              ),
           limits,
           cost,
           drive,
@@ -1662,6 +1731,33 @@ export function layoutEveryDay(
     const others = free.filter((technicianId) => !anchored.has(crewKey(day.date, technicianId)));
     if (others.length === 0 || left.size === 0) continue;
     const today: Group[] = (groups ??= groupsOf([...left], rules));
+    const give = (technicianId: string, group: Group) => {
+      today.splice(today.indexOf(group), 1);
+      for (const visit of group.path) left.delete(visit);
+      crews.push({
+        date: day.date,
+        technicianId,
+        stops: group.path,
+        onSiteMinutes: group.onSite,
+        driveMinutes: pathMinutes(group.path, drive),
+        ...(group.preset === undefined ? {} : { preset: group.preset }),
+      });
+    };
+    if (presets) {
+      // From a template, in number order: the next group each, in the crew's
+      // order, but for the ones the office chose a date for.
+      for (const technicianId of others) {
+        const group =
+          chosen.get(technicianId) ??
+          (isOpened
+            ? undefined
+            : today
+                .filter((one) => chosenDate(one) === undefined && one.path.every((stop) => qualified(day, technicianId, stop)))
+                .sort(byNumber)[0]);
+        if (group) give(technicianId, group);
+      }
+      continue;
+    }
     const canTake = (technicianId: string, group: Group) => group.path.every((stop) => qualified(day, technicianId, stop));
     // Zones somebody has already been given today, so two people are not in one while another has work.
     const takenToday = new Set<string>();
@@ -1682,20 +1778,12 @@ export function layoutEveryDay(
       const group = theirs
         .filter((one) => (one.zone ?? '') === zone)
         .sort((one, other) => rank(one) - rank(other))[0]!;
-      today.splice(today.indexOf(group), 1);
-      for (const visit of group.path) left.delete(visit);
-      crews.push({
-        date: day.date,
-        technicianId,
-        stops: group.path,
-        onSiteMinutes: group.onSite,
-        driveMinutes: pathMinutes(group.path, drive),
-        ...(group.preset === undefined ? {} : { preset: group.preset }),
-      });
+      give(technicianId, group);
     }
   }
   // Sooner a fuller day than a tenancy nobody visits (the office, 2026-09-20).
-  if (left.size) squeezeIn(crews, left, dayOn, limits, cost, drive);
+  // But never on a Monday opened for a group: it is kept free of anything else.
+  if (left.size) squeezeIn(crews, left, new Map(days.map((day) => [day.date, day])), limits, cost, drive);
   for (const stop of left) unplaced.push({ stopId: stop.stopId, reason: 'NO_CAPACITY' });
 
   // The Mondays that took a move-out day's visits, each in the order that drives least.

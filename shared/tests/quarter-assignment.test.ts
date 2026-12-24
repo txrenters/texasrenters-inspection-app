@@ -662,14 +662,20 @@ describe('a quarter built from the office’s own groups', () => {
     expect(crews.map((day) => day.preset).sort()).toEqual([0, 1]);
   });
 
+  /** Its zone decides only whether it goes on a trip: a template's days go by number, not by zone (2026-12-24). */
   it('counts a group crossing a zone line as the zone most of it is in', () => {
-    const mixed = [...cluster('a', 7, 1, { zone: '2' }), ...cluster('b', 3, 10, { zone: '1' }, 29.768)];
+    const mixed = [...cluster('a', 7, 1, { zone: '5' }), ...cluster('b', 3, 10, { zone: '1' }, 29.768)];
+    const other = [...cluster('c', 3, 20, { zone: '5' }, 29.9), ...cluster('d', 7, 30, { zone: '1' }, 29.903)];
 
-    const { crews } = layoutEveryDay(mixed, days(1, ['moses', 'kevin'], { zoneTechnicians: { '1': 'moses', '2': 'kevin' } }), {
-      presetGroups: [ids(mixed)],
+    const { crews } = layoutEveryDay([...mixed, ...other], days(3, ['moses']), {
+      tripZones: ['5'],
+      presetGroups: [ids(mixed), ids(other)],
     });
 
-    expect(crews.map((day) => [day.technicianId, day.stops.length])).toEqual([['kevin', 10]]);
+    expect(crews.map((day) => [day.preset, day.trip?.zone])).toEqual([
+      [0, '5'],
+      [1, undefined],
+    ]);
   });
 
   it('puts a visit in no group into the group it adds least driving to', () => {
@@ -818,6 +824,221 @@ describe('a quarter built from the office’s own groups', () => {
         ['2026-10-01', 'kevin', 9, 0],
         ['2026-10-02', 'moses', 0, 1],
       ]);
+    });
+  });
+
+  /**
+   * The office (2026-12-24): "the first day should start from group 1 cause
+   * right now I rebuilded it but it start at the top group 43". A template's
+   * groups were handed out as the planner's own are -- the zone round the
+   * circle, then the furthest from downtown -- so the northernmost went first.
+   */
+  describe('in number order', () => {
+    /** Groups of nine, each further north than the one before it: the last is furthest from downtown. */
+    const northward = Array.from({ length: 5 }, (_, index) =>
+      cluster(`g${index + 1}-`, 9, index * 9 + 1, { zone: String((index % 4) + 1) }, 29.8 + index * 0.1),
+    );
+    const byDay = (crews: readonly AssignedCrew[]) => crews.map((day) => [day.date.slice(5), day.technicianId, day.preset]);
+
+    it('starts at group 1 and goes on by number, whatever the zone or how far out', () => {
+      const { crews, unplaced } = layoutEveryDay(northward.flat(), days(6, ['moses']), { presetGroups: northward.map(ids) });
+
+      expect(unplaced).toEqual([]);
+      expect(byDay(crews)).toEqual([
+        ['10-01', 'moses', 0],
+        ['10-02', 'moses', 1],
+        ['10-03', 'moses', 2],
+        ['10-04', 'moses', 3],
+        ['10-05', 'moses', 4],
+      ]);
+    });
+
+    it('gives the next numbers to the crew in its order each day', () => {
+      const { crews } = layoutEveryDay(
+        northward.flat(),
+        days(3, ['moses', 'kevin', 'emanuel'], { zoneTechnicians: { '1': 'emanuel', '2': 'moses', '3': 'kevin' } }),
+        { presetGroups: northward.map(ids) },
+      );
+
+      expect(byDay(crews)).toEqual(
+        expect.arrayContaining([
+          ['10-01', 'moses', 0],
+          ['10-01', 'kevin', 1],
+          ['10-01', 'emanuel', 2],
+          ['10-02', 'moses', 3],
+          ['10-02', 'kevin', 4],
+        ]),
+      );
+      expect(crews).toHaveLength(5);
+    });
+
+    it('leaves days made from visits in no group for after the last number', () => {
+      // Further out than any group, and a day's worth of its own.
+      const own = cluster('own', 9, 200, { zone: '1' }, 30.4);
+
+      const { crews } = layoutEveryDay([...own, ...northward.flat()], days(8, ['moses']), { presetGroups: northward.map(ids) });
+
+      expect(crews.map((day) => day.preset)).toEqual([0, 1, 2, 3, 4, undefined]);
+    });
+
+    it('still gives a move-out’s day the group nearest it, and goes on by number around it', () => {
+      const moveOut: DayAnchor = {
+        id: 'move-out-1',
+        date: '2026-10-02',
+        technicianId: 'moses',
+        // Beside group 5.
+        latitude: 30.2,
+        longitude: -95.37,
+        onSiteMinutes: 60,
+      };
+
+      const { crews } = layoutEveryDay(northward.flat(), days(6, ['moses']), {
+        anchors: [moveOut],
+        presetGroups: northward.map(ids),
+      });
+
+      expect(crews.map((day) => day.preset)).toEqual([0, 4, 1, 2, 3]);
+    });
+  });
+
+  /**
+   * The office (2026-12-24): "make a calendar on the rebuild where we can
+   * manually click the dates for the groups too if we have to".
+   */
+  describe('with dates the office chose', () => {
+    const groups = Array.from({ length: 5 }, (_, index) => cluster(`g${index + 1}-`, 9, index * 9 + 1, {}, 29.8 + index * 0.1));
+    const presetGroups = groups.map(ids);
+    const onDay = (crews: readonly AssignedCrew[]) =>
+      Object.fromEntries(crews.map((day) => [`${day.date.slice(5)} ${day.technicianId}`, day.preset]));
+
+    it('puts a group on its date and the rest round it by number', () => {
+      const { crews, unplaced } = layoutEveryDay(groups.flat(), days(6, ['moses']), {
+        presetGroups,
+        presetDates: new Map([[4, '2026-10-02']]),
+      });
+
+      expect(unplaced).toEqual([]);
+      expect(crews.map((day) => day.preset)).toEqual([0, 4, 1, 2, 3]);
+    });
+
+    it('holds a group for a later date, and the days between stay empty', () => {
+      const { crews } = layoutEveryDay(groups.flat(), days(10, ['moses']), {
+        presetGroups,
+        presetDates: new Map([[0, '2026-10-09']]),
+      });
+
+      expect(onDay(crews)).toEqual({ '10-01 moses': 1, '10-02 moses': 2, '10-03 moses': 3, '10-04 moses': 4, '10-09 moses': 0 });
+    });
+
+    it('takes as many on one date as people go out', () => {
+      const { crews } = layoutEveryDay(groups.flat(), days(3, ['moses', 'kevin']), {
+        presetGroups,
+        presetDates: new Map([
+          [3, '2026-10-01'],
+          [4, '2026-10-01'],
+        ]),
+      });
+
+      expect(onDay(crews)).toEqual({ '10-01 moses': 3, '10-01 kevin': 4, '10-02 moses': 0, '10-02 kevin': 1, '10-03 moses': 2 });
+    });
+
+    it('lets a group its date has no room for go by number instead', () => {
+      const { crews, unplaced } = layoutEveryDay(groups.flat(), days(6, ['moses']), {
+        presetGroups,
+        presetDates: new Map([
+          [3, '2026-10-01'],
+          // Nobody is left on the 1st, and the 30th is no day of the plan.
+          [4, '2026-10-01'],
+          [2, '2026-10-30'],
+        ]),
+      });
+
+      expect(unplaced).toEqual([]);
+      expect(crews.map((day) => day.preset)).toEqual([3, 0, 1, 2, 4]);
+    });
+
+    it('keeps the date over a move-out’s nearest group, and the move-out stays on the day', () => {
+      const moveOut: DayAnchor = {
+        id: 'move-out-1',
+        date: '2026-10-01',
+        technicianId: 'moses',
+        // Beside group 1.
+        latitude: 29.8,
+        longitude: -95.37,
+        onSiteMinutes: 60,
+      };
+
+      const { crews } = layoutEveryDay(groups.flat(), days(6, ['moses']), {
+        anchors: [moveOut],
+        presetGroups,
+        presetDates: new Map([[2, '2026-10-01']]),
+      });
+
+      expect(crews.map((day) => day.preset)).toEqual([2, 0, 1, 3, 4]);
+      expect(crews[0]!.anchors).toHaveLength(1);
+    });
+
+    it('never gives a move-out’s day a group held for another date', () => {
+      const moveOut: DayAnchor = {
+        id: 'move-out-1',
+        date: '2026-10-01',
+        technicianId: 'moses',
+        latitude: 29.8,
+        longitude: -95.37,
+        onSiteMinutes: 60,
+      };
+
+      const { crews } = layoutEveryDay(groups.flat(), days(6, ['moses']), {
+        anchors: [moveOut],
+        presetGroups,
+        // Group 1 is nearest the move-out, and is wanted on the 3rd.
+        presetDates: new Map([[0, '2026-10-03']]),
+      });
+
+      expect(crews.map((day) => day.preset)).toEqual([1, 2, 0, 3, 4]);
+    });
+
+    describe('on a Monday kept for rescheduled visits', () => {
+      // The 5th is kept: a day of its own, not one of the planned days.
+      const kept: PlannableDay[] = [{ date: '2026-10-05', technicianIds: ['moses'] }];
+      const planned = days(9, ['moses']).filter((day) => day.date !== '2026-10-05');
+
+      it('takes a group put there by hand, and no other', () => {
+        const { crews, unplaced } = layoutEveryDay(groups.flat(), planned, {
+          presetGroups,
+          rescheduleMondays: kept,
+          presetDates: new Map([[4, '2026-10-05']]),
+        });
+
+        expect(unplaced).toEqual([]);
+        expect(onDay(crews)).toEqual({ '10-01 moses': 0, '10-02 moses': 1, '10-03 moses': 2, '10-04 moses': 3, '10-05 moses': 4 });
+        // A day the office chose, not where a move-out day's visits went.
+        expect(crews.at(-1)!.rescheduleMonday).toBeUndefined();
+      });
+
+      it('takes nothing a move-out day gave up once it has a group', () => {
+        const big = cluster('b', 16, 100, {}, 29.56);
+        const moveOut: DayAnchor = {
+          id: 'move-out-1',
+          date: '2026-10-01',
+          technicianId: 'moses',
+          latitude: 29.56,
+          longitude: -95.37,
+          onSiteMinutes: 60,
+        };
+
+        const { crews, unplaced } = layoutEveryDay([...groups.flat(), ...big], planned, {
+          anchors: [moveOut],
+          presetGroups: [...presetGroups, ids(big)],
+          rescheduleMondays: kept,
+          presetDates: new Map([[4, '2026-10-05']]),
+        });
+
+        expect(unplaced).toEqual([]);
+        const monday = crews.find((day) => day.date === '2026-10-05')!;
+        expect(monday.preset).toBe(4);
+        expect(ofDay(monday).filter((stop) => stop.startsWith('b'))).toEqual([]);
+      });
     });
   });
 

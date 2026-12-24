@@ -100,6 +100,7 @@ export * from './group-template-changes.js';
 export * from './quarter-package-changes.js';
 export * from './quarter-coverage.js';
 export * from './plan-publish-check.js';
+export * from './group-dates.js';
 export * from './quarter-assignment.js';
 export * from './quarter-plan.js';
 export * from './reschedule-requests.js';

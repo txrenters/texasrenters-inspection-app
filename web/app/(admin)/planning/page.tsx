@@ -59,6 +59,7 @@ import {
   bookedInWords,
   formatShortDay,
   needsUnit,
+  offDateInWords,
   planStartText,
   quarterChoices,
   quarterKey,
@@ -92,8 +93,10 @@ import { useUrlState } from '@/lib/url-state';
  * (2026-09-20) -- each taking a group in a zone of their own each day and moving
  * one zone on each day, the group furthest from downtown Houston first
  * (2026-10-03), with a property within five minutes of a group joining it; a zone too far for a day's drive
- * is a trip of days in a row for whoever lives nearest; visits go on weekdays
- * that are not US holidays, with Mondays from the second week kept for
+ * is a trip of days in a row for whoever lives nearest. From a group template
+ * the groups go out by number instead, or on the dates the office chose for
+ * them (2026-12-24). Visits go on weekdays
+ * that are not holidays, with Mondays from the second week kept for
  * rescheduled visits. Building a quarter asks two things only -- who goes out,
  * and the first day (2026-09-19), any day from the quarter before it on
  * (2026-12-19) -- and applies the rest (the office found a form of minutes and
@@ -383,7 +386,7 @@ export default function PlanningPage() {
                           result.routing.template.toMondays === 1 ? 'visit' : 'visits'
                         } a move-out day gave up went to the Monday after`
                       : ''
-                  }.`
+                  }.${offDateInWords(result.routing.template.offDate ?? [])}`
                 : ''
             }`,
           });
@@ -626,7 +629,7 @@ export default function PlanningPage() {
   const facts = plan
     ? [
         { label: 'First day', value: planStartText(quarter, startsOn) },
-        { label: 'US holidays', value: holidays.length ? holidays.map(formatShortDay).join(', ') : 'none' },
+        { label: 'Holidays', value: holidays.length ? holidays.map(formatShortDay).join(', ') : 'none' },
         ...(alsoClosed.length ? [{ label: 'Also closed', value: alsoClosed.map(formatShortDay).join(', ') }] : []),
         ...(rotation.data
           ? [
@@ -1146,6 +1149,11 @@ export default function PlanningPage() {
         // The grouping the quarter was last built with, so a rebuild keeps it unless changed.
         groupTemplate={plan?.groupTemplate ?? null}
         groupTemplateRevision={plan?.groupTemplateRevision ?? null}
+        // The dates chosen for its groups, and what is booked already: what the dialog's calendar opens on.
+        groupDates={plan?.groupDates}
+        planId={plan?.id ?? null}
+        planDays={days.data}
+        planStops={stops.data}
         // The plan's own visits a day, so a rebuild reopens on it rather than on nine.
         stopsPerDay={plan?.minStopsPerDay ?? null}
         label={choice.label}

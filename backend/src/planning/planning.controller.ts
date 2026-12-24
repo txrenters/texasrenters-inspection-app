@@ -224,6 +224,8 @@ export class PlanningController {
           jobberUnassigned: true,
           groupTemplateId: true,
           groupTemplateRevision: true,
+          // The dates chosen for its groups, so a rebuild opens on them.
+          groupDates: true,
           useMondays: true,
           // Named, so the build dialog can say which grouping the quarter has, and whether it changed since.
           groupTemplate: { select: { id: true, name: true, revision: true, archivedAt: true } },
@@ -881,6 +883,9 @@ export class PlanningController {
           groupTemplateId: routed.template?.id ?? null,
           groupTemplateRevision: routed.template?.revision ?? null,
           notInTemplate: routed.template?.notInTemplate ?? null,
+          // The dates chosen for its groups, by number, and those the build could not keep.
+          groupDates: routed.groupDates,
+          groupsOffTheirDate: routed.template?.offDate ?? [],
         },
       },
     });

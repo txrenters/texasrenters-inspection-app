@@ -5,8 +5,10 @@ import {
   type RotationCandidate,
   carryForwardOrder,
   closedDaysOfQuarter,
+  holidayName,
   monthOfPlan,
   nextQuarter,
+  planHolidays,
   planStartRange,
   planningOpensOn,
   previousQuarter,
@@ -103,7 +105,8 @@ describe('the working days of a quarter', () => {
     const days = workingDaysOfQuarter({ year: 2026, quarter: 4 });
 
     expect(days[0]).toBe('2026-10-01');
-    expect(days.at(-1)).toBe('2026-12-31');
+    // The 31st is New Year's Eve, a day off since 2026-12-24.
+    expect(days.at(-1)).toBe('2026-12-30');
   });
 
   it('leaves out weekends', () => {
@@ -120,8 +123,8 @@ describe('the working days of a quarter', () => {
   it('leaves out the US federal holidays that fall in it', () => {
     const days = workingDaysOfQuarter({ year: 2026, quarter: 4 });
 
-    // Columbus Day, Veterans Day, Thanksgiving and Christmas: 66 weekdays, less four.
-    expect(days).toHaveLength(62);
+    // Columbus Day, Veterans Day, Thanksgiving, Christmas and New Year's Eve: 66 weekdays, less five.
+    expect(days).toHaveLength(61);
     for (const holiday of ['2026-10-12', '2026-11-11', '2026-11-26', '2026-12-25']) expect(days).not.toContain(holiday);
     expect(days).toContain('2026-11-27');
   });
@@ -129,7 +132,7 @@ describe('the working days of a quarter', () => {
   it('leaves out any other day the office names as closed', () => {
     const days = workingDaysOfQuarter({ year: 2026, quarter: 4 }, ['2026-11-27', '2026-12-24']);
 
-    expect(days).toHaveLength(60);
+    expect(days).toHaveLength(59);
     expect(days).not.toContain('2026-11-27');
     expect(days).not.toContain('2026-12-24');
   });
@@ -174,17 +177,52 @@ describe('the US federal holidays', () => {
   });
 });
 
+/**
+ * The office (2026-12-24): "US holiday is not showing for example the Dec. 31,
+ * schedule still book the 31th". It is not a federal holiday -- New Year's Day
+ * is -- so it is a day off of the plan's own, and the federal list stays as the
+ * phones and the move-in and move-out bookings read it.
+ */
+describe('the days off a plan keeps', () => {
+  it('adds New Year’s Eve to the federal holidays, by name', () => {
+    expect(planHolidays(2026).slice(-2)).toEqual([
+      { date: '2026-12-25', name: 'Christmas Day' },
+      { date: '2026-12-31', name: 'New Year’s Eve' },
+    ]);
+    expect(planHolidays(2026)).toHaveLength(12);
+    expect(usFederalHolidays(2026)).not.toContain('2026-12-31');
+  });
+
+  it('names one day once: New Year’s Day kept on the 31st is the holiday', () => {
+    expect(planHolidays(2027).filter((day) => day.date === '2027-12-31')).toEqual([
+      { date: '2027-12-31', name: 'New Year’s Day' },
+    ]);
+  });
+
+  it('says what a day off is, and nothing of any other day', () => {
+    expect(holidayName('2027-01-01')).toBe('New Year’s Day');
+    expect(holidayName('2026-12-31')).toBe('New Year’s Eve');
+    // Observed on the Friday, 4 July 2026 being a Saturday.
+    expect(holidayName('2026-07-03')).toBe('Independence Day');
+    expect(holidayName('2026-12-30')).toBeNull();
+  });
+});
+
 describe('the days a quarter loses', () => {
   it('lists its holidays and named closed days, only on weekdays inside it', () => {
     // 26 November is Thanksgiving already, 4 July is in Q3 and 3 October is a Saturday.
     const closed = closedDaysOfQuarter({ year: 2026, quarter: 4 }, ['2026-11-27', '2026-11-26', '2026-07-04', '2026-10-03']);
 
-    expect(closed).toEqual(['2026-10-12', '2026-11-11', '2026-11-26', '2026-11-27', '2026-12-25']);
+    expect(closed).toEqual(['2026-10-12', '2026-11-11', '2026-11-26', '2026-11-27', '2026-12-25', '2026-12-31']);
   });
 
   it('counts from a plan’s own start, the year before’s holidays too', () => {
-    // Q1 2027 started on 17 December 2026: Christmas and New Year's Day are that plan's.
-    expect(closedDaysOfQuarter({ year: 2027, quarter: 1 }, [], '2026-12-17').slice(0, 2)).toEqual(['2026-12-25', '2027-01-01']);
+    // Q1 2027 started on 17 December 2026: Christmas, New Year's Eve and New Year's Day are that plan's.
+    expect(closedDaysOfQuarter({ year: 2027, quarter: 1 }, [], '2026-12-17').slice(0, 3)).toEqual([
+      '2026-12-25',
+      '2026-12-31',
+      '2027-01-01',
+    ]);
     // Q4 2026 started on 16 October: Columbus Day, on the 12th, is before it.
     expect(closedDaysOfQuarter({ year: 2026, quarter: 4 }, [], '2026-10-16')[0]).toBe('2026-11-11');
   });
@@ -208,8 +246,8 @@ describe('a plan’s own start', () => {
     const days = workingDaysOfQuarter(q4, [], '2026-09-21');
 
     expect(days.slice(0, 3)).toEqual(['2026-09-21', '2026-09-22', '2026-09-23']);
-    expect(days.at(-1)).toBe('2026-12-31');
-    expect(days).toHaveLength(62 + 8);
+    expect(days.at(-1)).toBe('2026-12-30');
+    expect(days).toHaveLength(61 + 8);
     expect(workingDaysOfQuarter(q4, [], '2026-10-05')[0]).toBe('2026-10-05');
   });
 

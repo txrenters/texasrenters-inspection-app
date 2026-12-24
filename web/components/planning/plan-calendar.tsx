@@ -2,9 +2,9 @@
 
 import {
   closedDaysOfQuarter,
+  holidayName,
   isRescheduleMonday,
   quarterFirstDay,
-  usFederalHolidays,
   weekStartOf,
   zoneNumberOf,
   type Quarter,
@@ -312,8 +312,6 @@ export function PlanCalendar({
 }) {
   const { year, quarter: number } = quarter;
   const months = useMemo(() => quarterMonths({ year, quarter: number }, startsOn), [year, number, startsOn]);
-  // A plan for January can start in December: that year's holidays too.
-  const federal = useMemo(() => new Set([...usFederalHolidays(year - 1), ...usFederalHolidays(year)]), [year]);
   const closed = useMemo(
     () => new Set(closedDaysOfQuarter({ year, quarter: number }, settings.holidays, startsOn)),
     [year, number, settings.holidays, startsOn],
@@ -339,9 +337,8 @@ export function PlanCalendar({
     daysOn: (date) => byDate.get(date) ?? [],
     noteOf: (date) =>
       closed.has(date)
-        ? federal.has(date)
-          ? 'US holiday'
-          : 'Closed'
+        ? // By name: "US holiday" on December 31 said nothing of which (the office, 2026-12-24).
+          (holidayName(date) ?? 'Closed')
         : !settings.useMondays && isRescheduleMonday(date, { year, quarter: number }, startsOn)
           ? 'Kept free'
           : null,
