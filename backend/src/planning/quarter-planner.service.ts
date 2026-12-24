@@ -643,6 +643,8 @@ export class QuarterPlannerService {
       rotation: { position: new Map(stops.map((stop, index) => [stop.stopId, index])) },
       taken: new Set(placedByHand.map((crew) => crewKey(crew.date, crew.technicianId))),
       anchors: booked.anchors,
+      // The same limit that makes a zone out of reach: a day's drive, spent getting there.
+      anchorReachMinutes: settings.maxDriveMinutes,
       tripZones: zones.outOfReach,
       rescheduleMondays,
       quarter,

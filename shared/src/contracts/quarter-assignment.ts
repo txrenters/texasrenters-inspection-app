@@ -407,6 +407,16 @@ export interface LayoutOptions {
    * number like the rest; the caller sees it on another date and can say so.
    */
   presetDates?: ReadonlyMap<number, string>;
+  /**
+   * From a template, how far a move-out or move-in may be from the nearest
+   * visit its day could take, in minutes by the estimate. Past it the day is
+   * the appointment alone and the groups go on the day after (the office,
+   * 2026-12-24, of one 157 km from the nearest visit: "Give it its own day").
+   * A group the office chose for the date goes with it all the same. Absent:
+   * no limit. The planner's own grouping needs none: it takes no visit further
+   * than `maxLegMinutes` from the day.
+   */
+  anchorReachMinutes?: number;
 }
 
 const DAY_MS = 86_400_000;
@@ -1381,6 +1391,21 @@ function joinAnyway(stop: PlannableStop, groups: readonly Group[], rules: GroupR
 }
 
 /**
+ * Whether one of a day's appointments is further than `reach` from every visit
+ * its day could take. One is enough: the day is driven out to it whatever else
+ * is booked nearer.
+ */
+function beyondReach(
+  anchors: readonly DayAnchor[],
+  groups: readonly Group[],
+  reach: number | undefined,
+  drive: DriveEstimate,
+): boolean {
+  if (reach === undefined) return false;
+  return anchors.some((anchor) => groups.every((group) => group.path.every((stop) => drive(anchor, stop) > reach)));
+}
+
+/**
  * A day with a move-out or move-in, laid out from the office's groups: the
  * group nearest the appointments, whole, with them -- less only what its six
  * hours cannot hold, the visits furthest from them first. Null when no group is
@@ -1445,7 +1470,8 @@ function presetAroundAnchors(
  * The groups are made once from everything left, and made again only after a
  * move-out's day took visits out of them. From a group template
  * (`presetGroups`) they are the office's, and never made again: a move-out's
- * day takes the group nearest it, less what the day cannot hold, and everyone
+ * day takes the group nearest it, less what the day cannot hold -- or none,
+ * where every group is too far (`anchorReachMinutes`) -- and everyone
  * else the next by number, whatever its zone -- but for a group with a date the
  * office chose (`presetDates`), which goes on that date.
  */
@@ -1676,18 +1702,16 @@ export function layoutEveryDay(
       }
       if (presets && groups) {
         const theirs = chosen.get(technicianId);
-        const fromGroup = presetAroundAnchors(
-          dayAnchors,
-          theirs
-            ? [theirs]
-            : groups.filter(
-                (group) => chosenDate(group) === undefined && group.path.every((stop) => qualified(day, technicianId, stop)),
-              ),
-          limits,
-          cost,
-          drive,
-        );
-        // With no group left to take, the day is its move-outs, and whatever is squeezed in at the end.
+        const open = theirs
+          ? [theirs]
+          : groups.filter(
+              (group) => chosenDate(group) === undefined && group.path.every((stop) => qualified(day, technicianId, stop)),
+            );
+        const fromGroup =
+          !theirs && beyondReach(dayAnchors, open, options.anchorReachMinutes, drive)
+            ? null
+            : presetAroundAnchors(dayAnchors, open, limits, cost, drive);
+        // With no group left to take, or none near enough, the day is its move-outs, and whatever is squeezed in at the end.
         const filled = fromGroup ?? fillAroundAnchors(dayAnchors, [], limits, cost, drive);
         if (fromGroup) {
           groups.splice(groups.indexOf(fromGroup.group), 1);

@@ -5,7 +5,7 @@
  *
  * The same order as `layoutEveryDay`: number by number from the first day, one
  * for each person out, round the groups with a date the office chose. It knows
- * nothing of move-outs, whose day takes the group nearest them, so what it says
+ * nothing of move-outs, whose day takes the group nearest them or none, so what it says
  * for a group nobody chose a date for is where to expect it and not a promise.
  */
 
