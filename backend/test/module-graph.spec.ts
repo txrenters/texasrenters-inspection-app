@@ -9,6 +9,7 @@ import { AiProviderSettingsService } from '../src/admin/ai-provider-settings.ser
 import { ChecklistPrefillService } from '../src/technician/checklist-prefill.service';
 import { MediaProcessingService } from '../src/technician/media-processing.service';
 import { RecordingSummaryService } from '../src/technician/recording-summary.service';
+import { JobberAddressSearchService } from '../src/integrations/jobber/jobber-address-search.service';
 import { CacheInvalidationService } from '../src/cache/cache-invalidation.service';
 import { JobberTaskService } from '../src/integrations/jobber/jobber-task.service';
 import { CacheModule } from '../src/cache/cache.module';
@@ -175,6 +176,7 @@ describe('the narration pre-fill', () => {
     const controller = moduleRef.get(AdminController) as unknown as {
       checklistPrefill?: unknown;
       recordingSummary?: unknown;
+      jobberAddressSearch?: unknown;
     };
     const pipeline = moduleRef.get(MediaProcessingService) as unknown as {
       checklistPrefill?: unknown;
@@ -185,6 +187,8 @@ describe('the narration pre-fill', () => {
     expect(pipeline.checklistPrefill).toBeInstanceOf(ChecklistPrefillService);
     // And the report's summary of each room's recordings (2026-10-07).
     expect(controller.recordingSummary).toBeInstanceOf(RecordingSummaryService);
+    // "Search client or address" asking Jobber for an address its copy lacks (2026-12-28): unwired, it is the copy alone.
+    expect(controller.jobberAddressSearch).toBeInstanceOf(JobberAddressSearchService);
     expect(pipeline.recordingSummary).toBeInstanceOf(RecordingSummaryService);
     // And the comparison's AI room pairing (2026-10-08), in both modules that
     // provide the comparison: optional, so only this test sees it go missing.
