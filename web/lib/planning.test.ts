@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   attentionOf,
+  daylessInJobber,
   quarterOf,
   recentQuarters,
   attentionText,
@@ -20,6 +21,7 @@ import {
   planStartText,
   quarterChoices,
   readOfficeSheet,
+  whyNoDay,
 } from './planning';
 
 describe('a planned day as a clock', () => {
@@ -89,6 +91,64 @@ describe('a day against the office’s limits', () => {
     expect(bookedInWords([...outs(2), ...ins(1)])).toBe('2 move-outs and a move-in');
     expect(bookedInWords(ins(1), 'count')).toBe('1 move-in');
     expect(bookedInWords([...outs(1), ...ins(2)], 'bare')).toBe('move-out and 2 move-ins');
+  });
+});
+
+/**
+ * The office (2026-12-28), on two visits a quarter was published without a day
+ * for: "I want to know ... why they became unscheduled during the publishing".
+ */
+describe('why a visit has no day', () => {
+  const stop = (extra: Partial<Parameters<typeof whyNoDay>[0]> = {}) => ({
+    status: 'UNSCHEDULED',
+    scheduledOn: null,
+    latitude: 29.76,
+    longitude: -95.37,
+    blockedCode: null,
+    blockedMessage: null,
+    ...extra,
+  });
+  const nowhere = { latitude: null, longitude: null };
+
+  it('says nothing about a visit with a day, or one left out', () => {
+    expect(whyNoDay(stop({ scheduledOn: '2026-10-01T00:00:00.000Z' }))).toBeNull();
+    expect(whyNoDay(stop({ status: 'EXCLUDED' }))).toBeNull();
+    expect(whyNoDay(stop({ status: 'PUBLISHED' }))).toBeNull();
+  });
+
+  it('says a property is not on the map, whether or not publishing kept the reason', () => {
+    expect(whyNoDay(stop(nowhere))?.title).toBe('Not on the map');
+    expect(whyNoDay(stop({ ...nowhere, status: 'BLOCKED', blockedCode: 'NO_COORDINATES', blockedMessage: 'x' }))?.title).toBe('Not on the map');
+  });
+
+  it('does not call a property missing from the map once its address is found', () => {
+    expect(whyNoDay(stop({ blockedCode: 'NO_COORDINATES', blockedMessage: 'x' }))).toEqual({
+      title: 'Was not on the map',
+      detail: 'Its address has been found since the plan was built. Give it a day and a technician.',
+    });
+  });
+
+  it('gives the build’s own reason, ahead of a missing place on the map', () => {
+    expect(whyNoDay(stop({ blockedCode: 'NOT_PLACED', blockedMessage: 'Every day is full.' }))).toEqual({
+      title: 'No day found for it',
+      detail: 'Every day is full.',
+    });
+    expect(whyNoDay(stop({ ...nowhere, blockedCode: 'ZONE_EXCLUDED', blockedMessage: 'Left out.' }))?.title).toBe('Its zone was left out');
+    expect(whyNoDay(stop({ status: 'FAILED', blockedMessage: 'Jobber refused it.' }))).toEqual({
+      title: 'Publishing failed',
+      detail: 'Jobber refused it.',
+    });
+  });
+
+  it('says so when no reason was kept, rather than guessing one', () => {
+    expect(whyNoDay(stop())?.title).toBe('No reason recorded');
+    expect(whyNoDay(stop({ status: 'PLANNED' }))?.title).toBe('Not laid out yet');
+  });
+
+  it('says where Jobber has it', () => {
+    expect(daylessInJobber({ status: 'UNSCHEDULED', jobberVisitId: 'visit-1' })).toBe('Unscheduled list');
+    expect(daylessInJobber({ status: 'UNSCHEDULED', jobberVisitId: null })).toBe('On its way there');
+    expect(daylessInJobber({ status: 'BLOCKED', jobberVisitId: null })).toBe('Not sent yet');
   });
 });
 

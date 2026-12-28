@@ -353,6 +353,11 @@ export class TbpPublishService {
    *
    * The task is unique on (organization, stop, kind), so publishing a plan a
    * second time cannot make a second job in somebody's calendar.
+   *
+   * Why the build gave it no day (`blockedCode`, `blockedMessage`) stays on it.
+   * Publishing used to erase that, so the plan listed the visit with nothing to
+   * say about it (the office, 2026-12-28: "I want to know ... why they became
+   * unscheduled during the publishing"). It goes when the visit has a day.
    */
   private async queueUnscheduled(
     user: AuthenticatedUser,
@@ -371,7 +376,7 @@ export class TbpPublishService {
     if (stop.jobberVisitId || (await this.jobberUnscheduleState(user.organizationId, stop.id))) {
       await this.prisma.tbpQuarterPlanStop.update({
         where: { id: stop.id },
-        data: { status: TbpStopStatus.UNSCHEDULED, blockedCode: null, blockedMessage: null },
+        data: { status: TbpStopStatus.UNSCHEDULED },
       });
       return 'UNSCHEDULED';
     }
@@ -389,7 +394,7 @@ export class TbpPublishService {
 
         await tx.tbpQuarterPlanStop.update({
           where: { id: stop.id },
-          data: { status: TbpStopStatus.UNSCHEDULED, blockedCode: null, blockedMessage: null },
+          data: { status: TbpStopStatus.UNSCHEDULED },
         });
 
         await tx.auditLog.create({
@@ -409,7 +414,7 @@ export class TbpPublishService {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
         await this.prisma.tbpQuarterPlanStop.update({
           where: { id: stop.id },
-          data: { status: TbpStopStatus.UNSCHEDULED, blockedCode: null, blockedMessage: null },
+          data: { status: TbpStopStatus.UNSCHEDULED },
         });
         return 'UNSCHEDULED';
       }

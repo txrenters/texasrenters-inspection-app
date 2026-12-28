@@ -249,6 +249,10 @@ export class PlanningController {
    * The plan's visits, with everything the console's visit window shows: what
    * Jobber will be sent, the property and its tenancy, and why the visit is the
    * kind it is.
+   *
+   * A visit with no day names its group in the plan's template, or null when it
+   * is in none (the office, 2026-12-28: "I want to know what group are those
+   * unschedule"). One on a day is in that day's group, which the day keeps.
    */
   @Get('quarters/:planId/stops')
   @RequirePermissions('planning:read')
@@ -294,6 +298,7 @@ export class PlanningController {
         visitDetails: true,
         inspectionId: true,
         jobberVisitId: true,
+        propertywareBuildingId: true,
         hvacFilterSizes: true,
         previousTechnicianId: true,
         scheduleOverriddenAt: true,
@@ -353,14 +358,20 @@ export class PlanningController {
         })
       : [];
     const names = new Map(previous.map((technician) => [technician.id, technician.displayName]));
+    const templateGroups = await this.templateGroupsOf(
+      organizationId,
+      planId,
+      stops.flatMap((stop) => (!stop.scheduledOn && stop.propertywareBuildingId ? [stop.propertywareBuildingId] : [])),
+    );
     // A quarter sent out to nobody names its days' groups, not people.
     const groups = await this.planner.dayGroups(
       organizationId,
       planId,
       stops.flatMap((stop) => (stop.assignedTechnicianId ? [stop.assignedTechnicianId] : [])),
     );
-    return stops.map(({ previousTechnicianId, propertywareBuilding, inspection, ...stop }) => ({
+    return stops.map(({ previousTechnicianId, propertywareBuildingId, propertywareBuilding, inspection, ...stop }) => ({
       ...stop,
+      templateGroup: (!stop.scheduledOn && propertywareBuildingId && templateGroups.get(propertywareBuildingId)) || null,
       booking: inspection
         ? {
             status: inspection.status,
@@ -383,6 +394,16 @@ export class PlanningController {
         ? { id: previousTechnicianId, displayName: names.get(previousTechnicianId) ?? null }
         : null,
     }));
+  }
+
+  /** Each building's group in the template the plan's days were laid out from; empty without a template. */
+  private async templateGroupsOf(organizationId: string, planId: string, buildingIds: readonly string[]) {
+    if (!buildingIds.length) return new Map<string, { id: string; position: number; name: string; color: string }>();
+    const members = await this.prisma.tbpGroupTemplateMember.findMany({
+      where: { organizationId, buildingId: { in: [...new Set(buildingIds)] }, template: { plans: { some: { id: planId } } } },
+      select: { buildingId: true, group: { select: { id: true, position: true, name: true, color: true } } },
+    });
+    return new Map(members.map((member) => [member.buildingId, member.group]));
   }
 
   /**
@@ -658,7 +679,9 @@ export class PlanningController {
         propertywareBuildingId: { not: null },
         status: { not: TbpStopStatus.EXCLUDED },
         // Spelled with the null: a bare "not" leaves out every row without a code.
-        OR: [{ blockedCode: null }, { blockedCode: { not: 'ZONE_EXCLUDED' } }],
+        // One published with no day keeps the reason the build gave it, and is
+        // still waiting for a day whatever that was.
+        OR: [{ blockedCode: null }, { blockedCode: { not: 'ZONE_EXCLUDED' } }, { status: TbpStopStatus.UNSCHEDULED }],
       },
       orderBy: { sequence: 'asc' },
       select,
