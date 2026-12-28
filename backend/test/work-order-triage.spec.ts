@@ -72,7 +72,8 @@ function aiAnswers(...answers: string[]) {
   return fetchMock;
 }
 
-type Place = { latitude: number; longitude: number } | null;
+type Pin = { latitude: number | null; longitude: number | null };
+type Place = (Pin & { geofence?: Pin | null }) | null;
 function harness(
   options: {
     assigned?: boolean;
@@ -277,6 +278,58 @@ describe('WorkOrderTriageService', () => {
       expect(prisma.inspectionAssignment.findMany).toHaveBeenCalledWith(
         expect.objectContaining({ where: expect.objectContaining({ inspectionId: { not: VISIT } }) }),
       );
+    });
+
+    // The office gives a new address its place by hand, when no lookup knows it (2026-12-28).
+    it('measures from and to a property whose only position is the one the office gave', async () => {
+      delete process.env.WORK_ORDER_AUTO_ASSIGN;
+      aiAnswers('{"skills":["faucet-leak"],"scope":"MINOR","confidence":90,"summary":"Dripping faucet"}');
+      const byHand = (at: Pin): Place => ({ latitude: null, longitude: null, geofence: at });
+      const { service, row, prisma } = harness({
+        grants,
+        at: byHand(workOrder),
+        day: [
+          { technicianId: 'tech-amy', at: byHand({ latitude: 29.77, longitude: -95.37 }) },
+          { technicianId: 'tech-amy', at: null },
+          { technicianId: 'tech-kevin', at: { latitude: 30.1, longitude: -95.5, geofence: null } },
+        ],
+      });
+
+      await service.triage(machine, VISIT, handoff());
+
+      expect(row()).toMatchObject({
+        technicianId: 'tech-amy',
+        reason: 'Would assign Amy: Faucet Leak; minor job; already working 0.7 mi away (2 jobs that day).',
+      });
+      const position = { latitude: true, longitude: true, geofence: { select: { latitude: true, longitude: true } } };
+      expect(prisma.inspection.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({ select: expect.objectContaining({ propertywareBuilding: { select: position } }) }),
+      );
+      expect(prisma.inspectionAssignment.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ select: expect.objectContaining({ inspection: { select: { propertywareBuilding: { select: position } } } }) }),
+      );
+    });
+
+    it('measures by the office’s position, not the looked-up one, where a property has both', async () => {
+      delete process.env.WORK_ORDER_AUTO_ASSIGN;
+      aiAnswers('{"skills":["faucet-leak"],"scope":"MINOR","confidence":90,"summary":"Dripping faucet"}');
+      const { service, row } = harness({
+        grants,
+        at: { latitude: 30.1, longitude: -95.5, geofence: workOrder },
+        day: [
+          { technicianId: 'tech-amy', at: { latitude: 30.2, longitude: -95.6, geofence: { latitude: 29.77, longitude: -95.37 } } },
+          { technicianId: 'tech-amy', at: null },
+          // Beside the work order's looked-up pin, which is not where it is.
+          { technicianId: 'tech-kevin', at: { latitude: 30.1, longitude: -95.5, geofence: null } },
+        ],
+      });
+
+      await service.triage(machine, VISIT, handoff());
+
+      expect(row()).toMatchObject({
+        technicianId: 'tech-amy',
+        reason: 'Would assign Amy: Faucet Leak; minor job; already working 0.7 mi away (2 jobs that day).',
+      });
     });
 
     it('falls back to the lighter day when nobody is within ten miles', async () => {

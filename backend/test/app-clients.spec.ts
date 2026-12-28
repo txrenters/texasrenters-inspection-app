@@ -42,6 +42,8 @@ function build({
     addressLine2: null,
     ...data,
     latitude: data.latitude ?? null,
+    longitude: data.longitude ?? null,
+    geofence: null,
     appClientId: data.appClientId ?? null,
     appClient: data.appClientId ? client : null,
   }));
@@ -141,6 +143,8 @@ describe('a client made in this app', () => {
         isActive: true,
         lastSyncedAt: new Date('2026-12-17T00:00:00Z'),
         latitude: new Prisma.Decimal(29.8),
+        longitude: new Prisma.Decimal(-95.7),
+        geofence: null,
         appClient: { id: CLIENT, name: 'Sample Supply Co' },
       },
     });
@@ -284,6 +288,8 @@ const PLACE = {
   isActive: true,
   lastSyncedAt: new Date('2026-12-17T00:00:00Z'),
   latitude: new Prisma.Decimal(29.8),
+  longitude: new Prisma.Decimal(-95.7),
+  geofence: null,
   appClient: null,
 };
 
@@ -364,6 +370,17 @@ describe('addresses saved in Jobber', () => {
     expect(geocode).not.toHaveBeenCalled();
     expect(buildingCreate).not.toHaveBeenCalled();
     expect(clientCreate).not.toHaveBeenCalled();
+  });
+
+  // The office gives a new address its place by hand, when no lookup knows it (2026-12-28).
+  it('say the place already here is on the map where only the office placed it, and not where nobody did', async () => {
+    const none = { latitude: null, longitude: null };
+    const byHand = { latitude: new Prisma.Decimal(29.81), longitude: new Prisma.Decimal(-95.71) };
+    for (const [geofence, onMap] of [[byHand, true], [none, false], [null, false]] as const) {
+      const { db } = build({ jobber: [JOBBER_PLACE], same: { ...PLACE, ...none, geofence } as never });
+      const made = await createFromJobberAddress(db, USER, { requestKey: KEY, jobberPropertyId: 'jobber-property-1' }, jest.fn());
+      expect(made.onMap).toBe(onMap);
+    }
   });
 
   it('are refused where the copy has no such address, or holds it without a street or city', async () => {

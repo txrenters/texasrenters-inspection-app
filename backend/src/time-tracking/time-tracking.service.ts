@@ -13,6 +13,7 @@ import {
   withoutIntervals,
 } from '@texasrenters/shared';
 
+import { propertyPosition } from '../admin/property-position';
 import { type AuthenticatedUser, auditActor } from '../common/auth';
 import { businessDate, businessDayBounds, businessDayFromQuery, businessInstant } from '../common/business-day';
 import { ApplicationError } from '../common/errors';
@@ -1419,14 +1420,11 @@ export class TimeTrackingService {
     /** The circle for a property with none of its own, on the day being read: see `defaultCircleOn`. */
     circle: { enterRadiusMeters: number; exitRadiusMeters: number },
   ): DayFence | null {
-    if (!building) return null;
-    const latitude = building.geofence?.latitude ?? building.latitude;
-    const longitude = building.geofence?.longitude ?? building.longitude;
-    if (!latitude || !longitude) return null;
+    const at = propertyPosition(building);
+    if (!building || !at) return null;
     return {
       id: building.id,
-      latitude: Number(latitude),
-      longitude: Number(longitude),
+      ...at,
       enterRadiusMeters: building.geofence?.enterRadiusMeters ?? circle.enterRadiusMeters,
       exitRadiusMeters: building.geofence?.exitRadiusMeters ?? circle.exitRadiusMeters,
     };

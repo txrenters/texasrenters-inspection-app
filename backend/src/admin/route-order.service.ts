@@ -7,6 +7,7 @@ import { orderStops, routeMeters, type OrderedStop, type RouteOrderResult } from
 import { auditActor, type AuthenticatedUser } from '../common/auth';
 import { ApplicationError } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
+import { BUILDING_POSITION_SELECT, propertyPosition } from './property-position';
 
 /**
  * "Optimize route" for a technician's day (the office, 2026-12-22: "lets use
@@ -47,15 +48,14 @@ export class RouteOrderService {
         assignments: { some: { isCurrent: true, technicianId: input.technicianId } },
       },
       orderBy: { id: 'asc' },
-      select: { id: true, propertywareBuilding: { select: { latitude: true, longitude: true } } },
+      select: { id: true, propertywareBuilding: { select: BUILDING_POSITION_SELECT } },
     });
     const placed: OrderedStop[] = [];
     const unplaced: string[] = [];
     for (const visit of visits) {
-      const latitude = visit.propertywareBuilding?.latitude;
-      const longitude = visit.propertywareBuilding?.longitude;
-      if (latitude == null || longitude == null) unplaced.push(visit.id);
-      else placed.push({ id: visit.id, latitude: Number(latitude), longitude: Number(longitude) });
+      const at = propertyPosition(visit.propertywareBuilding);
+      if (at) placed.push({ id: visit.id, ...at });
+      else unplaced.push(visit.id);
     }
     const stopsKey = createHash('sha256')
       .update([...placed.map((stop) => `${stop.id}:${stop.latitude},${stop.longitude}`), ...unplaced.map((id) => `${id}:-`)].join('|'))

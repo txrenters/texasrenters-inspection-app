@@ -95,6 +95,7 @@ import { TimeTrackingService } from '../time-tracking/time-tracking.service';
 import { CloudflareStreamService } from '../media/cloudflare-stream.service';
 import { enqueueJobberCompletion } from '../integrations/jobber/jobber.outbound';
 import { visitAccess } from '../admin/property-details-view';
+import { BUILDING_POSITION_SELECT, propertyPosition } from '../admin/property-position';
 import { tenancyOnFile } from '../admin/tenancy-on-file';
 import { AiProviderSettingsService } from '../admin/ai-provider-settings.service';
 import { AreaChecklistAiService } from '../admin/area-checklist-ai.service';
@@ -466,8 +467,7 @@ const technicianInspectionSummarySelect = {
       postalCode: true,
       // Where it is, for the one pin on Home's map (2026-12-21). Already
       // geocoded for the routes; reading it here asks no provider anything.
-      latitude: true,
-      longitude: true,
+      ...BUILDING_POSITION_SELECT,
     },
   },
   areas: {
@@ -500,8 +500,7 @@ const technicianInspectionContextSelect = {
       state: true,
       postalCode: true,
       // As the summary reads them: one job opened is the same job in the list.
-      latitude: true,
-      longitude: true,
+      ...BUILDING_POSITION_SELECT,
     },
   },
   areas: {
@@ -4522,6 +4521,8 @@ export class TechnicianService {
     unitName?: string | null,
   ) {
     const baseAddress = property?.addressLine1 ?? property?.name ?? 'Assigned property';
+    // The same place the day's route puts the stop at.
+    const at = propertyPosition(property);
     return {
       id: property?.id ?? '',
       address: unitName ? `${baseAddress} · ${formatUnitLabel(unitName)}` : baseAddress,
@@ -4531,8 +4532,8 @@ export class TechnicianService {
       imageTone: 'navy' as const,
       // Null for a property nobody has placed on a map yet; the phone then
       // draws no pin rather than one in the wrong place.
-      latitude: property?.latitude == null ? null : Number(property.latitude),
-      longitude: property?.longitude == null ? null : Number(property.longitude),
+      latitude: at?.latitude ?? null,
+      longitude: at?.longitude ?? null,
     };
   }
 

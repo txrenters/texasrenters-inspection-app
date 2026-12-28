@@ -69,7 +69,8 @@ describe('the shortest way round', () => {
   });
 });
 
-const visit = (id: string, place: { latitude: number; longitude: number } | null) => ({ id, propertywareBuilding: place });
+type Pin = { latitude: number | null; longitude: number | null };
+const visit = (id: string, place: (Pin & { geofence?: Pin | null }) | null) => ({ id, propertywareBuilding: place });
 
 function harness({ visits = road.map((stop) => visit(stop.id, stop)), saved = null as null | { stopsKey: string; inspectionIds: string[]; placed: number; meters: number }, technician = { id: TECH } as { id: string } | null } = {}) {
   let held = saved;
@@ -132,6 +133,40 @@ describe('Optimize route for a technician’s day', () => {
     expect(again).toEqual({ ...first, reused: true });
     expect(visitRouteOrder.upsert).toHaveBeenCalledTimes(1);
     expect(auditLog.create).toHaveBeenCalledTimes(1);
+  });
+
+  // The office gives a new address its place by hand, on the property's page, when no lookup knows it (2026-12-28).
+  it('places a visit whose only position is the one the office gave', async () => {
+    const [first, ...rest] = road;
+    const { service, inspection } = harness({
+      visits: [visit(first!.id, { latitude: null, longitude: null, geofence: first! }), ...rest.map((stop) => visit(stop.id, { ...stop, geofence: null }))],
+    });
+    const result = await service.optimize(user, { technicianId: TECH, date: DAY });
+    expect(result).toMatchObject({ placed: 4, unplaced: 0 });
+    expect(result.inspectionIds.join()).toMatch(/^(a,b,c,d|d,c,b,a)$/);
+    expect(inspection.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: { id: true, propertywareBuilding: { select: { latitude: true, longitude: true, geofence: { select: { latitude: true, longitude: true } } } } },
+      }),
+    );
+  });
+
+  it('drives to the office’s position, not the looked-up one, where a property has both', async () => {
+    // Every home looked up at the same wrong spot; only the office's positions put them along the road.
+    const { service } = harness({ visits: road.map((stop) => visit(stop.id, { latitude: 29.9, longitude: -95.1, geofence: stop })) });
+    const result = await service.optimize(user, { technicianId: TECH, date: DAY });
+    expect(result.inspectionIds.join()).toMatch(/^(a,b,c,d|d,c,b,a)$/);
+    expect(result.meters).toBeGreaterThan(2500);
+  });
+
+  it('works the order out again once when the office moves a property, and then reads it', async () => {
+    const visits = road.map((stop) => visit(stop.id, { ...stop, geofence: null as Pin | null }));
+    const { service, visitRouteOrder } = harness({ visits });
+    await service.optimize(user, { technicianId: TECH, date: DAY });
+    visits[0]!.propertywareBuilding!.geofence = { latitude: 29.76, longitude: -95.31 };
+    await expect(service.optimize(user, { technicianId: TECH, date: DAY })).resolves.toMatchObject({ reused: false });
+    await expect(service.optimize(user, { technicianId: TECH, date: DAY })).resolves.toMatchObject({ reused: true });
+    expect(visitRouteOrder.upsert).toHaveBeenCalledTimes(2);
   });
 
   it('works it out again once the day’s stops are others', async () => {

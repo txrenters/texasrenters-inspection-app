@@ -76,6 +76,49 @@ describe('what a stop was', () => {
     expect(openStreetMap.placeAt).not.toHaveBeenCalled();
   });
 
+  // The office gives a new address its place by hand, when no lookup knows it (2026-12-28).
+  it('is a property whose only position is the one the office gave', async () => {
+    const { service, prisma, openStreetMap } = harness({
+      buildings: [{ addressLine1: '12 Newbuild Way', latitude: null, longitude: null, geofence: north(10) }],
+    });
+
+    await expect(service.placeFor('org-1', 'tech-1', STORE)).resolves.toMatchObject({
+      kind: 'PROPERTY',
+      name: '12 Newbuild Way',
+    });
+    expect(openStreetMap.placeAt).not.toHaveBeenCalled();
+
+    // Asked for by the office's position; and by the looked-up one only where the office gave none.
+    const { where, select } = prisma.propertywareBuilding.findMany.mock.calls[0]![0];
+    const box = {
+      latitude: { gte: north(-40).latitude, lte: north(40).latitude },
+      longitude: { gte: expect.any(Number), lte: expect.any(Number) },
+    };
+    expect(where).toEqual({
+      organizationId: 'org-1',
+      OR: [
+        { geofence: { is: box } },
+        { ...box, OR: [{ geofence: { is: null } }, { geofence: { is: { OR: [{ latitude: null }, { longitude: null }] } } }] },
+      ],
+    });
+    expect(select.geofence).toEqual({ select: { latitude: true, longitude: true } });
+  });
+
+  it('is a property where the office says it is, not where the lookup put it', async () => {
+    const { service } = harness({
+      buildings: [
+        // Looked up right here, and corrected to a street away.
+        { addressLine1: '5 Moved Ct', ...STORE, geofence: north(300) },
+        { addressLine1: '7 Corrected Rd', ...north(300), geofence: north(20) },
+      ],
+    });
+
+    await expect(service.placeFor('org-1', 'tech-1', STORE)).resolves.toMatchObject({
+      kind: 'PROPERTY',
+      name: '7 Corrected Rd',
+    });
+  });
+
   it('looks for the property in the stop’s own organization only', async () => {
     const { service, prisma } = harness();
 
