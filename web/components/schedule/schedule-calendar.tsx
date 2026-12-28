@@ -74,6 +74,7 @@ import { cn } from '@/lib/utils';
 import { AiSuggestionsButton, AiSuggestionsCard } from './ai-suggestions-card';
 import { CalendarVisit, PersonDisc, personOf } from './calendar-visit';
 import { NewWorkGround, NewWorkHost } from './new-work-popover';
+import { OptimizeAnytime } from './optimize-anytime';
 import { ListView } from './schedule-list-view';
 import { ScheduleMap } from './schedule-map';
 import { UnassignedButton, UnassignedPanel } from './unassigned-panel';
@@ -1217,7 +1218,18 @@ function DayView({
           )}
         </div>
         <div className="grid" style={{ gridTemplateColumns: template }}>
-          <span className="text-muted-foreground px-2 py-2 text-right text-[11px]">Anytime</span>
+          {/* Jobber's "Optimize anytime appointments", under the row's name where Jobber has it (2026-12-28):
+              for whoever may give work to a person, as "Optimize route" in a column's menu is. */}
+          <div className="flex flex-col items-end gap-1.5 px-2 py-2">
+            <span className="text-muted-foreground text-right text-[11px]">Anytime</span>
+            {dayMenu.onOptimizeRoute ? (
+              <OptimizeAnytime
+                date={date}
+                day={day}
+                people={dayColumns(day).flatMap((column) => (column.technicianId ? [{ id: column.technicianId, name: column.name }] : []))}
+              />
+            ) : null}
+          </div>
           {grid.map((column) =>
             menu(
               column,
