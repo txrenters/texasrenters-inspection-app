@@ -505,6 +505,8 @@ model Organization {
   workOrderDoneReadings WorkOrderDoneReading[]
   jobTimeEntries        JobTimeEntry[]
   jobExpenses           JobExpense[]
+  jobPageNotes          JobPageNote[]
+  jobPageNoteFiles      JobPageNoteFile[]
   workOrderCrew        WorkOrderCrewMember[]
   inspectionImportJobs InspectionImportJob[]
   clientErrorReports   ClientErrorReport[]
@@ -4693,6 +4695,41 @@ model JobExpense {
   reimburseTo  UserProfile? @relation("JobExpenseReimburseTo", fields: [reimburseToId], references: [id], onDelete: Restrict)
 
   @@index([organizationId, jobberJobId])
+}
+
+/// A note the office leaves on a Jobber job's page in this app (2026-12-28, with Jobber's Notes card:
+/// "can we add a note add icon here the same as jobber?"). Kept here only, never sent to Jobber.
+/// `authorId` is who wrote it, and only they change or delete it. See `job-page-notes.service.ts`.
+model JobPageNote {
+  id             String            @id @default(uuid()) @db.Uuid
+  organizationId String            @db.Uuid
+  /// Jobber's id for the job: the job is Jobber's, not a row here.
+  jobberJobId    String
+  text           String
+  authorId       String?           @db.Uuid
+  createdAt      DateTime          @default(now())
+  editedAt       DateTime?
+  organization   Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  files          JobPageNoteFile[]
+
+  @@index([organizationId, jobberJobId, createdAt])
+}
+
+/// A photograph or PDF on one of those notes. The bytes are in the private file storage, under `job-note-files/`.
+model JobPageNoteFile {
+  id             String       @id @default(uuid()) @db.Uuid
+  organizationId String       @db.Uuid
+  noteId         String       @db.Uuid
+  fileName       String
+  contentType    String
+  sizeBytes      Int
+  storageKey     String       @unique
+  createdAt      DateTime     @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  note           JobPageNote  @relation(fields: [noteId], references: [id], onDelete: Cascade)
+
+  @@index([noteId])
+  @@index([organizationId])
 }
 
 /// A technician the work-order matcher may pick (the office, 2026-11-24: "can

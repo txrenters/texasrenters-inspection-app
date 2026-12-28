@@ -21,7 +21,10 @@ const server = vi.hoisted(() => ({
   costCalls: [] as Array<{ path: string; method: string; body?: unknown }>,
 }));
 const permissions = vi.hoisted(() => ({ granted: new Set<string>(['inspections:read']) }));
-vi.mock('@/lib/auth', () => ({ usePermissions: () => ({ has: (name: string) => permissions.granted.has(name) }) }));
+vi.mock('@/lib/auth', () => ({
+  usePermissions: () => ({ has: (name: string) => permissions.granted.has(name) }),
+  useAuth: () => ({ profile: { id: 'me' } }),
+}));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('next/navigation', () => ({ useSearchParams: () => ({ get: (key: string) => (key === 'id' ? state.id : null) }) }));
 vi.mock('@/lib/api', async (original) => ({
@@ -31,6 +34,8 @@ vi.mock('@/lib/api', async (original) => ({
       server.costCalls.push({ path, method: init.method ?? 'GET', body: init.body ? JSON.parse(init.body) : undefined });
       return init.method ? { id: 'saved-1' } : server.costs;
     }
+    // The notes written on the page in this app (2026-12-28): this app's own, never Jobber's. Theirs to test is job-page-notes.test.tsx.
+    if (path.startsWith('/api/v1/admin/job-page-notes')) return { jobberJobId: 'job-1', notes: [] };
     server.calls.push({ path, method: init.method ?? 'GET', ...(init.body ? { body: JSON.parse(init.body) } : {}) });
     if (server.refuse) throw new Error(server.refuse);
     if (path.includes('/jobs/visits')) return { jobberJobId: 'job-1', jobberVisitIds: ['v-9', 'v-10'], sentToJobber: true };
