@@ -6,8 +6,9 @@ import { Fragment, useMemo, type ReactNode } from 'react';
 import { toast } from 'sonner';
 
 import { EditableDate, EditablePick, EditableText, type PickOption } from '@/components/planning/inline-edit';
+import { TemplateGroupTag } from '@/components/planning/plan-schedule';
 import { STOP_STATUS, reasonText } from '@/components/planning/plan-stops-table';
-import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -20,7 +21,16 @@ import {
 } from '@/components/ui/dialog';
 import { businessToday } from '@/lib/clock';
 import { EMPTY, formatDistance, formatScheduledDate } from '@/lib/format';
-import { dayClock, dayStartName, formatClock, formatMinutes, formatShortDay, leaveAt } from '@/lib/planning';
+import {
+  dayClock,
+  daylessInJobber,
+  dayStartName,
+  formatClock,
+  formatMinutes,
+  formatShortDay,
+  leaveAt,
+  whyNoDay,
+} from '@/lib/planning';
 import {
   usePlanTechnicians,
   usePlanningMutations,
@@ -229,6 +239,8 @@ export function PlanStopDialog({
   // What the visit is sent as: a booked one's Jobber visit, which the console may have edited since publishing.
   const titleText = (isBooked ? stop.booking?.title : null) ?? stop.visitTitle;
   const detailsText = (isBooked ? stop.booking?.details : null) ?? stop.visitDetails;
+  // Why it has no day, in the words its list uses.
+  const why = whyNoDay(stop);
   const lockedBecause = !isBooked || !editable
     ? null
     : started
@@ -301,7 +313,12 @@ export function PlanStopDialog({
           </DialogDescription>
         </DialogHeader>
 
-        {stop.blockedMessage ? (
+        {why ? (
+          <Alert variant={stop.status === 'FAILED' ? 'destructive' : 'warning'}>
+            <AlertTitle>{why.title}</AlertTitle>
+            <AlertDescription>{why.detail}</AlertDescription>
+          </Alert>
+        ) : stop.blockedMessage ? (
           <Alert variant="destructive">
             <AlertDescription>{stop.blockedMessage}</AlertDescription>
           </Alert>
@@ -369,11 +386,13 @@ export function PlanStopDialog({
               ],
               [
                 'In Jobber',
-                stop.jobberVisitId
-                  ? 'Booked'
-                  : stop.status === 'PUBLISHED'
-                    ? 'Waiting to be booked'
-                    : 'Booked once the plan is published',
+                stop.status === 'UNSCHEDULED'
+                  ? daylessInJobber(stop)
+                  : stop.jobberVisitId
+                    ? 'Booked'
+                    : stop.status === 'PUBLISHED'
+                      ? 'Waiting to be booked'
+                      : 'Booked once the plan is published',
               ],
             ]}
             title="Visit"
@@ -402,6 +421,15 @@ export function PlanStopDialog({
                 ),
               ],
               ['Zone', zoneLabel(stop.zone)],
+              // A visit on a day is in the day's group, which the calendar names.
+              ...(scheduledOn || stop.templateGroup === undefined
+                ? []
+                : [
+                    [
+                      'Group',
+                      stop.templateGroup ? <TemplateGroupTag group={stop.templateGroup} key="group" /> : 'In no group',
+                    ] satisfies [string, ReactNode],
+                  ]),
             ]}
             title="Property"
           />
@@ -451,7 +479,14 @@ export function PlanStopDialog({
               ],
               ['Last visit', lastVisitText(stop.previousVisitOn, stop.previousVisitMonth)],
               ['Last technician', stop.previousTechnician?.displayName ?? null],
-              ['Placed by', stop.scheduleOverriddenAt || stop.technicianOverriddenAt ? 'A coordinator' : 'The planner'],
+              [
+                'Placed by',
+                !scheduledOn
+                  ? 'Not placed yet'
+                  : stop.scheduleOverriddenAt || stop.technicianOverriddenAt
+                    ? 'A coordinator'
+                    : 'The planner',
+              ],
             ]}
             title="Plan"
           />

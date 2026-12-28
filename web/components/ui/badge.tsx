@@ -6,9 +6,13 @@ import { cn } from '@/lib/utils';
 import { SpanSlot } from './slot';
 
 const BASE =
+  // `min-w-max` beside `overflow-hidden`: a box that hides its overflow asks its
+  // container for no width, so a badge in a `grid` in a table cell left the
+  // column narrower than its word and ran under the row's buttons
+  // ("Unscheduled in Jobber" on the plan, 2026-12-28).
   // `font-sans` explicitly: a badge is a label, not a figure, and it is
   // routinely dropped into cells that set `font-mono` for their numbers.
-  'inline-flex items-center justify-center rounded-md border py-0.5 font-sans text-xs font-medium w-fit whitespace-nowrap shrink-0 [&>svg]:size-3 [&>svg]:pointer-events-none focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px] transition-[color,box-shadow] overflow-hidden';
+  'inline-flex items-center justify-center rounded-md border py-0.5 font-sans text-xs font-medium w-fit min-w-max whitespace-nowrap shrink-0 [&>svg]:size-3 [&>svg]:pointer-events-none focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px] transition-[color,box-shadow] overflow-hidden';
 
 /**
  * A dot drawn before the word, in the tone's colour, unless the badge brings

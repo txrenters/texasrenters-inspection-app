@@ -344,6 +344,12 @@ export class TbpStopEditService {
     } else if (status === TbpStopStatus.BLOCKED && blockedCode === NOT_PLACED && (moved || unit) && date && technicianId) {
       status = TbpStopStatus.PLANNED;
       Object.assign(data, { status, blockedCode: null, blockedMessage: null });
+    } else if (status === TbpStopStatus.UNSCHEDULED && blockedCode) {
+      // Published with no day, and why still on it: a day is the answer to every
+      // such reason. A unit answers only its own, and the visit still needs a day.
+      if (date) Object.assign(data, { blockedCode: null, blockedMessage: null });
+      else if (unit && blockedCode === UNIT_REQUIRED)
+        Object.assign(data, { blockedCode: NOT_PLACED, blockedMessage: 'Its unit is set. Choose its day and technician.' });
     }
 
     if (Object.keys(data).length) await this.prisma.tbpQuarterPlanStop.update({ where: { id: stop.id }, data });

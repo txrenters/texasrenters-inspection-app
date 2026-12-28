@@ -50,8 +50,9 @@ describe('a quarter’s properties not booked yet', () => {
       inspectionId: null,
       propertywareBuildingId: { not: null },
       status: { not: TbpStopStatus.EXCLUDED },
-      // A stop with no code at all is kept: a bare "not" would leave it out.
-      OR: [{ blockedCode: null }, { blockedCode: { not: 'ZONE_EXCLUDED' } }],
+      // A stop with no code at all is kept: a bare "not" would leave it out. So
+      // is one published with no day, which keeps the build's reason.
+      OR: [{ blockedCode: null }, { blockedCode: { not: 'ZONE_EXCLUDED' } }, { status: TbpStopStatus.UNSCHEDULED }],
     });
   });
 

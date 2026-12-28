@@ -24,11 +24,12 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { EditablePick, type PickOption } from '@/components/planning/inline-edit';
+import { TemplateGroupTag } from '@/components/planning/plan-schedule';
 import { Field, FieldLabel } from '@/components/ui/field';
 import { Spinner } from '@/components/ui/spinner';
 import { Textarea } from '@/components/ui/textarea';
 import { EMPTY, formatScheduledDate } from '@/lib/format';
-import { NEEDS_UNIT_MESSAGE, needsUnit } from '@/lib/planning';
+import { NEEDS_UNIT_MESSAGE, daylessInJobber, needsUnit, whyNoDay } from '@/lib/planning';
 import { usePlanningMutations, type PlanStop, type PlanStopStatus } from '@/lib/planning-queries';
 
 export const STOP_STATUS: Record<
@@ -50,41 +51,56 @@ export function reasonText(reason: string | null) {
   return reason && reason in TBP_INSPECTION_REASON_TEXT ? TBP_INSPECTION_REASON_TEXT[reason as TbpInspectionReason] : null;
 }
 
+const SEQUENCE: Column<PlanStop> = {
+  key: 'sequence',
+  header: '#',
+  numeric: true,
+  className: 'w-0',
+  cell: (stop) => stop.sequence,
+};
+
+/** "Katy · Zone 1 · Standard": where a visit is, and on which plan. */
+const whereabouts = (stop: PlanStop) =>
+  [stop.tenant.city, stop.zone && /^\d+$/.test(stop.zone) ? `Zone ${stop.zone}` : null, stop.tenant.managementPlan]
+    .filter(Boolean)
+    .join(' · ');
+
+/**
+ * Long words wrap rather than hold their column open: on one line each, the
+ * list outgrew a 1280px window and pushed the page sideways (2026-12-28).
+ */
+const PROPERTY: Column<PlanStop> = {
+  key: 'property',
+  header: 'Property',
+  primary: true,
+  className: 'min-w-40',
+  cell: (stop) => (
+    <div className="grid gap-0.5">
+      <span>{stop.tenant.addressLine1 ?? EMPTY}</span>
+      <span className="text-muted-foreground text-xs text-pretty">{whereabouts(stop)}</span>
+    </div>
+  ),
+};
+
+/** The kind of visit is a fact, not a status: plain words (console-development). */
+function VisitKind({ stop }: { stop: PlanStop }) {
+  return (
+    <div className="flex items-center gap-1.5">
+      <span>{stop.inspectionType === 'HVAC' ? 'HVAC' : 'Occupied'}</span>
+      {stop.inspectionTypeNeedsReview ? <AlertTriangleIcon aria-label="Worth checking" className="text-warning size-3.5" /> : null}
+    </div>
+  );
+}
+
 const COLUMNS: Array<Column<PlanStop>> = [
-  {
-    key: 'sequence',
-    header: '#',
-    numeric: true,
-    className: 'w-0',
-    cell: (stop) => stop.sequence,
-  },
-  {
-    key: 'property',
-    header: 'Property',
-    primary: true,
-    cell: (stop) => (
-      <div className="min-w-0">
-        <div className="truncate">{stop.tenant.addressLine1 ?? EMPTY}</div>
-        <div className="text-muted-foreground truncate text-xs">
-          {[stop.tenant.city, stop.zone && /^\d+$/.test(stop.zone) ? `Zone ${stop.zone}` : null, stop.tenant.managementPlan]
-            .filter(Boolean)
-            .join(' · ')}
-        </div>
-      </div>
-    ),
-  },
+  SEQUENCE,
+  PROPERTY,
   {
     key: 'visit',
     header: 'Visit',
     cell: (stop) => (
       <div className="grid gap-1">
-        <div className="flex items-center gap-1.5">
-          {/* The kind of visit is a fact, not a status: plain words (console-development). */}
-          <span>{stop.inspectionType === 'HVAC' ? 'HVAC' : 'Occupied'}</span>
-          {stop.inspectionTypeNeedsReview ? (
-            <AlertTriangleIcon aria-label="Worth checking" className="text-warning size-3.5" />
-          ) : null}
-        </div>
+        <VisitKind stop={stop} />
         <span className="text-muted-foreground text-xs">
           {reasonText(stop.inspectionTypeReason) ?? EMPTY}
           {stop.tenant.hvacPlan ? ` (${stop.tenant.hvacPlan})` : ''}
@@ -110,10 +126,10 @@ const COLUMNS: Array<Column<PlanStop>> = [
     key: 'details',
     header: 'Details',
     hideBelow: 'xl',
-    className: 'max-w-md',
+    className: 'max-w-md min-w-40',
     cell: (stop) => (
       <div className="min-w-0">
-        <div className="truncate text-xs">{stop.visitDetails?.split('\n')[0] ?? EMPTY}</div>
+        <div className="line-clamp-2 text-xs">{stop.visitDetails?.split('\n')[0] ?? EMPTY}</div>
         <div className="text-muted-foreground text-xs">{stop.officeDetails ? 'From the office’s sheet' : 'Written from the tenant report'}</div>
       </div>
     ),
@@ -124,10 +140,62 @@ const COLUMNS: Array<Column<PlanStop>> = [
     cell: (stop) => (
       <div className="grid gap-1">
         <Badge variant={STOP_STATUS[stop.status].variant}>{STOP_STATUS[stop.status].label}</Badge>
-        {stop.blockedMessage ? <span className="text-muted-foreground text-xs text-pretty">{stop.blockedMessage}</span> : null}
+        {/* Published with no day: why in a few words here, and in full under Unscheduled. */}
+        {stop.status === 'UNSCHEDULED' ? (
+          <span className="text-muted-foreground text-xs text-pretty">{whyNoDay(stop)?.title}</span>
+        ) : stop.blockedMessage ? (
+          <span className="text-muted-foreground text-xs text-pretty">{stop.blockedMessage}</span>
+        ) : null}
         {needsUnit(stop) ? <span className="text-warning text-xs text-pretty">{NEEDS_UNIT_MESSAGE}</span> : null}
       </div>
     ),
+  },
+];
+
+/**
+ * The visits with no day, by what the office asks about them (2026-12-28: "I
+ * want to know what group are those unschedule and why they became
+ * unscheduled"): the group, why there is no day, and where Jobber has it. The
+ * day is empty on every one of these, and the Details and the reason for the
+ * kind of visit are in the visit's own window.
+ *
+ * Narrow enough that the row's button is in view beside the sidebar at 1024px.
+ */
+const UNSCHEDULED_COLUMNS: Array<Column<PlanStop>> = [
+  SEQUENCE,
+  PROPERTY,
+  { key: 'visit', header: 'Visit', hideBelow: 'xl', cell: (stop) => <VisitKind stop={stop} /> },
+  {
+    key: 'group',
+    header: 'Group',
+    cell: (stop) =>
+      stop.templateGroup ? (
+        <TemplateGroupTag group={stop.templateGroup} wrap />
+      ) : (
+        <span className="text-muted-foreground whitespace-nowrap">{stop.templateGroup === null ? 'In no group' : EMPTY}</span>
+      ),
+  },
+  {
+    key: 'why',
+    header: 'Why it has no day',
+    className: 'min-w-52',
+    cell: (stop) => {
+      const why = whyNoDay(stop);
+      return why ? (
+        <div className="grid gap-0.5">
+          <span>{why.title}</span>
+          <span className="text-muted-foreground text-xs text-pretty">{why.detail}</span>
+        </div>
+      ) : (
+        EMPTY
+      );
+    },
+  },
+  {
+    key: 'jobber',
+    header: 'In Jobber',
+    hideBelow: 'xl',
+    cell: (stop) => <span className="text-muted-foreground">{daylessInJobber(stop)}</span>,
   },
 ];
 
@@ -164,6 +232,7 @@ export function PlanStopsTable({
   allStops,
   editable,
   onOpen,
+  unscheduled = false,
 }: {
   stops: PlanStop[];
   /**
@@ -174,6 +243,8 @@ export function PlanStopsTable({
   editable: boolean;
   /** Opens a visit's details, as its pin on the map does. */
   onOpen?: (stopId: string) => void;
+  /** Only visits with no day: their group, why, and a button that gives each one a day. */
+  unscheduled?: boolean;
 }) {
   const { setType, exclude, editStop } = usePlanningMutations();
   const [excluding, setExcluding] = useState<PlanStop | null>(null);
@@ -227,7 +298,7 @@ export function PlanStopsTable({
    * 2026-09-18: "there's no function or control to fix it"). The same choice as
    * the unit in the visit's details, which stays there for changing it later.
    */
-  const columns = COLUMNS.map((column) =>
+  const columns = (unscheduled ? UNSCHEDULED_COLUMNS : COLUMNS).map((column) =>
     column.key !== 'status'
       ? column
       : {
@@ -261,7 +332,18 @@ export function PlanStopsTable({
       <DataTable
         actions={(stop) => (
           <div className="flex items-center justify-end gap-0.5">
-            {onOpen ? (
+            {unscheduled && onOpen && editableStop(stop) ? (
+              // The one thing to do here, said on its button. Its window has the day and the technician.
+              <Button
+                aria-label={`Give it a day: ${stop.tenant.addressLine1 ?? 'this property'}`}
+                className="relative z-10"
+                onClick={() => onOpen(stop.id)}
+                size="sm"
+                variant="outline"
+              >
+                Give it a day
+              </Button>
+            ) : onOpen ? (
               <Button
                 aria-label={`Details of the visit at ${stop.tenant.addressLine1 ?? 'this property'}`}
                 className="relative z-10"
@@ -286,7 +368,7 @@ export function PlanStopsTable({
                   window, and the office looked for that here first (2026-09-20: "how can we resolve
                   this if we can't assign this?").
                 */}
-                {onOpen ? (
+                {onOpen && !unscheduled ? (
                   <DropdownMenuItem onSelect={() => onOpen(stop.id)}>
                     {stop.scheduledOn && stop.assignedTechnician ? 'Change its day or technician…' : 'Give it a day and a technician…'}
                   </DropdownMenuItem>
@@ -309,9 +391,10 @@ export function PlanStopsTable({
           </div>
         )}
         columns={columns}
-        label="Visits in this quarter's plan"
+        label={unscheduled ? 'Visits with no day' : "Visits in this quarter's plan"}
         rowKey={(stop) => stop.id}
         rows={stops}
+        scrollSideways={unscheduled ? 'below-xl' : false}
       />
 
       <Dialog onOpenChange={(open) => !open && setExcluding(null)} open={Boolean(excluding)}>

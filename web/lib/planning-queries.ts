@@ -104,8 +104,15 @@ export interface PlanStop {
   assignedTechnician: { id: string; displayName: string } | null;
   unitResolution: string;
   status: PlanStopStatus;
+  /** Why the build gave it no day, or publishing failed; kept on a visit published with no day. */
   blockedCode: string | null;
   blockedMessage: string | null;
+  /**
+   * For a visit with no day: its property's group in the plan's template, null
+   * when it is in none. One on a day is in the day's group. Absent from a
+   * server older than this.
+   */
+  templateGroup?: { id: string; position: number; name: string; color: string } | null;
   inspectionType: PlanInspectionType;
   inspectionTypeReason: string | null;
   inspectionTypeNeedsReview: boolean;

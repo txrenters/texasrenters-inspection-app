@@ -332,7 +332,7 @@ export default function PlanningPage() {
   const plannedMap = planned
     .filter((stop) => !attentionIds.has(stop.id))
     .map((stop) => ({ ...onMap(stop), attention: null }));
-  const withoutLocation = needingMap.filter((stop) => stop.latitude === null || stop.longitude === null).length;
+  const unscheduledMap = unscheduled.map((stop) => ({ ...onMap(stop), attention: attentionOf(stop) ?? ('NO_DAY' as const) }));
   const openStop = openStopId ? ((stops.data ?? []).find((stop) => stop.id === openStopId) ?? null) : null;
   const openStopDay = openStopId
     ? ((days.data ?? []).find((day) => day.stops.some((stop) => stop.id === openStopId)) ?? null)
@@ -844,6 +844,12 @@ export default function PlanningPage() {
           ? (stops.data ?? []).filter((stop) => attentionIds.has(stop.id))
           : (stops.data ?? []);
 
+  // The listed visits the map can show. With none it is left out: it opened on
+  // every other property and neither of the two listed (the office, 2026-12-28).
+  const listedMap = show === 'attention' ? needingMap : show === 'unscheduled' ? unscheduledMap : [];
+  const withoutLocation = listedMap.filter((stop) => stop.latitude === null || stop.longitude === null).length;
+  const mapped = listedMap.length > withoutLocation;
+
   return (
     <>
       {header}
@@ -995,23 +1001,17 @@ export default function PlanningPage() {
 
                   {(show === 'unscheduled' || show === 'attention') && listed.length ? (
                     <>
-                      <div className="h-80 lg:h-[30rem]">
-                        <PlanAttentionMap
-                          onSelectStop={setOpenStopId}
-                          planned={plannedMap}
-                          stops={
-                            show === 'attention'
-                              ? needingMap
-                              : unscheduled.map((stop) => ({ ...onMap(stop), attention: attentionOf(stop) ?? ('NO_DAY' as const) }))
-                          }
-                        />
-                      </div>
+                      {mapped ? (
+                        <div className="h-80 lg:h-[30rem]">
+                          <PlanAttentionMap onSelectStop={setOpenStopId} planned={plannedMap} stops={listedMap} />
+                        </div>
+                      ) : null}
                       <p className="text-muted-foreground text-xs">
                         {show === 'unscheduled'
                           ? 'Visits with no day. Give one a day and a technician here; a published one is also in Jobber’s Unscheduled list.'
-                          : 'Visits waiting for something, with the planned ones behind them in grey. Click one to fix it.'}
-                        {show === 'attention' && withoutLocation
-                          ? ` ${withoutLocation.toLocaleString()} ${withoutLocation === 1 ? 'is' : 'are'} not on the map: Propertyware has no location for the property.`
+                          : `Visits waiting for something${mapped ? ', with the planned ones behind them in grey' : ''}. Click one to fix it.`}
+                        {mapped && withoutLocation
+                          ? ` ${withoutLocation.toLocaleString()} ${withoutLocation === 1 ? 'is' : 'are'} not on the map: the address was not found.`
                           : ''}
                       </p>
                     </>
@@ -1023,6 +1023,7 @@ export default function PlanningPage() {
                       editable={canPlace}
                       onOpen={setOpenStopId}
                       stops={listed}
+                      unscheduled={show === 'unscheduled'}
                     />
                   ) : (
                     <EmptyState
