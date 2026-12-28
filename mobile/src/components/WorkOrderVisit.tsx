@@ -228,6 +228,8 @@ export function WorkOrderVisit({
   const number = item.workOrder?.number ?? workOrderNumber(item.propertyNotes);
   const contacts = useMemo(() => workOrderContacts(item.onFile, item.propertyNotes), [item.onFile, item.propertyNotes]);
   const firstPhone = contacts.flatMap((contact) => contact.phones)[0];
+  /** The tenant to ring: the first one named with a number. */
+  const toCall = contacts.find((contact) => contact.phones.length > 0);
   const access = item.onFile?.access ?? [];
   const details = workOrderDetails(item.workOrder, item.propertyNotes);
   const instructions = item.visitDetails?.trim() ?? '';
@@ -397,6 +399,23 @@ export function WorkOrderVisit({
               <Text className={`text-xs font-semibold ${INSPECTION_STATUS_TONE_CLASS[status.tone].text}`}>{status.label}</Text>
             </View>
           </View>
+
+          {/* The tenant, under the address: a press opens the phone's dialer with the number in it (the office, 2026-12-28). */}
+          {toCall?.phones[0] ? (
+            <Pressable
+              accessibilityHint="Opens the dialer"
+              accessibilityLabel={`Call ${toCall.name} at ${toCall.phones[0].display}`}
+              accessibilityRole="button"
+              className="min-h-11 flex-row items-center gap-3 active:opacity-70"
+              onPress={() => void Linking.openURL(`tel:${toCall.phones[0]?.dial ?? ''}`)}
+            >
+              <PhoneIcon size={18} className="text-muted-foreground" />
+              <View className="min-w-0 flex-1">
+                <Text className="text-sm text-foreground">{toCall.name}</Text>
+                <Text className="text-sm font-semibold text-primary">{toCall.phones[0].display}</Text>
+              </View>
+            </Pressable>
+          ) : null}
 
           {/* There already, once started: the way there gives place to the work. */}
           <View className={running ? 'hidden' : 'flex-row gap-2'}>
