@@ -1,0 +1,102 @@
+import { tmpdir } from 'node:os';
+
+import {
+  Body,
+  Controller,
+  Get,
+  Header,
+  HttpCode,
+  Inject,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Put,
+  Req,
+  StreamableFile,
+  UploadedFile,
+  UseGuards,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { UserRole, VISIT_PHOTO_MAX_BYTES } from '@texasrenters/shared';
+import { diskStorage } from 'multer';
+
+import { ApiAuthGuard, Roles, RolesGuard, type AuthenticatedRequest } from '../common/auth';
+import { VisitNotesService, type UploadedVisitPhoto } from './visit-notes.service';
+
+/**
+ * A work order's visit while it runs, on the phone (2026-12-28): its notes,
+ * their photographs, and the checklists the office put on it. For signed-in
+ * technicians only. There is no technician in these paths or bodies: the
+ * server reads who is asking from the session, and a visit that is not theirs
+ * is not there.
+ */
+@ApiTags('Technician mobile application')
+@ApiBearerAuth()
+@UseGuards(ApiAuthGuard, RolesGuard)
+@Roles(UserRole.INSPECTION_TECHNICIAN)
+@Controller('technician/inspections/:inspectionId')
+export class TechnicianVisitNotesController {
+  constructor(@Inject(VisitNotesService) private readonly notes: VisitNotesService) {}
+
+  @Get('visit-notes')
+  mine(@Req() request: AuthenticatedRequest, @Param('inspectionId', ParseUUIDPipe) inspectionId: string) {
+    return this.notes.mine(request.user, inspectionId);
+  }
+
+  /** The id is the phone's own, so the same note sent twice is one note. */
+  @Put('visit-notes/:noteId')
+  addNote(
+    @Req() request: AuthenticatedRequest,
+    @Param('inspectionId', ParseUUIDPipe) inspectionId: string,
+    @Param('noteId', ParseUUIDPipe) noteId: string,
+    @Body() body: unknown,
+  ) {
+    return this.notes.addNote(request.user, inspectionId, noteId, body);
+  }
+
+  @Post('visit-notes/:noteId/photos')
+  @HttpCode(200)
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: diskStorage({ destination: tmpdir() }),
+      limits: { fileSize: VISIT_PHOTO_MAX_BYTES, files: 1 },
+    }),
+  )
+  addPhoto(
+    @Req() request: AuthenticatedRequest,
+    @Param('inspectionId', ParseUUIDPipe) inspectionId: string,
+    @Param('noteId', ParseUUIDPipe) noteId: string,
+    @Body() body: Record<string, unknown>,
+    @UploadedFile() file?: UploadedVisitPhoto,
+  ) {
+    return this.notes.addPhoto(request.user, inspectionId, noteId, body, file);
+  }
+
+  @Get('visit-photos/:photoId/content')
+  @Header('Cache-Control', 'private, no-store')
+  async photoContent(
+    @Req() request: AuthenticatedRequest,
+    @Param('inspectionId', ParseUUIDPipe) inspectionId: string,
+    @Param('photoId', ParseUUIDPipe) photoId: string,
+  ) {
+    const file = await this.notes.photoMine(request.user, inspectionId, photoId);
+    return new StreamableFile(file.bytes, { type: file.mimeType, disposition: `inline; filename="${file.fileName}"` });
+  }
+
+  @Get('visit-checklists')
+  checklists(@Req() request: AuthenticatedRequest, @Param('inspectionId', ParseUUIDPipe) inspectionId: string) {
+    return this.notes.checklists(request.user, inspectionId);
+  }
+
+  @Put('visit-checklists/:checklistId')
+  saveChecklist(
+    @Req() request: AuthenticatedRequest,
+    @Param('inspectionId', ParseUUIDPipe) inspectionId: string,
+    @Param('checklistId', ParseUUIDPipe) checklistId: string,
+    @Body() body: unknown,
+  ) {
+    return this.notes.saveChecklist(request.user, inspectionId, checklistId, body);
+  }
+}

@@ -497,6 +497,8 @@ model Organization {
   checklists Checklist[]
   visitRouteOrders VisitRouteOrder[]
   visitChecklistAnswers VisitChecklistAnswers[]
+  visitNotes VisitNote[]
+  visitNotePhotos VisitNotePhoto[]
   jobberOutboundTasks  JobberOutboundTask[]
   workOrderImports     WorkOrderImport[]
   workOrderTriages     WorkOrderTriage[]
@@ -1470,6 +1472,8 @@ model Inspection {
   visitClockEvents           VisitClockEvent[]
   visitExtras                VisitExtras?
   visitChecklistAnswers      VisitChecklistAnswers[]
+  visitNotes                 VisitNote[]
+  visitNotePhotos            VisitNotePhoto[]
   /// The Jobber visit this inspection was created from, and the job it belongs
   /// to. Null for anything booked here.
   jobberVisitId              String?
@@ -7752,5 +7756,47 @@ model VisitChecklistAnswers {
   checklist      Checklist    @relation(fields: [checklistId], references: [id], onDelete: Cascade)
 
   @@id([inspectionId, checklistId])
+  @@index([organizationId])
+}
+
+/// What a technician wrote on a work order's visit while it ran (2026-12-28): one row an entry, as
+/// Jobber keeps a visit's notes. The id is made by the phone, so an entry sent twice is kept once.
+/// `text` is empty for an entry that is photographs alone. Never sent to Jobber. See `visit-notes.service.ts`.
+model VisitNote {
+  id             String           @id @db.Uuid
+  organizationId String           @db.Uuid
+  inspectionId   String           @db.Uuid
+  technicianId   String           @db.Uuid
+  text           String           @default("")
+  createdAt      DateTime         @default(now())
+  organization   Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  inspection     Inspection       @relation(fields: [inspectionId], references: [id], onDelete: Cascade)
+  photos         VisitNotePhoto[]
+
+  @@index([inspectionId, createdAt])
+  @@index([organizationId])
+}
+
+/// A photograph on one of those entries. The bytes are in the inspection media's private storage under
+/// `storageKey`. `stage` is BEFORE, DURING or AFTER, held to those by a CHECK in the migration.
+model VisitNotePhoto {
+  id             String       @id @default(uuid()) @db.Uuid
+  organizationId String       @db.Uuid
+  inspectionId   String       @db.Uuid
+  noteId         String       @db.Uuid
+  stage          String
+  storageKey     String       @unique
+  mimeType       String
+  sizeBytes      Int
+  /// The phone's own key for the photograph: a retried upload returns the one kept.
+  idempotencyKey String
+  takenById      String       @db.Uuid
+  createdAt      DateTime     @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  inspection     Inspection   @relation(fields: [inspectionId], references: [id], onDelete: Cascade)
+  note           VisitNote    @relation(fields: [noteId], references: [id], onDelete: Cascade)
+
+  @@unique([inspectionId, idempotencyKey])
+  @@index([noteId])
   @@index([organizationId])
 }
