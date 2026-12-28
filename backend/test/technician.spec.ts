@@ -2,7 +2,7 @@
 // metadata, which does not exist until this polyfill has run.
 import 'reflect-metadata';
 
-import { InspectionStatus } from '@prisma/client';
+import { InspectionStatus, Prisma } from '@prisma/client';
 import { UserRole } from '@texasrenters/shared';
 
 import { plainToInstance } from 'class-transformer';
@@ -124,16 +124,48 @@ describe('technician mobile data boundary', () => {
 
     await service.dashboard(technician);
     const [queueRequest] = prisma.inspection.findMany.mock.calls[0];
-    expect(queueRequest.select.propertywareBuilding.select).toMatchObject({ latitude: true, longitude: true });
+    expect(queueRequest.select.propertywareBuilding.select).toMatchObject({
+      latitude: true,
+      longitude: true,
+      geofence: { select: { latitude: true, longitude: true } },
+    });
 
     const building = { id: 'b', name: 'Demo', addressLine1: '123 Demo Street', city: 'Houston', state: 'TX', postalCode: '77002' };
     const summary = (place: object) =>
       (service as never as { mapPropertySummary(property: object): { latitude: unknown; longitude: unknown } })
         .mapPropertySummary({ ...building, ...place });
     // Prisma hands a Decimal over; the phone reads numbers.
-    expect(summary({ latitude: { toString: () => '29.760400' }, longitude: { toString: () => '-95.369800' } }))
+    const decimal = (value: string) => new Prisma.Decimal(value);
+    const lookedUp = { latitude: decimal('29.760400'), longitude: decimal('-95.369800') };
+    expect(summary({ ...lookedUp, geofence: null })).toMatchObject({ latitude: 29.7604, longitude: -95.3698 });
+    expect(summary({ latitude: null, longitude: null, geofence: null })).toMatchObject({ latitude: null, longitude: null });
+    // A circle with only its radii changed says nothing about where the property is.
+    expect(summary({ ...lookedUp, geofence: { latitude: null, longitude: null } }))
       .toMatchObject({ latitude: 29.7604, longitude: -95.3698 });
-    expect(summary({ latitude: null, longitude: null })).toMatchObject({ latitude: null, longitude: null });
+
+    // The office's position (2026-12-28): the only one a new address no lookup knows has, and the one that
+    // wins where there are both. Sent in the two fields the phone already reads, and no other.
+    const byHand = { latitude: decimal('29.812300'), longitude: decimal('-95.401200') };
+    expect(summary({ latitude: null, longitude: null, geofence: byHand })).toMatchObject({ latitude: 29.8123, longitude: -95.4012 });
+    expect(summary({ ...lookedUp, geofence: byHand })).toEqual({
+      id: 'b',
+      address: '123 Demo Street',
+      cityStateZip: 'Houston, TX, 77002',
+      imageTone: 'navy',
+      latitude: 29.8123,
+      longitude: -95.4012,
+    });
+  });
+
+  it('opens one job with the same position the list gave it', async () => {
+    const prisma = { inspection: { findFirst: jest.fn().mockResolvedValue(null) } };
+    const service = new TechnicianService(prisma as never, {} as never, {} as never, mediaProcessingDouble());
+    await expect(service.inspectionContext(technician, 'inspection-1')).rejects.toMatchObject({ status: 404 });
+    expect(prisma.inspection.findFirst.mock.calls[0][0].select.propertywareBuilding.select).toMatchObject({
+      latitude: true,
+      longitude: true,
+      geofence: { select: { latitude: true, longitude: true } },
+    });
   });
 
   // The office, 2026-12-21: "we deffirentiate instructions with details".

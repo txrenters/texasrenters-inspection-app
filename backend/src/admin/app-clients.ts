@@ -21,6 +21,7 @@ import type { z } from 'zod';
 import { ApplicationError } from '../common/errors';
 import type { PrismaService } from '../common/prisma.service';
 import type { GeocodeAnswer } from './property-geocoding.service';
+import { BUILDING_POSITION_SELECT, propertyPosition } from './property-position';
 
 /**
  * Clients made in this app, and the addresses work is done at for them (the
@@ -74,7 +75,7 @@ const PROPERTY_SELECT = {
   appClientId: true,
   isActive: true,
   lastSyncedAt: true,
-  latitude: true,
+  ...BUILDING_POSITION_SELECT,
   appClient: { select: { id: true, name: true } },
 } satisfies Prisma.PropertywareBuildingSelect;
 type PropertyRow = Prisma.PropertywareBuildingGetPayload<{ select: typeof PROPERTY_SELECT }>;
@@ -97,7 +98,7 @@ function created(row: PropertyRow, client: { id: string; name: string } | null):
       lastSyncedAt: row.lastSyncedAt.toISOString(),
       portfolio: null,
     },
-    onMap: row.latitude !== null,
+    onMap: propertyPosition(row) !== null,
   };
 }
 
