@@ -18,6 +18,7 @@ import { JobberClient } from './jobber.client';
 import { JobberDayActionsService } from './jobber-day-actions.service';
 import { JobberVisitChangeService } from './jobber-visit-change.service';
 import { JobberVisitDetailsService } from './jobber-visit-details.service';
+import { JobberAddressSearchService } from './jobber-address-search.service';
 import { JobberDayService } from './jobber-day.service';
 import { JobberUnscheduledService } from './jobber-unscheduled.service';
 import { JobberClientService } from './jobber-client.service';
@@ -64,6 +65,8 @@ import { ScheduleJobberRequestService } from './schedule-jobber-request.service'
     JobberClientService,
     JobberVisitDetailsService,
     JobberVisitChangeService,
+    // "Search client or address" for an address made in Jobber since the copy's daily walk (2026-12-28).
+    JobberAddressSearchService,
     ScheduleItemService,
     // Where a task's photographs are kept (2026-12-08): the inspection media's own private storage, which has no dependencies.
     InspectionMediaStorageService,
@@ -88,6 +91,6 @@ import { ScheduleJobberRequestService } from './schedule-jobber-request.service'
     ApiAuthGuard,
     PermissionsGuard,
   ],
-  exports: [JobberClient, JobberTokenService, JobberMappingService, JobberSyncWorker, JobberOutboundWorker, JobberDayService],
+  exports: [JobberClient, JobberTokenService, JobberMappingService, JobberSyncWorker, JobberOutboundWorker, JobberDayService, JobberAddressSearchService],
 })
 export class JobberModule {}

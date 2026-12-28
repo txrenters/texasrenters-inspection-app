@@ -41,6 +41,7 @@ import { InspectionImportService } from './inspection-import/inspection-import.s
 import type { UploadedReport } from './inspection-import/inspection-import.service';
 import { AccessService } from './access.service';
 import { AccountProfileService } from './account-profile.service';
+import { JobberAddressSearchService } from '../integrations/jobber/jobber-address-search.service';
 import { JobberDayService } from '../integrations/jobber/jobber-day.service';
 import { withJobberWork } from '../integrations/jobber/jobber-map-work';
 import { RouteService } from '../routing/route.service';
@@ -206,6 +207,9 @@ export class AdminController {
     @Optional()
     @Inject(RecordingSummaryService)
     private readonly recordingSummary?: RecordingSummaryService,
+    @Optional()
+    @Inject(JobberAddressSearchService)
+    private readonly jobberAddressSearch?: JobberAddressSearchService,
   ) {}
 
   private summaries() {
@@ -298,11 +302,16 @@ export class AdminController {
   createFromJobberAddress(@Req() request: AuthenticatedRequest, @Body() body: Record<string, unknown>) {
     return this.service.createClientAddress(request.user, { jobber: true }, body, (address) => this.propertyGeocoding.geocodeAddress(address));
   }
-  /** Addresses saved in Jobber that are not a place here yet. This database only. */
+  /**
+   * Addresses saved in Jobber that are not a place here yet. This database's
+   * copy; and Jobber's own search, bounded, when the copy has none for what
+   * reads as an address -- one made in Jobber since the copy's daily walk.
+   */
   @Get('jobber-addresses')
   @RequirePermissions('properties:read')
   jobberAddresses(@Req() request: AuthenticatedRequest, @Query('search') search?: string) {
-    return this.service.jobberAddresses(request.user, typeof search === 'string' ? search : undefined);
+    const typed = typeof search === 'string' ? search : undefined;
+    return this.jobberAddressSearch ? this.jobberAddressSearch.search(request.user, typed) : this.service.jobberAddresses(request.user, typed);
   }
   /**
    * "Find": an address typed on one line, read into street, city, state and
