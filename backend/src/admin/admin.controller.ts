@@ -1497,7 +1497,8 @@ export class AdminController {
    * is on the tenancy agreement long before it reaches this console.
    */
   /**
-   * Set a property's own arrival and departure distances.
+   * Set a property's own arrival and departure distances, and where it is when
+   * the office says so itself.
    *
    * `properties:manage` rather than an inspections grant: this is a fact about
    * the property, set once and read by every visit to it afterwards. It does
@@ -1526,7 +1527,7 @@ export class AdminController {
     return this.propertyGeocoding.locateFromStop(request.user, propertyId, body.segmentId);
   }
 
-  /** Back to the defaults, and back onto the geocoded pin. */
+  /** Back to the default distances. A position the office gave stays. */
   @Delete('properties/:propertyId/geofence')
   @ApiTags(CONSOLE_MAP_TAG)
   @RequirePermissions('properties:manage')

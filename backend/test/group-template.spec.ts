@@ -198,6 +198,22 @@ describe('the Group maker’s properties', () => {
     ]);
   });
 
+  /** Two new homes were in no group for want of a position (2026-12-28); the office gives one on their page. */
+  it('takes in a property whose only position is the office’s own', async () => {
+    const { service } = build({
+      tenancies: [
+        tenancy({ id: 'b-new', addressLine1: '100 Example Way', latitude: null, longitude: null, geofence: { latitude: 29.875, longitude: -95.183 } }),
+      ],
+    });
+
+    const { properties, withoutPosition } = await service.properties(ORG);
+
+    expect(properties).toEqual([
+      expect.objectContaining({ buildingId: 'b-new', latitude: 29.875, longitude: -95.183, approximate: false }),
+    ]);
+    expect(withoutPosition).toBe(0);
+  });
+
   it('matches a file’s rows to them by address, and leaves a row two buildings answer to', async () => {
     const { service } = build({
       tenancies: [

@@ -996,11 +996,11 @@ export class SetPropertyGeofenceDto {
   @IsInt() exitRadiusMeters!: number;
 
   /**
-   * An optional centre, for time only.
+   * Where the property is, when the office says so itself: both or neither.
    *
-   * Both or neither. The property's own coordinates are left exactly as the
-   * geocoder set them, because the map, the routing and the drive-time
-   * estimates all read those.
+   * Every map, the Group maker, the planner and the time on site read it ahead
+   * of the geocoder's (`propertyPosition`). Not sent leaves it as it is; null
+   * goes back to where the address was found.
    */
   @IsOptional() @IsNumber() @Min(-90) @Max(90) latitude?: number | null;
   @IsOptional() @IsNumber() @Min(-180) @Max(180) longitude?: number | null;

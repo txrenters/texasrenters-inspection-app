@@ -30,6 +30,8 @@ interface StopRow {
   inspectionId?: string | null;
   /** The property: what a group template names. */
   buildingId?: string | null;
+  /** Where the office says it is, when its address was never found. */
+  placedByOffice?: Point;
 }
 
 /** A group template as the database holds one: each group's buildings in order. */
@@ -202,8 +204,11 @@ const build = (
           onSiteMinutes: row.onSiteMinutes ?? null,
           onSiteMinutesOverriddenAt: row.onSiteMinutesOverriddenAt ?? null,
           propertywareBuildingId: row.buildingId ?? null,
-          propertywareBuilding:
-            row.latitude === null ? null : { latitude: row.latitude, longitude: row.longitude },
+          propertywareBuilding: row.placedByOffice
+            ? { latitude: null, longitude: null, geofence: row.placedByOffice }
+            : row.latitude === null
+              ? null
+              : { latitude: row.latitude, longitude: row.longitude },
         })),
       ),
       updateMany: stopUpdateMany,
@@ -467,6 +472,27 @@ describe('routing a draft quarter', () => {
         data: expect.objectContaining({ status: TbpStopStatus.BLOCKED, blockedCode: 'NO_COORDINATES' }),
       }),
     );
+  });
+
+  /** The other half (2026-12-28): given a position on its page, the next build has a day for it. */
+  it('routes a stop whose only position is the one the office gave', async () => {
+    const placed: StopRow = {
+      id: 's2',
+      sequence: 2,
+      latitude: null,
+      longitude: null,
+      placedByOffice: { latitude: 29.77, longitude: -95.37 },
+    };
+    const { service, stopUpdate } = build([stop('s1', 1), placed, stop('s3', 3, 2)]);
+
+    const summary = await service.route('org-1', 'plan-1');
+
+    expect(summary.placed).toBe(3);
+    expect(summary.unplaced).toEqual([]);
+    expect(updateFor(stopUpdate, 's2')).toMatchObject({
+      assignedTechnicianId: expect.any(String),
+      scheduledOn: expect.any(Date),
+    });
   });
 
 /**

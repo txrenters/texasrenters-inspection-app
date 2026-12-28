@@ -859,8 +859,8 @@ export function GroupMakerView() {
       {properties.data?.withoutPosition ? (
         <p className="text-muted-foreground text-xs">
           {properties.data.withoutPosition.toLocaleString()} enrolled{' '}
-          {properties.data.withoutPosition === 1 ? 'property has' : 'properties have'} no position yet and cannot be
-          grouped until geocoded; a quarter still visits them.
+          {properties.data.withoutPosition === 1 ? 'property has' : 'properties have'} no position yet, so
+          no group can hold them and a build gives them no day. Set one under Map position on the property&rsquo;s page.
         </p>
       ) : null}
 

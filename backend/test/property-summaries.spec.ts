@@ -1,4 +1,4 @@
-import { UserRole } from '@texasrenters/shared';
+import { type AdminProperty, SEGMENT_DEFAULTS, UserRole } from '@texasrenters/shared';
 
 import type { AuthenticatedUser } from '../src/common/auth';
 import { PresenceService } from '../src/realtime/presence.service';
@@ -352,5 +352,61 @@ describe('property detail per-unit lease status', () => {
     expect(u1.leaseEndDate).toEqual(new Date('2026-08-31'));
     expect(u2.leaseStatus).toBeNull();
     expect(u2.leaseEndDate).toBeNull();
+  });
+});
+
+/** What the Map position card on the page says, and what it offers. */
+describe('where a property is, on its page', () => {
+  const degrees = (value: number) => ({ toNumber: () => value });
+  const STANDARD = {
+    enterRadiusMeters: SEGMENT_DEFAULTS.enterRadiusMeters,
+    exitRadiusMeters: SEGMENT_DEFAULTS.exitRadiusMeters,
+  };
+  const BY_OFFICE = { latitude: degrees(29.875), longitude: degrees(-95.183) };
+
+  async function read(overrides: Record<string, unknown>) {
+    const row = building({ units: [], leases: [], latitude: null, longitude: null, geocodePrecision: null, geofence: null, ...overrides });
+    const prisma = { propertywareBuilding: { findFirst: jest.fn().mockResolvedValue(row) } };
+    const detail = await new AdminService(prisma as never, new PresenceService()).property(user, 'b1');
+    return detail as unknown as AdminProperty;
+  }
+
+  it('is nowhere when its address was never found', async () => {
+    expect((await read({})).location).toEqual({ at: null, fromAddress: null, approximate: false });
+  });
+
+  it('is where its address was found, and says when that is only a ZIP code', async () => {
+    const found = { latitude: degrees(29.8), longitude: degrees(-95.2) };
+
+    expect((await read({ ...found, geocodePrecision: 'ROOFTOP' })).location).toEqual({
+      at: { latitude: 29.8, longitude: -95.2 },
+      fromAddress: { latitude: 29.8, longitude: -95.2 },
+      approximate: false,
+    });
+    expect((await read({ ...found, geocodePrecision: 'CENTROID' })).location?.approximate).toBe(true);
+  });
+
+  it('is where the office put it, with what its address gave kept to go back to', async () => {
+    const detail = await read({
+      latitude: degrees(29.8),
+      longitude: degrees(-95.2),
+      geocodePrecision: 'CENTROID',
+      geofence: { ...STANDARD, ...BY_OFFICE },
+    });
+
+    expect(detail.location).toEqual({
+      at: { latitude: 29.875, longitude: -95.183 },
+      fromAddress: { latitude: 29.8, longitude: -95.2 },
+      approximate: false,
+    });
+    // Giving a position decided nothing about the distances.
+    expect(detail.geofence).toEqual({ ...STANDARD, centreMoved: true, set: false });
+  });
+
+  it('still says when the distances are the property’s own', async () => {
+    expect((await read({ geofence: { enterRadiusMeters: 90, exitRadiusMeters: 120, ...BY_OFFICE } })).geofence?.set).toBe(true);
+    // Somebody chose the standard ones: a row there for no other reason.
+    expect((await read({ geofence: { ...STANDARD, latitude: null, longitude: null } })).geofence?.set).toBe(true);
+    expect((await read({})).geofence?.set).toBe(false);
   });
 });
