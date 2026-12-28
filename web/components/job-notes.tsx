@@ -3,6 +3,7 @@
 import {
   MAX_OFFICE_NOTE,
   OFFICE_NOTE_PERMISSIONS,
+  inspectionIsWorkOrder,
   reportComments,
   technicianNotes,
   type AdminInspection,
@@ -28,6 +29,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import { JobberRead, jobberLink } from '@/components/jobs/inspection-job-time';
 import { JobberNotes } from '@/components/jobs/jobber-notes';
+import { VisitWorkNotes } from '@/components/jobs/visit-work-notes';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { useAuth, usePermissions } from '@/lib/auth';
@@ -348,6 +350,8 @@ export function JobNotes({
             <p className="text-muted-foreground text-sm">No notes from the technician.</p>
           )}
         </NoteGroup>
+        {/* What was added on the phone while a work order's visit ran (2026-12-28). An inspection has none: its evidence is its rooms. */}
+        {inspectionIsWorkOrder(inspection.inspectionType) ? <VisitWorkNotes inspectionId={inspection.id} /> : null}
         {inspection.jobberJobId ? <JobberJobNotes jobberJobId={inspection.jobberJobId} /> : null}
         {onTheReport.length ? (
           <NoteGroup title="Printed on the report">

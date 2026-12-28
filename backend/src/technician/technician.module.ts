@@ -13,6 +13,9 @@ import { TimeTrackingModule } from '../time-tracking/time-tracking.module';
 import { InspectionMediaStorageService } from './inspection-media-storage.service';
 import { TechnicianTasksController } from './technician-tasks.controller';
 import { TechnicianTasksService } from './technician-tasks.service';
+import { TechnicianVisitNotesController } from './technician-visit-notes.controller';
+import { VisitNotesService } from './visit-notes.service';
+import { ChecklistAnswersService } from '../admin/checklist-answers.service';
 import { ChecklistPrefillService } from './checklist-prefill.service';
 import { RecordingSummaryService } from './recording-summary.service';
 import { MediaProcessingService } from './media-processing.service';
@@ -37,11 +40,15 @@ import { TrackingStatusStore } from './tracking-status.store';
   // TimeTracking so a submitted job's hours are read from the trail without
   // anybody asking. It imports only the database, so there is no cycle.
   imports: [RealtimeModule, RoutingModule, TimeTrackingModule],
-  controllers: [TechnicianController, TechnicianStockController, TechnicianCountsController, TechnicianTasksController],
+  controllers: [TechnicianController, TechnicianStockController, TechnicianCountsController, TechnicianTasksController, TechnicianVisitNotesController],
   providers: [
     TechnicianService,
     // The Schedule's tasks on the phone of whoever they are for (2026-12-08).
     TechnicianTasksService,
+    // A work order's notes, photographs and checklists while its visit runs (2026-12-28). The checklist
+    // answers need only Prisma: provided here, as the admin module imports this one.
+    VisitNotesService,
+    ChecklistAnswersService,
     TechnicianLocationService,
     TrackingStatusStore,
     TechnicianHomeService,
@@ -100,6 +107,8 @@ import { TrackingStatusStore } from './tracking-status.store';
     InspectionMediaStorageService,
     ChecklistPrefillService,
     RecordingSummaryService,
+    // For the console's read of a visit's notes and photographs.
+    VisitNotesService,
   ],
 })
 export class TechnicianModule {}
