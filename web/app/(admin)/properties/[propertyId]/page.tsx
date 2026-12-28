@@ -20,6 +20,7 @@ import { PropertyDetailsPanel } from '@/components/property-details-panel';
 import { PropertyGeofenceCard } from '@/components/property-geofence-card';
 import { BillingCard } from '@/components/invoices/billing-card';
 import { InvoicesCard } from '@/components/invoices/invoice-parts';
+import { PropertyLocationCard } from '@/components/property-location-card';
 import { PropertyServiceCard } from '@/components/property-service-card';
 import { useNewJob } from '@/components/jobs/new-job-context';
 import { PropertyCreateMenu, PropertyRecordAside, PropertyWork } from '@/components/record/property-record';
@@ -399,6 +400,12 @@ export default function PropertyDetailPage() {
           <div className="mb-4">
             <PropertyServiceCard propertyId={item.id} propertyName={item.name} />
           </div>
+          {/* Only where the server sent both, so an older API does not render an empty card. */}
+          {item.location && item.geofence ? (
+            <div className="mb-4">
+              <PropertyLocationCard geofence={item.geofence} location={item.location} property={item} />
+            </div>
+          ) : null}
           {jobber ? (
             <div className="mb-4">
               <PropertyWork propertyId={item.id} propertyName={item.name} />

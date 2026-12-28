@@ -145,6 +145,7 @@ import {
 import { inspectionOnFile } from './inspection-on-file';
 import { inspectionEvidenceTimes, inspectionSpan } from './inspection-timing';
 import { detailsView, ownerView, privateDetails } from './property-details-view';
+import { propertyPosition } from './property-position';
 import { SERVICE_STATUS_VIEW_SELECT, serviceStatusView } from './property-service-status';
 import { tenancyOnFile } from './tenancy-on-file';
 import { jobberUserIdForEmail, linkedJobberProperty } from '../integrations/jobber/jobber.booking';
@@ -1554,6 +1555,10 @@ export class AdminService {
         geofence: {
           select: { enterRadiusMeters: true, exitRadiusMeters: true, latitude: true, longitude: true },
         },
+        // Where the address lookup put it, under the office's own position above.
+        latitude: true,
+        longitude: true,
+        geocodePrecision: true,
         // The office's switches: management ended, benefit package opted out
         // (2026-10-08). Their page has its own request; this is for the badges.
         serviceStatus: { select: SERVICE_STATUS_VIEW_SELECT },
@@ -1604,6 +1609,9 @@ export class AdminService {
       manualAreaUnit,
       updatedAt,
       geofence,
+      latitude,
+      longitude,
+      geocodePrecision,
       details,
       ownerDetails,
       serviceStatus,
@@ -1612,6 +1620,7 @@ export class AdminService {
     // The relevant lease for a unit is its active lease; a unit with none reads
     // "No relevant lease" (null) rather than an invented status.
     const relevantLease = new Map(property.leases.map((lease) => [lease.unitId, lease]));
+    const placedByOffice = Boolean(geofence?.latitude && geofence?.longitude);
     return {
       ...rest,
       category,
@@ -1625,12 +1634,24 @@ export class AdminService {
        * answer rather than an absence -- and a page that had to know about the
        * defaults to render "40 m" would be a second place for them to live.
        * `set` is what separates "nobody has decided" from "somebody chose 40".
+       * A row there only for the position the office gave holds the defaults, and
+       * has decided nothing about the distances.
        */
       geofence: {
         enterRadiusMeters: geofence?.enterRadiusMeters ?? SEGMENT_DEFAULTS.enterRadiusMeters,
         exitRadiusMeters: geofence?.exitRadiusMeters ?? SEGMENT_DEFAULTS.exitRadiusMeters,
-        centreMoved: Boolean(geofence?.latitude && geofence?.longitude),
-        set: Boolean(geofence),
+        centreMoved: placedByOffice,
+        set: Boolean(
+          geofence &&
+            (!placedByOffice ||
+              geofence.enterRadiusMeters !== SEGMENT_DEFAULTS.enterRadiusMeters ||
+              geofence.exitRadiusMeters !== SEGMENT_DEFAULTS.exitRadiusMeters),
+        ),
+      },
+      location: {
+        at: propertyPosition({ latitude, longitude, geofence }),
+        fromAddress: propertyPosition({ latitude, longitude }),
+        approximate: !placedByOffice && geocodePrecision === 'CENTROID',
       },
       totalArea: this.buildingTotalArea({
         totalArea,

@@ -109,10 +109,10 @@ describe('the standard distances', () => {
   });
 
   /** A circle drawn off the building is a correction, not a bug. */
-  it('explains a centre that has been moved off the pin', () => {
+  it('says when the distances are measured from the office’s own position', () => {
     mount({ ...ON_DEFAULTS, set: true, centreMoved: true });
 
-    expect(screen.getByText(/moved off the geocoded pin/)).toBeInTheDocument();
+    expect(screen.getByText(/Measured from the position the office gave/)).toBeInTheDocument();
   });
 });
 

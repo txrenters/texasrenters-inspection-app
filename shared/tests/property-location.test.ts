@@ -4,6 +4,7 @@ import {
   geocodableAddress,
   isWorthReplacing,
   needsGeocoding,
+  propertyPositionProblem,
 } from '../src/contracts/property-location.js';
 
 const HOUSTON = {
@@ -36,6 +37,31 @@ describe('geocodableAddress', () => {
     expect(geocodableAddress({ ...HOUSTON, postalCode: '' })).toBe(
       '10181 Invented Hollow Ln, Houston, TX',
     );
+  });
+});
+
+/** A position given by hand (2026-12-28), where the slip is a sign or the order of the two numbers. */
+describe('propertyPositionProblem', () => {
+  it('takes a position anywhere in Texas', () => {
+    expect(propertyPositionProblem(29.7604, -95.3698)).toBeNull();
+    // El Paso, Brownsville and Texarkana, which are its corners.
+    expect(propertyPositionProblem(31.7619, -106.485)).toBeNull();
+    expect(propertyPositionProblem(25.9017, -97.4975)).toBeNull();
+    expect(propertyPositionProblem(33.4251, -94.0477)).toBeNull();
+  });
+
+  it('says when the longitude has lost its minus sign', () => {
+    expect(propertyPositionProblem(29.7604, 95.3698)).toMatch(/minus sign/);
+  });
+
+  it('says when the two numbers are the wrong way round', () => {
+    expect(propertyPositionProblem(-95.3698, 29.7604)).toMatch(/wrong way round/);
+  });
+
+  it('refuses anywhere else, and what is not a number', () => {
+    expect(propertyPositionProblem(40.7128, -74.006)).toMatch(/outside Texas/);
+    expect(propertyPositionProblem(0, 0)).toMatch(/outside Texas/);
+    expect(propertyPositionProblem(Number.NaN, -95.3698)).toMatch(/outside Texas/);
   });
 });
 

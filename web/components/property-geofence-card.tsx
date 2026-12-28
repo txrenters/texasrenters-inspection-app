@@ -136,12 +136,6 @@ export function PropertyGeofenceCard({
                 driveway. Between {GEOFENCE_RADIUS_BOUNDS.minMeters} and{' '}
                 {GEOFENCE_RADIUS_BOUNDS.maxMeters} metres.
               </p>
-              {geofence.centreMoved ? (
-                <p>
-                  The map, the routing and the drive-time estimates still use the geocoded pin; only
-                  the time is measured from the moved centre.
-                </p>
-              ) : null}
             </PopoverContent>
           </Popover>
         </CardAction>
@@ -249,7 +243,7 @@ export function PropertyGeofenceCard({
         {/* What this property's circle is, kept in view; the why is in the (i). */}
         {geofence.centreMoved ? (
           <p className="text-muted-foreground text-xs">
-            The centre of this property’s circle has been moved off the geocoded pin.
+            Measured from the position the office gave this property.
           </p>
         ) : null}
       </CardContent>

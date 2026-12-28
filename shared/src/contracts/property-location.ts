@@ -102,6 +102,36 @@ export function needsGeocoding(property: GeocodedProperty): boolean {
 }
 
 /**
+ * Where a position given by hand may be: a box round Texas.
+ *
+ * Every property is in the state, some two hundred kilometres from the others,
+ * so nothing tighter would hold. What it catches is the slip that puts a pin
+ * in another country: a minus sign left off, or the two numbers swapped.
+ */
+export const PROPERTY_AREA = { south: 25.84, north: 36.5, west: -106.65, east: -93.51 } as const;
+
+const inPropertyArea = (latitude: number, longitude: number) =>
+  latitude >= PROPERTY_AREA.south &&
+  latitude <= PROPERTY_AREA.north &&
+  longitude >= PROPERTY_AREA.west &&
+  longitude <= PROPERTY_AREA.east;
+
+/**
+ * Why a position cannot be a property's, or null when it can.
+ *
+ * The sentence to read, as `geofenceRadiusProblem` gives: the console refuses
+ * it while it is being typed, and the server refuses it again.
+ */
+export function propertyPositionProblem(latitude: number, longitude: number): string | null {
+  if (inPropertyArea(latitude, longitude)) return null;
+  if (inPropertyArea(latitude, -longitude))
+    return 'That is outside Texas: the longitude needs its minus sign, as in 29.7604, -95.3698.';
+  if (inPropertyArea(longitude, latitude))
+    return 'That is outside Texas: the numbers are the wrong way round. Latitude comes first, as in 29.7604, -95.3698.';
+  return 'That is outside Texas, where every property is.';
+}
+
+/**
  * A property as the map receives it.
  *
  * Coordinates are numbers because the API converts them at its edge: the

@@ -180,6 +180,24 @@ export interface AdminPropertyGeofence {
 }
 
 /**
+ * Where a property is, for its page.
+ *
+ * `AdminPropertyGeofence.centreMoved` says whether `at` is the office's own
+ * position rather than the address lookup's.
+ */
+export interface AdminPropertyLocation {
+  /**
+   * Where every map, the Group maker and the planner have it. Null when it is
+   * nowhere: then it is in no group, and no build can give its visit a day.
+   */
+  at: { latitude: number; longitude: number } | null;
+  /** Where the address lookup put it, which is what it goes back to without the office's own; null when the address was not found. */
+  fromAddress: { latitude: number; longitude: number } | null;
+  /** `at` is only the middle of its ZIP code: the street was not found. */
+  approximate: boolean;
+}
+
+/**
  * The `sourceSystem` of a property the console created to demonstrate the app,
  * rather than one the Propertyware sync brought in.
  *
@@ -221,6 +239,8 @@ export interface AdminProperty {
   externalId: string;
   name: string;
   geofence?: AdminPropertyGeofence;
+  /** On the property's own page only, not in lists. */
+  location?: AdminPropertyLocation;
   addressLine1?: string | null;
   addressLine2?: string | null;
   city?: string | null;

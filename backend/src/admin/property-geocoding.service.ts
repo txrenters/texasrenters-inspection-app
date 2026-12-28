@@ -11,9 +11,11 @@ import {
   isWorthReplacing,
   needsGeocoding,
   type PropertyPosition,
+  propertyPositionProblem,
   zoneNumberOf,
 } from '@texasrenters/shared';
 
+import { CacheInvalidationService } from '../cache/cache-invalidation.service';
 import { type AuthenticatedUser, auditActor } from '../common/auth';
 import { businessDate } from '../common/business-day';
 import { ceilingFrom, DailyAllowance, spendFrom } from '../common/daily-allowance';
@@ -24,7 +26,7 @@ import { isTbpEnrolled } from '../integrations/propertyware/propertyware.tenant-
 import { mostCommon } from '../planning/group-template.service';
 import { AddressSuggestionsClient } from './address-suggestions.client';
 import { GOOGLE_GEOCODE_SOURCE, GoogleGeocodingClient } from './google-geocoding.client';
-import { propertyPosition } from './property-position';
+import { BUILDING_POSITION_SELECT, POSITION_SET_BY_OFFICE, propertyPosition } from './property-position';
 import { leftBenefitPackage, SERVICE_SWITCHES_SELECT } from './property-service-status';
 import { TimeTrackingService } from '../time-tracking/time-tracking.service';
 
@@ -160,6 +162,8 @@ export class PropertyGeocodingService {
     @Inject(PrismaService) private readonly prisma: PrismaService,
     /** Reads the stop's day again once the property has a place; absent in unit tests. */
     @Optional() @Inject(TimeTrackingService) private readonly time?: TimeTrackingService,
+    /** The property's page is kept for five minutes, and says where the property is; absent in unit tests. */
+    @Optional() @Inject(CacheInvalidationService) private readonly cacheInvalidation?: CacheInvalidationService,
   ) {}
 
   /**
@@ -377,11 +381,16 @@ export class PropertyGeocodingService {
    * no way to say otherwise. The radius decides what a technician is paid, so
    * it needs to be theirs to set.
    *
-   * The centre is optional and separate. A property's own coordinates stay
-   * exactly as the geocoder left them, because the map, the routing and the
-   * drive-time estimates all read those; this overrides the centre **for time
-   * only**, for the five properties in 589 that are not rooftop-geocoded and
-   * for the ones where the pin lands on the wrong side of a boundary.
+   * The centre is optional and separate, and it is **the office's word on where
+   * the property is**: `propertyPosition` puts it ahead of the geocoder's pin
+   * for every map, the Group maker, the planner and the time on site. So this is
+   * also how a property whose address nothing can find gets on the map at all
+   * (2026-12-28: two new homes had missed a quarter's groups for want of one).
+   * The geocoder's own answer is kept underneath, and the geocoder never writes
+   * here, so it cannot undo it.
+   *
+   * A centre that is not sent is left alone. It used to be cleared, so saving a
+   * new arrival distance would have taken such a property off the map again.
    */
   async setGeofence(
     user: AuthenticatedUser,
@@ -414,14 +423,22 @@ export class PropertyGeocodingService {
 
     const building = await this.prisma.propertywareBuilding.findFirst({
       where: { id: buildingId, organizationId: user.organizationId },
-      select: { id: true },
+      select: { id: true, sourceSystem: true, ...BUILDING_POSITION_SELECT },
     });
     if (!building)
       throw new ApplicationError(404, 'PROPERTY_NOT_FOUND', 'That property was not found.');
 
+    // A demo property may be anywhere: it is put where whoever is testing is.
+    const misplaced =
+      hasLatitude && !isDemoProperty(building) ? propertyPositionProblem(input.latitude!, input.longitude!) : null;
+    if (misplaced) throw new ApplicationError(422, 'POSITION_OUTSIDE_AREA', misplaced);
+
+    const cleared = input.latitude === null && input.longitude === null;
     const centre = hasLatitude
       ? { latitude: input.latitude!, longitude: input.longitude! }
-      : { latitude: null, longitude: null };
+      : cleared
+        ? { latitude: null, longitude: null }
+        : {};
     const data = {
       enterRadiusMeters: input.enterRadiusMeters,
       exitRadiusMeters: input.exitRadiusMeters,
@@ -435,9 +452,8 @@ export class PropertyGeocodingService {
       select: { enterRadiusMeters: true, exitRadiusMeters: true, latitude: true, longitude: true },
     });
 
-    // Audited because it decides what somebody is paid. The numbers, not the
-    // coordinates: where a property is, is not a secret, but it is also not
-    // what anybody reads this row to find out.
+    // Audited because it decides what somebody is paid, and where they are sent:
+    // a change of position carries both, so a wrong one can be put back.
     await this.prisma.auditLog.create({
       data: {
         organizationId: user.organizationId,
@@ -449,9 +465,17 @@ export class PropertyGeocodingService {
           enterRadiusMeters: saved.enterRadiusMeters,
           exitRadiusMeters: saved.exitRadiusMeters,
           centreMoved: hasLatitude,
+          ...(hasLatitude || cleared
+            ? {
+                positionFrom: propertyPosition(building),
+                positionTo: propertyPosition({ ...building, geofence: saved }),
+              }
+            : {}),
         },
       },
     });
+
+    await this.cacheInvalidation?.bump('propertyDetails', user.organizationId);
 
     return {
       enterRadiusMeters: saved.enterRadiusMeters,
@@ -509,6 +533,7 @@ export class PropertyGeocodingService {
         metadata: { segmentId: stop.id, technicianId: stop.technicianId },
       },
     });
+    await this.cacheInvalidation?.bump('propertyDetails', user.organizationId);
 
     const day = businessDate(stop.startedAt);
     // Never undoes the location: the day is read again by the sweep anyway.
@@ -517,18 +542,29 @@ export class PropertyGeocodingService {
   }
 
   /**
-   * Put a property back on the defaults, and back on its geocoded pin.
+   * Put a property back on the default distances.
    *
    * Deletes the row rather than writing the defaults into it, so "nobody has
    * decided this" and "somebody decided the default" stay different states --
    * the second is a judgement worth keeping, and a later change to the default
    * should move the first and not the second.
+   *
+   * Except where the row also holds the position the office gave: that is not a
+   * distance, and deleting it would take a property the geocoder cannot find
+   * off the map. Those keep the row, with the defaults in it.
    */
   async clearGeofence(user: AuthenticatedUser, buildingId: string) {
-    const { count } = await this.prisma.propertyGeofence.deleteMany({
-      where: { buildingId, organizationId: user.organizationId },
+    const where = { buildingId, organizationId: user.organizationId };
+    const { count: placed } = await this.prisma.propertyGeofence.updateMany({
+      where: { ...where, latitude: { not: null }, longitude: { not: null } },
+      data: {
+        enterRadiusMeters: SEGMENT_DEFAULTS.enterRadiusMeters,
+        exitRadiusMeters: SEGMENT_DEFAULTS.exitRadiusMeters,
+        updatedById: user.id,
+      },
     });
-    if (count)
+    const count = placed || (await this.prisma.propertyGeofence.deleteMany({ where })).count;
+    if (count) {
       await this.prisma.auditLog.create({
         data: {
           organizationId: user.organizationId,
@@ -542,10 +578,12 @@ export class PropertyGeocodingService {
           },
         },
       });
+      await this.cacheInvalidation?.bump('propertyDetails', user.organizationId);
+    }
     return {
       enterRadiusMeters: SEGMENT_DEFAULTS.enterRadiusMeters,
       exitRadiusMeters: SEGMENT_DEFAULTS.exitRadiusMeters,
-      geofenceMoved: false,
+      geofenceMoved: placed > 0,
     };
   }
 
@@ -554,8 +592,8 @@ export class PropertyGeocodingService {
       where: {
         organizationId: user.organizationId,
         isActive: true,
-        latitude: { not: null },
-        longitude: { not: null },
+        // Placed by its address, or by the office where the address found nothing.
+        OR: [{ latitude: { not: null }, longitude: { not: null } }, POSITION_SET_BY_OFFICE],
       },
       select: {
         id: true,
@@ -694,6 +732,8 @@ export class PropertyGeocodingService {
         where: {
           isActive: true,
           addressLine1: { not: null },
+          // The office has said where it is: an answer would not be used, and each ask may be billed.
+          NOT: POSITION_SET_BY_OFFICE,
           OR: [
             { latitude: null },
             { longitude: null },
