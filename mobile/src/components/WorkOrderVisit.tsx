@@ -415,7 +415,15 @@ export function WorkOrderVisit({
                 <Text className="text-sm font-semibold text-primary">{toCall.phones[0].display}</Text>
               </View>
             </Pressable>
-          ) : null}
+          ) : (
+            // Said, not left out: an empty place read as the feature missing ("why i cant see the tenant number?").
+            <View className="flex-row items-center gap-3">
+              <PhoneIcon size={18} className="text-muted-foreground" />
+              <Text className="min-w-0 flex-1 text-sm text-muted-foreground">
+                {contacts[0] ? `${contacts[0].name} · no phone number on this work order` : 'No tenant phone number on this work order'}
+              </Text>
+            </View>
+          )}
 
           {/* There already, once started: the way there gives place to the work. */}
           <View className={running ? 'hidden' : 'flex-row gap-2'}>

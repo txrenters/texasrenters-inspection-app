@@ -9,7 +9,6 @@ import {
 } from 'lucide-react-native';
 import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 
-import type { Inspection } from '@/src/domain/models';
 import {
   useCurrentUser,
   useDashboard,
@@ -22,6 +21,7 @@ import { InspectionListSkeleton } from '@/src/components/ui/Skeleton';
 import { HomeEmptyState } from '@/src/components/HomeEmptyState';
 import { DayRouteSummary } from '@/src/components/DayRouteSummary';
 import { MyTruckCard } from '@/src/components/MyTruckCard';
+import { OngoingVisits } from '@/src/components/OngoingVisits';
 import { UpcomingVisits } from '@/src/components/UpcomingVisits';
 import { saveTimerVisits } from '@/src/location/location-timer';
 import { timerVisitsOf } from '@/src/utils/location-timer';
@@ -34,30 +34,12 @@ import { texasToday } from '@/src/utils/job-day';
 import { hasNeverBeenAssigned } from '@/src/utils/home-state';
 import { useLocalNow } from '@/src/features/useLocalNow';
 import { usePullToRefresh } from '@/src/features/usePullToRefresh';
-import { formatVisitDateAndWindow, formatVisitDay } from '@/src/utils/visit-window';
 import { greetingFor } from '@/src/utils/greeting';
 import { registerIcons } from '@/src/lib/icons';
 import { useThemeColors } from '@/src/lib/theme-colors';
 import { PRESS_ROW, SectionHeader } from '@/src/components/ui';
 
 registerIcons(CheckCircle2Icon, ChevronRightIcon, ClipboardListIcon, MapPinIcon, Settings2Icon);
-
-/**
- * The day, and the visit window when the office booked one.
- *
- * The time no longer comes from `scheduledAt`. That column is a date, so
- * formatting an hour out of it rendered the midnight its storage implies —
- * every assignment read "12:00 AM", a time nobody scheduled. A real window is
- * shown when Jobber supplied one, and otherwise the row says only the day.
- */
-function inspectionDate(inspection: Inspection, includeTime = false) {
-  const date = formatVisitDay(inspection.scheduledAt, {
-    weekday: includeTime ? 'short' : undefined,
-    month: 'short',
-    day: 'numeric',
-  });
-  return includeTime ? formatVisitDateAndWindow(inspection, date) : date;
-}
 
 export default function HomeScreen() {
   const dashboard = useDashboard();
@@ -155,6 +137,9 @@ export default function HomeScreen() {
           </Text>
         </View>
 
+        {/* The visit that is running, first: the way back to it (2026-12-28). */}
+        <OngoingVisits onOpen={(inspectionId) => router.push(`/inspections/${inspectionId}`)} visits={inProgress} />
+
         {/* Upcoming, as Jobber's home has it (2026-12-21): a map with one pin, and the
             visits under it as cards to swipe through, the map moving to each. It was a
             list at the foot of the screen. */}
@@ -230,57 +215,6 @@ export default function HomeScreen() {
             <Text className="mt-0.5 text-xs text-muted-foreground">Completed</Text>
           </View>
         </View>
-
-        {inProgress.length > 0 ? (
-          <View className="mt-6">
-            <SectionHeader title="Continue job" />
-            {inProgress.map((inspection) => (
-              <Pressable
-                key={inspection.id}
-                // Grouped: otherwise VoiceOver stops on address, unit, city,
-                // "In Progress" and date as five separate items per card.
-                accessibilityLabel={[
-                  inspection.property.address,
-                  inspection.unitName ?? 'Entire property',
-                  inspection.property.cityStateZip,
-                  'In progress',
-                  inspectionDate(inspection),
-                ].join(', ')}
-                accessibilityRole="button"
-                accessibilityHint="Opens this job"
-                className="mx-5 mb-3 rounded-2xl bg-card p-4 active:scale-[0.98]"
-                onPress={() => router.push(`/inspections/${inspection.id}`)}
-              >
-                <View
-                  importantForAccessibility="no-hide-descendants"
-                  className="flex-row items-start gap-3"
-                >
-                  <View className="mt-0.5 h-10 w-10 items-center justify-center rounded-xl bg-primary/10">
-                    <MapPinIcon size={18} className="text-primary" />
-                  </View>
-                  <View className="min-w-0 flex-1">
-                    <Text numberOfLines={1} className="text-base font-semibold text-foreground">
-                      {inspection.property.address}
-                    </Text>
-                    <Text numberOfLines={1} className="mt-0.5 text-sm text-muted-foreground">
-                      {inspection.unitName ?? 'Entire property'} ·{' '}
-                      {inspection.property.cityStateZip}
-                    </Text>
-                    <View className="mt-2 flex-row items-center gap-2">
-                      <View className="rounded-full bg-chart-2/20 px-2.5 py-0.5">
-                        <Text className="text-xs font-semibold text-chart-2">In Progress</Text>
-                      </View>
-                      <Text className="text-xs text-muted-foreground">
-                        {inspectionDate(inspection)}
-                      </Text>
-                    </View>
-                  </View>
-                  <ChevronRightIcon size={18} className="mt-3 text-muted-foreground" />
-                </View>
-              </Pressable>
-            ))}
-          </View>
-        ) : null}
 
         <DayRouteSummary route={dayRoute.data} />
         {tasks.data?.tasks.length ? (
