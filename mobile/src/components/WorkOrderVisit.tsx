@@ -305,16 +305,22 @@ export function WorkOrderVisit({
       if (item.status === 'SCHEDULED') await actions.start.mutateAsync(new Date().toISOString());
       // The after photographs first, while the visit still takes them. Not sent is not completed: they stay on
       // the sheet, to send again or to take off.
-      if (afterTaken.length && !(await work.send({ id: afterEntryId.current, text: '', photos: afterTaken }))) {
-        setError('The after photos could not be sent. Check the connection and press Complete visit again, or remove them to complete without.');
-        return;
+      if (afterTaken.length) {
+        if (!(await work.send({ id: afterEntryId.current, text: '', photos: afterTaken }))) {
+          // Held on this sheet, not in the list of unsent entries as well: one place to send them again or take them off.
+          work.discard(afterEntryId.current);
+          setError('The after photos could not be sent. Check the connection and press Complete visit again, or remove them to complete without.');
+          return;
+        }
+        // With the office now. Any taken after this are a new entry.
+        setAfterTaken([]);
+        afterEntryId.current = newVisitNoteId();
       }
       // Where it was ended, sent first: the server takes it only while the visit is in progress.
       await clock('COMPLETE').catch(() => undefined);
       await actions.complete.mutateAsync({ servicesReport: withJobNote(item.servicesReport, noteDraft) ?? undefined });
       setCompleting(false);
       setNote(null);
-      setAfterTaken([]);
       Alert.alert('Visit completed', 'It is with the office now.', [
         { text: 'Done', onPress: () => router.replace('/(app)/(tabs)/(jobs)/inspections') },
       ]);
