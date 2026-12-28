@@ -20,6 +20,7 @@ import type { z } from 'zod';
 
 import { ApplicationError } from '../common/errors';
 import type { PrismaService } from '../common/prisma.service';
+import { searchTerms } from '../common/search-terms';
 import type { GeocodeAnswer } from './property-geocoding.service';
 import { BUILDING_POSITION_SELECT, propertyPosition } from './property-position';
 
@@ -435,7 +436,8 @@ export async function listJobberAddresses(prisma: PrismaService, organizationId:
       organizationId,
       kind: JobberRecordKind.PROPERTY,
       deletedInJobberAt: null,
-      address: { contains: term, mode: 'insensitive' },
+      // Word by word, a street word in either spelling, as Jobber's own search reads it: "6850 n fry" finds "6850 North Fry Road".
+      AND: searchTerms(term).map((spellings) => ({ OR: spellings.map((word) => ({ address: { contains: word, mode: 'insensitive' as const } })) })),
     },
     orderBy: { address: 'asc' },
     take: 24,

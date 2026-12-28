@@ -350,6 +350,17 @@ describe('addresses saved in Jobber', () => {
     expect(prisma.jobberRecord.findMany).toHaveBeenCalledTimes(1);
   });
 
+  it('are looked for word by word, as Jobber reads a search: "6850 n fry" asks for 6850, n and fry, not the three as one run', async () => {
+    const { db, prisma } = build({ jobber: [{ ...JOBBER_PLACE, address: '6850 North Sample Road, Houston, TX 77084' }] });
+    await listJobberAddresses(db, ORG, '  6850 N  sample, ');
+    expect(prisma.jobberRecord.findMany.mock.calls[0]![0].where.AND).toEqual([
+      { OR: [{ address: { contains: '6850', mode: 'insensitive' } }] },
+      { OR: [{ address: { contains: 'north', mode: 'insensitive' } }, { address: { contains: 'n', mode: 'insensitive' } }] },
+      { OR: [{ address: { contains: 'sample', mode: 'insensitive' } }] },
+    ]);
+    expect(prisma.jobberRecord.findMany.mock.calls[0]![0].where.address).toBeUndefined();
+  });
+
   it('become a place here with the Jobber client’s name as the client, looked up once', async () => {
     const { db, prisma, buildingCreate, clientCreate } = build({ jobber: [JOBBER_PLACE] });
     prisma.appClient.findFirst.mockResolvedValue(null);

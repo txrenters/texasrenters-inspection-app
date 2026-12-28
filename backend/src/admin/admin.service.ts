@@ -112,6 +112,7 @@ import {
 import { inspectionSearchWhere, inspectionStatusWhere } from './inspection-list-where';
 import { resizedPhotoKeyFor, thumbnailKeyFor } from '../common/object-storage';
 import { PrismaService } from '../common/prisma.service';
+import { searchTerms } from '../common/search-terms';
 import { autoAttachedChecklistIds } from './checklists.service';
 import {
   DUPLICATE_BOOKING_SELECT,
@@ -928,16 +929,24 @@ export class AdminService {
       ...(query.portfolioId ? { portfolioId: query.portfolioId } : {}),
       ...(query.city ? { city: { equals: query.city, mode: 'insensitive' } } : {}),
       ...(query.state ? { state: { equals: query.state, mode: 'insensitive' } } : {}),
+      /**
+       * Word by word, each somewhere in the name or address, a street word in
+       * either spelling (the office, 2026-12-28: "6850 n fry" in the Schedule's
+       * new job window did not find "6850 North Fry Road", which Jobber's own
+       * search found). The whole line had been looked for as one run of letters.
+       */
       ...(query.search
         ? {
-            OR: [
-              { name: { contains: query.search, mode: 'insensitive' } },
-              { addressLine1: { contains: query.search, mode: 'insensitive' } },
-              { addressLine2: { contains: query.search, mode: 'insensitive' } },
-              { city: { contains: query.search, mode: 'insensitive' } },
-              { state: { contains: query.search, mode: 'insensitive' } },
-              { postalCode: { contains: query.search, mode: 'insensitive' } },
-            ],
+            AND: searchTerms(query.search).map((spellings) => ({
+              OR: spellings.flatMap((word) => [
+                { name: { contains: word, mode: 'insensitive' as const } },
+                { addressLine1: { contains: word, mode: 'insensitive' as const } },
+                { addressLine2: { contains: word, mode: 'insensitive' as const } },
+                { city: { contains: word, mode: 'insensitive' as const } },
+                { state: { contains: word, mode: 'insensitive' as const } },
+                { postalCode: { contains: word, mode: 'insensitive' as const } },
+              ]),
+            })),
           }
         : {}),
       /**
