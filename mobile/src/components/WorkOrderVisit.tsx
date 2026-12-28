@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useIsFocused } from '@react-navigation/native';
 import { useQueryClient } from '@tanstack/react-query';
 import * as Haptics from 'expo-haptics';
@@ -15,7 +15,14 @@ import {
   PlayCircleIcon,
   UsersIcon,
 } from 'lucide-react-native';
-import { MAX_VISIT_NOTE } from '@texasrenters/shared';
+import {
+  MAX_VISIT_NOTE,
+  MOST_VISIT_PHOTOS,
+  unansweredRequired,
+  visitPhotoCount,
+  visitPhotosOfStage,
+  type ChecklistAnswer,
+} from '@texasrenters/shared';
 import { Alert, Linking, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
 
 import { CompleteVisitSheet } from '@/src/components/CompleteVisitSheet';
@@ -23,13 +30,19 @@ import { JobMaterialsCard } from '@/src/components/JobMaterialsCard';
 import { NextVisitMap } from '@/src/components/NextVisitMap';
 import { NoAccessSheet } from '@/src/components/NoAccessSheet';
 import { RefusedWritesCard } from '@/src/components/RefusedWritesCard';
+import { VisitChecklistSheet } from '@/src/components/VisitChecklistSheet';
+import { VisitEntrySheet } from '@/src/components/VisitEntrySheet';
+import { VisitChecklistCards, VisitWorkLog } from '@/src/components/VisitWorkLog';
 import { Button } from '@/src/components/ui';
 import type { Inspection } from '@/src/domain/models';
 import { queryKeys, useCurrentUser, useInspectionActions } from '@/src/features/queries';
 import { useSecondNow } from '@/src/features/useSecondNow';
+import { useSessionHeaders } from '@/src/features/useSessionHeaders';
+import { useVisitWork } from '@/src/features/visit-work';
 import { registerIcons } from '@/src/lib/icons';
 import { lastPlace } from '@/src/location/last-place';
 import { onLocationTimerChange } from '@/src/location/location-timer';
+import { takeVisitPhoto } from '@/src/media/take-visit-photo';
 import { repositories } from '@/src/repositories';
 import { ApiConnectionError } from '@/src/storage/offline-record-cache';
 import { useThemeColors } from '@/src/lib/theme-colors';
@@ -41,6 +54,7 @@ import { withJobNote } from '@/src/utils/job-tasks';
 import { visitPlace } from '@/src/utils/next-visit';
 import { startAheadWarning } from '@/src/utils/start-ahead';
 import { formatVisitDay, formatVisitWindow } from '@/src/utils/visit-window';
+import { newVisitNoteId, newVisitPhotoKey, suggestedStage, type DraftEntry, type DraftPhoto } from '@/src/utils/visit-work';
 import {
   directionsUrl,
   mailingAddress,
@@ -68,9 +82,11 @@ registerIcons(
 
 const KIND: Record<string, string> = { MAINTENANCE: 'Maintenance', PEST_CONTROL: 'Pest control' };
 const TABS = ['Visit', 'Details', 'Notes'] as const;
+/** While the visit runs (2026-12-28: "when technician press the start visit the ui changed"): the work first. */
+const RUNNING_TABS = ['Work', 'Visit', 'Details'] as const;
 /** On a part of Jobber's visit this app has nowhere to keep yet; the Schedule's Edit visit says the same. */
 const COMING_NEXT = 'Coming next';
-type Tab = (typeof TABS)[number];
+type Tab = (typeof TABS)[number] | (typeof RUNNING_TABS)[number];
 
 /** One block of a tab: a heading over what it holds, ruled off from the next as Jobber's are. */
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
@@ -105,8 +121,15 @@ function Section({ title, children }: { title: string; children: React.ReactNode
  * where the phone last knew it was when it has that; so is where the visit
  * was started and ended.
  *
- * Built a piece at a time ("brick by brick"): Jobber's checklists, line items
- * and camera are not here yet, and nothing is required before Complete Visit.
+ * Once started the screen is the work (2026-12-28): the map and the way there
+ * give place to a Work tab, where the technician fills in the checklists the
+ * office put on the visit and adds notes and photographs -- before, during and
+ * after -- each sent as it is added. Complete Visit asks for after photographs
+ * and a closing note, and reminds of required questions left unanswered.
+ * Nothing is required before Complete Visit (the office, 2026-12-28).
+ *
+ * Built a piece at a time ("brick by brick"): Jobber's line items are not here
+ * yet, nor a checklist's pictures and signature.
  * Starting and completing are the requests every job makes, so the server's
  * rules, its audit rows and what it tells Jobber are the same.
  */
@@ -125,7 +148,7 @@ export function WorkOrderVisit({
   // A technician is only ever shown the visits they are on.
   const me = useCurrentUser();
   const theme = useThemeColors();
-  const [tab, setTab] = useState<Tab>('Visit');
+  const [tab, setTab] = useState<Tab>(item.status === 'IN_PROGRESS' && !item.submittedAt ? 'Work' : 'Visit');
   const [noAccessOpen, setNoAccessOpen] = useState(false);
   const [completing, setCompleting] = useState(false);
   /** Null until written: it starts from the note a visit sent back already holds. */
@@ -146,6 +169,61 @@ export function WorkOrderVisit({
   const now = useSecondNow(running && focused && !paused);
   const elapsed = workedMs(item, now);
   const status = inspectionStatusPresentation(item.status);
+
+  // Started: the screen turns to the work. Completed, or sent back to be started again: back to the visit.
+  const tabs: readonly Tab[] = running ? RUNNING_TABS : TABS;
+  useEffect(() => setTab(running ? 'Work' : 'Visit'), [running]);
+
+  const work = useVisitWork(id, true);
+  const headers = useSessionHeaders();
+  /** The entry sheet: closed, or opened by Add note or by Add photo. */
+  const [adding, setAdding] = useState<'note' | 'photo' | null>(null);
+  const [checklistId, setChecklistId] = useState<string | null>(null);
+  const [checklistError, setChecklistError] = useState<string | null>(null);
+  /** After photographs taken on the Complete sheet, sent as one entry when it is confirmed. */
+  const [afterTaken, setAfterTaken] = useState<DraftPhoto[]>([]);
+  const [afterOpening, setAfterOpening] = useState(false);
+  /** One id for that entry however often Complete is pressed, so a second press adds no second entry. */
+  const afterEntryId = useRef(newVisitNoteId());
+  const openChecklist = work.checklists.find((fill) => fill.checklist.id === checklistId) ?? null;
+  const photosHeld = visitPhotoCount(work.notes) + work.unsent.reduce((total, entry) => total + entry.draft.photos.length, 0);
+  const reminders = useMemo(() => work.checklists.flatMap(unansweredRequired), [work.checklists]);
+
+  const saveEntry = (draft: DraftEntry) => {
+    setAdding(null);
+    void work.send(draft);
+  };
+  const saveChecklist = (answers: ChecklistAnswer[]) => {
+    if (!checklistId) return;
+    setChecklistError(null);
+    work.saveChecklist.mutate(
+      { checklistId, answers },
+      {
+        onSuccess: () => setChecklistId(null),
+        onError: (failure) =>
+          setChecklistError(
+            failure instanceof ApiConnectionError
+              ? 'Not saved: no connection. Your answers are still here. Try again.'
+              : failure instanceof Error && failure.message
+                ? failure.message
+                : 'The checklist could not be saved. Try again.',
+          ),
+      },
+    );
+  };
+  const takeAfter = async () => {
+    if (afterOpening) return;
+    setError(null);
+    setAfterOpening(true);
+    try {
+      const taken = await takeVisitPhoto();
+      if (taken) setAfterTaken((current) => [...current, { ...taken, idempotencyKey: newVisitPhotoKey(), stage: 'AFTER' }]);
+    } catch (failure) {
+      setError(failure instanceof Error && failure.message ? failure.message : 'The camera could not be opened.');
+    } finally {
+      setAfterOpening(false);
+    }
+  };
 
   const number = item.workOrder?.number ?? workOrderNumber(item.propertyNotes);
   const contacts = useMemo(() => workOrderContacts(item.onFile, item.propertyNotes), [item.onFile, item.propertyNotes]);
@@ -225,11 +303,18 @@ export function WorkOrderVisit({
     setFinishing(true);
     try {
       if (item.status === 'SCHEDULED') await actions.start.mutateAsync(new Date().toISOString());
+      // The after photographs first, while the visit still takes them. Not sent is not completed: they stay on
+      // the sheet, to send again or to take off.
+      if (afterTaken.length && !(await work.send({ id: afterEntryId.current, text: '', photos: afterTaken }))) {
+        setError('The after photos could not be sent. Check the connection and press Complete visit again, or remove them to complete without.');
+        return;
+      }
       // Where it was ended, sent first: the server takes it only while the visit is in progress.
       await clock('COMPLETE').catch(() => undefined);
       await actions.complete.mutateAsync({ servicesReport: withJobNote(item.servicesReport, noteDraft) ?? undefined });
       setCompleting(false);
       setNote(null);
+      setAfterTaken([]);
       Alert.alert('Visit completed', 'It is with the office now.', [
         { text: 'Done', onPress: () => router.replace('/(app)/(tabs)/(jobs)/inspections') },
       ]);
@@ -265,10 +350,21 @@ export function WorkOrderVisit({
         contentContainerStyle={{ paddingBottom: 48 }}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.onRefresh} tintColor={theme.primary} />}
+        refreshControl={
+          <RefreshControl
+            refreshing={pull.refreshing}
+            onRefresh={() => {
+              pull.onRefresh();
+              work.refresh();
+            }}
+            tintColor={theme.primary}
+          />
+        }
       >
         {/* Ours, kept above Jobber's layout: one still pin, and a tap for the way there. */}
-        <NextVisitMap className="mx-5 mt-2" label={item.property.address} onOpen={directions} place={visitPlace(item)} />
+        {running ? null : (
+          <NextVisitMap className="mx-5 mt-2" label={item.property.address} onOpen={directions} place={visitPlace(item)} />
+        )}
 
         <View className="gap-4 px-5 pb-4 pt-4">
           <View className="gap-1">
@@ -296,7 +392,8 @@ export function WorkOrderVisit({
             </View>
           </View>
 
-          <View className="flex-row gap-2">
+          {/* There already, once started: the way there gives place to the work. */}
+          <View className={running ? 'hidden' : 'flex-row gap-2'}>
             <Button
               accessibilityLabel={`Directions to ${item.property.address}`}
               className="flex-1"
@@ -425,7 +522,7 @@ export function WorkOrderVisit({
         <RefusedWritesCard className="mx-5 mb-3" inspectionId={id} />
 
         <View accessibilityRole="tablist" className="flex-row gap-6 border-b border-border px-5">
-          {TABS.map((name) => {
+          {tabs.map((name) => {
             const chosen = name === tab;
             return (
               <Pressable
@@ -456,10 +553,13 @@ export function WorkOrderVisit({
               that would be lost.
             */}
             <Section title="Checklists">
-              <View className="gap-0.5">
-                <Text className="text-sm font-semibold text-foreground">{KIND[item.type] ?? 'Work order'}</Text>
-                <Text className="text-sm text-muted-foreground">{COMING_NEXT}</Text>
-              </View>
+              <VisitChecklistCards
+                checklists={work.checklists}
+                onOpen={(fill) => {
+                  setChecklistError(null);
+                  setChecklistId(fill.checklist.id);
+                }}
+              />
             </Section>
             <Section title="Product / Service">
               <View className="flex-row items-center justify-between">
@@ -489,6 +589,37 @@ export function WorkOrderVisit({
             </Section>
             {/* What was taken from the truck for it; nothing where the office keeps no truck for this technician. */}
             <JobMaterialsCard className="mx-5 mt-5" inspectionId={id} onOpen={() => router.push(`/job-stock/${id}`)} />
+          </>
+        ) : null}
+
+        {tab === 'Work' ? (
+          <>
+            {work.checklists.length ? (
+              <Section title="Checklists">
+                <VisitChecklistCards
+                  checklists={work.checklists}
+                  onOpen={(fill) => {
+                    setChecklistError(null);
+                    setChecklistId(fill.checklist.id);
+                  }}
+                />
+              </Section>
+            ) : null}
+            <Section title="Notes and photos">
+              <VisitWorkLog
+                failed={work.failed}
+                headers={headers}
+                inspectionId={id}
+                notes={work.notes}
+                onAddNote={() => setAdding('note')}
+                onAddPhoto={() => setAdding('photo')}
+                onDiscard={(entry) => work.discard(entry.draft.id)}
+                onRetry={(entry) => void work.send(entry.draft)}
+                running={running}
+                sending={work.sending}
+                unsent={work.unsent}
+              />
+            </Section>
           </>
         ) : null}
 
@@ -554,7 +685,8 @@ export function WorkOrderVisit({
         ) : null}
 
         {tab === 'Notes' ? (
-          <Section title="Note for the office">
+          <>
+            <Section title="Note for the office">
             {open ? (
               <>
                 <TextInput
@@ -575,18 +707,67 @@ export function WorkOrderVisit({
                 {noteDraft || 'No note was written for this visit.'}
               </Text>
             )}
-          </Section>
+            </Section>
+            {/* What was added while it ran, to read back. A visit not started yet has none. */}
+            {item.status !== 'SCHEDULED' ? (
+              <Section title="Notes and photos">
+                <VisitWorkLog
+                  failed={work.failed}
+                  headers={headers}
+                  inspectionId={id}
+                  notes={work.notes}
+                  onAddNote={() => undefined}
+                  onAddPhoto={() => undefined}
+                  onDiscard={(entry) => work.discard(entry.draft.id)}
+                  onRetry={(entry) => void work.send(entry.draft)}
+                  running={false}
+                  sending={work.sending}
+                  unsent={work.unsent}
+                />
+              </Section>
+            ) : null}
+          </>
         ) : null}
       </ScrollView>
 
       <CompleteVisitSheet
+        after={{
+          sent: visitPhotosOfStage(work.notes, 'AFTER').length,
+          taken: afterTaken,
+          room: Math.max(0, MOST_VISIT_PHOTOS - photosHeld),
+          opening: afterOpening,
+          onTake: () => void takeAfter(),
+          onRemove: (key) => setAfterTaken((current) => current.filter((photo) => photo.idempotencyKey !== key)),
+        }}
         busy={finishing}
         error={error}
+        reminders={reminders}
         note={{ draft: noteDraft, onChange: setNote }}
         onClose={() => setCompleting(false)}
         onComplete={() => void complete()}
         took={formatWorked((elapsed ?? 0) / 60_000)}
         visible={completing}
+      />
+
+      <VisitEntrySheet
+        firstStage={suggestedStage(
+          work.notes,
+          work.unsent.map((entry) => entry.draft),
+        )}
+        onClose={() => setAdding(null)}
+        onSave={saveEntry}
+        room={Math.max(0, MOST_VISIT_PHOTOS - photosHeld)}
+        startWithCamera={adding === 'photo'}
+        visible={adding !== null}
+      />
+
+      <VisitChecklistSheet
+        busy={work.saveChecklist.isPending}
+        editable={running}
+        error={checklistError}
+        fill={openChecklist}
+        onClose={() => setChecklistId(null)}
+        onSave={saveChecklist}
       />
 
       <NoAccessSheet

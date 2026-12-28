@@ -1,4 +1,9 @@
 import type {
+  ChecklistAnswer,
+  VisitChecklistFill,
+  VisitChecklists,
+  VisitNotes,
+  VisitPhotoStage,
   JobStock,
   PhoneCounts,
   SavePhoneCountResult,
@@ -11,6 +16,7 @@ import type {
   TechnicianTask,
   TechnicianTasks,
 } from '@texasrenters/shared';
+
 
 import type { VideoPlaybackResponse } from '../media/playback-source';
 import type { ClosingComments } from '../utils/closing-comments';
@@ -509,6 +515,28 @@ export interface TaskRepository {
   complete(taskId: string, at: string): Promise<TechnicianTask>;
 }
 
+/** A photograph taken on a work order's visit: when in the job it was taken, and the key that makes sending it twice one photograph. */
+export interface VisitPhotoToSend {
+  uri: string;
+  idempotencyKey: string;
+  stage: VisitPhotoStage;
+  mimeType?: string;
+}
+
+/**
+ * A work order's visit while it runs (2026-12-28): its notes with their
+ * photographs, and the checklists the office put on it. Each is one request
+ * to this app's own API; none reaches Jobber or a billed provider.
+ */
+export interface VisitWorkRepository {
+  notes(inspectionId: string): Promise<VisitNotes>;
+  /** `noteId` is made on the phone: the same note sent again is one note. */
+  addNote(inspectionId: string, noteId: string, text: string): Promise<VisitNotes>;
+  addPhoto(inspectionId: string, noteId: string, photo: VisitPhotoToSend): Promise<VisitNotes>;
+  checklists(inspectionId: string): Promise<VisitChecklists>;
+  saveChecklist(inspectionId: string, checklistId: string, answers: ChecklistAnswer[]): Promise<VisitChecklistFill>;
+}
+
 export interface Repositories {
   auth: AuthRepository;
   properties: PropertyRepository;
@@ -522,4 +550,5 @@ export interface Repositories {
   stock: StockRepository;
   counts: CountRepository;
   tasks: TaskRepository;
+  visitWork: VisitWorkRepository;
 }

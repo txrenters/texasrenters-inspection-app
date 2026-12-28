@@ -1,4 +1,4 @@
-import { jobStockProblem, jobStockTaken, taskBlocker, TASK_BLOCKER_WORDS, type JobStock, type MyTrucks, type NavigationLeg, type PhoneCatalogItem, type PhoneCounts, type SavePhoneCountResult, type TechnicianTask, type TechnicianTasks } from '@texasrenters/shared';
+import { jobStockProblem, jobStockTaken, taskBlocker, TASK_BLOCKER_WORDS, type JobStock, type MyTrucks, type NavigationLeg, type PhoneCatalogItem, type PhoneCounts, type SavePhoneCountResult, type TechnicianTask, type TechnicianTasks, type ChecklistAnswer, type VisitChecklistFill, type VisitChecklists, type VisitNotes } from '@texasrenters/shared';
 
 import type {
   AddAreaInput,
@@ -18,6 +18,8 @@ import type {
   TaskRepository,
   TechnicianHome,
   UploadRepository,
+  VisitPhotoToSend,
+  VisitWorkRepository,
 } from '../contracts';
 import type { PendingSlip, RefusedSlip } from '../../utils/job-stock';
 import type { PendingAsk, RefusedAsk } from '../../utils/truck-stock';
@@ -833,4 +835,61 @@ export class MockStockRepository implements StockRepository {
   }
 
   async dismissRefusal(): Promise<void> {}
+}
+
+/**
+ * The demo's work order visit (2026-12-28): notes and photographs kept for as
+ * long as the app is open, and one short checklist to fill in.
+ */
+export class MockVisitWorkRepository implements VisitWorkRepository {
+  private readonly kept = new Map<string, VisitNotes>();
+  private fill: VisitChecklistFill = {
+    checklist: {
+      id: 'demo-checklist',
+      name: 'Repair',
+      items: [
+        { kind: 'SECTION', label: 'The work', options: [], required: false },
+        { kind: 'DROPDOWN', label: 'Outcome', options: ['Repaired', 'Needs a part', 'Needs a contractor'], required: true },
+        { kind: 'SHORT_ANSWER', label: 'Time spent', options: [], required: false },
+        { kind: 'CHECKBOX', label: 'Tenant was home', options: [], required: false },
+      ],
+    },
+    answers: [],
+    savedAt: null,
+    savedBy: null,
+  };
+
+  async notes(inspectionId: string): Promise<VisitNotes> {
+    return this.kept.get(inspectionId) ?? { notes: [] };
+  }
+
+  async addNote(inspectionId: string, noteId: string, text: string): Promise<VisitNotes> {
+    const now = await this.notes(inspectionId);
+    if (now.notes.some((note) => note.id === noteId)) return now;
+    const next = { notes: [...now.notes, { id: noteId, text, createdAt: new Date().toISOString(), by: 'Demo Technician', photos: [] }] };
+    this.kept.set(inspectionId, next);
+    return next;
+  }
+
+  async addPhoto(inspectionId: string, noteId: string, photo: VisitPhotoToSend): Promise<VisitNotes> {
+    const now = await this.notes(inspectionId);
+    const next = {
+      notes: now.notes.map((note) =>
+        note.id === noteId && !note.photos.some((kept) => kept.id === photo.idempotencyKey)
+          ? { ...note, photos: [...note.photos, { id: photo.idempotencyKey, stage: photo.stage, createdAt: new Date().toISOString() }] }
+          : note,
+      ),
+    };
+    this.kept.set(inspectionId, next);
+    return next;
+  }
+
+  async checklists(): Promise<VisitChecklists> {
+    return { checklists: [this.fill] };
+  }
+
+  async saveChecklist(_inspectionId: string, _checklistId: string, answers: ChecklistAnswer[]): Promise<VisitChecklistFill> {
+    this.fill = { ...this.fill, answers, savedAt: new Date().toISOString(), savedBy: 'Demo Technician' };
+    return this.fill;
+  }
 }

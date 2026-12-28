@@ -26,13 +26,25 @@ export interface TaskPhotoUpload {
  *
  * Answers with the task as the server now has it, unparsed.
  */
-export async function uploadTaskPhoto(input: TaskPhotoUpload): Promise<unknown> {
+export function uploadTaskPhoto(input: TaskPhotoUpload): Promise<unknown> {
+  return uploadPhotoFile(`/api/v1/technician/tasks/${encodeURIComponent(input.taskId)}/photos`, input, { idempotencyKey: input.idempotencyKey });
+}
+
+/**
+ * One photograph to one of this API's own photo routes, with the fields that go beside the file. The same
+ * failures, told apart the same way, whatever the photograph is of (a task's, or a work order visit's).
+ */
+export async function uploadPhotoFile(
+  path: string,
+  input: { uri: string; mimeType?: string },
+  parameters: Record<string, string>,
+): Promise<unknown> {
   const session = await getSession();
   if (!session) throw new SessionExpiredError();
   const baseUrl = environment.apiBaseUrls[0] ?? environment.apiBaseUrl;
   if (!baseUrl) throw new Error('The TexasRenters API URL is not configured for this app build.');
 
-  const url = resolveApiUrl(baseUrl, `/api/v1/technician/tasks/${encodeURIComponent(input.taskId)}/photos`);
+  const url = resolveApiUrl(baseUrl, path);
   let answer: { status: number; body: string } | null | undefined;
   try {
     answer = await LegacyFileSystem.createUploadTask(url, input.uri, {
@@ -40,7 +52,7 @@ export async function uploadTaskPhoto(input: TaskPhotoUpload): Promise<unknown> 
       uploadType: LegacyFileSystem.FileSystemUploadType.MULTIPART,
       fieldName: 'file',
       mimeType: input.mimeType ?? 'image/jpeg',
-      parameters: { idempotencyKey: input.idempotencyKey },
+      parameters,
       headers: { authorization: `Bearer ${session.accessToken}` },
     }).uploadAsync();
   } catch {
