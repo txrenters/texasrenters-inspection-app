@@ -20,6 +20,8 @@ vi.mock('@/lib/auth', () => ({
   }),
 }));
 vi.mock('@/lib/queries', () => ({ useOfficeNoteMutations: () => mutations }));
+// What was used that was not on the truck (2026-12-29) is read by its own list, with its own test.
+vi.mock('@/components/jobs/other-materials-list', () => ({ OtherMaterialsList: () => null }));
 const jobber = vi.hoisted(() => ({ read: vi.fn() }));
 vi.mock('@/lib/jobber-jobs', () => ({ useJobberJob: (id: string) => jobber.read(id) }));
 

@@ -500,6 +500,7 @@ model Organization {
   visitChecklistAnswers VisitChecklistAnswers[]
   visitNotes VisitNote[]
   visitNotePhotos VisitNotePhoto[]
+  jobOtherMaterials JobOtherMaterial[]
   jobberOutboundTasks  JobberOutboundTask[]
   workOrderImports     WorkOrderImport[]
   workOrderTriages     WorkOrderTriage[]
@@ -1483,6 +1484,7 @@ model Inspection {
   visitChecklistAnswers      VisitChecklistAnswers[]
   visitNotes                 VisitNote[]
   visitNotePhotos            VisitNotePhoto[]
+  jobOtherMaterials          JobOtherMaterial[]
   /// The Jobber visit this inspection was created from, and the job it belongs
   /// to. Null for anything booked here.
   jobberVisitId              String?
@@ -7858,6 +7860,25 @@ model VisitNote {
   organization   Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   inspection     Inspection       @relation(fields: [inspectionId], references: [id], onDelete: Cascade)
   photos         VisitNotePhoto[]
+
+  @@index([inspectionId, createdAt])
+  @@index([organizationId])
+}
+
+/// What a technician used on a job that was not on the truck (2026-12-29): one row an item, typed on the
+/// phone's Materials screen. The id is made by the phone, so an item sent twice is kept once. A record for
+/// the office, not stock: no truck's count is touched. Never sent to Jobber. See `other-materials.service.ts`.
+model JobOtherMaterial {
+  id             String       @id @db.Uuid
+  organizationId String       @db.Uuid
+  inspectionId   String       @db.Uuid
+  technicianId   String       @db.Uuid
+  name           String
+  quantity       Decimal      @db.Decimal(8, 2)
+  note           String       @default("")
+  createdAt      DateTime     @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  inspection     Inspection   @relation(fields: [inspectionId], references: [id], onDelete: Cascade)
 
   @@index([inspectionId, createdAt])
   @@index([organizationId])
