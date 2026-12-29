@@ -35,6 +35,7 @@ import { JobberMappingService } from './jobber.mapping.service';
 import { JobberOAuthService } from './jobber.oauth.service';
 import { JobberService } from './jobber.service';
 import { JobberTokenService } from './jobber.tokens.service';
+import { JobberTaskPlaceService } from './jobber-task-place.service';
 import { JobberTaskService } from './jobber-task.service';
 import { ScheduleItemService } from './schedule-item.service';
 import { InspectionMediaStorageService } from '../../technician/inspection-media-storage.service';
@@ -71,6 +72,7 @@ import { ScheduleJobberRequestService } from './schedule-jobber-request.service'
     // Where a task's photographs are kept (2026-12-08): the inspection media's own private storage, which has no dependencies.
     InspectionMediaStorageService,
     // Jobber's own tasks on the Schedule (2026-12-08): read by the sync, shown by the day.
+    JobberTaskPlaceService,
     JobberTaskService,
     ScheduleJobberJobService,
     JobberJobVisitsService,

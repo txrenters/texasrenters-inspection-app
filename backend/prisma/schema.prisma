@@ -3481,6 +3481,14 @@ model JobberTask {
   startAt        DateTime
   /// The task as Jobber sent it.
   payload        Json
+  /// Where its address is, for the Schedule's map (2026-12-29): looked up once by a
+  /// free geocoder and kept. `placeAddress` is the address the answer is for, so a
+  /// changed address is looked up again; found nowhere is a null position with
+  /// `placeCheckedAt` set, and is not asked about again for a week.
+  placeAddress   String?
+  placeLatitude  Decimal?     @db.Decimal(9, 6)
+  placeLongitude Decimal?     @db.Decimal(9, 6)
+  placeCheckedAt DateTime?
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
