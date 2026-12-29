@@ -24,6 +24,7 @@ import { PersonDisc } from './person-disc';
 import { POPUP_EDGE_PX, SCROLLED_AWAY, popupSide, useScrolledAway } from './popup-placement';
 import { AppVisitPopup } from './app-visit-popup';
 import { AppVisitWindows, type AppVisitWindow } from './app-visit-windows';
+import { OnSiteCardLine, OnSitePopupLine } from './on-site';
 import { ScheduleItemPopup } from './schedule-item-popup';
 import { EMERGENCY_CARD } from './work-order-tag';
 
@@ -189,14 +190,18 @@ export function CalendarVisit({
           {time ? (
             <span className={cn('shrink-0 font-mono text-[10.5px]', work ? 'text-jobber-visit-foreground/80' : 'text-muted-foreground')}>{time.replace(' ', '')}</span>
           ) : null}
-          <span
-            className={cn(
-              'line-clamp-2 min-w-0 font-medium wrap-anywhere',
-              work ? 'text-jobber-visit-foreground' : 'text-heading',
-              (group === 'cancelled' || row.change?.deleted) && 'line-through',
-            )}
-          >
-            {label}
+          <span className="min-w-0">
+            <span
+              className={cn(
+                'line-clamp-2 min-w-0 font-medium wrap-anywhere',
+                work ? 'text-jobber-visit-foreground' : 'text-heading',
+                (group === 'cancelled' || row.change?.deleted) && 'line-through',
+              )}
+            >
+              {label}
+            </span>
+            {/* When they were at the property, by the location timer: on the Day view (2026-12-29). */}
+            {item ? null : <OnSiteCardLine className={work ? 'text-jobber-visit-foreground/80' : 'text-muted-foreground'} row={row} />}
           </span>
           {item ? (
             <span className="text-muted-foreground ml-auto shrink-0 text-[9.5px] leading-4 font-semibold uppercase">
@@ -421,6 +426,8 @@ export function CalendarVisit({
         </div>
           </>
         )}
+        {/* When they were at the property, by the location timer: read as the popup opens (2026-12-29). */}
+        {open && !item ? <OnSitePopupLine date={date} row={row} /> : null}
       </PopoverContent>
     </Popover>
       {windows && row.jobber && !item ? (

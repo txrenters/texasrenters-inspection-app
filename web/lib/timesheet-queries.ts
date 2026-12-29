@@ -361,7 +361,8 @@ export const timesheetKeys = {
  */
 const REFRESH_EVERY_MS = 60_000;
 
-export function useTimesheet(date: string, technicianId?: string) {
+/** `enabled` false asks nothing: an account that may not read it, or a day that has not come (the Schedule's). */
+export function useTimesheet(date: string, technicianId?: string, enabled = true) {
   return useQuery({
     queryKey: timesheetKeys.day(date, technicianId),
     queryFn: ({ signal }) => {
@@ -369,7 +370,7 @@ export function useTimesheet(date: string, technicianId?: string) {
       if (technicianId) query.set('technicianId', technicianId);
       return api<Timesheet>(`${TIME_TRACKING}/timesheet?${query.toString()}`, { signal });
     },
-    enabled: Boolean(date),
+    enabled: enabled && Boolean(date),
     refetchInterval: date === businessToday() ? REFRESH_EVERY_MS : false,
   });
 }
