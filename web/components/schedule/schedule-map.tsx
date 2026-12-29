@@ -1,7 +1,8 @@
 'use client';
 
 import { OFFICE, type JobberDayRow, type PropertyPosition, type TechnicianPhone, type TechnicianPosition } from '@texasrenters/shared';
-import { memo, useEffect, useMemo, useRef } from 'react';
+import { useRouter } from 'next/navigation';
+import { memo, useCallback, useEffect, useMemo, useRef } from 'react';
 import { CheckIcon, PlusIcon } from 'lucide-react';
 import { Layer, Marker, Source, useMap } from 'react-map-gl/mapbox';
 
@@ -384,6 +385,11 @@ export function ScheduleMap({
     return nowMarks(shown, phones.data ?? NO_PHONES, motions, now);
   }, [hiddenTechnicians, live.data, now, phones.data, tracks]);
   const vague = useMemo(() => people.map((mark) => mark.person.position), [people]);
+  // A click on one of them opens the Technician map on that person, followed, with their day (the office,
+  // 2026-12-29, of that map's panel, lines and Re-center: "when icon is click do this"). That map reads
+  // their route; this one still reads none.
+  const router = useRouter();
+  const openOnTechnicianMap = useCallback((technicianId: string) => router.push(`/map?technician=${encodeURIComponent(technicianId)}`), [router]);
   // The suggested arrow: from the technician's stop it would go beside to the work order's property.
   const suggested = useMemo(
     () =>
@@ -519,12 +525,12 @@ export function ScheduleMap({
           {/* How sure the phone is of where it is, to scale, as on the Technician map: only for a vague position. */}
           <AccuracyLayer positions={vague} />
           {people.map((mark) => (
-            // Looked at, not clicked: the Technician map is where a person's day is opened.
             <TechnicianMarker
               dim={false}
               key={mark.person.technicianId}
               label={mark.label}
               motion={mark.motion}
+              onSelect={openOnTechnicianMap}
               position={mark.person.position}
               selected={false}
               status={mark.status}
