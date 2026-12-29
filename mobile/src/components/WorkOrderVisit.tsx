@@ -56,7 +56,7 @@ import { withJobNote } from '@/src/utils/job-tasks';
 import { visitPlace } from '@/src/utils/next-visit';
 import { startAheadWarning } from '@/src/utils/start-ahead';
 import { formatVisitDay, formatVisitWindow } from '@/src/utils/visit-window';
-import { newVisitNoteId, newVisitPhotoKey, suggestedStage, type DraftEntry, type DraftPhoto } from '@/src/utils/visit-work';
+import { completeBlocker, itemsUsedNote, newVisitNoteId, newVisitPhotoKey, suggestedStage, type DraftEntry, type DraftPhoto } from '@/src/utils/visit-work';
 import {
   directionsUrl,
   mailingAddress,
@@ -128,7 +128,8 @@ function Section({ title, children }: { title: string; children: React.ReactNode
  * office put on the visit and adds notes and photographs -- before, during and
  * after -- each sent as it is added. Complete Visit asks for after photographs
  * and a closing note, and reminds of required questions left unanswered.
- * Nothing is required before Complete Visit (the office, 2026-12-28).
+ * One after photograph is required before Complete Visit, and nothing else (the office, 2026-12-29:
+ * "after photo is required and items are optional"; until then nothing was).
  *
  * Built a piece at a time ("brick by brick"): Jobber's line items are not here
  * yet, nor a checklist's pictures and signature.
@@ -189,6 +190,9 @@ export function WorkOrderVisit({
   const [afterOpening, setAfterOpening] = useState(false);
   /** One id for that entry however often Complete is pressed, so a second press adds no second entry. */
   const afterEntryId = useRef(newVisitNoteId());
+  /** The items used that were not on the truck, typed on the Complete sheet (2026-12-29): sent as a note of the visit, once. */
+  const [itemsTyped, setItemsTyped] = useState('');
+  const itemsEntryId = useRef(newVisitNoteId());
   const openChecklist = work.checklists.find((fill) => fill.checklist.id === checklistId) ?? null;
   const photosHeld = visitPhotoCount(work.notes) + work.unsent.reduce((total, entry) => total + entry.draft.photos.length, 0);
   const reminders = useMemo(() => work.checklists.flatMap(unansweredRequired), [work.checklists]);
@@ -308,6 +312,12 @@ export function WorkOrderVisit({
     setError(null);
     setFinishing(true);
     try {
+      // One after photograph, sent already or taken on the sheet (2026-12-29). The sheet's button says so too.
+      const blocker = completeBlocker({ sent: visitPhotosOfStage(work.notes, 'AFTER').length, taken: afterTaken.length });
+      if (blocker) {
+        setError(blocker);
+        return;
+      }
       if (item.status === 'SCHEDULED') await actions.start.mutateAsync(new Date().toISOString());
       // The after photographs first, while the visit still takes them. Not sent is not completed: they stay on
       // the sheet, to send again or to take off.
@@ -315,12 +325,23 @@ export function WorkOrderVisit({
         if (!(await work.send({ id: afterEntryId.current, text: '', photos: afterTaken }))) {
           // Held on this sheet, not in the list of unsent entries as well: one place to send them again or take them off.
           work.discard(afterEntryId.current);
-          setError('The after photos could not be sent. Check the connection and press Complete visit again, or remove them to complete without.');
+          setError('The after photos could not be sent. Check the connection and press Complete visit again.');
           return;
         }
         // With the office now. Any taken after this are a new entry.
         setAfterTaken([]);
         afterEntryId.current = newVisitNoteId();
+      }
+      // What was used that was not on the truck, as a note of the visit, while the visit still takes one.
+      const itemsNote = itemsUsedNote(itemsTyped);
+      if (itemsNote) {
+        if (!(await work.send({ id: itemsEntryId.current, text: itemsNote, photos: [] }))) {
+          work.discard(itemsEntryId.current);
+          setError('The items used could not be sent. Check the connection and press Complete visit again, or clear the box to complete without them.');
+          return;
+        }
+        setItemsTyped('');
+        itemsEntryId.current = newVisitNoteId();
       }
       // Where it was ended, sent first: the server takes it only while the visit is in progress.
       await clock('COMPLETE').catch(() => undefined);
@@ -785,6 +806,16 @@ export function WorkOrderVisit({
         }}
         busy={finishing}
         error={error}
+        items={{
+          inspectionId: id,
+          typed: itemsTyped,
+          onType: setItemsTyped,
+          // The truck's items are picked on the job's Materials screen; Complete Visit is pressed again on the way back.
+          onPickFromTruck: () => {
+            setCompleting(false);
+            router.push(`/job-stock/${id}`);
+          },
+        }}
         reminders={reminders}
         note={{ draft: noteDraft, onChange: setNote }}
         onClose={() => setCompleting(false)}

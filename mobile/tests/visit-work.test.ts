@@ -124,3 +124,27 @@ describe("an entry's time", () => {
     expect(entryTime('never')).toBe('');
   });
 });
+
+// The office, 2026-12-29: "make the after photo required ... if not in truck, make them input it manual type, after photo is required and items are optional".
+describe('what Complete visit needs', () => {
+  const { completeBlocker, itemsUsedNote, ITEMS_USED_HEADING } = jest.requireActual<typeof import('@/src/utils/visit-work')>('@/src/utils/visit-work');
+
+  it('is one after photo, sent already or taken on the sheet', () => {
+    expect(completeBlocker({ sent: 0, taken: 0 })).toBe('Take at least one after photo to complete the visit.');
+    expect(completeBlocker({ sent: 1, taken: 0 })).toBeNull();
+    expect(completeBlocker({ sent: 0, taken: 2 })).toBeNull();
+  });
+
+  it('is nothing where the visit keeps no photographs', () => {
+    expect(completeBlocker(null)).toBeNull();
+  });
+
+  it('never needs the items: nothing typed is no note', () => {
+    expect(itemsUsedNote('')).toBeNull();
+    expect(itemsUsedNote('  \n \n')).toBeNull();
+  });
+
+  it('sends what was typed as a note the office can tell apart, a line an item', () => {
+    expect(itemsUsedNote(' 2 door hinges \n\n1 tube of caulk\r\n')).toBe(`${ITEMS_USED_HEADING}\n2 door hinges\n1 tube of caulk`);
+  });
+});
