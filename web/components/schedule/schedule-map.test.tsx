@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDraftStore, ScheduleDraftContext } from '@/lib/schedule-draft';
 import { createHoverStore, ScheduleHoverContext } from '@/lib/schedule-hover';
 
-import { allInView, arrowHeads, bearing, dayRuns, hoverLabelPlace, joinedOutOfView, notOnMap, NOT_ON_MAP_WORDS, nowMarks, pinsOf, runArrows, ScheduleMap, techniciansNow } from './schedule-map';
+import { allInView, arrowHeads, bearing, dayRuns, hoverLabelPlace, joinedOutOfView, notOnMap, NOT_ON_MAP_WORDS, nowMarks, pinsOf, runArrows, ScheduleMap, taskPins, techniciansNow } from './schedule-map';
 
 /**
  * The map beside the Schedule: only the shown day's properties, drawn as
@@ -669,5 +669,60 @@ describe('where each technician is now', () => {
     const { container } = render(mapOf());
     expect(container.querySelector('[data-status]')).toBeNull();
     expect(screen.queryByTestId('now-on-map')).toBeNull();
+  });
+});
+
+// The office, 2026-12-29, with "Pick up Materials" at a supply store: "when i highlight in jobber it shows the address of the home depot ... in inspection not".
+describe('a task at a place that is no property here', () => {
+  const task = (over: Record<string, unknown> = {}, row: Record<string, unknown> = {}) =>
+    ({
+      key: 'item:jobber-task:t-1',
+      inspectionId: null,
+      jobberVisitId: null,
+      property: 'Pick up Materials',
+      buildingId: null,
+      inspectionType: null,
+      status: 'SCHEDULED',
+      technicianId: 'tech-a',
+      here: { startAt: null, technician: 'Ada Lane' },
+      jobber: null,
+      state: 'MATCHES',
+      differences: [],
+      item: {
+        id: 'jobber-task:t-1',
+        kind: 'TASK',
+        title: 'Pick up Materials',
+        completed: false,
+        address: '18251 Gulf Freeway, Webster, Texas 77598',
+        place: { latitude: 29.5572, longitude: -95.153 },
+        team: [{ technicianId: 'tech-a', name: 'Ada Lane' }],
+        ...over,
+      },
+      ...row,
+    }) as unknown as JobberDayRow;
+  const positions = new Map(PLACES.map((each) => [each.id, each]));
+
+  it('has a pin where the sync placed its address, named with the address', () => {
+    expect(taskPins([task()])).toEqual([
+      { id: 'task-place:jobber-task:t-1', latitude: 29.5572, longitude: -95.153, kind: 'todo', title: 'Pick up Materials · 18251 Gulf Freeway, Webster, Texas 77598' },
+    ]);
+    expect(taskPins([task({ completed: true })])[0]!.kind).toBe('done');
+  });
+
+  it('has none with no place, or at a property, which is pinned as the property', () => {
+    expect(taskPins([task({ place: null })])).toEqual([]);
+    expect(taskPins([task({}, { buildingId: 'b-1' })])).toEqual([]);
+  });
+
+  it('is a stop of its technician’s day, and is not listed as missing from the map', () => {
+    expect(dayRuns([task()], positions)[0]!.stops).toEqual([[29.5572, -95.153]]);
+    expect(notOnMap([task()], positions)).toEqual([]);
+    expect(notOnMap([task({ place: null })], positions)).toHaveLength(1);
+  });
+
+  it('is drawn on the map, and no route is read for it', () => {
+    const { container } = render(mapOf([task()]));
+    expect(container.querySelector('[data-task-pin="task-place:jobber-task:t-1"]')?.getAttribute('title')).toContain('18251 Gulf Freeway');
+    expect(seen.routesRead).toBe(0);
   });
 });

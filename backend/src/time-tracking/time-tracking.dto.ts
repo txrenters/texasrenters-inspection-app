@@ -30,6 +30,18 @@ export class TimesheetQueryDto {
 }
 
 /**
+ * The week a timesheet's week view covers: any day in it.
+ *
+ * Not a range either. The server takes the Sunday of the day given and the six
+ * days after it, so the two ends cannot be put the wrong way round from any
+ * time zone, and a week is never more than seven days.
+ */
+export class TimesheetWeekQueryDto {
+  /** Any calendar day in Texas within the week: `2026-12-16` reads Sunday 13 to Saturday 19. */
+  @Matches(DAY) date!: string;
+}
+
+/**
  * The stretch of days to read again.
  *
  * Still a range, unlike the timesheet: after the rule changes the office reads

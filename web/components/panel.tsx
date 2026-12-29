@@ -11,6 +11,16 @@ import { cn } from '@/lib/utils';
 export const SECTION_LABEL = 'text-muted-foreground font-mono text-[10.5px] font-medium tracking-[0.12em] uppercase';
 
 /**
+ * For a panel that holds a table with a sticky head. `overflow-hidden` makes the
+ * panel the head's scroll container, and the head is then drawn an app bar's
+ * height down it, over the first row; `clip` rounds the corners without that.
+ */
+export const PANEL_WITH_TABLE = 'overflow-clip';
+/** The same where the table needs about 58rem: beside the sidebar there is less than that until `xl`, so it scrolls sideways until then. */
+export const PANEL_WITH_WIDE_TABLE =
+  'overflow-clip max-xl:[&_[data-slot=table-container]]:overflow-x-auto max-xl:[&_[data-slot=table]]:min-w-[58rem] max-xl:[&_thead]:static';
+
+/**
  * One bordered surface per topic, rows split by hairlines inside it.
  *
  * The console used Card + CardHeader + CardTitle for this, which renders the

@@ -16,7 +16,11 @@ import TimesheetPage from './page';
  * still told apart from the rest.
  */
 
-const hooks = vi.hoisted(() => ({ useTimesheet: vi.fn(), useTimesheetActions: vi.fn() }));
+const hooks = vi.hoisted(() => ({
+  useTimesheet: vi.fn(),
+  useTimesheetActions: vi.fn(),
+  useTimesheetWeek: () => ({ isError: false, data: undefined }),
+}));
 // The real module otherwise, so `asHours` formats here exactly as it does on
 // the page -- a second copy of it in the test would agree with itself and not
 // with what the office reads.
@@ -24,6 +28,11 @@ vi.mock('@/lib/timesheet-queries', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return { ...actual, ...hooks };
 });
+// The body cameras' hours have their own tests, in components/timesheet/camera-hours.test.tsx.
+vi.mock('@/lib/cameras', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  useCameraHours: () => ({ isError: false, data: undefined }),
+}));
 const permissions = vi.hoisted(() => ({ allowed: true }));
 vi.mock('@/lib/auth', () => ({ usePermissions: () => ({ has: () => permissions.allowed }) }));
 
@@ -452,7 +461,7 @@ describe('one technician at a time', () => {
 
     fireEvent.click(within(table('Hours by technician')).getByRole('button', { name: 'Moses Rodriguez' }));
 
-    expect(hooks.useTimesheet.mock.calls.at(-1)).toEqual([TODAY, 'tech-1']);
+    expect(hooks.useTimesheet.mock.calls.at(-1)).toEqual([TODAY, 'tech-1', true]);
     expect(screen.getByRole('combobox', { name: 'Technician' })).toHaveTextContent('Moses Rodriguez');
   });
 

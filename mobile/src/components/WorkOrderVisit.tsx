@@ -36,7 +36,8 @@ import { OfficeNotesList } from '@/src/components/OfficeNotes';
 import { VisitChecklistCards, VisitWorkLog } from '@/src/components/VisitWorkLog';
 import { Button } from '@/src/components/ui';
 import type { Inspection } from '@/src/domain/models';
-import { queryKeys, useCurrentUser, useInspectionActions } from '@/src/features/queries';
+import { askBeforeStart } from '@/src/features/ask-before-start';
+import { queryKeys, useCurrentUser, useHeldActiveInspections, useInspectionActions } from '@/src/features/queries';
 import { useSecondNow } from '@/src/features/useSecondNow';
 import { useSessionHeaders } from '@/src/features/useSessionHeaders';
 import { useOfficeNotes } from '@/src/features/office-notes';
@@ -50,11 +51,9 @@ import { ApiConnectionError } from '@/src/storage/offline-record-cache';
 import { useThemeColors } from '@/src/lib/theme-colors';
 import { INSPECTION_STATUS_TONE_CLASS, inspectionStatusPresentation } from '@/src/utils/inspection-status';
 import { formatTimer, formatWorked } from '@/src/utils/job-clock';
-import { texasToday } from '@/src/utils/job-day';
 import { isJobRemoved } from '@/src/utils/job-removed';
 import { withJobNote } from '@/src/utils/job-tasks';
 import { visitPlace } from '@/src/utils/next-visit';
-import { startAheadWarning } from '@/src/utils/start-ahead';
 import { formatVisitDay, formatVisitWindow } from '@/src/utils/visit-window';
 import { completeBlocker, itemsUsedNote, newVisitNoteId, newVisitPhotoKey, suggestedStage, type DraftEntry, type DraftPhoto } from '@/src/utils/visit-work';
 import {
@@ -148,6 +147,7 @@ export function WorkOrderVisit({
 }) {
   const id = item.id;
   const actions = useInspectionActions(id);
+  const heldJobs = useHeldActiveInspections();
   // A technician is only ever shown the visits they are on.
   const me = useCurrentUser();
   const theme = useThemeColors();
@@ -289,18 +289,8 @@ export function WorkOrderVisit({
       },
     });
   };
-  /** A visit booked for a later day asks first, as a job does (2026-12-17). */
-  const start = () => {
-    const ahead = startAheadWarning(item.scheduledAt, item.property.address, texasToday());
-    if (!ahead) {
-      startNow();
-      return;
-    }
-    Alert.alert(ahead.title, ahead.message, [
-      { text: 'Not this job', style: 'cancel' },
-      { text: 'Start anyway', onPress: startNow },
-    ]);
-  };
+  /** A visit booked for a later day, or pressed while the phone is at another of today's, asks first, as a job does. */
+  const start = () => askBeforeStart(item, heldJobs(), startNow);
 
   /**
    * Complete Visit is there before Start Visit is pressed, as in Jobber. The

@@ -34,6 +34,8 @@ const server = vi.hoisted(() => ({
   refuse: null as string | null,
   /** The one property the search finds. A task's address is checked as an id before it is sent. */
   propertyId: 'p1',
+  /** The office's supply stores, for a task's Store picker. None until a test puts some there. */
+  stores: [] as unknown[],
   /** The picked property's active units, and its approved rooms. */
   units: [] as Array<{ id: string; isActive: boolean; name?: string }>,
   areas: [{ id: 'a1', name: 'Kitchen', status: 'APPROVED', unitId: null, source: 'IMPORTED' }] as unknown[],
@@ -131,6 +133,7 @@ vi.mock('@/lib/api', async (original) => ({
     if (path.endsWith('/day/requests')) return { jobberRequestId: 'request-1' };
     if (path.endsWith('/day/jobs')) return { jobberJobId: 'job-1', jobberVisitId: 'visit-1', jobNumber: 501 };
     if (path.endsWith('/admin/schedule/jobs')) return { inspectionId: 'inspection-1' };
+    if (path.endsWith('/day/stores')) return server.stores;
     if (path.endsWith('/day/assignees'))
       return [
         { technicianId: '30000000-0000-4000-8000-000000000001', name: 'Ada Lane' },
@@ -220,6 +223,7 @@ beforeEach(() => {
   holding.order = null;
   holding.clear.mockReset();
   server.propertyId = 'p1';
+  server.stores = [];
   server.units = [];
   server.areas = [{ id: 'a1', name: 'Kitchen', status: 'APPROVED', unitId: null, source: 'IMPORTED' }];
   server.catalog = {
@@ -1169,6 +1173,43 @@ describe('a task', () => {
     expect(writes()[0]!.body.address).toBeUndefined();
   });
 
+  // The office, 2026-12-29, of a "Pick up Materials" task at a Home Depot whose address was typed with two digits swapped.
+  it('takes a supply store from the office’s list, sends which store it is, and is at a store or an address, not both', async () => {
+    const STORE = '70000000-0000-4000-8000-000000000001';
+    server.propertyId = '60000000-0000-4000-8000-000000000001';
+    server.stores = [
+      { id: STORE, name: 'The Home Depot', addressLine1: '18251 Gulf Freeway', city: 'Webster', state: 'TX', postalCode: '77598', phone: null, latitude: 29.557247, longitude: -95.153021 },
+      { id: '70000000-0000-4000-8000-000000000002', name: 'The Home Depot', addressLine1: '1100 Lumpkin Road', city: 'Houston', state: 'TX', postalCode: '77043', phone: null, latitude: 29.788268, longitude: -95.558251 },
+    ];
+    mountGround('test');
+    const window_ = await openOn('Task');
+    fireEvent.change(within(window_).getByRole('textbox', { name: 'Title' }), { target: { value: 'Pick up Materials' } });
+    const store = await within(window_).findByRole('combobox', { name: 'Store' });
+    const address = () => within(window_).getByRole('combobox', { name: 'Address' });
+
+    // An address first: picking the store takes it off.
+    fireEvent.click(address());
+    fireEvent.click(await screen.findByRole('option', { name: /12 Sample St/ }));
+    await waitFor(() => expect(address().textContent).toContain('12 Sample St'));
+    fireEvent.click(store);
+    fireEvent.click(await screen.findByRole('option', { name: /18251 Gulf Freeway, Webster/ }));
+    await waitFor(() => expect(store.textContent).toContain('18251 Gulf Freeway'));
+    expect(address().textContent).toContain('Search address (optional)');
+
+    fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0]!.body).toMatchObject({ kind: 'TASK', title: 'Pick up Materials', supplyStoreId: STORE, propertywareBuildingId: null });
+    // The store is named; its address and its place are the server's to write.
+    expect(writes()[0]!.body.address).toBeUndefined();
+  });
+
+  it('offers no store where the office has no list, and none on an event', async () => {
+    mountGround('test');
+    const window_ = await openOn('Task');
+    await waitFor(() => expect(within(window_).getByRole('combobox', { name: 'Address' })).toBeTruthy());
+    expect(within(window_).queryByRole('combobox', { name: 'Store' })).toBeNull();
+  });
+
   it('needs no address: a task without one says so to the server, and an event is never asked for one', async () => {
     mountGround('test');
     const window_ = await openOn('Task');
@@ -1179,12 +1220,12 @@ describe('a task', () => {
   });
 
   /** The office, 2026-12-08: "add an option to track time too on this task, just a checkbox". */
-  it('tracks no time until Track time is ticked, and says a photo is needed before it is completed', async () => {
+  it('tracks no time until Track time is ticked, and says no photo is needed to complete it', async () => {
     mountGround('test');
     const window_ = await openOn('Task');
     expect(within(window_).getByRole('checkbox', { name: 'Track time' }).getAttribute('aria-checked')).toBe('false');
     const proof = within(window_).getByTestId('task-proof').textContent;
-    expect(proof).toContain('It needs a photo');
+    expect(proof).toContain('No photo is needed');
     expect(proof).not.toContain('its time runs');
     fireEvent.change(within(window_).getByRole('textbox', { name: 'Title' }), { target: { value: 'Call the vendor' } });
     fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));

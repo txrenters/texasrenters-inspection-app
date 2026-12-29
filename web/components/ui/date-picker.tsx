@@ -25,6 +25,7 @@ export function DatePicker({
   min,
   max,
   format = 'long',
+  text,
   'aria-label': label,
   'aria-describedby': describedBy,
 }: {
@@ -46,6 +47,8 @@ export function DatePicker({
    * date is then the button's tooltip.
    */
   format?: 'long' | 'short';
+  /** Said instead of the day, where a day stands for more than itself: the week it is in. */
+  text?: string;
   /**
    * Needed wherever the trigger has no visible label of its own — once a date
    * is picked the button reads "Wed, 3 September 2026", which does not say
@@ -88,11 +91,12 @@ export function DatePicker({
         >
           <CalendarIcon className="size-4 shrink-0" aria-hidden />
           <span className="truncate">
-            {selected
-              ? format === 'short'
-                ? selected.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
-                : long
-              : placeholder}
+            {text ??
+              (selected
+                ? format === 'short'
+                  ? selected.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
+                  : long
+                : placeholder)}
           </span>
         </Button>
       </PopoverTrigger>

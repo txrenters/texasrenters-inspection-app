@@ -488,6 +488,7 @@ model Organization {
   jobberMismatchChecks JobberMismatchCheck[]
   jobberTasks          JobberTask[]
   scheduleItems        ScheduleItem[]
+  supplyStores         SupplyStore[]
   scheduleItemPhotos   ScheduleItemPhoto[]
   scheduleJobberJobs   ScheduleJobberJob[]
   scheduleJobberRequests ScheduleJobberRequest[]
@@ -499,6 +500,7 @@ model Organization {
   visitChecklistAnswers VisitChecklistAnswers[]
   visitNotes VisitNote[]
   visitNotePhotos VisitNotePhoto[]
+  jobOtherMaterials JobOtherMaterial[]
   jobberOutboundTasks  JobberOutboundTask[]
   workOrderImports     WorkOrderImport[]
   workOrderTriages     WorkOrderTriage[]
@@ -507,6 +509,11 @@ model Organization {
   jobExpenses           JobExpense[]
   jobPageNotes          JobPageNote[]
   jobPageNoteFiles      JobPageNoteFile[]
+  plixReading           PlixReading?
+  plixCameras           PlixCamera[]
+  plixShifts            PlixShift[]
+  plixLiveViews         PlixLiveView[]
+  plixTechnicianMatches PlixTechnicianMatch[]
   workOrderCrew        WorkOrderCrewMember[]
   inspectionImportJobs InspectionImportJob[]
   clientErrorReports   ClientErrorReport[]
@@ -674,6 +681,7 @@ model AiEvaluationRun {
 }
 
 model UserProfile {
+  plixCamerasMatched   PlixTechnicianMatch[] @relation("PlixTechnicianMatchTechnician")
   invoicesCreated      Invoice[]          @relation("InvoiceCreatedBy")
   paymentsRecorded     InvoicePayment[]   @relation("InvoicePaymentRecordedBy")
   invoicesSent         InvoiceDelivery[]  @relation("InvoiceDeliverySentBy")
@@ -1476,6 +1484,7 @@ model Inspection {
   visitChecklistAnswers      VisitChecklistAnswers[]
   visitNotes                 VisitNote[]
   visitNotePhotos            VisitNotePhoto[]
+  jobOtherMaterials          JobOtherMaterial[]
   /// The Jobber visit this inspection was created from, and the job it belongs
   /// to. Null for anything booked here.
   jobberVisitId              String?
@@ -3422,6 +3431,11 @@ model ScheduleItem {
   /// The address as it read when the task was saved, so the task still says
   /// where after the property is renamed or gone.
   address         String?
+  /// A task at a supply store (2026-12-29): which one, and where it was when the
+  /// task was saved, so the task keeps its pin after the store leaves the list.
+  supplyStoreId   String?               @db.Uuid
+  placeLatitude   Decimal?              @db.Decimal(9, 6)
+  placeLongitude  Decimal?              @db.Decimal(9, 6)
   completedAt     DateTime?
   /// A task cannot be completed without a photograph (2026-12-08): every task
   /// made since. False for the ones made before, which stay as they were.
@@ -3441,10 +3455,36 @@ model ScheduleItem {
   updatedAt       DateTime              @updatedAt
   organization    Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   building        PropertywareBuilding? @relation(fields: [propertywareBuildingId], references: [id], onDelete: SetNull)
+  supplyStore     SupplyStore?          @relation(fields: [supplyStoreId], references: [id], onDelete: SetNull)
   photos          ScheduleItemPhoto[]
 
   @@unique([organizationId, requestKey])
   @@index([organizationId, mode, day])
+}
+
+/// A supply store the office sends technicians to (2026-12-29): picked for a
+/// task, so its address is never typed, with the place of its building for the
+/// map. Filled by its migration from OpenStreetMap ((c) OpenStreetMap
+/// contributors, ODbL); `source` and `sourceId` say where a row came from.
+model SupplyStore {
+  id             String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String         @db.Uuid
+  name           String
+  addressLine1   String
+  city           String
+  state          String
+  postalCode     String
+  phone          String?
+  latitude       Decimal        @db.Decimal(9, 6)
+  longitude      Decimal        @db.Decimal(9, 6)
+  source         String
+  sourceId       String
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @default(now()) @updatedAt
+  organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  scheduleItems  ScheduleItem[]
+
+  @@unique([organizationId, source, sourceId])
 }
 
 /// A photograph of a task's work, taken on the phone of somebody it is for
@@ -3481,6 +3521,14 @@ model JobberTask {
   startAt        DateTime
   /// The task as Jobber sent it.
   payload        Json
+  /// Where its address is, for the Schedule's map (2026-12-29): looked up once by a
+  /// free geocoder and kept. `placeAddress` is the address the answer is for, so a
+  /// changed address is looked up again; found nowhere is a null position with
+  /// `placeCheckedAt` set, and is not asked about again for a week.
+  placeAddress   String?
+  placeLatitude  Decimal?     @db.Decimal(9, 6)
+  placeLongitude Decimal?     @db.Decimal(9, 6)
+  placeCheckedAt DateTime?
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
@@ -7814,6 +7862,25 @@ model VisitNote {
   @@index([organizationId])
 }
 
+/// What a technician used on a job that was not on the truck (2026-12-29): one row an item, typed on the
+/// phone's Materials screen. The id is made by the phone, so an item sent twice is kept once. A record for
+/// the office, not stock: no truck's count is touched. Never sent to Jobber. See `other-materials.service.ts`.
+model JobOtherMaterial {
+  id             String       @id @db.Uuid
+  organizationId String       @db.Uuid
+  inspectionId   String       @db.Uuid
+  technicianId   String       @db.Uuid
+  name           String
+  quantity       Decimal      @db.Decimal(8, 2)
+  note           String       @default("")
+  createdAt      DateTime     @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  inspection     Inspection   @relation(fields: [inspectionId], references: [id], onDelete: Cascade)
+
+  @@index([inspectionId, createdAt])
+  @@index([organizationId])
+}
+
 /// A photograph on one of those entries. The bytes are in the inspection media's private storage under
 /// `storageKey`. `stage` is BEFORE, DURING or AFTER, held to those by a CHECK in the migration.
 model VisitNotePhoto {
@@ -7836,4 +7903,110 @@ model VisitNotePhoto {
   @@unique([inspectionId, idempotencyKey])
   @@index([noteId])
   @@index([organizationId])
+}
+
+/// When Plix was last read for the office's body cameras, and when it may be read next (2026-12-30).
+/// One row per organization: the claim on `nextReadAt` is what keeps two servers from both reading,
+/// since Plix allows 120 reads an hour between them. See `plix-reader.service.ts`.
+model PlixReading {
+  organizationId String       @id @db.Uuid
+  nextReadAt     DateTime
+  lastReadAt     DateTime?
+  /// Why the last read failed; null once one works.
+  problemCode    String?
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+}
+
+/// A Plix camera as it was at the last read. Never its position: the office shares a technician's
+/// location only in office hours, and Plix reports one at any hour.
+model PlixCamera {
+  id             String         @id @default(uuid()) @db.Uuid
+  organizationId String         @db.Uuid
+  plixDeviceId   String
+  name           String
+  personId       String?
+  personName     String?
+  online         Boolean?
+  shiftActive    Boolean        @default(false)
+  isRecording    Boolean        @default(false)
+  /// The first read that found this recording running; null when it is not recording.
+  recordingSince DateTime?
+  isCharging     Boolean        @default(false)
+  batteryLevel   Int?
+  lastSeenAt     DateTime?
+  /// The last read that listed this camera.
+  readAt         DateTime
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  shifts         PlixShift[]
+  liveViews      PlixLiveView[]
+
+  @@unique([organizationId, plixDeviceId])
+}
+
+/// A camera's shift, as seen to start and end between two reads: Plix keeps no history of them.
+/// One open shift a camera, held by the partial unique index "PlixShift_one_open_per_camera".
+model PlixShift {
+  id             String       @id @default(uuid()) @db.Uuid
+  organizationId String       @db.Uuid
+  cameraId       String       @db.Uuid
+  personId       String?
+  personName     String?
+  startedAt      DateTime
+  /// The last read at which it was off; null when the camera was on shift when first seen.
+  startedAfter   DateTime?
+  /// The last time it was known to be on: the shift did not end before this.
+  lastOnAt       DateTime
+  endedAt        DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  camera         PlixCamera   @relation(fields: [cameraId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, startedAt])
+  @@index([cameraId, startedAt])
+}
+
+/// Somebody watching a camera live, from when they started until they were last known to be watching:
+/// who watched whom, and the minutes counted against the day's ceiling. The stream's address is never kept.
+model PlixLiveView {
+  id             String       @id @default(uuid()) @db.Uuid
+  organizationId String       @db.Uuid
+  cameraId       String       @db.Uuid
+  userId         String       @db.Uuid
+  plixSessionId  String
+  startedAt      DateTime
+  lastKeptAt     DateTime
+  /// When somebody last said they were watching: at the start, and with each "Keep watching".
+  confirmedAt    DateTime
+  endedAt        DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  camera         PlixCamera   @relation(fields: [cameraId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, startedAt])
+  @@index([userId, endedAt])
+}
+
+/// Which technician a Plix person is (2026-12-30). Set by the server when the names are the same, and by
+/// the office, once, when they are not. Held by the person and not the camera, which is handed around;
+/// by the camera only while Plix names nobody on it.
+model PlixTechnicianMatch {
+  id             String       @id @default(uuid()) @db.Uuid
+  organizationId String       @db.Uuid
+  /// "person:<Plix's id for them>", or "camera:<PlixCamera id>".
+  holderKey      String
+  technicianId   String       @db.Uuid
+  /// Who matched them; null when the names were the same.
+  matchedById    String?      @db.Uuid
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  technician     UserProfile  @relation("PlixTechnicianMatchTechnician", fields: [technicianId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, holderKey])
+  @@index([technicianId])
 }

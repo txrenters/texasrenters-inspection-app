@@ -313,6 +313,7 @@ describe("a day's tasks and events", () => {
         completed: false,
         address: null,
         buildingId: null,
+        place: null,
         mode: 'live',
         // Made before 2026-12-08: no photograph asked of it, and no clock.
         photoRequired: false,
@@ -338,20 +339,21 @@ describe('a task since it needs a photograph, and can have its time tracked', ()
   const held = (photos: number, over: Record<string, unknown> = {}) =>
     stored({ mode: 'LIVE', photoRequired: true, _count: { photos }, ...over });
 
-  it('asks a photograph of every task it makes, and of no event', async () => {
+  // The office, 2026-12-29: "can we make it like not photo required ... just add task complete".
+  it('asks no photograph of a task it makes, nor of an event', async () => {
     const { service, prisma, audits } = setup();
     await service.create(user(), task());
     await service.create(user(), task({ kind: 'EVENT', technicianIds: [], requestKey: '40000000-0000-4000-8000-000000000002' }));
-    expect(prisma.scheduleItem.create.mock.calls[0][0].data).toMatchObject({ kind: 'TASK', photoRequired: true, trackTime: false });
+    expect(prisma.scheduleItem.create.mock.calls[0][0].data).toMatchObject({ kind: 'TASK', photoRequired: false, trackTime: false });
     expect(prisma.scheduleItem.create.mock.calls[1][0].data).toMatchObject({ kind: 'EVENT', photoRequired: false, trackTime: false });
-    expect(audits()[0].metadata).toMatchObject({ photoRequired: true, trackTime: false });
+    expect(audits()[0].metadata).toMatchObject({ photoRequired: false, trackTime: false });
   });
 
   it('tracks a task\'s time when the box is ticked, and refuses the box on an event', async () => {
     const { service, prisma } = setup();
     const made = await service.create(user(), task({ trackTime: true }));
     expect(prisma.scheduleItem.create.mock.calls[0][0].data).toMatchObject({ trackTime: true });
-    expect(made).toMatchObject({ trackTime: true, photoRequired: true, startedAt: null, photos: [] });
+    expect(made).toMatchObject({ trackTime: true, photoRequired: false, startedAt: null, photos: [] });
 
     await expect(
       service.create(user(), task({ kind: 'EVENT', technicianIds: [], trackTime: true })),
@@ -516,5 +518,71 @@ describe('a task dragged on the Schedule', () => {
     await expect(service.move(user(OTHER_ORG), ITEM, { date: '2026-12-03' })).rejects.toMatchObject({ code: 'SCHEDULE_ITEM_NOT_FOUND' });
     edits(undefined);
     await expect(service.move(user(), ITEM, { date: '2026-12-03' })).rejects.toMatchObject({ code: 'JOBBER_SCHEDULE_EDITS_OFF' });
+  });
+});
+
+// The office, 2026-12-29, of a "Pick up Materials" task at a Home Depot whose address was typed with two
+// digits swapped: "is there a way we can get all location of home depot". The store is public; ids invented.
+describe('a task at a supply store', () => {
+  const STORE = '70000000-0000-4000-8000-000000000001';
+  const row = {
+    id: STORE,
+    name: 'The Home Depot',
+    addressLine1: '18251 Gulf Freeway',
+    city: 'Webster',
+    state: 'TX',
+    postalCode: '77598',
+    phone: '+1 281-488-2274',
+    latitude: new Prisma.Decimal('29.557247'),
+    longitude: new Prisma.Decimal('-95.153021'),
+  };
+  const withStores = (found: typeof row | null = row) => {
+    const made = setup();
+    made.prisma.supplyStore = { findFirst: jest.fn().mockResolvedValue(found), findMany: jest.fn().mockResolvedValue(found ? [found] : []) };
+    return made;
+  };
+  beforeEach(() => edits('test'));
+
+  it("keeps the store's address and place as the server reads them from this organization's list -- never from the browser", async () => {
+    const { service, prisma, audits } = withStores();
+    const made = await service.create(user(), task({ supplyStoreId: STORE, address: '18521 Gulf Freeway', place: { latitude: 1, longitude: 1 } }));
+
+    expect(prisma.supplyStore.findFirst.mock.calls[0][0].where).toEqual({ id: STORE, organizationId: ORG });
+    expect(prisma.scheduleItem.create.mock.calls[0][0].data).toMatchObject({
+      supplyStoreId: STORE,
+      propertywareBuildingId: null,
+      address: 'The Home Depot, 18251 Gulf Freeway, Webster, TX 77598',
+    });
+    expect(made).toMatchObject({
+      address: 'The Home Depot, 18251 Gulf Freeway, Webster, TX 77598',
+      buildingId: null,
+      place: { latitude: 29.557247, longitude: -95.153021 },
+    });
+    expect(audits()[0].metadata).toMatchObject({ supplyStoreId: STORE });
+  });
+
+  it("refuses a store that is not on this organization's list, a store with a property, and a store on an event, and saves nothing", async () => {
+    const foreign = withStores(null);
+    await expect(foreign.service.create(user(), task({ supplyStoreId: STORE }))).rejects.toMatchObject({ code: 'SUPPLY_STORE_NOT_FOUND' });
+    expect(foreign.prisma.scheduleItem.create).not.toHaveBeenCalled();
+
+    const both = withStores();
+    await expect(both.service.create(user(), task({ supplyStoreId: STORE, propertywareBuildingId: BUILDING }))).rejects.toMatchObject({ code: 'SCHEDULE_ITEM_INVALID' });
+    const event = withStores();
+    await expect(event.service.create(user(), task({ kind: 'EVENT', technicianIds: [], supplyStoreId: STORE }))).rejects.toMatchObject({ code: 'SCHEDULE_ITEM_INVALID' });
+    expect(both.prisma.scheduleItem.create).not.toHaveBeenCalled();
+    expect(event.prisma.scheduleItem.create).not.toHaveBeenCalled();
+  });
+
+  it("lists this organization's stores for the picker, with each one's place as numbers", async () => {
+    const { service, prisma } = withStores();
+    expect(await service.stores(ORG)).toEqual([{ ...row, latitude: 29.557247, longitude: -95.153021 }]);
+    expect(prisma.supplyStore.findMany.mock.calls[0][0].where).toEqual({ organizationId: ORG });
+  });
+
+  it('has no place of its own when it is at a property, or nowhere', async () => {
+    const { service } = setup();
+    expect((await service.create(user(), task())).place).toBeNull();
+    expect((await service.create(user(), task({ propertywareBuildingId: BUILDING }))).place).toBeNull();
   });
 });

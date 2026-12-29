@@ -10,10 +10,12 @@ import { DataTable, type Column } from '@/components/data-table';
 import { DayFilter } from '@/components/day-filter';
 import { SelectFilter } from '@/components/list-toolbar';
 import { PageHeader } from '@/components/page-header';
-import { Panel } from '@/components/panel';
+import { Panel, PANEL_WITH_TABLE } from '@/components/panel';
 import { Stat, StatGroup } from '@/components/stat-card';
 import { EmptyState, ErrorState, PageSkeleton } from '@/components/states';
+import { CameraDayPanels, cameraDay, cameraFigure } from '@/components/timesheet/camera-hours';
 import { JobberTimesheet } from '@/components/timesheet/jobber-timesheet';
+import { WeekAgainstCameras, WeekFilter, weekWords } from '@/components/timesheet/timesheet-week';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -31,8 +33,10 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
+import { SegmentedControl } from '@/components/ui/segmented';
 import { Textarea } from '@/components/ui/textarea';
 import { usePermissions } from '@/lib/auth';
+import { useCameraHours } from '@/lib/cameras';
 import { businessDateTimeValue, businessToday, fromBusinessDateTimeValue, shiftDay } from '@/lib/clock';
 import { formatDay, formatTime } from '@/lib/format';
 import {
@@ -44,6 +48,8 @@ import {
   stopTitle,
   useTimesheet,
   useTimesheetActions,
+  useTimesheetWeek,
+  weekOf,
   type TimesheetJob,
   type TimesheetStop,
   type TimesheetTotal,
@@ -137,12 +143,17 @@ export default function TimesheetPage() {
   const jobber = useConsoleShell() === 'jobber';
   const today = businessToday();
   const [date, setDate] = useState(today);
+  const [view, setView] = useState<'day' | 'week'>('day');
+  const byWeek = view === 'week';
   const [technicianId, setTechnicianId] = useState<string | undefined>(undefined);
   // The whole day, for the technician picker: the filtered sheet holds only the
   // one technician chosen, and the picker has to offer the rest. The same query
   // as the sheet itself when nobody is picked, so it costs nothing then.
-  const everyone = useTimesheet(date);
-  const sheet = useTimesheet(date, technicianId);
+  const everyone = useTimesheet(date, undefined, !byWeek);
+  const sheet = useTimesheet(date, technicianId, !byWeek);
+  const week = useTimesheetWeek(date, byWeek);
+  // The body cameras' shifts, beside the hours (2026-12-30).
+  const cameraHours = useCameraHours(byWeek ? weekOf(date)[0]! : date, view, has('cameras:read'));
   const actions = useTimesheetActions();
 
   const [correcting, setCorrecting] = useState<TimesheetVisit | null>(null);
@@ -156,7 +167,7 @@ export default function TimesheetPage() {
     setRecalculated(null);
   };
 
-  const technicianOptions = (everyone.data?.totals ?? []).map((row) => ({
+  const technicianOptions = ((byWeek ? week.data?.technicians : everyone.data?.totals) ?? []).map((row) => ({
     value: row.technicianId,
     label: row.technician,
   }));
@@ -189,7 +200,20 @@ export default function TimesheetPage() {
         {/* The same day stepper as the lists (console-development). Never past
             today -- tomorrow has no hours yet -- and never "all dates", which a
             timesheet read one day at a time has no use for. */}
-        <DayFilter allowAllDates={false} label="The day to show" max={today} onChange={changeDate} value={date} />
+        <SegmentedControl
+          aria-label="Day or week"
+          onChange={setView}
+          options={[
+            { value: 'day', label: 'Day' },
+            { value: 'week', label: 'Week' },
+          ]}
+          value={view}
+        />
+        {byWeek ? (
+          <WeekFilter date={date} onChange={changeDate} />
+        ) : (
+          <DayFilter allowAllDates={false} label="The day to show" max={today} onChange={changeDate} short value={date} />
+        )}
         {/* Clicking a name in the table still filters too; this says that it
             has, and is the way back (console-development). */}
         <SelectFilter
@@ -218,7 +242,13 @@ export default function TimesheetPage() {
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={() => recalculate(date, date)}>This day</DropdownMenuItem>
+              {byWeek ? (
+                <DropdownMenuItem onSelect={() => recalculate(weekOf(date)[0]!, weekOf(date).filter((day) => day <= today).at(-1)!)}>
+                  This week
+                </DropdownMenuItem>
+              ) : (
+                <DropdownMenuItem onSelect={() => recalculate(date, date)}>This day</DropdownMenuItem>
+              )}
               <DropdownMenuItem onSelect={() => recalculate(shiftDay(today, -(TRAIL_DAYS - 1)), today)}>
                 The last {TRAIL_DAYS} days
               </DropdownMenuItem>
@@ -235,6 +265,7 @@ export default function TimesheetPage() {
 
   const header = (
     <PageHeader
+      description={byWeek ? weekWords(date) : formatDay(date, 'long')}
       info={
         <p>
           The clock runs while a technician is inside a property’s circle. Five minutes or more
@@ -248,6 +279,28 @@ export default function TimesheetPage() {
       title={jobber ? 'Timesheets' : 'Timesheet'}
     />
   );
+
+  const camerasUnread = cameraHours.isError ? (
+    <p className="text-muted-foreground mb-4 text-sm">
+      The cameras’ shift times could not be read: {cameraHours.error.message}
+    </p>
+  ) : null;
+
+  if (byWeek)
+    return (
+      <>
+        {header}
+        {toolbar}
+        {camerasUnread}
+        {week.isError ? (
+          <ErrorState error={week.error} retry={() => void week.refetch()} />
+        ) : week.data ? (
+          <WeekAgainstCameras hours={cameraHours.data} technicianId={technicianId} week={week.data} />
+        ) : (
+          <PageSkeleton />
+        )}
+      </>
+    );
 
   if (sheet.isLoading)
     return (
@@ -276,6 +329,15 @@ export default function TimesheetPage() {
   const seesStops = data.stops !== undefined;
   const rows = dayRows(data.visits, data.stops ?? []);
   const dayTitle = seesStops ? 'Time at each property and stop' : 'Time at each property';
+
+  const cameras = cameraDay(data, cameraHours.data, technicianId);
+  const figure = cameraFigure(cameras, date);
+  const cameraPanels = (
+    <>
+      {camerasUnread}
+      <CameraDayPanels canMatch={canChange} date={date} day={cameras} sheet={data} />
+    </>
+  );
 
   const totalColumns: Column<TimesheetTotal>[] = [
     {
@@ -435,12 +497,17 @@ export default function TimesheetPage() {
         {header}
         {toolbar}
         {data.totals.length ? (
-          <JobberTimesheet canChange={canChange} date={date} onCorrect={setCorrecting} sheet={data} />
+          <JobberTimesheet camera={figure} canChange={canChange} date={date} onCorrect={setCorrecting} sheet={data}>
+            {cameraPanels}
+          </JobberTimesheet>
         ) : (
-          <EmptyState
-            description="Nobody was inside the circle of a property they had a visit at. If somebody was working, check the property’s pin and its distances, then recalculate this day."
-            title="Nothing recorded on this day"
-          />
+          <>
+            {cameraPanels}
+            <EmptyState
+              description="Nobody was inside the circle of a property they had a visit at. If somebody was working, check the property’s pin and its distances, then recalculate this day."
+              title="Nothing recorded on this day"
+            />
+          </>
         )}
         {correctDialog}
       </>
@@ -451,18 +518,20 @@ export default function TimesheetPage() {
       {header}
       {toolbar}
 
-      <StatGroup columns="grid-cols-2 sm:grid-cols-5">
+      <StatGroup columns={figure ? 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-6' : 'grid-cols-2 sm:grid-cols-5'}>
+        {figure ? <Stat detail={figure.caption} label="Camera shift" value={figure.value} /> : null}
         <Stat label="On site" value={asHours(onsiteTotal)} />
         <Stat label="Driving" value={asHours(drivingTotal)} />
         <Stat label="Stops" value={asHours(stopTotal)} />
         <Stat label="General time" value={asHours(generalTotal)} />
         <Stat label="Total" value={asHours(onsiteTotal + drivingTotal + stopTotal + generalTotal)} />
       </StatGroup>
+      {cameras || camerasUnread ? <div className="mt-6">{cameraPanels}</div> : null}
 
       {/* Panels with a quiet name, not h2 headings over floating tables
           (console-development). */}
       {data.totals.length ? (
-        <Panel className="mt-6" count={formatDay(date, 'long')} title="Hours by technician">
+        <Panel className={`${PANEL_WITH_TABLE} mt-6`} title="Hours by technician">
           <DataTable
             className="rounded-none border-0"
             columns={totalColumns}
@@ -481,7 +550,7 @@ export default function TimesheetPage() {
       )}
 
       {rows.length ? (
-        <Panel className="mt-6" title={dayTitle}>
+        <Panel className={`${PANEL_WITH_TABLE} mt-6`} title={dayTitle}>
           <DataTable
             className="rounded-none border-0"
             columns={dayColumns}

@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import type { ScheduleDayItem } from '@texasrenters/shared';
 import { z } from 'zod';
@@ -7,6 +7,7 @@ import type { AuthenticatedUser } from '../../common/auth';
 import { businessDate } from '../../common/business-day';
 import { ApplicationError } from '../../common/errors';
 import { PrismaService } from '../../common/prisma.service';
+import { JobberTaskPlaceService, taskAddressLine, type TaskPlace } from './jobber-task-place.service';
 import { taskCompleteCall, type TaskCompleteAnswer, type TaskCompleteCall } from './jobber-task-complete';
 import { liveGuardProblem } from './jobber-visit-change';
 import { JobberClient } from './jobber.client';
@@ -69,6 +70,8 @@ export class JobberTaskService {
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(JobberClient) private readonly client: JobberClient,
+    /** Where a task's address is, for the map (2026-12-29). Optional so a test can read tasks alone. */
+    @Optional() @Inject(JobberTaskPlaceService) private readonly places?: JobberTaskPlaceService,
   ) {}
 
   /**
@@ -152,6 +155,11 @@ export class JobberTaskService {
 
     if (truncated)
       this.logger.warn({ event: 'jobber_task_sync_truncated', correlationId, seen: tasks.size, pages: MAX_PAGES });
+    // Where the tasks just stored are, for the map: a few free lookups a run at most, and only for an address
+    // with no answer yet. Never fails the sync: a task with no place is a card with no pin, as before.
+    await this.places?.placePending(organizationId, now).catch((error: unknown) =>
+      this.logger.warn({ event: 'jobber_task_place_failed', correlationId, reason: error instanceof Error ? error.message : String(error) }),
+    );
     return { seen: tasks.size, written, removed, truncated };
   }
 
@@ -164,7 +172,7 @@ export class JobberTaskService {
     const rows = await this.prisma.jobberTask.findMany({
       where: { organizationId, startAt: { gte: bounds.start, lt: bounds.end } },
       orderBy: [{ startAt: 'asc' }, { jobberTaskId: 'asc' }],
-      select: { payload: true },
+      select: { payload: true, placeAddress: true, placeLatitude: true, placeLongitude: true },
     });
     if (!rows.length) return [];
     const byEmail = new Map(
@@ -173,7 +181,13 @@ export class JobberTaskService {
     return rows.flatMap((row) => {
       const parsed = jobberTaskSchema.safeParse(row.payload);
       const task = parsed.success ? parsed.data : null;
-      return task?.startAt ? [toDayItem({ ...task, startAt: task.startAt }, byEmail)] : [];
+      if (!task?.startAt) return [];
+      // Only the answer for the address the task has now: one changed in Jobber waits for the next lookup.
+      const place =
+        row.placeLatitude != null && row.placeLongitude != null && row.placeAddress === taskAddressLine(task.property?.address)
+          ? { latitude: Number(row.placeLatitude), longitude: Number(row.placeLongitude) }
+          : null;
+      return [toDayItem({ ...task, startAt: task.startAt }, byEmail, place)];
     });
   }
 
@@ -290,14 +304,11 @@ const same = (stored: unknown, task: JobberTaskPayload) => {
   return parsed.success && JSON.stringify(parsed.data) === JSON.stringify(jobberTaskSchema.parse(task));
 };
 
-function addressOf(address: NonNullable<JobberTaskPayload['property']>['address']): string | null {
-  if (!address) return null;
-  const cityState = [address.city, address.province].filter(Boolean).join(', ');
-  const locality = [cityState, address.postalCode].filter(Boolean).join(' ');
-  return [address.street1, address.street2, locality].filter(Boolean).join(', ') || null;
-}
-
-function toDayItem(task: JobberTaskPayload & { startAt: string }, byEmail: ReadonlyMap<string, Person>): ScheduleDayItem {
+function toDayItem(
+  task: JobberTaskPayload & { startAt: string },
+  byEmail: ReadonlyMap<string, Person>,
+  place: TaskPlace | null = null,
+): ScheduleDayItem {
   const start = new Date(task.startAt);
   const minutes = task.endAt ? Math.round((new Date(task.endAt).getTime() - start.getTime()) / 60_000) : 0;
   const people = (task.assignedUsers?.nodes ?? []).map((node) => {
@@ -317,8 +328,9 @@ function toDayItem(task: JobberTaskPayload & { startAt: string }, byEmail: Reado
     durationMinutes: minutes > 0 && minutes <= 1440 ? minutes : 60,
     team: [...team].map(([technicianId, name]) => ({ technicianId, name })),
     completed: Boolean(task.isComplete),
-    address: addressOf(task.property?.address),
+    address: taskAddressLine(task.property?.address),
     buildingId: null,
+    place,
     mode: 'live',
     source: 'jobber',
     jobberTeam: [...new Set(people.map((person) => person.name).filter((name): name is string => Boolean(name)))],

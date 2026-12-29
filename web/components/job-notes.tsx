@@ -29,6 +29,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import { JobberRead, jobberLink } from '@/components/jobs/inspection-job-time';
 import { JobberNotes } from '@/components/jobs/jobber-notes';
+import { OtherMaterialsList } from '@/components/jobs/other-materials-list';
 import { VisitWorkNotes } from '@/components/jobs/visit-work-notes';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
@@ -333,6 +334,8 @@ export function TechnicianNotes({ inspection }: { inspection: AdminInspection })
       </NoteGroup>
       {/* An inspection has none of these: its evidence is its rooms. */}
       {inspectionIsWorkOrder(inspection.inspectionType) ? <VisitWorkNotes inspectionId={inspection.id} /> : null}
+      {/* What they used that was not on the truck (2026-12-29): on any kind of job. */}
+      <OtherMaterialsList inspectionId={inspection.id} />
     </>
   );
 }

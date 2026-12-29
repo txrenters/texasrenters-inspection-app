@@ -333,7 +333,17 @@ function itemRow(item: ScheduleDayItem, everyone: readonly string[]): JobberDayR
  * What the Schedule's map is given of a day: every visit, and a task that has a place. A task or an event
  * with none is not one the map says is missing a place -- it was never going to have one.
  */
-export const onTheMap = (row: JobberDayRow) => !row.item || Boolean(row.buildingId);
+export const onTheMap = (row: JobberDayRow) => !row.item || Boolean(row.buildingId) || Boolean(taskPlaceOf(row));
+
+/**
+ * Where a task is when its address is no property here (2026-12-29): one of Jobber's tasks at a supply
+ * store, placed by the sync. Null for a visit, for a task at a property -- which is pinned as the property
+ * -- and for one with no place.
+ */
+export function taskPlaceOf(row: JobberDayRow): { id: string; latitude: number; longitude: number } | null {
+  const place = row.item && !row.buildingId ? row.item.place : null;
+  return place ? { id: `task-place:${row.item!.id}`, latitude: place.latitude, longitude: place.longitude } : null;
+}
 
 export function calendarRows(day: JobberDayComparison | undefined): JobberDayRow[] {
   if (!day) return [];

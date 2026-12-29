@@ -49,6 +49,7 @@ const EVERYTHING = [
   'properties:read',
   'technicians:read',
   'technicians:locate',
+  'cameras:read',
   'users:read',
   'roles:read',
   'system:manage',
@@ -145,6 +146,7 @@ describe('the sidebar', () => {
       ['Benefit package plan', '/planning'],
       ['TBP group maker', '/group-maker'],
       ['Technician map', '/map'],
+      ['Cameras', '/cameras'],
       ['Timesheet', '/timesheet'],
     ]);
     // The work waiting for a technician, beside Inspections, as in classic.

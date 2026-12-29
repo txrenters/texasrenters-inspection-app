@@ -33,8 +33,15 @@ import { VisitDetailsCard } from '@/src/components/VisitDetailsCard';
 import { WorkOrderVisit } from '@/src/components/WorkOrderVisit';
 import { Button } from '@/src/components/ui';
 import { DetailSkeleton } from '@/src/components/ui/Skeleton';
+import { askBeforeStart } from '@/src/features/ask-before-start';
 import { useOfficeNotes } from '@/src/features/office-notes';
-import { useFiltersArea, useInspection, useInspectionActions, useRooms } from '@/src/features/queries';
+import {
+  useFiltersArea,
+  useHeldActiveInspections,
+  useInspection,
+  useInspectionActions,
+  useRooms,
+} from '@/src/features/queries';
 import { usePullToRefresh } from '@/src/features/usePullToRefresh';
 import { useSecondNow } from '@/src/features/useSecondNow';
 import { registerIcons } from '@/src/lib/icons';
@@ -50,7 +57,6 @@ import {
 import { jobEndedMessage, planEndJob } from '@/src/utils/end-job';
 import { sendUnsentTakes } from '@/src/media/unsent-takes.phone';
 import { formatTimer, formatWorked, jobElapsed } from '@/src/utils/job-clock';
-import { texasToday } from '@/src/utils/job-day';
 import { isJobRemoved } from '@/src/utils/job-removed';
 import {
   filterRulesFor,
@@ -63,7 +69,6 @@ import {
   type JobTask,
 } from '@/src/utils/job-tasks';
 import { INSPECTION_STATUS_TONE_CLASS, inspectionStatusPresentation } from '@/src/utils/inspection-status';
-import { startAheadWarning } from '@/src/utils/start-ahead';
 import { evaluateSubmissionGate } from '@/src/utils/submission-gate';
 import { formatVisitDay, formatVisitWindow } from '@/src/utils/visit-window';
 
@@ -143,6 +148,7 @@ export default function JobScreen() {
   const inspection = useInspection(id);
   const rooms = useRooms(id);
   const actions = useInspectionActions(id);
+  const heldJobs = useHeldActiveInspections();
   const theme = useThemeColors();
   const officeNotes = useOfficeNotes(id);
   const pull = usePullToRefresh([inspection.refetch, rooms.refetch, officeNotes.refetch]);
@@ -245,20 +251,13 @@ export default function JobScreen() {
   /**
    * A job booked for a later day asks first (2026-12-17): a walk started on
    * the wrong job is filed under another property, and Jobber is told that
-   * visit is done. Today's jobs, and ones still open from earlier days, start
-   * on the tap as before.
+   * visit is done. So does one started while the phone is at another of today's
+   * jobs (2026-12-29). Any other, ones still open from earlier days included,
+   * starts on the tap as before.
    */
   const startJob = () => {
     if (actions.start.isPending) return;
-    const ahead = startAheadWarning(item.scheduledAt, item.property.address, texasToday());
-    if (!ahead) {
-      startNow();
-      return;
-    }
-    Alert.alert(ahead.title, ahead.message, [
-      { text: 'Not this job', style: 'cancel' },
-      { text: 'Start anyway', onPress: startNow },
-    ]);
+    askBeforeStart(item, heldJobs(), startNow);
   };
   const toggle = (task: JobTask) => {
     if (isService(task)) actions.saveServices.mutate((current) => toggledService(current, task.key));
