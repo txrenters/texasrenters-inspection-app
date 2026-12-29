@@ -118,5 +118,11 @@ jobs:
       - run: npm run build --workspace @texasrenters/shared
       - run: npm run lint
       - run: npm run typecheck
+      # The backend's specs run in one process (`jest --runInBand`), and it keeps what every spec loaded: by
+      # 2026-12-29 that process reached Node's default 4 GB heap as the last specs ran, and aborted after
+      # every test had passed ("JavaScript heap out of memory", exit 134) -- on one pull request and not the
+      # next, by a few megabytes. This lets a test process use up to 6 GB; it takes only what it needs.
       - run: npm test
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
       - run: npm run build
