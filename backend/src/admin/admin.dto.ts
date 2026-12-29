@@ -14,7 +14,11 @@ import {
   JOB_NUMBER_MAX_LENGTH,
   JOB_TITLE_MAX_LENGTH,
   MAX_BOOKING_FILTER_QUANTITY,
+  PLACE_KINDS,
+  PROPERTY_DIRECTORIES,
   type JobInspectionType,
+  type PlaceKind,
+  type PropertyDirectory,
 } from '@texasrenters/shared';
 import { Transform, Type } from 'class-transformer';
 import {
@@ -82,6 +86,17 @@ export class PropertyListQueryDto extends PaginationDto {
    * and a third value already exists in the data (`Inactive`) that is neither.
    */
   @IsOptional() @IsIn(['OCCUPIED', 'VACANT']) occupancy?: string;
+
+  /**
+   * Which list of "Properties & addresses" (2026-12-30): `HOMES` is what
+   * Propertyware manages and the demo ones, `PLACES` the stores, offices and
+   * other addresses made in this app. Left out, both -- as the Schedule's
+   * search and every picker need, since a job is booked at either.
+   */
+  @IsOptional() @IsIn(PROPERTY_DIRECTORIES) directory?: PropertyDirectory;
+
+  /** Among `PLACES`, only the stores, the offices or the others. */
+  @IsOptional() @IsIn(PLACE_KINDS) placeKind?: PlaceKind;
 }
 
 export class TenantListQueryDto extends PaginationDto {

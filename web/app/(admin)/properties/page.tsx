@@ -1,6 +1,6 @@
 'use client';
 
-import { isClientProperty, isDemoProperty } from '@texasrenters/shared';
+import { isDemoProperty } from '@texasrenters/shared';
 import { Building2Icon, PlusIcon, Trash2Icon } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
@@ -16,12 +16,14 @@ import { ListToolbar } from '@/components/list-toolbar';
 import { useConsoleShell } from '@/components/console-shell-context';
 import { PageHeader } from '@/components/page-header';
 import { Pagination } from '@/components/pagination';
+import { PlacesList } from '@/components/places/places-list';
 import { SearchableSelect } from '@/components/searchable-select';
 import { EmptyState, ErrorState } from '@/components/states';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { PLACES_TYPE } from '@/lib/admin-navigation';
 import { usePermissions } from '@/lib/auth';
 import { EMPTY, formatAddress, formatDateTime, formatRelative } from '@/lib/format';
 import { PropertiesSummary } from '@/components/summaries/directory-summaries';
@@ -57,8 +59,6 @@ const COLUMNS: Array<Column<PropertyRow>> = [
         {/* `warning`, not a neutral tone: this says "not a real house", which is
             the one thing a reader must not skim past. */}
         {isDemoProperty(row) ? <Badge variant="warning">Demo</Badge> : null}
-        {/* A client's address made in this app (2026-12-17), not a home from Propertyware. */}
-        {isClientProperty(row) ? <Badge variant="secondary">{row.appClientId ? 'Client' : 'Address'}</Badge> : null}
       </span>
     ),
   },
@@ -153,7 +153,17 @@ const COLUMNS: Array<Column<PropertyRow>> = [
   },
 ];
 
+/**
+ * "Properties & addresses" (the office, 2026-12-30): the homes, and beside them
+ * the stores, offices and other addresses. One route with a `type`, as
+ * Inspections has, so an address's own page is still `/properties/:id`.
+ */
 export default function PropertiesPage() {
+  const [{ type }] = useUrlState({ type: '' });
+  return type === PLACES_TYPE ? <PlacesList /> : <HomesList />;
+}
+
+function HomesList() {
   const [state, setState, reset] = useUrlState({
     page: 1,
     q: '',
@@ -172,6 +182,8 @@ export default function PropertiesPage() {
 
   /** The filters every tab shares; only `occupancy` differs between them. */
   const baseQuery = {
+    // Not the stores and offices saved here: they are the other list.
+    directory: 'HOMES',
     search: debouncedSearch,
     portfolioId: state.portfolio,
     active: true,

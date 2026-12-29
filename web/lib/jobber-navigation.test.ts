@@ -57,7 +57,7 @@ describe('the Jobber-style arrangement', () => {
     const titles = getJobberNavigation(() => true).sidebar.flat().map((item) => item.title);
     expect(titles[0]).toBe('Home');
     expect(titles).toContain('Inspections');
-    expect(titles).toContain('Properties');
+    expect(titles).toContain('Properties & addresses');
   });
 
   it('offers to create each sidebar type, through the ordinary create form', () => {

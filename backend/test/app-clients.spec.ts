@@ -6,6 +6,7 @@ import {
   clientOfProperty,
   createClientWithAddress,
   createFromJobberAddress,
+  editPlace,
   listClients,
   listJobberAddresses,
 } from '../src/admin/app-clients';
@@ -203,6 +204,68 @@ describe('a client made in this app', () => {
     ).rejects.toMatchObject({ code: 'CLIENT_INVALID' });
     expect(prisma.propertywareBuilding.findFirst).not.toHaveBeenCalled();
     expect(geocode).not.toHaveBeenCalled();
+  });
+});
+
+// The office, 2026-12-30: "add other addresses like our office address, our store address like home depot with auto detect".
+describe('a store, an office or another address', () => {
+  const save = async (over: Record<string, unknown>) => {
+    const { db, buildingCreate, clientCreate } = build();
+    const geocode = jest.fn().mockResolvedValue(FOUND);
+    const made = await createClientWithAddress(db, USER, { requestKey: KEY, address: ADDRESS, ...over }, geocode);
+    return { made, row: buildingCreate.mock.calls[0]![0].data, clientCreate, geocode };
+  };
+
+  it('is saved under its own name with no client, and told to be a store from that name', async () => {
+    const { made, row, clientCreate, geocode } = await save({ placeName: '  The  Home Depot ' });
+    expect(row).toMatchObject({ name: 'The Home Depot', placeKind: 'STORE', sourceSystem: 'client', organizationId: ORG });
+    expect(clientCreate).not.toHaveBeenCalled();
+    expect(made).toMatchObject({ client: null, property: { name: 'The Home Depot', placeKind: 'STORE' }, onMap: true });
+    // The one lookup every new address has; the type costs none.
+    expect(geocode).toHaveBeenCalledTimes(1);
+  });
+
+  it('is what somebody said it is, over what its name says', async () => {
+    expect((await save({ placeName: 'The Home Depot', placeKind: 'OFFICE' })).row.placeKind).toBe('OFFICE');
+    await expect(save({ placeName: 'The Home Depot', placeKind: 'WAREHOUSE' })).rejects.toMatchObject({ code: 'CLIENT_INVALID' });
+  });
+
+  it('has a type however it was made: from the Schedule’s window, a client’s is told from the client’s name', async () => {
+    expect((await save({ companyName: 'Sample Supply Co' })).row).toMatchObject({ name: 'Sample Supply Co', placeKind: 'STORE' });
+    expect((await save({ firstName: 'Sample', lastName: 'Person' })).row.placeKind).toBe('OTHER');
+    // Named by its street, "Sample Store Rd" is no store.
+    expect((await save({})).row).toMatchObject({ name: '100 Sample Store Rd', placeKind: 'OTHER' });
+  });
+
+  it('keeps its own name when a client is added to it', async () => {
+    const { db, prisma } = build({ place: { ...PLACE, name: 'The Home Depot', placeKind: 'STORE' } });
+    await addClientToAddress(db, USER, 'building-1', { requestKey: KEY, firstName: 'Sample', lastName: 'Person' });
+    expect(prisma.propertywareBuilding.updateMany.mock.calls[0]![0].data).toEqual({ appClientId: CLIENT, name: 'The Home Depot' });
+  });
+
+  it('can be renamed and given another type, and nothing else of it changes or is looked up', async () => {
+    const { db, prisma } = build({ place: { ...PLACE, name: 'Sample Depot', placeKind: 'OFFICE' } });
+    const made = await editPlace(db, USER, 'building-1', { name: ' Sample  Depot ', placeKind: 'OFFICE', organizationId: 'another', addressLine1: '1 Else St' });
+    expect(prisma.propertywareBuilding.updateMany).toHaveBeenCalledTimes(1);
+    expect(prisma.propertywareBuilding.updateMany).toHaveBeenCalledWith({
+      // Only one made here, of the caller's organization: a home's name is Propertyware's.
+      where: { id: 'building-1', organizationId: ORG, sourceSystem: 'client' },
+      data: { name: 'Sample Depot', placeKind: 'OFFICE' },
+    });
+    expect(made.property).toMatchObject({ id: 'building-1', name: 'Sample Depot', placeKind: 'OFFICE' });
+  });
+
+  it('is not renamed when it is a home from Propertyware or another organization’s, or to nothing', async () => {
+    const other = build({ place: PLACE });
+    other.prisma.propertywareBuilding.updateMany.mockResolvedValue({ count: 0 });
+    await expect(editPlace(other.db, USER, 'building-9', { name: 'Mine', placeKind: 'STORE' })).rejects.toMatchObject({ code: 'CLIENT_ADDRESS_NOT_FOUND' });
+    expect(other.prisma.propertywareBuilding.findFirst).not.toHaveBeenCalled();
+
+    for (const body of [{ name: '  ', placeKind: 'STORE' }, { name: 'Mine', placeKind: 'HOME' }, { name: 'Mine' }, null]) {
+      const { db, prisma } = build({ place: PLACE });
+      await expect(editPlace(db, USER, 'building-1', body)).rejects.toMatchObject({ code: 'PLACE_INVALID' });
+      expect(prisma.propertywareBuilding.updateMany).not.toHaveBeenCalled();
+    }
   });
 });
 

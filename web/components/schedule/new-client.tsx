@@ -42,10 +42,10 @@ import { useDebouncedValue } from '@/lib/use-debounced-value';
  * on the map as it is saved; the answer says when it could not be found.
  */
 
-type Address = Required<ClientAddressInput>;
+export type Address = Required<ClientAddressInput>;
 type Step = 'new' | 'select' | { client: AppClientSummary };
 
-const NO_ADDRESS: Address = { street1: '', street2: '', city: '', state: '', postalCode: '', country: 'United States' };
+export const NO_ADDRESS: Address = { street1: '', street2: '', city: '', state: '', postalCode: '', country: 'United States' };
 const COUNTRIES = ['United States', 'Canada', 'Mexico'];
 /** Radix's Select has no empty value: this one stands for Jobber's "No title". */
 const NO_TITLE = 'none';
@@ -75,7 +75,7 @@ const oneLine = (place: Pick<AddressSuggestion, 'street1' | 'city' | 'state' | '
 /** The place as the Schedule's window holds a property it has chosen. */
 const asProperty = (made: CreatedClientProperty): AdminProperty => made.property;
 
-function said(made: CreatedClientProperty, what: string) {
+export function said(made: CreatedClientProperty, what: string) {
   if (made.onMap) toast.success(what, { description: 'Kept in this app; nothing was sent to Jobber. The address is on the map.' });
   else
     toast.warning(what, {
@@ -235,13 +235,16 @@ function SelectClient({
  * press, to this app, which asks the free Census geocoder. Street 2 and the
  * country are left as they are: neither service knows a suite.
  */
-function FindAddress({
+export function FindAddress({
   typed,
   onFound,
   onExisting,
+  placeholder = 'Type the address: number, street, and city or ZIP',
 }: {
   typed: string;
-  onFound: (found: Pick<Address, 'street1' | 'city' | 'state' | 'postalCode'>) => void;
+  /** `place` is what a pick from OpenStreetMap's list says is there; nothing for Find, which reads only an address. */
+  onFound: (found: Pick<Address, 'street1' | 'city' | 'state' | 'postalCode'>, place?: Pick<AddressSuggestion, 'name' | 'kind'>) => void;
+  placeholder?: string;
   /** Taken as it is, in place of making it again. */
   onExisting?: (property: AdminProperty) => void;
 }) {
@@ -301,9 +304,13 @@ function FindAddress({
       onError: (error) => setSaid({ tone: 'none', words: error.message }),
     });
   };
-  const filled = (place: { street1: string; city: string; state: string; postalCode: string }, words: string) => {
-    const written = `${place.street1}, ${place.city}, ${place.state} ${place.postalCode}`.trim();
-    onFound(place);
+  const filled = (
+    { street1, city, state, postalCode }: PickedAddress,
+    words: string,
+    place?: Pick<AddressSuggestion, 'name' | 'kind'>,
+  ) => {
+    const written = oneLine({ street1, city, state, postalCode });
+    onFound({ street1, city, state, postalCode }, place);
     setLine(written);
     setQuiet(written);
     setAt(-1);
@@ -315,6 +322,7 @@ function FindAddress({
       filled(
         suggestion,
         suggestion.postalCode ? 'Filled in below. Check it is the right one before saving.' : 'Filled in below, without a ZIP code: type it, and check the address before saving.',
+        { name: suggestion.name, kind: suggestion.kind },
       );
       return;
     }
@@ -350,7 +358,7 @@ function FindAddress({
             if (chosen) pick(chosen);
             else look();
           }}
-          placeholder="Type the address: number, street, and city or ZIP"
+          placeholder={placeholder}
           value={line}
         />
         <Button disabled={find.isPending || line.trim().length < 6} onClick={look} type="button" variant="outline">
@@ -401,7 +409,7 @@ function FindAddress({
   );
 }
 
-function AddressFields({ value, onChange, legend, name }: { value: Address; onChange: (next: Address) => void; legend: string; name: string }) {
+export function AddressFields({ value, onChange, legend, name }: { value: Address; onChange: (next: Address) => void; legend: string; name: string }) {
   const set = (field: keyof ClientAddressInput) => (event: { target: { value: string } }) => onChange({ ...value, [field]: event.target.value });
   return (
     <fieldset className="space-y-2">
@@ -430,7 +438,7 @@ function AddressFields({ value, onChange, legend, name }: { value: Address; onCh
 }
 
 /** What is missing from an address the map could place, said before anything is sent. */
-function addressProblem(address: Address, of = ''): string | null {
+export function addressProblem(address: Address, of = ''): string | null {
   if (!address.street1.trim()) return `Enter the ${of}street.`;
   if (!address.city.trim()) return `Enter the ${of}city.`;
   if (!address.state.trim()) return `Enter the ${of}state.`;
@@ -438,7 +446,7 @@ function addressProblem(address: Address, of = ''): string | null {
   return null;
 }
 
-function Problem({ children }: { children: ReactNode }) {
+export function Problem({ children }: { children: ReactNode }) {
   return children ? (
     <p className="text-destructive text-sm" role="alert">
       {children}
@@ -552,7 +560,7 @@ function ClientDetails({ details, autoFocus = false }: { details: ReturnType<typ
   );
 }
 
-function Buttons({ onCancel, pending }: { onCancel: () => void; pending: boolean }) {
+export function Buttons({ onCancel, pending }: { onCancel: () => void; pending: boolean }) {
   return (
     <DialogFooter>
       <Button onClick={onCancel} type="button" variant="outline">

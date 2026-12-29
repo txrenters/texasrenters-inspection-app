@@ -6,10 +6,12 @@ import {
   geofenceRadiusProblem,
   foundAddress,
   isDemoProperty,
+  isOwnOffice,
   type FoundAddress,
   isTbpZone,
   isWorthReplacing,
   needsGeocoding,
+  OWN_OFFICE_NAME,
   type PropertyPosition,
   propertyPositionProblem,
   zoneNumberOf,
@@ -225,7 +227,14 @@ export class PropertyGeocodingService {
     if (answer === UNAVAILABLE) return undefined;
     const found = answer?.matchedAddress ? foundAddress(typed, answer.matchedAddress) : null;
     return found && found.state === 'TX'
-      ? { name: null, street1: found.street1, city: found.city, state: found.state, postalCode: found.postalCode }
+      ? {
+          name: isOwnOffice(found) ? OWN_OFFICE_NAME : null,
+          street1: found.street1,
+          city: found.city,
+          state: found.state,
+          postalCode: found.postalCode,
+          kind: isOwnOffice(found) ? 'OFFICE' : null,
+        }
       : null;
   });
 

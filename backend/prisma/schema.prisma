@@ -1855,6 +1855,9 @@ model PropertywareBuilding {
   /// (`sourceSystem` "client"); null for every home from Propertyware.
   appClientId         String?                @db.Uuid
   appClient           AppClient?             @relation(fields: [appClientId], references: [id], onDelete: SetNull)
+  /// What a place made in this app is: STORE, OFFICE or OTHER; null for every
+  /// home. Held to those, and to `sourceSystem` "client", by a CHECK in the migration.
+  placeKind           String?
   createdAt           DateTime               @default(now())
   updatedAt           DateTime               @updatedAt
   portfolio           PropertywarePortfolio? @relation(fields: [portfolioId], references: [id])

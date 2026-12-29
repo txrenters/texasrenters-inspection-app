@@ -127,7 +127,9 @@ describe('the sidebar', () => {
     expect(links()).toEqual([
       ['Home', '/dashboard'],
       ['Schedule', '/schedule'],
+      // Under "Properties & addresses", a section header as Inspections is.
       ['Properties', '/properties'],
+      ['Stores, offices & others', '/properties?type=places'],
       ['Tenants', '/tenants'],
       ['Reschedules', '/reschedules'],
       ['Jobs', '/jobs'],

@@ -3,6 +3,7 @@ import type { FindingRejectReason } from './ai-guidance.js';
 import type { JobAreaNote, OfficeNote } from './job-notes.js';
 import type { JobberDayWorkOrder, WorkOrderJobberSchedule } from './jobber-day.js';
 import type { PhotoCaptureTimeSource } from './photo-capture-time.js';
+import type { PlaceKind } from './place-kind.js';
 import type { PropertyDetailsView, PropertyOwnerView } from './property-details.js';
 import type { PropertyServiceStatus } from './property-service.js';
 import type { JobberBookingStatus } from './visit-details-writer.js';
@@ -258,6 +259,8 @@ export interface AdminProperty {
   sourceSystem?: string | null;
   /** The client made in this app that an address made here is one of; null while it has none. */
   appClientId?: string | null;
+  /** What an address made here is: a store, an office, something else. Null for every home. */
+  placeKind?: PlaceKind | null;
   isActive: boolean;
   lastSyncedAt: string;
   /**

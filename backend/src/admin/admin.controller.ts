@@ -345,6 +345,12 @@ export class AdminController {
   ) {
     return this.service.addClientToAddress(request.user, id, body);
   }
+  /** What a store's, an office's or another address made here is called, and which of them it is. Nothing is looked up. */
+  @Patch('properties/:propertyId/place')
+  @RequirePermissions('inspections:manage')
+  editPlace(@Req() request: AuthenticatedRequest, @Param('propertyId', ParseUUIDPipe) id: string, @Body() body: Record<string, unknown>) {
+    return this.service.editPlace(request.user, id, body);
+  }
   /** Another address for a client already here. */
   @Post('clients/:clientId/properties')
   @RequirePermissions('inspections:manage')

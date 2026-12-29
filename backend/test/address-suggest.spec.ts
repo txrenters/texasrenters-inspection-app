@@ -35,7 +35,7 @@ describe('address suggestions', () => {
   it('asks Photon for houses near Houston, sending the typed words and nothing else', async () => {
     answer(photon(HOUSE));
     await expect(new AddressSuggestionsClient().suggest('  1111 N  Sample ')).resolves.toEqual([
-      { name: null, street1: '1111 N Sample Rd', city: 'Katy', state: 'TX', postalCode: '77449' },
+      { name: null, kind: null, street1: '1111 N Sample Rd', city: 'Katy', state: 'TX', postalCode: '77449' },
     ]);
     expect(asked).toHaveLength(1);
     expect(asked[0]!.host).toBe('photon.komoot.io');
@@ -110,14 +110,14 @@ describe('address suggestions', () => {
     );
     const client = new AddressSuggestionsClient();
     await expect(client.suggest('9086 N Sample Point DR')).resolves.toEqual([
-      { name: null, street1: '9086 N Sample Point Dr', city: 'Beach City', state: 'TX', postalCode: '77523' },
+      { name: null, kind: null, street1: '9086 N Sample Point Dr', city: 'Beach City', state: 'TX', postalCode: '77523' },
     ]);
     // A name typed with no number in front still finds the place by its name.
     await expect(client.suggest('Sample Point Credit')).resolves.toHaveLength(2);
   });
 
   describe('a home OpenStreetMap does not hold', () => {
-    const CENSUS = { name: null, street1: '9086 N Sample Point Dr', city: 'Beach City', state: 'TX', postalCode: '77523' };
+    const CENSUS = { name: null, kind: null, street1: '9086 N Sample Point Dr', city: 'Beach City', state: 'TX', postalCode: '77523' };
     const other = { ...HOUSE, name: 'Sample Point Credit Union', housenumber: '141' };
     const realWhole = process.env.ADDRESS_SUGGEST_CENSUS_DAILY_LOOKUPS;
     afterEach(() => {

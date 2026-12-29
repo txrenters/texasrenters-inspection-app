@@ -155,8 +155,8 @@ describe('the Properties strip', () => {
   /** Its counts are the tabs' own when no search is in force, so they are read once for both. */
   it('asks for the tabs’ counts with the tabs’ own keys', () => {
     render(<PropertiesSummary />);
-    expect(asked.properties).toContainEqual({ search: '', portfolioId: '', active: true, pageSize: 1, occupancy: 'OCCUPIED' });
-    expect(asked.properties).toContainEqual({ search: '', portfolioId: '', active: true, pageSize: 1 });
+    expect(asked.properties).toContainEqual({ directory: 'HOMES', search: '', portfolioId: '', active: true, pageSize: 1, occupancy: 'OCCUPIED' });
+    expect(asked.properties).toContainEqual({ directory: 'HOMES', search: '', portfolioId: '', active: true, pageSize: 1 });
   });
 });
 

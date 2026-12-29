@@ -5,16 +5,20 @@ import {
   addClientSchema,
   clientAddressSchema,
   clientDisplayName,
+  detectPlaceKind,
+  editPlaceSchema,
   geocodableAddress,
   jobberAddressSchema,
   namesClient,
   newClientAddressSchema,
   newClientSchema,
+  placeKindOf,
   type AppClient,
   type AppClientContact,
   type AppClientSummary,
   type CreatedClientProperty,
   type JobberAddressOption,
+  type PlaceKind,
 } from '@texasrenters/shared';
 import type { z } from 'zod';
 
@@ -74,6 +78,7 @@ const PROPERTY_SELECT = {
   postalCode: true,
   sourceSystem: true,
   appClientId: true,
+  placeKind: true,
   isActive: true,
   lastSyncedAt: true,
   ...BUILDING_POSITION_SELECT,
@@ -95,6 +100,7 @@ function created(row: PropertyRow, client: { id: string; name: string } | null):
       postalCode: row.postalCode,
       sourceSystem: row.sourceSystem,
       appClientId: row.appClientId,
+      placeKind: placeKindOf(row.placeKind),
       isActive: row.isActive,
       lastSyncedAt: row.lastSyncedAt.toISOString(),
       portfolio: null,
@@ -173,17 +179,28 @@ async function refuseDuplicateOrTooMany(prisma: PrismaService, organizationId: s
 }
 
 /** The row for an address, placed where the geocoder put it, or unplaced for the hourly pass. */
-async function addressRow(organizationId: string, clientName: string | null, requestKey: string, address: Address, geocode: Geocode) {
+async function addressRow(
+  organizationId: string,
+  /** What the place is called, else the client it is one of; null for neither. */
+  named: string | null,
+  requestKey: string,
+  address: Address,
+  geocode: Geocode,
+  /** What somebody said it is; null to tell it from its name and address. */
+  placeKind: PlaceKind | null = null,
+) {
   const parts = { addressLine1: address.street1, city: address.city, state: address.state, postalCode: address.postalCode };
   const asked = geocodableAddress(parts);
   // A geocoder that fails is no reason to lose what was typed: the place is saved without a pin.
   const answer = await geocode(asked).catch(() => null);
+  // An address with no name of its own is named by its street, as a home from Propertyware is.
+  const name = named ?? address.street1;
   return {
     organizationId,
     sourceSystem: CLIENT_PROPERTY_SOURCE_SYSTEM,
     externalId: externalIdOf(requestKey),
-    // An address with no client is named by its street, as a home from Propertyware is.
-    name: clientName ?? address.street1,
+    name,
+    placeKind: placeKind ?? detectPlaceKind({ name, street1: address.street1, postalCode: address.postalCode }),
     ...parts,
     addressLine2: address.street2 || null,
     country: address.country || null,
@@ -240,7 +257,7 @@ export async function createClientWithAddress(prisma: PrismaService, user: Who, 
 
   // "It is like finding a address first ... then we can add client": with no name, the address alone.
   const name = namesClient(input) ? clientDisplayName(input) : null;
-  const row = await addressRow(user.organizationId, name, input.requestKey, input.address, geocode);
+  const row = await addressRow(user.organizationId, input.placeName || name, input.requestKey, input.address, geocode, input.placeKind);
   try {
     if (!name) return created(await prisma.propertywareBuilding.create({ data: row, select: PROPERTY_SELECT }), null);
     return await prisma.$transaction(async (tx) => {
@@ -381,8 +398,9 @@ export async function clientOfProperty(prisma: PrismaService, organizationId: st
  * Only an address of this app's own source, found within the caller's
  * organization: a home from Propertyware has its owner and its tenants from
  * Propertyware, and is not given a client here. The address takes the
- * client's name, as one made with its client has it. Nothing is looked up:
- * the address and its pin do not change.
+ * client's name, as one made with its client has it -- unless it has a name of
+ * its own, "The Home Depot", which it keeps. Nothing is looked up: the address
+ * and its pin do not change.
  */
 export async function addClientToAddress(prisma: PrismaService, user: Who, buildingId: string, body: unknown): Promise<CreatedClientProperty> {
   const parsed = addClientSchema.safeParse(body ?? {});
@@ -402,9 +420,10 @@ export async function addClientToAddress(prisma: PrismaService, user: Who, build
     if (mine) return created(place, place.appClient);
     throw new ApplicationError(409, 'CLIENT_ADDRESS_HAS_CLIENT', `That address already has a client: ${place.appClient.name}.`);
   }
-  const name = clientDisplayName(input);
+  const clientName = clientDisplayName(input);
+  const name = place.name === place.addressLine1 ? clientName : place.name;
   return prisma.$transaction(async (tx) => {
-    const client = await tx.appClient.create({ data: clientRow(user, input, name), select: { id: true, name: true } });
+    const client = await tx.appClient.create({ data: clientRow(user, input, clientName), select: { id: true, name: true } });
     // Only while it still has none: two people adding one at once make one client, and the other is told.
     const taken = await tx.propertywareBuilding.updateMany({
       where: { id: place.id, organizationId: user.organizationId, appClientId: null },
@@ -413,6 +432,26 @@ export async function addClientToAddress(prisma: PrismaService, user: Who, build
     if (!taken.count) throw new ApplicationError(409, 'CLIENT_ADDRESS_HAS_CLIENT', 'That address was just given a client by somebody else.');
     return created({ ...place, name, appClientId: client.id, appClient: client }, client);
   });
+}
+
+/**
+ * "Edit" in the list of stores, offices and others: what the address is called
+ * and what it is. Only one made in this app, within the caller's organization:
+ * a home's name is Propertyware's. The street, the pin and the client stay as
+ * they are, and nothing is looked up.
+ */
+export async function editPlace(prisma: PrismaService, user: Who, buildingId: string, body: unknown): Promise<CreatedClientProperty> {
+  const parsed = editPlaceSchema.safeParse(body ?? {});
+  if (!parsed.success) invalid('PLACE_INVALID', parsed.error);
+  const { count } = await prisma.propertywareBuilding.updateMany({
+    where: { id: buildingId, organizationId: user.organizationId, sourceSystem: CLIENT_PROPERTY_SOURCE_SYSTEM },
+    data: parsed.data,
+  });
+  const row = count
+    ? await prisma.propertywareBuilding.findFirst({ where: { id: buildingId, organizationId: user.organizationId }, select: PROPERTY_SELECT })
+    : null;
+  if (!row) throw new ApplicationError(404, 'CLIENT_ADDRESS_NOT_FOUND', 'That address was not found among the ones made here.');
+  return created(row, row.appClient);
 }
 
 const text = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : null);

@@ -34,16 +34,17 @@ import {
 /**
  * A second level under a nav item, for one filtered view of the same route.
  *
- * Inspections are the only thing that needs it: the five types are separate
- * bodies of work with separate histories, and reading a move-out against a
- * mixed list means filtering by hand every time. These are *not* separate
- * routes — `/inspections/move-out` would be swallowed by the
+ * Inspections need it: the five types are separate bodies of work with
+ * separate histories, and reading a move-out against a mixed list means
+ * filtering by hand every time. So do the properties (the office, 2026-12-30):
+ * the homes, and the stores, offices and other addresses. These are *not*
+ * separate routes — `/inspections/move-out` would be swallowed by the
  * `/inspections/[inspectionId]` segment — so each is the same page carrying a
  * `type` search param, which the list already reads.
  */
 export type AdminNavigationChild = {
   title: string;
-  /** Value of the `type` search param, matching `InspectionType`. */
+  /** Value of the `type` search param: an `InspectionType`, or `PLACES_TYPE` under the properties. */
   type: string;
 };
 
@@ -88,6 +89,10 @@ export const INSPECTION_TYPE_CHILDREN: readonly AdminNavigationChild[] = [
   { title: 'Move-out', type: 'MOVE_OUT' },
   { title: 'HVAC', type: 'HVAC' },
 ];
+
+/** `/properties?type=places`: the stores, offices and other addresses, beside the homes. */
+export const PLACES_TYPE = 'places';
+export const PLACES_TITLE = 'Stores, offices & others';
 
 export const adminNavigation: AdminNavigationGroup[] = [
   // Grouped as the console-development canvas draws it (2026-10-09): the day's
@@ -225,10 +230,17 @@ export const adminNavigation: AdminNavigationGroup[] = [
     title: 'Portfolio',
     items: [
       {
-        title: 'Properties',
+        // The office, 2026-12-30: "let's name it properties & addresses then
+        // below that we have two tabs" -- the homes, and every other address
+        // work is done at or a stop is made at.
+        title: 'Properties & addresses',
         href: '/properties',
         icon: Building2,
         permission: 'properties:read',
+        children: [
+          { title: 'Properties', type: '' },
+          { title: PLACES_TITLE, type: PLACES_TYPE },
+        ],
       },
       {
         title: 'Tenants',
@@ -369,7 +381,7 @@ function detailTitle(item: AdminNavigationItem) {
     'API clients': 'Client detail',
     Assignments: 'Assignment detail',
     Inspections: 'Inspection detail',
-    Properties: 'Property detail',
+    'Properties & addresses': 'Property detail',
     Technicians: 'Technician detail',
     Users: 'User detail',
   };
