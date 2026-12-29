@@ -2,6 +2,7 @@ import { Controller, Get, Header, Inject, Param, ParseUUIDPipe, Req, StreamableF
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 
 import { ApiAuthGuard, PermissionsGuard, RequirePermissions, type AuthenticatedRequest } from '../common/auth';
+import { OtherMaterialsService } from '../technician/other-materials.service';
 import { VisitNotesService } from '../technician/visit-notes.service';
 
 /**
@@ -14,7 +15,17 @@ import { VisitNotesService } from '../technician/visit-notes.service';
 @UseGuards(ApiAuthGuard, PermissionsGuard)
 @Controller('admin/inspections/:inspectionId')
 export class VisitNotesController {
-  constructor(@Inject(VisitNotesService) private readonly notes: VisitNotesService) {}
+  constructor(
+    @Inject(VisitNotesService) private readonly notes: VisitNotesService,
+    @Inject(OtherMaterialsService) private readonly otherMaterials: OtherMaterialsService,
+  ) {}
+
+  /** What the technician used on the job that was not on the truck (2026-12-29). Read only. */
+  @Get('other-materials')
+  @RequirePermissions('inspections:read')
+  readOtherMaterials(@Req() request: AuthenticatedRequest, @Param('inspectionId', new ParseUUIDPipe()) inspectionId: string) {
+    return this.otherMaterials.forOffice(request.user, inspectionId);
+  }
 
   @Get('visit-notes')
   @RequirePermissions('inspections:read')
