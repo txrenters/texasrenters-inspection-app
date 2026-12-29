@@ -156,6 +156,40 @@ describe('the Plix client', () => {
     expect([error.getStatus(), error.code]).toEqual([ours, code]);
   });
 
+  /** The office, 2026-12-29: after a view that showed no picture, nine tries on two cameras were refused and the page could not say why. */
+  it.each([
+    [{ 'retry-after': '240' }, {}, 'Try again in 4 minutes.', 240],
+    [{}, { retryAfterSeconds: 45 }, 'Try again in a minute.', 45],
+    [{}, {}, 'Try again in a few minutes.', null],
+  ])('says to wait when Plix holds the next view back after one that showed nothing (%j %j)', async (headers, body, words, seconds) => {
+    next = () => answer({ error: 'playback_progress_required', ...body }, 409, headers as Record<string, string>);
+    const error = await refusal(() => plix.startLive(config, 'dev-1'));
+    expect(error).toMatchObject({ code: 'PLIX_LIVE_WAIT', retryAfterSeconds: seconds });
+    expect([error.getStatus(), error.message.endsWith(words)]).toEqual([409, true]);
+    expect(calls).toHaveLength(1);
+  });
+
+  it.each(['playback_progress_required', 'playback_reporting_required'])('takes %s while watching as the view being over', async (said) => {
+    next = () => answer({ error: said }, 409);
+    const error = await refusal(() => plix.keepLive(config, 's-1', { sequence: 2, playedMilliseconds: 0, state: 'loading' }));
+    expect([error.getStatus(), error.code]).toEqual([410, 'LIVE_VIEW_OVER']);
+  });
+
+  it('writes down what Plix called a refusal, and neither its words nor whose camera or recording', async () => {
+    const { logger } = plix as unknown as { logger: { warn: jest.Mock } };
+    next = () => answer({ error: 'something_new', message: `Token ${KEY} may not watch dev-1` }, 418);
+    await refusal(() => plix.startLive(config, 'dev-1'));
+    await refusal(() => plix.recordingLinks(config, 'rec-77'));
+    expect(logger.warn.mock.calls.map(([entry]) => entry)).toEqual([
+      { event: 'plix_refused', path: '/livestream/start', status: 418, plixCode: 'something_new', retryAfterSeconds: null },
+      { event: 'plix_refused', path: '/recordings/:id/download', status: 418, plixCode: 'something_new', retryAfterSeconds: null },
+    ]);
+    // The minute's reading says once that it failed, itself, not once a minute here.
+    logger.warn.mockClear();
+    await refusal(() => plix.devices(config));
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
   it('never repeats Plix’s own words, which can carry what was sent', async () => {
     next = () => answer({ error: 'access_denied', message: `Token ${KEY} may not read dev-1` }, 403);
     const error = await refusal(() => plix.devices(config));
@@ -172,6 +206,13 @@ describe('the Plix client', () => {
 
   it('says Plix did not answer when it cannot be reached', async () => {
     next = () => Promise.reject(new TypeError('fetch failed'));
+    expect((await refusal(() => plix.devices(config))).code).toBe('PLIX_UNREACHABLE');
+    expect((await refusal(() => plix.startLive(config, 'dev-1'))).code).toBe('PLIX_UNREACHABLE');
+  });
+
+  it('says it is the camera when Plix waits for it past our patience, and Plix for anything else', async () => {
+    next = () => Promise.reject(new DOMException('The operation was aborted due to timeout', 'TimeoutError'));
+    expect((await refusal(() => plix.startLive(config, 'dev-1'))).code).toBe('CAMERA_DID_NOT_ANSWER');
     expect((await refusal(() => plix.devices(config))).code).toBe('PLIX_UNREACHABLE');
   });
 

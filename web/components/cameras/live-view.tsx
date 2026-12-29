@@ -405,7 +405,7 @@ function Ended({ over, name, camera, heard, again }: { over: Over; name: string;
             heard ? `It was last heard at ${formatTime(heard)}${camera.batteryLevel === null ? '' : ` with ${camera.batteryLevel}% battery`}. It may be off, or out of signal.` : 'It may be off, or out of signal.',
             true,
           ]
-        : ['The live view has stopped', over.message, over.code !== 'CAMERA_NOT_ON_SHIFT'];
+        : [over.code === 'PLIX_LIVE_WAIT' ? 'Live view has to wait' : 'The live view has stopped', over.message, over.code !== 'CAMERA_NOT_ON_SHIFT'];
   return (
     <div className="flex max-w-md items-start gap-3" role="alert">
       <TriangleAlertIcon aria-hidden className="text-warning mt-0.5 size-5 shrink-0" />
