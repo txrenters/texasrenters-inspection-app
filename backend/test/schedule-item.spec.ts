@@ -339,20 +339,21 @@ describe('a task since it needs a photograph, and can have its time tracked', ()
   const held = (photos: number, over: Record<string, unknown> = {}) =>
     stored({ mode: 'LIVE', photoRequired: true, _count: { photos }, ...over });
 
-  it('asks a photograph of every task it makes, and of no event', async () => {
+  // The office, 2026-12-29: "can we make it like not photo required ... just add task complete".
+  it('asks no photograph of a task it makes, nor of an event', async () => {
     const { service, prisma, audits } = setup();
     await service.create(user(), task());
     await service.create(user(), task({ kind: 'EVENT', technicianIds: [], requestKey: '40000000-0000-4000-8000-000000000002' }));
-    expect(prisma.scheduleItem.create.mock.calls[0][0].data).toMatchObject({ kind: 'TASK', photoRequired: true, trackTime: false });
+    expect(prisma.scheduleItem.create.mock.calls[0][0].data).toMatchObject({ kind: 'TASK', photoRequired: false, trackTime: false });
     expect(prisma.scheduleItem.create.mock.calls[1][0].data).toMatchObject({ kind: 'EVENT', photoRequired: false, trackTime: false });
-    expect(audits()[0].metadata).toMatchObject({ photoRequired: true, trackTime: false });
+    expect(audits()[0].metadata).toMatchObject({ photoRequired: false, trackTime: false });
   });
 
   it('tracks a task\'s time when the box is ticked, and refuses the box on an event', async () => {
     const { service, prisma } = setup();
     const made = await service.create(user(), task({ trackTime: true }));
     expect(prisma.scheduleItem.create.mock.calls[0][0].data).toMatchObject({ trackTime: true });
-    expect(made).toMatchObject({ trackTime: true, photoRequired: true, startedAt: null, photos: [] });
+    expect(made).toMatchObject({ trackTime: true, photoRequired: false, startedAt: null, photos: [] });
 
     await expect(
       service.create(user(), task({ kind: 'EVENT', technicianIds: [], trackTime: true })),
