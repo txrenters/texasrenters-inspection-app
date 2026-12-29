@@ -396,7 +396,7 @@ export function useAssignedInspectionCount() {
  * the relevance at once.
  */
 export function useActiveInspections() {
-  const filters = { statuses: FIELD_ACTIVE_STATUSES, pageSize: ACTIVE_INSPECTION_PAGE_SIZE };
+  const filters = activeInspectionFilters();
   return useQuery({
     queryKey: queryKeys.inspections(filters),
     queryFn: () => repositories.inspections.list(filters),
@@ -404,6 +404,19 @@ export function useActiveInspections() {
     refetchIntervalInBackground: false,
     placeholderData: (previous) => previous,
   });
+}
+const activeInspectionFilters = () => ({ statuses: FIELD_ACTIVE_STATUSES, pageSize: ACTIVE_INSPECTION_PAGE_SIZE });
+/**
+ * The same open jobs as the phone holds them now, for a press that must not
+ * wait on the network. The reminders keep that list fresh app-wide, so this
+ * neither fetches nor redraws the screen that asks. Empty until it has loaded.
+ */
+export function useHeldActiveInspections(): () => Inspection[] {
+  const client = useQueryClient();
+  return useCallback(
+    () => client.getQueryData<Inspection[]>(queryKeys.inspections(activeInspectionFilters())) ?? [],
+    [client],
+  );
 }
 export function useInspection(id: string) {
   return useQuery({
