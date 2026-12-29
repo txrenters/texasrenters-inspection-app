@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { TimeSegmentCategory, TimeStopPlaceKind } from '@prisma/client';
-import { haversineMeters } from '@texasrenters/shared';
+import { haversineMeters, isClientProperty } from '@texasrenters/shared';
 
 import { BUILDING_POSITION_SELECT, propertyPosition } from '../admin/property-position';
 import { PrismaService } from '../common/prisma.service';
@@ -18,7 +18,8 @@ import { OpenStreetMapPlacesClient } from './openstreetmap-places.client';
  * 1. **Home**, where the technician said their day starts. Checked first so a
  *    stop there is never sent anywhere, and shown only as "Home" -- the office
  *    has no use for the address on a timesheet.
- * 2. **A property we manage** that had no visit that day: its address.
+ * 2. **A property we manage** that had no visit that day: its address. Or a
+ *    store or an office saved in this app under a name (2026-12-30): that name.
  * 3. **A stop already named** close by, so the same store visited every week
  *    is asked about once.
  * 4. **OpenStreetMap**, for everything else. Free, and capped per day anyway
@@ -182,13 +183,25 @@ export class StopNamingService {
             },
           ],
         },
-        select: { addressLine1: true, ...BUILDING_POSITION_SELECT },
+        select: { name: true, addressLine1: true, sourceSystem: true, placeKind: true, appClientId: true, ...BUILDING_POSITION_SELECT },
         take: 20,
       }),
       position,
       PROPERTY_WITHIN_METERS,
       propertyPosition,
     );
+    // "The Home Depot", not "a property with no visit booked": nobody lives there. A client's own
+    // address that is neither a store nor an office may be their home, and stays its street, not
+    // their name. A store's kind is left to be asked once with the others ("Home improvement
+    // store"); an office has none to ask for.
+    const somebodys = property?.appClientId && property.placeKind !== 'STORE' && property.placeKind !== 'OFFICE';
+    if (property && isClientProperty(property) && property.name !== property.addressLine1 && !somebodys)
+      return {
+        kind: TimeStopPlaceKind.BUSINESS,
+        name: property.name,
+        address: property.addressLine1,
+        category: property.placeKind === 'STORE' ? null : NO_CATEGORY,
+      };
     if (property?.addressLine1)
       return { kind: TimeStopPlaceKind.PROPERTY, name: property.addressLine1, address: null, category: null };
 

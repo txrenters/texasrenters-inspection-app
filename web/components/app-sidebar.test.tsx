@@ -169,7 +169,7 @@ describe('NavigationSection', () => {
         .getAttribute('aria-controls')!,
     )!;
 
-    expect(declared.children!.length).toBeGreaterThan(5);
+    expect(declared.children!.length).toBeGreaterThan(1);
     for (const child of declared.children!) {
       expect(within(list).getByRole('link', { name: child.title })).toHaveAttribute(
         'href',

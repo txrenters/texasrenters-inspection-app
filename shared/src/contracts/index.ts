@@ -120,6 +120,7 @@ export * from './technician-timeline.js';
 export * from './property-details.js';
 export * from './inspection-on-file.js';
 export * from './app-client.js';
+export * from './place-kind.js';
 export * from './property-service.js';
 export * from './area-sequence.js';
 export * from './technician-trail.js';

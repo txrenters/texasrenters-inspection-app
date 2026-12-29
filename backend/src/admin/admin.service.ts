@@ -33,6 +33,7 @@ import {
   areaScopeFor,
   bookingFromTenancy,
   booksAnyService,
+  CLIENT_PROPERTY_SOURCE_SYSTEM,
   daysUntilLeaseEnd,
   isBookableInspectionType,
   layoutAreasFor,
@@ -132,6 +133,7 @@ import {
   clientOfProperty,
   createClientWithAddress,
   createFromJobberAddress,
+  editPlace,
   listClients,
   listJobberAddresses,
 } from './app-clients';
@@ -609,7 +611,8 @@ export class AdminService {
     // Eleven simultaneous reads can exhaust that pool and turn a dashboard load into HTTP 500.
     const [portfolios, properties, units, leases] = await Promise.all([
       this.prisma.propertywarePortfolio.count({ where: { organizationId, isActive: true } }),
-      this.prisma.propertywareBuilding.count({ where: { organizationId, isActive: true } }),
+      // The homes: a store or an office saved here (2026-12-30) is not a property under management.
+      this.prisma.propertywareBuilding.count({ where: { organizationId, isActive: true, sourceSystem: { not: CLIENT_PROPERTY_SOURCE_SYSTEM } } }),
       this.prisma.propertywareUnit.count({ where: { organizationId, isActive: true } }),
       this.prisma.propertywareLease.count({ where: { organizationId, isActive: true } }),
     ]);
@@ -927,6 +930,10 @@ export class AdminService {
       organizationId: user.organizationId,
       isActive: active,
       ...PORTFOLIO_VISIBLE,
+      // The two lists of "Properties & addresses"; without either, a search is over both.
+      ...(query.directory === 'HOMES' ? { sourceSystem: { not: CLIENT_PROPERTY_SOURCE_SYSTEM } } : {}),
+      ...(query.directory === 'PLACES' ? { sourceSystem: CLIENT_PROPERTY_SOURCE_SYSTEM } : {}),
+      ...(query.placeKind ? { placeKind: query.placeKind } : {}),
       ...(query.portfolioId ? { portfolioId: query.portfolioId } : {}),
       ...(query.city ? { city: { equals: query.city, mode: 'insensitive' } } : {}),
       ...(query.state ? { state: { equals: query.state, mode: 'insensitive' } } : {}),
@@ -994,6 +1001,8 @@ export class AdminService {
           sourceSystem: true,
           // Whether an address made here has its client yet ("+ Add client").
           appClientId: true,
+          // A store, an office or something else; null for every home.
+          placeKind: true,
           isActive: true,
           lastSyncedAt: true,
           updatedAt: true,
@@ -1078,6 +1087,11 @@ export class AdminService {
     return this.clientAddressMade(user, await addClientToAddress(this.prisma, user, buildingId, body), 'client.added_to_address');
   }
 
+  /** "Edit" on an address made here: its name, and whether it is a store, an office or something else. */
+  async editPlace(user: AuthenticatedUser, buildingId: string, body: unknown) {
+    return this.clientAddressMade(user, await editPlace(this.prisma, user, buildingId, body), 'client.address_edited');
+  }
+
   /** Addresses saved in Jobber that are not a place here yet, from this app's stored copy. */
   jobberAddresses(user: AuthenticatedUser, search?: string) {
     return listJobberAddresses(this.prisma, user.organizationId, search);
@@ -1089,7 +1103,14 @@ export class AdminService {
       user,
       action,
       made.property.id,
-      { clientId: made.client?.id ?? null, client: made.client?.name ?? null, address: made.property.addressLine1, onMap: made.onMap },
+      {
+        clientId: made.client?.id ?? null,
+        client: made.client?.name ?? null,
+        name: made.property.name,
+        placeKind: made.property.placeKind,
+        address: made.property.addressLine1,
+        onMap: made.onMap,
+      },
       'PropertywareBuilding',
     );
     await Promise.all([
@@ -1547,6 +1568,7 @@ export class AdminService {
         // moment somebody clicks through from one to the other.
         sourceSystem: true,
         appClientId: true,
+        placeKind: true,
         isActive: true,
         lastSyncedAt: true,
         updatedAt: true,

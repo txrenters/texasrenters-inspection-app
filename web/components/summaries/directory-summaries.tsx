@@ -16,7 +16,7 @@ import { useRescheduleRequests } from '@/lib/reschedule-queries';
 
 /** Properties: one-row pages, three of them the tabs' own with no search in force. */
 export function PropertiesSummary() {
-  const base = { search: '', portfolioId: '', active: true, pageSize: 1 };
+  const base = { directory: 'HOMES', search: '', portfolioId: '', active: true, pageSize: 1 };
   const all = figureOf(useProperties(base));
   const occupied = figureOf(useProperties({ ...base, occupancy: 'OCCUPIED' }));
   const vacant = figureOf(useProperties({ ...base, occupancy: 'VACANT' }));

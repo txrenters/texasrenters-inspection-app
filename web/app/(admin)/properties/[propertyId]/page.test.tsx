@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -25,6 +26,7 @@ vi.mock('@/lib/url-state', () => ({ useUrlState: () => [{ tab: 'details' }, vi.f
 vi.mock('@/components/floor-plan-manager', () => ({ FloorPlanManager: () => null }));
 vi.mock('@/components/property-details-panel', () => ({ PropertyDetailsPanel: () => null }));
 vi.mock('@/components/property-geofence-card', () => ({ PropertyGeofenceCard: () => null }));
+vi.mock('@/components/property-client-card', () => ({ PropertyClientCard: () => null }));
 vi.mock('@/components/property-service-card', () => ({ PropertyServiceCard: () => null }));
 vi.mock('@/components/property-location-card', () => ({ PropertyLocationCard: () => <div>Map position</div> }));
 vi.mock('@/components/invoices/invoice-parts', () => ({ InvoicesCard: () => null }));
@@ -55,9 +57,11 @@ const property = (over: Record<string, unknown> = {}) => ({
 function mount(item = property(), shell: 'classic' | 'jobber' = 'classic') {
   hooks.useProperty.mockReturnValue({ isError: false, data: item, refetch: vi.fn() });
   return render(
-    <ConsoleShellProvider shell={shell}>
-      <PropertyDetailPage />
-    </ConsoleShellProvider>,
+    <QueryClientProvider client={new QueryClient()}>
+      <ConsoleShellProvider shell={shell}>
+        <PropertyDetailPage />
+      </ConsoleShellProvider>
+    </QueryClientProvider>,
   );
 }
 
@@ -95,6 +99,28 @@ describe('active or not', () => {
 
     expect(screen.getByText('Inactive')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'New job' })).toBeNull();
+  });
+});
+
+// "Stores, offices & others" (the office, 2026-12-30): an address made here opens on the same page as a home.
+describe('an address made in this app', () => {
+  const store = () => property({ name: 'The Home Depot', sourceSystem: 'client', placeKind: 'STORE', appClientId: null, portfolio: null });
+
+  it('says what it is, and can be edited by whoever may make one', () => {
+    permissions.granted = new Set(['inspections:manage']);
+    mount(store());
+    expect(screen.getByText('Store')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    expect(screen.getByRole('heading', { name: 'Edit The Home Depot' })).toBeTruthy();
+  });
+
+  it('is only read by anybody else, and a home from Propertyware has no Edit', () => {
+    const { unmount } = mount(store());
+    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
+    unmount();
+    permissions.granted = new Set(['inspections:manage']);
+    mount();
+    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
   });
 });
 

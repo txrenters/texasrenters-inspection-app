@@ -85,7 +85,7 @@ would be captured by the `[inspectionId]` segment and fetched as an inspection i
 
 The pieces, all keyed off that one search param:
 
-- `lib/admin-navigation.ts` — `children` on the Inspections item, `activeNavigationChild`,
+- `lib/admin-navigation.ts` — `children` on the item, `activeNavigationChild`,
   `navigationChildHref`, and the second breadcrumb crumb. Sub-items are active only on the list
   itself: a detail page belongs to no single type, so it highlights the parent and no child.
 - `components/app-sidebar.tsx` / `components/app-header.tsx` — both read `useSearchParams`, so both
@@ -96,6 +96,11 @@ The pieces, all keyed off that one search param:
   it collapses and expands the types. Exported only so `app-sidebar.test.tsx` can drive it.
 - `app/(admin)/inspections/page.tsx` — title, description, empty state and the **Create** button all
   follow the type (`/inspections/new?type=…` prefills the form; the select stays editable).
+
+**Properties & addresses** is sectioned the same way (2026-12-30): `/properties` is the homes, and
+`/properties?type=places` the stores, offices and other addresses made in this app
+(`components/places/`). Both read `GET /admin/properties`, narrowed by `directory`; an address of
+either opens at `/properties/:id`.
 
 Consequences worth knowing before changing it:
 
