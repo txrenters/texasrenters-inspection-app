@@ -1,4 +1,4 @@
-import { jobStockProblem, jobStockTaken, taskBlocker, TASK_BLOCKER_WORDS, type JobStock, type MyTrucks, type NavigationLeg, type PhoneCatalogItem, type PhoneCounts, type SavePhoneCountResult, type TechnicianTask, type TechnicianTasks, type ChecklistAnswer, type VisitChecklistFill, type VisitChecklists, type VisitNotes } from '@texasrenters/shared';
+import { jobStockProblem, jobStockTaken, taskBlocker, TASK_BLOCKER_WORDS, type JobStock, type MyTrucks, type NavigationLeg, type PhoneCatalogItem, type PhoneCounts, type SavePhoneCountResult, type TechnicianTask, type TechnicianTasks, type ChecklistAnswer, type OfficeJobNotes, type VisitChecklistFill, type VisitChecklists, type VisitNotes } from '@texasrenters/shared';
 
 import type {
   AddAreaInput,
@@ -882,6 +882,15 @@ export class MockVisitWorkRepository implements VisitWorkRepository {
     };
     this.kept.set(inspectionId, next);
     return next;
+  }
+
+  /** The demo's office has left one note on the job. */
+  async officeNotes(): Promise<OfficeJobNotes> {
+    return {
+      notes: [
+        { id: 'demo-office-note', source: 'APP', text: 'The tenant asked to be the first visit of the day. Knock loudly: the bell does not work.', author: 'Demo Office', createdAt: '2026-12-28T15:00:00.000Z', files: 0 },
+      ],
+    };
   }
 
   async checklists(): Promise<VisitChecklists> {

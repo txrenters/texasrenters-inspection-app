@@ -28,10 +28,12 @@ import { JobTasksCard } from '@/src/components/JobTasksCard';
 import { NoAccessSheet } from '@/src/components/NoAccessSheet';
 import { NotDoneSheet } from '@/src/components/NotDoneSheet';
 import { RefusedWritesCard } from '@/src/components/RefusedWritesCard';
+import { OfficeNotesCard } from '@/src/components/OfficeNotes';
 import { VisitDetailsCard } from '@/src/components/VisitDetailsCard';
 import { WorkOrderVisit } from '@/src/components/WorkOrderVisit';
 import { Button } from '@/src/components/ui';
 import { DetailSkeleton } from '@/src/components/ui/Skeleton';
+import { useOfficeNotes } from '@/src/features/office-notes';
 import { useFiltersArea, useInspection, useInspectionActions, useRooms } from '@/src/features/queries';
 import { usePullToRefresh } from '@/src/features/usePullToRefresh';
 import { useSecondNow } from '@/src/features/useSecondNow';
@@ -142,7 +144,8 @@ export default function JobScreen() {
   const rooms = useRooms(id);
   const actions = useInspectionActions(id);
   const theme = useThemeColors();
-  const pull = usePullToRefresh([inspection.refetch, rooms.refetch]);
+  const officeNotes = useOfficeNotes(id);
+  const pull = usePullToRefresh([inspection.refetch, rooms.refetch, officeNotes.refetch]);
   const [noAccessOpen, setNoAccessOpen] = useState(false);
   /** The service whose "Not done" was tapped, while its note is written. */
   const [notDoneFor, setNotDoneFor] = useState<(JobTask & { key: ReportableVisitService }) | null>(null);
@@ -450,6 +453,8 @@ export default function JobScreen() {
 
         {/* The office's notes: the filters to bring and who to call, then its file on the property. */}
         <VisitDetailsCard className="mx-5 mt-5" details={item.visitDetails} title={item.visitTitle} />
+        {/* Every note the office left on the job (2026-12-29). */}
+        <OfficeNotesCard className="mx-5 mt-5" notes={officeNotes.notes} />
         <JobFileCard className="mx-5 mt-5" file={item.onFile} lastVisit={item.lastVisit} />
       </ScrollView>
 

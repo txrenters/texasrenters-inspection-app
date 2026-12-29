@@ -1,5 +1,6 @@
 import type {
   ChecklistAnswer,
+  OfficeJobNotes,
   VisitChecklistFill,
   VisitChecklists,
   VisitNotes,
@@ -535,6 +536,8 @@ export interface VisitWorkRepository {
   addPhoto(inspectionId: string, noteId: string, photo: VisitPhotoToSend): Promise<VisitNotes>;
   checklists(inspectionId: string): Promise<VisitChecklists>;
   saveChecklist(inspectionId: string, checklistId: string, answers: ChecklistAnswer[]): Promise<VisitChecklistFill>;
+  /** The office's notes on the visit's job (2026-12-29): read-only, for a visit of any kind. */
+  officeNotes(inspectionId: string): Promise<OfficeJobNotes>;
 }
 
 export interface Repositories {

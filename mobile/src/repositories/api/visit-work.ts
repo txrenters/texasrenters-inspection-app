@@ -2,6 +2,7 @@ import {
   CHECKLIST_ITEM_KINDS,
   VISIT_PHOTO_STAGES,
   type ChecklistAnswer,
+  type OfficeJobNotes,
   type VisitChecklistFill,
   type VisitChecklists,
   type VisitNotes,
@@ -40,6 +41,19 @@ const fillSchema = z.object({
   savedBy: z.string().nullable(),
 });
 
+const officeNotesSchema = z.object({
+  notes: z.array(
+    z.object({
+      id: z.string(),
+      source: z.enum(['APP', 'JOBBER']),
+      text: z.string(),
+      author: z.string().nullable(),
+      createdAt: z.string().nullable(),
+      files: z.number(),
+    }),
+  ),
+});
+
 /** A server from before this was built has no such route: there is nothing to show yet. */
 const noRoute = (error: unknown) => error instanceof ApiRefusalError && error.status === 404 && error.code !== 'ASSIGNED_INSPECTION_NOT_FOUND';
 
@@ -76,6 +90,16 @@ export class ApiVisitWorkRepository implements VisitWorkRepository {
         stage: photo.stage,
       }),
     );
+  }
+
+  /** One read of this app's own API. A server without the route yet has none to show. */
+  async officeNotes(inspectionId: string): Promise<OfficeJobNotes> {
+    try {
+      return officeNotesSchema.parse(await requestJson(`${visit(inspectionId)}/job-notes`));
+    } catch (error) {
+      if (noRoute(error)) return { notes: [] };
+      throw error;
+    }
   }
 
   async checklists(inspectionId: string): Promise<VisitChecklists> {

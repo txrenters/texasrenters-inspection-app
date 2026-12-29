@@ -32,12 +32,14 @@ import { NoAccessSheet } from '@/src/components/NoAccessSheet';
 import { RefusedWritesCard } from '@/src/components/RefusedWritesCard';
 import { VisitChecklistSheet } from '@/src/components/VisitChecklistSheet';
 import { VisitEntrySheet } from '@/src/components/VisitEntrySheet';
+import { OfficeNotesList } from '@/src/components/OfficeNotes';
 import { VisitChecklistCards, VisitWorkLog } from '@/src/components/VisitWorkLog';
 import { Button } from '@/src/components/ui';
 import type { Inspection } from '@/src/domain/models';
 import { queryKeys, useCurrentUser, useInspectionActions } from '@/src/features/queries';
 import { useSecondNow } from '@/src/features/useSecondNow';
 import { useSessionHeaders } from '@/src/features/useSessionHeaders';
+import { useOfficeNotes } from '@/src/features/office-notes';
 import { useVisitWork } from '@/src/features/visit-work';
 import { registerIcons } from '@/src/lib/icons';
 import { lastPlace } from '@/src/location/last-place';
@@ -175,6 +177,8 @@ export function WorkOrderVisit({
   useEffect(() => setTab(running ? 'Work' : 'Visit'), [running]);
 
   const work = useVisitWork(id, true);
+  // The office's notes on the job (2026-12-29): read as the screen opens and on a pull.
+  const officeNotes = useOfficeNotes(id);
   const headers = useSessionHeaders();
   /** The entry sheet: closed, or opened by Add note or by Add photo. */
   const [adding, setAdding] = useState<'note' | 'photo' | null>(null);
@@ -364,6 +368,7 @@ export function WorkOrderVisit({
             onRefresh={() => {
               pull.onRefresh();
               work.refresh();
+              void officeNotes.refetch();
             }}
             tintColor={theme.primary}
           />
@@ -579,6 +584,12 @@ export function WorkOrderVisit({
                 {instructions || 'The office has written no instructions for this visit.'}
               </Text>
             </Section>
+            {/* Every note the office left on the job, under its instructions (2026-12-29). Nothing when there are none. */}
+            {officeNotes.notes.length ? (
+              <Section title="Office notes">
+                <OfficeNotesList notes={officeNotes.notes} />
+              </Section>
+            ) : null}
             {/*
               Jobber's next two blocks, in their places (the office, 2026-12-21: "where is the
               checklist, product/service and schedule and team?"). A work order has nowhere to keep
