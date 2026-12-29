@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Header,
   HttpCode,
@@ -24,6 +25,7 @@ import { diskStorage } from 'multer';
 
 import { ApiAuthGuard, Roles, RolesGuard, type AuthenticatedRequest } from '../common/auth';
 import { OfficeJobNotesService } from './office-job-notes.service';
+import { OtherMaterialsService } from './other-materials.service';
 import { VisitNotesService, type UploadedVisitPhoto } from './visit-notes.service';
 
 /**
@@ -42,7 +44,34 @@ export class TechnicianVisitNotesController {
   constructor(
     @Inject(VisitNotesService) private readonly notes: VisitNotesService,
     @Inject(OfficeJobNotesService) private readonly officeNotes: OfficeJobNotesService,
+    @Inject(OtherMaterialsService) private readonly otherMaterials: OtherMaterialsService,
   ) {}
+
+  /** What was used on the job that was not on the truck (2026-12-29), for any kind of visit they are on. */
+  @Get('other-materials')
+  otherMaterialsMine(@Req() request: AuthenticatedRequest, @Param('inspectionId', ParseUUIDPipe) inspectionId: string) {
+    return this.otherMaterials.mine(request.user, inspectionId);
+  }
+
+  /** The id is the phone's own, so the same item sent twice is one item. */
+  @Put('other-materials/:materialId')
+  addOtherMaterial(
+    @Req() request: AuthenticatedRequest,
+    @Param('inspectionId', ParseUUIDPipe) inspectionId: string,
+    @Param('materialId', ParseUUIDPipe) materialId: string,
+    @Body() body: unknown,
+  ) {
+    return this.otherMaterials.add(request.user, inspectionId, materialId, body);
+  }
+
+  @Delete('other-materials/:materialId')
+  removeOtherMaterial(
+    @Req() request: AuthenticatedRequest,
+    @Param('inspectionId', ParseUUIDPipe) inspectionId: string,
+    @Param('materialId', ParseUUIDPipe) materialId: string,
+  ) {
+    return this.otherMaterials.remove(request.user, inspectionId, materialId);
+  }
 
   /** The office's notes on the visit's job (2026-12-29): every one, read-only, for any kind of visit they are on. */
   @Get('job-notes')
