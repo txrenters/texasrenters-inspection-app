@@ -117,9 +117,20 @@ describe('what is suggested under the Address box', () => {
 
   it('reads a house and a store into the form’s fields, "TX" for Texas', () => {
     expect(addressSuggestions({ features: [place(HOUSE), place({ ...HOUSE, name: 'Sample Supply Co', housenumber: '200', street: 'Sample Boulevard' })] })).toEqual([
-      { name: null, street1: '1111 N Sample Rd', city: 'Katy', state: 'TX', postalCode: '77449' },
-      { name: 'Sample Supply Co', street1: '200 Sample Blvd', city: 'Katy', state: 'TX', postalCode: '77449' },
+      { name: null, kind: null, street1: '1111 N Sample Rd', city: 'Katy', state: 'TX', postalCode: '77449' },
+      { name: 'Sample Supply Co', kind: 'STORE', street1: '200 Sample Blvd', city: 'Katy', state: 'TX', postalCode: '77449' },
     ]);
+  });
+
+  // The office, 2026-12-30: "with auto detect when we create them and auto suggest".
+  it('says what the place is by its tag before its name, and nothing for a house', () => {
+    const kinds = (properties: Record<string, unknown>) => addressSuggestions({ features: [place({ ...HOUSE, ...properties })] })[0]?.kind;
+    expect(kinds({ name: 'Sample & Sons', osm_key: 'shop', osm_value: 'doityourself' })).toBe('STORE');
+    expect(kinds({ name: 'Sample Partners', osm_key: 'office', osm_value: 'company' })).toBe('OFFICE');
+    // The tag wins: a shop with "office" in its name is a shop.
+    expect(kinds({ name: 'Sample Office Furniture', osm_key: 'shop', osm_value: 'furniture' })).toBe('STORE');
+    expect(kinds({ name: 'Sample School', osm_key: 'amenity', osm_value: 'school' })).toBeNull();
+    expect(kinds({})).toBeNull();
   });
 
   it('drops what the form could not be whole from, another state, and the same place twice; five at most', () => {

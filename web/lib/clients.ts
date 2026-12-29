@@ -8,6 +8,7 @@ import type {
   AppClient,
   AppClientSummary,
   CreatedClientProperty,
+  EditPlaceInput,
   FoundAddress,
   JobberAddressInput,
   JobberAddressOption,
@@ -96,6 +97,20 @@ export const useAddClientToAddress = () => {
     onSuccess: (made) => {
       onSuccess();
       // The address's own page: its name is the client's now, and its client card has somebody in it.
+      void client.invalidateQueries({ queryKey: ['admin', 'property', made.property.id] });
+    },
+  });
+};
+
+/** "Edit" on an address made here: its name and what it is. Nothing is looked up. */
+export const useEditPlace = () => {
+  const onSuccess = useNewPlace();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ propertyId, ...input }: EditPlaceInput & { propertyId: string }) =>
+      api<CreatedClientProperty>(`/api/v1/admin/properties/${propertyId}/place`, { method: 'PATCH', body: JSON.stringify(input) }),
+    onSuccess: (made) => {
+      onSuccess();
       void client.invalidateQueries({ queryKey: ['admin', 'property', made.property.id] });
     },
   });

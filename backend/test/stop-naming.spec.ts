@@ -76,6 +76,34 @@ describe('what a stop was', () => {
     expect(openStreetMap.placeAt).not.toHaveBeenCalled();
   });
 
+  // "Stores, offices & others" (the office, 2026-12-30): an address saved here under a name.
+  it('is a store or an office saved in this app, by its name, and never "a property with no visit"', async () => {
+    const saved = (over: Record<string, unknown>) => ({
+      buildings: [{ name: 'The Home Depot', addressLine1: '1 Supply Rd', sourceSystem: 'client', placeKind: 'STORE', appClientId: null, ...north(10), ...over }],
+    });
+    const store = harness(saved({}));
+    await expect(store.service.placeFor('org-1', 'tech-1', STORE)).resolves.toEqual({
+      kind: 'BUSINESS',
+      name: 'The Home Depot',
+      address: '1 Supply Rd',
+      // Left to be asked for once, as a store found by its stop is.
+      category: null,
+    });
+    expect(store.openStreetMap.placeAt).not.toHaveBeenCalled();
+
+    const office = harness(saved({ name: 'Sample office', placeKind: 'OFFICE' }));
+    await expect(office.service.placeFor('org-1', 'tech-1', STORE)).resolves.toMatchObject({ kind: 'BUSINESS', name: 'Sample office', category: NO_CATEGORY });
+
+    // A client's own address may be their home: its street, never their name. And one with no name is its street.
+    for (const over of [{ name: 'Sample Person', placeKind: 'OTHER', appClientId: 'client-1' }, { name: '1 Supply Rd', placeKind: 'OTHER' }])
+      await expect(harness(saved(over)).service.placeFor('org-1', 'tech-1', STORE)).resolves.toEqual({
+        kind: 'PROPERTY',
+        name: '1 Supply Rd',
+        address: null,
+        category: null,
+      });
+  });
+
   // The office gives a new address its place by hand, when no lookup knows it (2026-12-28).
   it('is a property whose only position is the one the office gave', async () => {
     const { service, prisma, openStreetMap } = harness({

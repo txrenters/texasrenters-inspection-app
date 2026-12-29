@@ -9,6 +9,7 @@ import {
   getVisibleAdminNavigation,
   isAdminNavigationItemActive,
   navigationChildHref,
+  PLACES_TYPE,
 } from './admin-navigation';
 
 const inspections = adminNavigation
@@ -132,7 +133,7 @@ describe('admin navigation', () => {
     // a property, and anyone who may see the property may see who is in it.
     // Giving it a permission of its own would mean every existing
     // property-reader silently losing a page they should have.
-    expect(titles).toEqual(['Dashboard', 'Properties', 'Tenants']);
+    expect(titles).toEqual(['Dashboard', 'Properties & addresses', 'Tenants']);
     expect(visible.map((group) => group.title)).toEqual(['Overview', 'Portfolio']);
   });
 
@@ -142,7 +143,7 @@ describe('admin navigation', () => {
       { title: 'Create' },
     ]);
     expect(getAdminBreadcrumbs('/properties/property-1')).toEqual([
-      { title: 'Properties', href: '/properties' },
+      { title: 'Properties & addresses', href: '/properties' },
       { title: 'Property detail' },
     ]);
     expect(getAdminBreadcrumbs('/inspections/inspection-1/charge-report')).toEqual([
@@ -163,9 +164,9 @@ describe('admin navigation', () => {
       const sectioned = adminNavigation
         .flatMap((group) => group.items)
         .filter((item) => item.children?.length);
-      expect(sectioned.map((item) => item.title)).toEqual(['Inspections']);
+      expect(sectioned.map((item) => item.title)).toEqual(['Inspections', 'Properties & addresses']);
 
-      for (const item of sectioned) {
+      for (const item of sectioned.filter((entry) => entry.href !== '/properties')) {
         expect(item.children).toEqual([
           { title: `All ${item.title.toLowerCase()}`, type: '' },
           { title: 'Move-in', type: 'MOVE_IN' },
@@ -180,7 +181,21 @@ describe('admin navigation', () => {
       }
     });
 
-    it.each([['/inspections', 'All inspections']])('sends the whole-list sub-item of %s to the plain list, not to an empty filter', (href, title) => {
+    // The office, 2026-12-30: "let's name it properties & addresses then below that we have two tabs".
+    it('offers the homes and the other addresses under Properties & addresses', () => {
+      const item = adminNavigation.flatMap((group) => group.items).find((entry) => entry.href === '/properties')!;
+      expect(item.children!.map((child) => [child.title, navigationChildHref(item, child)])).toEqual([
+        ['Properties', '/properties'],
+        ['Stores, offices & others', '/properties?type=places'],
+      ]);
+      expect(activeNavigationChild(item, '/properties', PLACES_TYPE)?.title).toBe('Stores, offices & others');
+      expect(getAdminBreadcrumbs('/properties', PLACES_TYPE)).toEqual([
+        { title: 'Properties & addresses', href: '/properties' },
+        { title: 'Stores, offices & others' },
+      ]);
+    });
+
+    it.each([['/inspections', 'All inspections'], ['/properties', 'Properties']])('sends the whole-list sub-item of %s to the plain list, not to an empty filter', (href, title) => {
       // `?type=` is not "no filter" — the page would forward the blank to an
       // API that rejects anything outside the enum.
       const item = adminNavigation.flatMap((group) => group.items).find((entry) => entry.href === href)!;

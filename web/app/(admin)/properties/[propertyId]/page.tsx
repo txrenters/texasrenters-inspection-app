@@ -1,7 +1,7 @@
 'use client';
 
-import { isClientProperty, isDemoProperty, leaseExpiryLabel, leaseExpiryStatus } from '@texasrenters/shared';
-import { Building2Icon, Trash2Icon } from 'lucide-react';
+import { isClientProperty, isDemoProperty, leaseExpiryLabel, leaseExpiryStatus, PLACE_KIND_LABELS, placeKindOf } from '@texasrenters/shared';
+import { Building2Icon, PencilIcon, Trash2Icon } from 'lucide-react';
 import { useParams } from 'next/navigation';
 import { useState, type ReactNode } from 'react';
 
@@ -14,6 +14,7 @@ import {
 import { FloorPlanManager } from '@/components/floor-plan-manager';
 import { PropertyJobberClient } from '@/components/jobs/property-jobber-client';
 import { PageHeader } from '@/components/page-header';
+import { EditPlaceDialog } from '@/components/places/place-dialogs';
 import { Panel, SECTION_LABEL } from '@/components/panel';
 import { PropertyClientCard } from '@/components/property-client-card';
 import { PropertyDetailsPanel } from '@/components/property-details-panel';
@@ -163,6 +164,7 @@ export default function PropertyDetailPage() {
   const id = useParams<{ propertyId: string }>().propertyId;
   const property = useProperty(id);
   const [pendingDelete, setPendingDelete] = useState<DeletableDemoProperty | null>(null);
+  const [editing, setEditing] = useState(false);
   const [state, setState] = useUrlState({ tab: 'details' });
   /** Jobber's record layout, in the Jobber-style shell only. */
   const jobber = useConsoleShell() === 'jobber';
@@ -181,10 +183,15 @@ export default function PropertyDetailPage() {
         Demo
       </Badge>
     ) : null,
-    // A client's address made in this app (2026-12-17): not a home from Propertyware.
+    // An address made in this app (2026-12-17), and what it is: not a home from Propertyware.
     isClientProperty(item) ? (
-      <Badge key="client" variant="secondary">
-        {item.appClientId ? 'Client' : 'Address'}
+      <Badge key="place" variant="secondary">
+        {PLACE_KIND_LABELS[placeKindOf(item.placeKind)]}
+      </Badge>
+    ) : null,
+    isClientProperty(item) && item.appClientId ? (
+      <Badge key="client" variant="outline">
+        Client
       </Badge>
     ) : null,
     // The office's switches (2026-10-08), beside the Create inspection button,
@@ -237,6 +244,12 @@ export default function PropertyDetailPage() {
                 Delete demo property
               </Button>
             ) : null}
+            {isClientProperty(item) && permissions.has('inspections:manage') ? (
+              <Button onClick={() => setEditing(true)} type="button" variant="outline">
+                <PencilIcon />
+                Edit
+              </Button>
+            ) : null}
             {item.isActive && permissions.has('inspections:manage') ? (
               // Jobber's "+ Create" on a client, by inspection type, in the
               // Jobber-style shell; the one button in the classic console.
@@ -255,9 +268,10 @@ export default function PropertyDetailPage() {
            they have been looking at a demo property is after booking a visit. */
         badges={badges.length ? badges : null}
         description={formatAddress(item)}
-        record={{ icon: Building2Icon, tone: 'text-chart-1', label: 'Property' }}
+        record={{ icon: Building2Icon, tone: 'text-chart-1', label: isClientProperty(item) ? 'Address' : 'Property' }}
         title={item.name}
       />
+      {editing ? <EditPlaceDialog onClose={() => setEditing(false)} place={item} /> : null}
 
       <RecordContent
         aside={

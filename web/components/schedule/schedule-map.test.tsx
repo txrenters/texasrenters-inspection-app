@@ -726,3 +726,31 @@ describe('a task at a place that is no property here', () => {
     expect(seen.routesRead).toBe(0);
   });
 });
+
+// The office, 2026-12-29: "when the store or property is loaded in the box, can it be highlited in map also?"
+describe('a supply store picked for a task being made', () => {
+  it('is marked where the store is, though it is no property the map holds', async () => {
+    const { createDraftStore, ScheduleDraftContext } = await import('@/lib/schedule-draft');
+    const drafts = createDraftStore();
+    drafts.set({
+      buildingId: 'store:s-1',
+      label: 'The Home Depot, 18251 Gulf Freeway',
+      date: '2026-11-02',
+      startTime: null,
+      person: 'Ada Lane',
+      place: { latitude: 29.5572, longitude: -95.153 },
+    });
+    const { container } = render(<ScheduleDraftContext.Provider value={drafts}>{mapOf()}</ScheduleDraftContext.Provider>);
+    expect(container.querySelector('[data-draft-mark="store:s-1"]')).not.toBeNull();
+    expect(screen.getByTestId('draft-on-map').textContent).toContain('New work at The Home Depot, 18251 Gulf Freeway');
+    expect(seen.routesRead).toBe(0);
+  });
+
+  it('says it has no place only when it has none: a property the map does not hold', async () => {
+    const { createDraftStore, ScheduleDraftContext } = await import('@/lib/schedule-draft');
+    const drafts = createDraftStore();
+    drafts.set({ buildingId: 'b-unknown', label: '9 Far Rd', date: '2026-11-02', startTime: null, person: null });
+    render(<ScheduleDraftContext.Provider value={drafts}>{mapOf()}</ScheduleDraftContext.Provider>);
+    expect(screen.getByTestId('draft-on-map').textContent).toBe('9 Far Rd has no place on the map yet');
+  });
+});

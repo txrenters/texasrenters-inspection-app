@@ -116,6 +116,7 @@ describe('exporting the list', () => {
     await waitFor(() => expect(exporter.downloadPropertiesCsv).toHaveBeenCalledWith(rows, 'VACANT'));
     // The whole list, not the page on screen: no page number goes with it.
     expect(exporter.fetchPropertiesForExport).toHaveBeenCalledWith({
+      directory: 'HOMES',
       search: 'katy',
       portfolioId: 'p-1',
       active: true,
@@ -149,6 +150,7 @@ describe('exporting the list', () => {
 
     await waitFor(() => expect(exporter.downloadPropertiesCsv).toHaveBeenCalled());
     expect(exporter.fetchPropertiesForExport).toHaveBeenCalledWith({
+      directory: 'HOMES',
       search: '',
       portfolioId: '',
       active: true,

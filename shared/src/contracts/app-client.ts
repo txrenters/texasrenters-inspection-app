@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { OWN_OFFICE_NAME, PLACE_KINDS, isOwnOffice, placeKindFromName, placeKindFromTag, type PlaceKind } from './place-kind.js';
+
 /**
  * A client and the address work is done at, made in this app (the office,
  * 2026-12-17, with Jobber's "Create client or address", "Select or create a
@@ -91,6 +93,10 @@ export const newClientSchema = z
     /** One key a form: Save pressed twice makes one client. */
     requestKey: z.string().uuid(),
     ...clientFields,
+    /** What the place itself is called, "The Home Depot": what it is listed by, ahead of a client's name. */
+    placeName: line(160).default(''),
+    /** Null is "tell it from the name": the server detects it as the form does. */
+    placeKind: z.enum(PLACE_KINDS).nullable().default(null),
     address: clientAddressSchema,
   })
   .refine((client) => named(client) || !(client.phone || client.email || client.leadSource || client.contacts.length || client.billingAddress), {
@@ -167,6 +173,8 @@ export interface AddressSuggestion {
   state: string;
   /** Empty where OpenStreetMap has none: it is typed. */
   postalCode: string;
+  /** What its tag, else its name, says it is; null where neither says (a plain house). */
+  kind: PlaceKind | null;
 }
 
 /**
@@ -245,12 +253,17 @@ export function addressSuggestions(body: unknown, houseNumber?: string | null): 
     if (!number || !street || !city || text(place.countrycode).toUpperCase() !== 'US' || text(place.state) !== 'Texas') continue;
     if (houseNumber && number.toLowerCase() !== houseNumber.toLowerCase()) continue;
     const zip = text(place.postcode);
-    const suggestion = {
-      name: text(place.name) || null,
-      street1: `${number} ${shortStreet(street)}`,
+    const street1 = `${number} ${shortStreet(street)}`;
+    const postalCode = /^\d{5}$/.test(zip) ? zip : '';
+    const ours = isOwnOffice({ street1, postalCode });
+    const name = text(place.name) || (ours ? OWN_OFFICE_NAME : null);
+    const suggestion: AddressSuggestion = {
+      name,
+      street1,
       city,
       state: 'TX',
-      postalCode: /^\d{5}$/.test(zip) ? zip : '',
+      postalCode,
+      kind: ours ? 'OFFICE' : (placeKindFromTag(place.osm_key, place.osm_value) ?? placeKindFromName(name)),
     };
     const key = `${suggestion.name ?? ''}|${suggestion.street1}|${suggestion.city}`.toLowerCase();
     if (seen.has(key)) continue;
@@ -315,6 +328,8 @@ export interface CreatedClientProperty {
     sourceSystem: string;
     /** The client it is one of; null while it has none. */
     appClientId: string | null;
+    /** A store, an office or something else. */
+    placeKind: PlaceKind;
     isActive: boolean;
     lastSyncedAt: string;
     portfolio: null;
