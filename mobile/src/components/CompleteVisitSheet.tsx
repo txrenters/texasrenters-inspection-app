@@ -1,16 +1,35 @@
 import { MAX_VISIT_NOTE } from '@texasrenters/shared';
-import { CameraIcon } from 'lucide-react-native';
+import { CameraIcon, CheckIcon, PackageIcon, PencilLineIcon } from 'lucide-react-native';
+import type { ReactNode } from 'react';
 import { ScrollView, Text, TextInput, View } from 'react-native';
 
 import { BottomSheet } from '@/src/components/BottomSheet';
 import { DraftPhotoRow } from '@/src/components/VisitEntrySheet';
 import { ItemsUsed } from '@/src/components/ItemsUsed';
-import { Button } from '@/src/components/ui';
+import { Badge, Button } from '@/src/components/ui';
 import { registerIcons } from '@/src/lib/icons';
 import { useThemeColors } from '@/src/lib/theme-colors';
 import { completeBlocker, type DraftPhoto } from '@/src/utils/visit-work';
 
-registerIcons(CameraIcon);
+registerIcons(CameraIcon, CheckIcon, PackageIcon, PencilLineIcon);
+
+/**
+ * One part of the sheet, as a box of its own with what it is and whether it is needed at the top (the
+ * office, 2026-12-29, of the sheet as one run of text and boxes: "the card is to plain, can we add section
+ * somehow?"). The photographs, the items and the note are three things, and now read as three.
+ */
+function SheetSection({ icon, title, badge, children }: { icon: ReactNode; title: string; badge: ReactNode; children: ReactNode }) {
+  return (
+    <View className="gap-3 rounded-2xl border border-border bg-card p-4">
+      <View className="flex-row items-center gap-3">
+        <View className="h-9 w-9 items-center justify-center rounded-full bg-muted">{icon}</View>
+        <Text className="flex-1 text-base font-semibold text-foreground">{title}</Text>
+        {badge}
+      </View>
+      {children}
+    </View>
+  );
+}
 
 /**
  * A work order's last step: Complete visit, confirmed (the office, 2026-12-21:
@@ -78,8 +97,11 @@ export function CompleteVisitSheet({
         </View>
 
         {after ? (
-          <View className="gap-2">
-            <Text className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">After photos · required</Text>
+          <SheetSection
+            badge={none ? <Badge label="Required" tone="critical" /> : <Badge icon={({ className }) => <CheckIcon className={className} size={12} />} label="Done" tone="done" />}
+            icon={<CameraIcon className="text-foreground" size={18} />}
+            title="After photos"
+          >
             {after.sent ? (
               <Text className="text-sm text-foreground">
                 {after.sent} after photo{after.sent === 1 ? '' : 's'} already sent.
@@ -96,21 +118,21 @@ export function CompleteVisitSheet({
               variant="secondary"
             />
             <Text className={`text-xs ${none ? 'font-semibold text-destructive' : 'text-muted-foreground'}`}>
-              {none ? 'No after photo yet. At least one is needed to complete the visit.' : 'Sent when you press Complete visit.'}
+              {none ? 'Take at least one photo of the finished work.' : 'Sent when you press Complete visit.'}
             </Text>
-          </View>
+          </SheetSection>
         ) : null}
 
         {/* What was used, counted and typed right here (2026-12-29: "instead of opening to new page can we just put it there?"). */}
-        {items ? <ItemsUsed disabled={busy} inspectionId={items.inspectionId} onOpenMaterials={items.onOpen} /> : null}
+        {items ? (
+          <SheetSection badge={<Badge label="Optional" />} icon={<PackageIcon className="text-foreground" size={18} />} title="Items used">
+            <ItemsUsed bare disabled={busy} inspectionId={items.inspectionId} onOpenMaterials={items.onOpen} />
+          </SheetSection>
+        ) : null}
 
-        <View className="gap-1">
-          <Text className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground" nativeID="visit-note">
-            Closing note for the office
-          </Text>
+        <SheetSection badge={<Badge label="Optional" />} icon={<PencilLineIcon className="text-foreground" size={18} />} title="Note for the office">
           <TextInput
             accessibilityLabel="Closing note for the office, optional"
-            accessibilityLabelledBy="visit-note"
             className="min-h-24 rounded-xl border border-border bg-background px-4 py-3 text-foreground"
             maxLength={MAX_VISIT_NOTE}
             multiline
@@ -120,8 +142,7 @@ export function CompleteVisitSheet({
             textAlignVertical="top"
             value={note.draft}
           />
-          <Text className="text-xs text-muted-foreground">Optional.</Text>
-        </View>
+        </SheetSection>
 
         {reminders.length ? (
           <View className="gap-1 rounded-xl border border-chart-4/30 bg-chart-4/10 p-3">

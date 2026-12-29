@@ -20,7 +20,7 @@ registerIcons(CheckIcon, MinusIcon, PlusIcon, XIcon);
  * count where there is no more to take.
  */
 export function Stepper({ value, most, name, onChange, disabled = false }: { value: number; most: number; name: string; onChange: (next: number) => void; disabled?: boolean }) {
-  const button = 'h-12 w-12 items-center justify-center rounded-xl border border-border bg-card active:opacity-60';
+  const button = 'h-12 w-12 items-center justify-center rounded-xl border border-border bg-background active:opacity-60';
   return (
     <View className="flex-row items-center gap-2">
       <Pressable accessibilityLabel={`One fewer ${name}`} accessibilityRole="button" className={button} disabled={disabled || value <= 0} onPress={() => onChange(Math.max(0, value - 1))}>
@@ -69,7 +69,7 @@ export function OtherMaterialAdder({ inspectionId, disabled = false }: { inspect
     <View className="gap-2">
       <TextInput
         accessibilityLabel="Item used that was not on the truck"
-        className="min-h-12 rounded-xl border border-input bg-card px-4 text-base text-foreground"
+        className="min-h-12 rounded-xl border border-input bg-background px-4 text-base text-foreground"
         editable={!busy && !disabled}
         maxLength={120}
         onChangeText={(text) => {
@@ -116,7 +116,18 @@ export function OtherMaterialAdder({ inspectionId, disabled = false }: { inspect
  * data; a write only on a press. Nothing is asked for on a timer, and no
  * billed provider is called.
  */
-export function ItemsUsed({ inspectionId, disabled = false, onOpenMaterials }: { inspectionId: string; disabled?: boolean; onOpenMaterials?: () => void }) {
+export function ItemsUsed({
+  inspectionId,
+  disabled = false,
+  bare = false,
+  onOpenMaterials,
+}: {
+  inspectionId: string;
+  disabled?: boolean;
+  /** Inside a section that already says what this is: no heading of its own. */
+  bare?: boolean;
+  onOpenMaterials?: () => void;
+}) {
   const theme = useThemeColors();
   const stock = useJobStock(inspectionId);
   const local = useJobStockLocal(inspectionId);
@@ -156,14 +167,18 @@ export function ItemsUsed({ inspectionId, disabled = false, onOpenMaterials }: {
 
   return (
     <View className="gap-4">
-      <View className="gap-0.5">
-        <Text className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Items used · optional</Text>
+      {bare ? (
         <Text className="text-sm text-muted-foreground">What did you use on this job? Skip this if nothing.</Text>
-      </View>
+      ) : (
+        <View className="gap-0.5">
+          <Text className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Items used · optional</Text>
+          <Text className="text-sm text-muted-foreground">What did you use on this job? Skip this if nothing.</Text>
+        </View>
+      )}
 
       {taken.length || others.items.length ? (
         <View className="gap-2 rounded-xl bg-muted p-3">
-          <Text className="text-xs font-semibold text-muted-foreground">Used on this job</Text>
+          <Text className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Used on this job</Text>
           {taken.map((item) => (
             <View className="flex-row items-center gap-2" key={`truck:${item.itemId}`}>
               <CheckIcon className="text-primary" size={16} />
@@ -192,13 +207,13 @@ export function ItemsUsed({ inspectionId, disabled = false, onOpenMaterials }: {
       ) : null}
 
       {place && offered.length ? (
-        <View className="gap-3">
-          <Text className="text-sm font-semibold text-foreground">From {place.name}</Text>
+        <View className="gap-3 border-t border-border pt-4">
+          <Text className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">From {place.name}</Text>
           {offered.length > MOST_TRUCK_ROWS ? (
             <TextInput
               accessibilityLabel={`Search ${place.name}`}
               autoCorrect={false}
-              className="min-h-12 rounded-xl border border-input bg-card px-4 text-base text-foreground"
+              className="min-h-12 rounded-xl border border-input bg-background px-4 text-base text-foreground"
               editable={!disabled}
               onChangeText={setSearch}
               placeholder="Search the truck…"
@@ -227,8 +242,8 @@ export function ItemsUsed({ inspectionId, disabled = false, onOpenMaterials }: {
         </View>
       ) : null}
 
-      <View className="gap-2">
-        <Text className="text-sm font-semibold text-foreground">{place && offered.length ? 'Not on the truck?' : 'Add what you used'}</Text>
+      <View className="gap-2 border-t border-border pt-4">
+        <Text className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{place && offered.length ? 'Not on the truck' : 'Add what you used'}</Text>
         <OtherMaterialAdder disabled={disabled} inspectionId={inspectionId} />
       </View>
 
@@ -239,7 +254,7 @@ export function ItemsUsed({ inspectionId, disabled = false, onOpenMaterials }: {
       ) : null}
 
       {onOpenMaterials && place ? (
-        <Pressable accessibilityRole="link" className="min-h-10 justify-center active:opacity-60" disabled={disabled} onPress={onOpenMaterials}>
+        <Pressable accessibilityRole="link" className="min-h-10 justify-center border-t border-border pt-3 active:opacity-60" disabled={disabled} onPress={onOpenMaterials}>
           <Text className="text-sm font-semibold text-primary">Scan a label, or put something back</Text>
         </Pressable>
       ) : null}
