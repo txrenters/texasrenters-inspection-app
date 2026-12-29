@@ -1610,7 +1610,7 @@ function ItemForm({
           </label>
           <p className="text-muted-foreground text-xs" data-testid="task-proof">
             {trackTime ? 'It is started on the phone, and its time runs until it is completed, as a job’s does. ' : ''}
-            It needs a photo, taken on the phone of whoever it is for, before it can be completed.
+            It is completed with a tick, here or on the phone. No photo is needed; one can still be added on the phone.
           </p>
         </>
       ) : null}

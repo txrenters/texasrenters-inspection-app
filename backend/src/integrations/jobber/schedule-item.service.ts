@@ -122,8 +122,10 @@ export class ScheduleItemService {
               supplyStoreId: store?.id ?? null,
               placeLatitude: store?.latitude ?? null,
               placeLongitude: store?.longitude ?? null,
-              // A task is proved by a photograph of the work (the office, 2026-12-08). An event is not done by anybody.
-              photoRequired: input.kind === 'TASK',
+              // A task is completed with a tick and needs no photograph (the office, 2026-12-29: "just add task
+              // complete ... it is just a task"). From 2026-12-08 until then every task needed one. A photograph
+              // can still be added on the phone; the column stays for the tasks completed under the old rule.
+              photoRequired: false,
               trackTime: input.kind === 'TASK' && input.trackTime,
               requestKey: input.requestKey,
               createdById: user.id,
