@@ -47,6 +47,10 @@ import { withJobberWork } from '../integrations/jobber/jobber-map-work';
 import { RouteService } from '../routing/route.service';
 import { TechnicianTimelineService } from '../technician/technician-timeline.service';
 import { PropertyGeocodingService } from './property-geocoding.service';
+import { StreetDataService } from '../street-data/street-data.service';
+
+/** What a new address placed by this app's own street list says placed it. */
+const STREET_LIST_SOURCE = 'STREET_LIST';
 import { TechnicianLocationService } from '../technician/technician-location.service';
 import { ChecklistPrefillService } from '../technician/checklist-prefill.service';
 import { RecordingSummaryService } from '../technician/recording-summary.service';
@@ -181,6 +185,7 @@ export class AdminController {
     private readonly comparisonReport: ComparisonReportService,
     private readonly locations: TechnicianLocationService,
     private readonly propertyGeocoding: PropertyGeocodingService,
+    private readonly streets: StreetDataService,
     private readonly passwordResets: PasswordResetService,
     private readonly inspectionImports: InspectionImportService,
     private readonly routes: RouteService,
@@ -290,7 +295,7 @@ export class AdminController {
   @Post('clients')
   @RequirePermissions('inspections:manage')
   createClient(@Req() request: AuthenticatedRequest, @Body() body: Record<string, unknown>) {
-    return this.service.createClientAddress(request.user, null, body, (address) => this.propertyGeocoding.geocodeAddress(address));
+    return this.service.createClientAddress(request.user, null, body, (address) => this.placeNewAddress(address));
   }
   /**
    * An address saved in Jobber, chosen in the Schedule's search: made a place
@@ -300,7 +305,7 @@ export class AdminController {
   @Post('clients/from-jobber')
   @RequirePermissions('inspections:manage')
   createFromJobberAddress(@Req() request: AuthenticatedRequest, @Body() body: Record<string, unknown>) {
-    return this.service.createClientAddress(request.user, { jobber: true }, body, (address) => this.propertyGeocoding.geocodeAddress(address));
+    return this.service.createClientAddress(request.user, { jobber: true }, body, (address) => this.placeNewAddress(address));
   }
   /**
    * Addresses saved in Jobber that are not a place here yet. This database's
@@ -333,7 +338,26 @@ export class AdminController {
   @Get('addresses/suggest')
   @RequirePermissions('inspections:manage')
   async suggestAddresses(@Query('address') address?: string) {
-    return { suggestions: await this.propertyGeocoding.suggestAddresses(typeof address === 'string' ? address : '') };
+    const typed = typeof address === 'string' ? address : '';
+    // Our own streets first (2026-12-29): a house number on a street this app holds is answered from its
+    // database, and no service is asked. Anything else -- a store's name, a street it does not hold -- is
+    // asked as before; where the street is ours and the number is on none of it, the list says so.
+    const ours = await this.streets.suggest(typed);
+    if (ours.suggestions.length) return { suggestions: ours.suggestions, hint: null };
+    const suggestions = await this.propertyGeocoding.suggestAddresses(typed);
+    return { suggestions, hint: suggestions.length ? null : ours.hint };
+  }
+
+  /**
+   * Where a new address is: the geocoder's answer, as before; and where it has none, the address's place
+   * along its street by this app's own street list (2026-12-29), so a new address is on the map without
+   * waiting on anybody. Only for an address being added: no existing property is placed again by this.
+   */
+  private async placeNewAddress(address: string) {
+    const answer = await this.propertyGeocoding.geocodeAddress(address);
+    if (answer) return answer;
+    const place = await this.streets.placeOfLine(address);
+    return place ? { ...place, precision: 'INTERPOLATED' as const, matchedAddress: null, source: STREET_LIST_SOURCE } : null;
   }
   /** "+ Add client": a client for an address made here that has none yet. */
   @Post('properties/:propertyId/client')
@@ -355,7 +379,7 @@ export class AdminController {
   @Post('clients/:clientId/properties')
   @RequirePermissions('inspections:manage')
   addClientAddress(@Req() request: AuthenticatedRequest, @Param('clientId', ParseUUIDPipe) clientId: string, @Body() body: Record<string, unknown>) {
-    return this.service.createClientAddress(request.user, { clientId }, body, (address) => this.propertyGeocoding.geocodeAddress(address));
+    return this.service.createClientAddress(request.user, { clientId }, body, (address) => this.placeNewAddress(address));
   }
   /** The client an address made in this app is one of; null for a home from Propertyware. */
   @Get('properties/:propertyId/client')

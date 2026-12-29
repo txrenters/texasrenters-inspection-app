@@ -151,7 +151,8 @@ export const useAddressSuggestions = (typed: string) => {
   const address = typed.replace(/\s+/g, ' ').trim();
   return useQuery({
     queryKey: ['address-suggestions', address.toLowerCase()],
-    queryFn: () => api<{ suggestions: AddressSuggestion[] }>(`/api/v1/admin/addresses/suggest${queryString({ address })}`),
+    // `hint`: said by the server where the street is in this app's own street list and the house number typed is on none of it (2026-12-29).
+    queryFn: () => api<{ suggestions: AddressSuggestion[]; hint?: string | null }>(`/api/v1/admin/addresses/suggest${queryString({ address })}`),
     enabled: worthSuggesting(address),
     // The list stays while the next words are asked about, rather than blinking away.
     placeholderData: (previous) => previous,
