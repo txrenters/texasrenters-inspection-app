@@ -1,6 +1,6 @@
 'use client';
 
-import type { ScheduleAssignee, ScheduleDayItem, ScheduleItemCreate } from '@texasrenters/shared';
+import type { ScheduleAssignee, ScheduleDayItem, ScheduleItemCreate, SupplyStoreOption } from '@texasrenters/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { api } from './api';
@@ -24,6 +24,23 @@ export const useScheduleAssignees = (enabled: boolean) =>
     queryFn: ({ signal }) => api<ScheduleAssignee[]>(`${JOBBER}/day/assignees`, { signal }),
     enabled,
     staleTime: 10 * 60_000,
+    refetchOnWindowFocus: false,
+  });
+
+/**
+ * The supply stores a task can be at (2026-12-29): the office's own list, every Home Depot in Texas. Read
+ * when a Task form first opens and kept for the session: one read of this app's table, no service behind it.
+ * An answer that is no list is no stores.
+ */
+export const useSupplyStores = (enabled: boolean) =>
+  useQuery({
+    queryKey: ['admin', 'jobber', 'stores'] as const,
+    queryFn: async ({ signal }) => {
+      const stores = await api<SupplyStoreOption[]>(`${JOBBER}/day/stores`, { signal });
+      return Array.isArray(stores) ? stores : [];
+    },
+    enabled,
+    staleTime: 60 * 60_000,
     refetchOnWindowFocus: false,
   });
 

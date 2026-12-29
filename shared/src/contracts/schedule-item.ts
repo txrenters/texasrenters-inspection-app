@@ -34,6 +34,8 @@ export const scheduleItemCreateSchema = z
       .refine((hours) => Number.isInteger(hours * 4), 'To the quarter hour.'),
     /** Where a task is, when it is somewhere: one of this app's properties. Never for an event. */
     propertywareBuildingId: z.string().uuid().nullable().default(null),
+    /** Or a supply store of the office's list (2026-12-29): a task to pick something up. Never with a property, never for an event. */
+    supplyStoreId: z.string().uuid().nullable().default(null),
     /**
      * The office wants the task's time (2026-12-08): whoever it is for starts
      * it on their phone and its clock runs until they complete it, as a job's
@@ -50,6 +52,10 @@ export const scheduleItemCreateSchema = z
       context.addIssue({ code: 'custom', path: ['technicianIds'], message: 'An event is for everyone: nobody is assigned to it.' });
     if (value.kind === 'EVENT' && value.propertywareBuildingId)
       context.addIssue({ code: 'custom', path: ['propertywareBuildingId'], message: 'An event has no address.' });
+    if (value.kind === 'EVENT' && value.supplyStoreId)
+      context.addIssue({ code: 'custom', path: ['supplyStoreId'], message: 'An event has no address.' });
+    if (value.propertywareBuildingId && value.supplyStoreId)
+      context.addIssue({ code: 'custom', path: ['supplyStoreId'], message: 'A task is at an address or at a store, not both.' });
     if (value.kind === 'EVENT' && value.trackTime)
       context.addIssue({ code: 'custom', path: ['trackTime'], message: 'An event has no time to track: nobody does it.' });
   });
@@ -111,6 +117,26 @@ export interface ScheduleDayItem {
   /** The client Jobber has it under. Only with `source`. */
   client?: string | null;
 }
+
+/**
+ * A supply store the office sends technicians to (2026-12-29): picked for a task, so its address is never
+ * typed. Store locations (c) OpenStreetMap contributors.
+ */
+export interface SupplyStoreOption {
+  id: string;
+  name: string;
+  addressLine1: string;
+  city: string;
+  state: string;
+  postalCode: string;
+  phone: string | null;
+  latitude: number;
+  longitude: number;
+}
+
+/** A store on one line, as a task at it says where: "The Home Depot, 18251 Gulf Freeway, Webster, TX 77598". */
+export const supplyStoreLine = (store: Pick<SupplyStoreOption, 'name' | 'addressLine1' | 'city' | 'state' | 'postalCode'>) =>
+  `${store.name}, ${store.addressLine1}, ${store.city}, ${store.state} ${store.postalCode}`;
 
 /** Somebody a task can be given to. */
 export interface ScheduleAssignee {

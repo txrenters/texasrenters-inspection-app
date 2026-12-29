@@ -53,7 +53,7 @@ import { api } from '@/lib/api';
 import { useAddressSuggestions, useCreateFromJobberAddress, useJobberAddresses } from '@/lib/clients';
 import { keys, usePropertyOptions, useUnits, useWorkOrderOptions } from '@/lib/queries';
 import { useDraftPlace } from '@/lib/schedule-draft';
-import { useCreateScheduleItem, useScheduleAssignees } from '@/lib/schedule-items';
+import { useCreateScheduleItem, useScheduleAssignees, useSupplyStores } from '@/lib/schedule-items';
 import {
   inspectionTypesOfLines,
   priceLabel,
@@ -1433,6 +1433,19 @@ function ItemForm({
   const [startTime, setStartTime] = useState<string | null>(null);
   // Where a task is, when it is somewhere (the office, 2026-12-03: "add address here"). Not asked of an event.
   const [place, setPlace] = useState<AdminProperty | null>(null);
+  // Or a supply store of the office's list (2026-12-29: a "Pick up Materials" task at a Home Depot, its address
+  // typed with two digits swapped and found by no map). Picked, never typed; a task is at one or the other.
+  const [storeId, setStoreId] = useState('');
+  const stores = useSupplyStores(kind === 'TASK');
+  const storeOptions = useMemo(
+    () =>
+      (stores.data ?? []).map((store) => ({
+        value: store.id,
+        label: `${store.name} · ${store.addressLine1}, ${store.city}`,
+        searchText: `${store.name} ${store.addressLine1} ${store.city} ${store.postalCode}`,
+      })),
+    [stores.data],
+  );
   // The office, 2026-12-08: "add an option to track time too on this task, just a checkbox". Off until ticked.
   const [trackTime, setTrackTime] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -1458,6 +1471,7 @@ function ItemForm({
       startTime,
       durationHours: Number(hours),
       propertywareBuildingId: task ? (place?.id ?? null) : null,
+      supplyStoreId: task && storeId ? storeId : null,
       technicianIds: task ? team.map((member) => member.id) : [],
       trackTime: task && trackTime,
     });
@@ -1492,10 +1506,31 @@ function ItemForm({
           canCreate
           clearLabel={place ? 'No address' : undefined}
           id="new-task-property"
-          onChange={(_, record) => setPlace(record)}
+          onChange={(_, record) => {
+            setPlace(record);
+            // At an address or at a store, not both.
+            if (record) setStoreId('');
+          }}
           placeholder="Search address (optional)"
           selected={place}
           value={place?.id ?? ''}
+        />
+      ) : null}
+      {/* A pick-up at a supply store: chosen from the list, so its address is never typed. Only where there is a list. */}
+      {task && storeOptions.length ? (
+        <SearchableSelect
+          ariaLabel="Store"
+          clearLabel={storeId ? 'No store' : undefined}
+          id="new-task-store"
+          onChange={(value) => {
+            setStoreId(value);
+            if (value) setPlace(null);
+          }}
+          options={storeOptions}
+          optionsLabel="Store options"
+          placeholder="Or a supply store (optional)"
+          searchPlaceholder="Search store, street, city, or ZIP…"
+          value={storeId}
         />
       ) : null}
       {details === null ? (

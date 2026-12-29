@@ -488,6 +488,7 @@ model Organization {
   jobberMismatchChecks JobberMismatchCheck[]
   jobberTasks          JobberTask[]
   scheduleItems        ScheduleItem[]
+  supplyStores         SupplyStore[]
   scheduleItemPhotos   ScheduleItemPhoto[]
   scheduleJobberJobs   ScheduleJobberJob[]
   scheduleJobberRequests ScheduleJobberRequest[]
@@ -3422,6 +3423,11 @@ model ScheduleItem {
   /// The address as it read when the task was saved, so the task still says
   /// where after the property is renamed or gone.
   address         String?
+  /// A task at a supply store (2026-12-29): which one, and where it was when the
+  /// task was saved, so the task keeps its pin after the store leaves the list.
+  supplyStoreId   String?               @db.Uuid
+  placeLatitude   Decimal?              @db.Decimal(9, 6)
+  placeLongitude  Decimal?              @db.Decimal(9, 6)
   completedAt     DateTime?
   /// A task cannot be completed without a photograph (2026-12-08): every task
   /// made since. False for the ones made before, which stay as they were.
@@ -3441,10 +3447,36 @@ model ScheduleItem {
   updatedAt       DateTime              @updatedAt
   organization    Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   building        PropertywareBuilding? @relation(fields: [propertywareBuildingId], references: [id], onDelete: SetNull)
+  supplyStore     SupplyStore?          @relation(fields: [supplyStoreId], references: [id], onDelete: SetNull)
   photos          ScheduleItemPhoto[]
 
   @@unique([organizationId, requestKey])
   @@index([organizationId, mode, day])
+}
+
+/// A supply store the office sends technicians to (2026-12-29): picked for a
+/// task, so its address is never typed, with the place of its building for the
+/// map. Filled by its migration from OpenStreetMap ((c) OpenStreetMap
+/// contributors, ODbL); `source` and `sourceId` say where a row came from.
+model SupplyStore {
+  id             String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String         @db.Uuid
+  name           String
+  addressLine1   String
+  city           String
+  state          String
+  postalCode     String
+  phone          String?
+  latitude       Decimal        @db.Decimal(9, 6)
+  longitude      Decimal        @db.Decimal(9, 6)
+  source         String
+  sourceId       String
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @default(now()) @updatedAt
+  organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  scheduleItems  ScheduleItem[]
+
+  @@unique([organizationId, source, sourceId])
 }
 
 /// A photograph of a task's work, taken on the phone of somebody it is for
