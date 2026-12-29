@@ -32,6 +32,8 @@ const seen = vi.hoisted(() => ({
   sources: {} as Record<string, { features: { properties: Record<string, unknown>; geometry: { coordinates: unknown } }[] }>,
 }));
 
+const went = vi.hoisted(() => ({ to: [] as string[] }));
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: (path: string) => went.to.push(path) }) }));
 vi.mock('@/components/console-map', () => ({
   ConsoleMap: ({ portfolio, children }: { portfolio: NonNullable<(typeof seen)['portfolio']>; children?: ReactNode }) => {
     seen.portfolio = portfolio;
@@ -40,7 +42,9 @@ vi.mock('@/components/console-map', () => ({
 }));
 vi.mock('react-map-gl/mapbox', () => ({
   Layer: () => null,
-  Marker: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+  Marker: ({ children, onClick }: { children?: ReactNode; onClick?: (event: { originalEvent: { stopPropagation: () => void } }) => void }) => (
+    <div onClick={onClick ? () => onClick({ originalEvent: { stopPropagation: () => undefined } }) : undefined}>{children}</div>
+  ),
   Source: ({ id, data }: { id: string; data: (typeof seen)['sources'][string] }) => {
     seen.sources[id] = data;
     return null;
@@ -646,6 +650,18 @@ describe('where each technician is now', () => {
     expect(mark?.getAttribute('title')).toBe('Ada Lane');
     expect(mark?.textContent).toContain('Ada · not moving');
     expect(screen.getByTestId('now-on-map').textContent).toContain('Where the technician is now');
+    expect(seen.routesRead).toBe(0);
+  });
+
+  // The office, 2026-12-29, with the Technician map's panel, lines and Re-center on screen: "when icon is click do this".
+  it('opens the Technician map on the person whose mark is clicked, and still reads no routes here', () => {
+    went.to = [];
+    seen.live = [
+      { id: 'p-1', technicianId: 'tech-a', latitude: 29.76, longitude: -95.37, recordedAt: new Date().toISOString(), technician: { id: 'tech-a', displayName: 'Ada Lane' } },
+    ];
+    const { container } = render(mapOf());
+    fireEvent.click(container.querySelector('[data-status="LIVE_STILL"]')!);
+    expect(went.to).toEqual(['/map?technician=tech-a']);
     expect(seen.routesRead).toBe(0);
   });
 
