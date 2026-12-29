@@ -73,6 +73,8 @@ import { cn } from '@/lib/utils';
 
 import { AiSuggestionsButton, AiSuggestionsCard } from './ai-suggestions-card';
 import { CalendarVisit, PersonDisc, personOf } from './calendar-visit';
+import { ColumnLastSeen, LastSeenToday } from './column-last-seen';
+import { OnSiteDay } from './on-site';
 import { NewWorkGround, NewWorkHost } from './new-work-popover';
 import { OptimizeAnytime } from './optimize-anytime';
 import { ListView } from './schedule-list-view';
@@ -454,17 +456,22 @@ export function ScheduleCalendar({
           ) : loading && !byDate.size ? (
             <Skeleton className="h-96 rounded-xl" />
           ) : view === 'day' ? (
-            <DayView
-              date={anchor}
-              day={byDate.get(anchor)}
-              dayMenu={dayMenu}
-              hidden={hidden}
-              nameOf={nameOf}
-              onPickOnly={pickOnly}
-              only={onlyKey}
-              rows={shownOn(anchor)}
-              today={today}
-            />
+            // The location timer on its cards, and today the map's "last seen" on its columns (2026-12-29).
+            <OnSiteDay date={anchor}>
+              <LastSeenToday enabled={anchor === today && has('technicians:locate')}>
+                <DayView
+                  date={anchor}
+                  day={byDate.get(anchor)}
+                  dayMenu={dayMenu}
+                  hidden={hidden}
+                  nameOf={nameOf}
+                  onPickOnly={pickOnly}
+                  only={onlyKey}
+                  rows={shownOn(anchor)}
+                  today={today}
+                />
+              </LastSeenToday>
+            </OnSiteDay>
           ) : view === 'list' ? (
             <ListView days={days} nameOf={nameOf} onOpenDayView={openDayView} shownOn={shownOn} today={today} />
           ) : view === 'week' ? (
@@ -1202,6 +1209,7 @@ function DayView({
                     </span>
                   </span>
                   <VisitCount count={column.rows.filter(counts).length} />
+                  <ColumnLastSeen technicianId={column.technicianId} />
                 </button>
               ) : (
                 <div className="flex min-w-0 flex-col items-center gap-1 border-l px-2 py-2.5">
@@ -1212,6 +1220,7 @@ function DayView({
                     </span>
                   </span>
                   <VisitCount count={column.rows.filter(counts).length} />
+                  <ColumnLastSeen technicianId={column.technicianId} />
                 </div>
               ),
             ),

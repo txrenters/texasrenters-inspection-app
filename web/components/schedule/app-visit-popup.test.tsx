@@ -59,6 +59,8 @@ vi.mock('@/lib/api', () => ({
     return {};
   },
 }));
+// Whether the timesheet may be read for the on-site line (2026-12-29): it may.
+vi.mock('@/lib/auth', () => ({ usePermissions: () => ({ has: () => true }) }));
 vi.mock('sonner', () => ({ toast: { success: () => undefined, error: () => undefined } }));
 // The job page's own notes component, which has its own tests: here, only that the window hands it the job.
 vi.mock('@/components/job-notes', () => ({

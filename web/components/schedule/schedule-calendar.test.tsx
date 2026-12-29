@@ -937,6 +937,8 @@ const sent = vi.hoisted(() => ({
 vi.mock('@/lib/api', async (original) => ({
   ...(await original<Record<string, unknown>>()),
   api: async (path: string, init: { method?: string; body?: string } = {}) => {
+    // The day's timesheet, for when the technician was on site (2026-12-29): a read of this app's own, not a change.
+    if (!init.method && path.includes('/time-tracking/timesheet')) return { visits: [] };
     sent.calls.push({ path, method: init.method ?? 'GET', body: init.body ? JSON.parse(init.body) : undefined });
     if (path.endsWith('/day/people'))
       return [
