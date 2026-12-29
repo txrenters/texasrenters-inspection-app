@@ -15,7 +15,7 @@ import { formatScheduledDate, humanize } from '@/lib/format';
 import { typeTitle, typeTone } from '@/lib/inspection-type-tone';
 import { JOBBER_DAY_LABEL, isOneSided, jobberDayTone } from '@/lib/jobber-day';
 import { useSendWorkOrderToJobber } from '@/lib/queries';
-import { statusGroup, visitName, visitStart, weekdayOf } from '@/lib/schedule-calendar';
+import { statusGroup, taskPlaceOf, visitName, visitStart, weekdayOf } from '@/lib/schedule-calendar';
 import { useHoverStore } from '@/lib/schedule-hover';
 import { cn } from '@/lib/utils';
 
@@ -123,11 +123,23 @@ export function CalendarVisit({
   // The map beside the calendar marks the property of the card the pointer is on, as Jobber's does (2026-12-01).
   const hover = useHoverStore();
   const hoverKey = `${row.key}|${date}`;
+  // A task at a supply store has a place of its own and no property (2026-12-29): marked there, as Jobber marks it.
+  const taskPlace = taskPlaceOf(row);
+  const markedAt = row.buildingId ?? taskPlace?.id ?? null;
   const mark =
-    hover && row.buildingId
-      ? () => hover.set({ key: hoverKey, buildingId: row.buildingId!, date, time, done, person })
+    hover && markedAt
+      ? () =>
+          hover.set({
+            key: hoverKey,
+            buildingId: markedAt,
+            ...(taskPlace ? { place: { latitude: taskPlace.latitude, longitude: taskPlace.longitude } } : {}),
+            date,
+            time,
+            done,
+            person,
+          })
       : undefined;
-  const unmark = hover && row.buildingId ? () => hover.leave(hoverKey) : undefined;
+  const unmark = hover && markedAt ? () => hover.leave(hoverKey) : undefined;
   // An emergency work order is red, whatever kind of work it is (the office, 2026-12-01).
   const emergency = Boolean(row.workOrder?.emergency);
   const differs = row.state !== 'MATCHES';

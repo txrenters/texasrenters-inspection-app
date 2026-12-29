@@ -15,7 +15,7 @@ import { visitsByProperty } from '@/lib/day-visits';
 import { formatScheduledDate, initials } from '@/lib/format';
 import { businessTimeOfDay } from '@/lib/clock';
 import { useMapAssignments, usePropertyLocations, useTechnicianLocations, useTechnicianPhones } from '@/lib/queries';
-import { dayOfMonth, peopleOf, sortVisits, statusGroup, technicianKey, visitName, weekdayOf } from '@/lib/schedule-calendar';
+import { dayOfMonth, peopleOf, sortVisits, statusGroup, taskPlaceOf, technicianKey, visitName, weekdayOf } from '@/lib/schedule-calendar';
 import { draftClock, useScheduleDraft } from '@/lib/schedule-draft';
 import { useHoveredVisit } from '@/lib/schedule-hover';
 import { motionOf, type Motion } from '@/lib/technician-motion';
@@ -159,7 +159,8 @@ export function dayRuns(
   const stopsOf = new Map<string, Path>();
   for (const row of sortVisits(rows, visitName)) {
     if (statusGroup(row) === 'cancelled') continue;
-    const place = row.buildingId ? positions.get(row.buildingId) : undefined;
+    // A task at a supply store is a stop of the day too, as on Jobber's map (2026-12-29).
+    const place = row.buildingId ? positions.get(row.buildingId) : taskPlaceOf(row);
     if (!place) continue;
     for (const technicianId of peopleOf(row)) {
       if (!technicianId || hidden.has(technicianKey(technicianId))) continue;
@@ -195,6 +196,7 @@ export function notOnMap(
 ): { key: string; name: string; reason: NotOnMapReason }[] {
   return rows.flatMap((row) => {
     if (row.buildingId && positions.has(row.buildingId)) return [];
+    if (taskPlaceOf(row)) return [];
     return [{ key: row.key, name: visitName(row), reason: row.buildingId ? ('NO_LOCATION' as const) : ('NO_PROPERTY' as const) }];
   });
 }
@@ -248,6 +250,30 @@ export function pinsOf(rows: readonly JobberDayRow[]): Map<string, VisitPinKind>
   return new Map(
     [...byProperty].map(([id, held]) => [id, held.unassigned ? 'unassigned' : held.open ? 'todo' : 'done'] as const),
   );
+}
+
+/** A task pinned at a place of its own: its address is no property here. */
+export interface TaskPin {
+  id: string;
+  latitude: number;
+  longitude: number;
+  kind: VisitPinKind;
+  /** "Pick up Materials · 18251 Gulf Freeway, Webster, Texas 77598". */
+  title: string;
+}
+
+/**
+ * The day's tasks that are at no property here -- one of Jobber's, at a supply store -- each a pin where the
+ * sync placed its address (the office, 2026-12-29: "in jobber it shows the address of the home depot ... in
+ * inspection not"). Done once ticked, nobody's while nobody is on it. A cancelled one has none.
+ */
+export function taskPins(rows: readonly JobberDayRow[]): TaskPin[] {
+  return rows.flatMap((row) => {
+    const place = taskPlaceOf(row);
+    if (!place || statusGroup(row) === 'cancelled') return [];
+    const kind: VisitPinKind = row.item?.completed ? 'done' : peopleOf(row).some(Boolean) ? 'todo' : 'unassigned';
+    return [{ ...place, kind, title: [visitName(row), row.item?.address].filter(Boolean).join(' · ') }];
+  });
 }
 
 /**
@@ -404,12 +430,15 @@ export function ScheduleMap({
   const draftPlace = draft ? (positions.get(draft.buildingId) ?? null) : null;
   // Everything pinned is framed, not only what an arrow reaches: a visit nobody is on is on the day too.
   // The draft with them, so the address is seen against the day's routes.
+  // The day's tasks at a supply store: pinned and framed with the day's properties.
+  const tasks = useMemo(() => taskPins(rows), [rows]);
   const framed = useMemo(
     () => [
       ...dayProperties.map((place): Point => [place.latitude, place.longitude]),
+      ...tasks.map((place): Point => [place.latitude, place.longitude]),
       ...(draftPlace ? [[draftPlace.latitude, draftPlace.longitude] as Point] : []),
     ],
-    [dayProperties, draftPlace],
+    [dayProperties, draftPlace, tasks],
   );
   // As tall as the room under it: its foot was off the bottom of the screen until the page was scrolled.
   // The map is told of each new height as it is set: it redraws to its box only when asked.
@@ -417,7 +446,8 @@ export function ScheduleMap({
   const panel = useHeightToScreenBottom<HTMLElement>(() => fit.current?.());
   // The card the pointer is on in the calendar: its property is marked here. Read last, so a hover redraws only the mark.
   const hovered = useHoveredVisit();
-  const hoveredPlace = hovered ? (positions.get(hovered.buildingId) ?? null) : null;
+  // A task at a supply store carries its own place: it is no property the map holds.
+  const hoveredPlace = hovered ? (positions.get(hovered.buildingId) ?? (hovered.place ? { id: hovered.buildingId, ...hovered.place } : null)) : null;
 
   return (
     <section
@@ -509,6 +539,9 @@ export function ScheduleMap({
           portfolio={{ properties: dayProperties, highlighted, visits, pins, searched: ringed, selectedPropertyId: pointed?.id ?? null }}
         >
           <ArrowsLayer runs={runs} suggested={suggested} />
+          {tasks.map((task) => (
+            <TaskPinMark key={task.id} task={task} />
+          ))}
           <PointTo place={pointed} points={framed} />
           {/* After the suggestion's, so an address just chosen is brought into view with the day. */}
           <PointTo place={draftPlace} points={framed} />
@@ -540,6 +573,20 @@ export function ScheduleMap({
         </ConsoleMap>
       </div>
     </section>
+  );
+}
+
+/**
+ * One of the day's tasks, pinned where its address is: Jobber's pin for a visit, as its map draws a task.
+ * Looked at, not clicked -- the task opens from its card -- and named on a hover.
+ */
+function TaskPinMark({ task }: { task: TaskPin }) {
+  return (
+    <Marker anchor="center" latitude={task.latitude} longitude={task.longitude} style={{ zIndex: 96 }}>
+      <span className="block" data-task-pin={task.id} title={task.title}>
+        <VisitPin kind={task.kind} />
+      </span>
+    </Marker>
   );
 }
 
@@ -658,7 +705,8 @@ export function HoverMark({
   beating = false,
   person = null,
 }: {
-  place: PropertyPosition;
+  /** A property, or a task's own place. */
+  place: Pick<PropertyPosition, 'id' | 'latitude' | 'longitude'>;
   label: string;
   done: boolean;
   beating?: boolean;

@@ -17,6 +17,8 @@ export interface HoveredVisit {
   /** The card that set it, so another card leaving does not clear this one. */
   key: string;
   buildingId: string;
+  /** Where it is when that is no property here: a task at a supply store (2026-12-29). */
+  place?: { latitude: number; longitude: number };
   /** The Texas day the card is on, `YYYY-MM-DD`. */
   date: string;
   /** Its clock time as the card shows it; null for Anytime. */

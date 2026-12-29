@@ -75,6 +75,11 @@ export interface ScheduleDayItem {
   address?: string | null;
   /** The property that address was, while it still exists. */
   buildingId?: string | null;
+  /**
+   * Where the address is on the map when it is no property here (2026-12-29): one of Jobber's tasks at a
+   * supply store. Looked up once by the sync; null or absent until then, and for an address found nowhere.
+   */
+  place?: { latitude: number; longitude: number } | null;
   /** Made while the office was testing: here only until go-live, then left behind. */
   mode: 'test' | 'live';
   /**

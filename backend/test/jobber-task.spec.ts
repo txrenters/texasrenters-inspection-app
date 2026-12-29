@@ -176,6 +176,8 @@ describe("Jobber's tasks, on a day of the Schedule", () => {
         completed: false,
         address: '100 Example Fwy, Ste 1, Houston, Texas 77000',
         buildingId: null,
+        // Not looked up yet: a card with no pin.
+        place: null,
         mode: 'live',
         source: 'jobber',
         jobberTeam: ['Ada Lovelace'],
@@ -214,5 +216,23 @@ describe("Jobber's tasks, on a day of the Schedule", () => {
     prisma.jobberTask.findMany.mockResolvedValue([{ payload: { nothing: 'here' } }, { payload: task() }]);
 
     await expect(service.forDay(ORG, bounds, [ADA])).resolves.toHaveLength(1);
+  });
+});
+
+// The office, 2026-12-29: "when i highlight in jobber it shows the address of the home depot ... in inspection not".
+describe("where a Jobber task is, on a day of the Schedule", () => {
+  const bounds = { start: new Date('2026-12-08T06:00:00.000Z'), end: new Date('2026-12-09T06:00:00.000Z') };
+  const kept = { placeLatitude: 29.5572, placeLongitude: -95.153 };
+
+  it('is the place kept for the address the task has now', async () => {
+    const { service, prisma } = build();
+    prisma.jobberTask.findMany.mockResolvedValue([{ payload: task(), placeAddress: '100 Example Fwy, Ste 1, Houston, Texas 77000', ...kept }]);
+    expect((await service.forDay(ORG, bounds, [ADA]))[0]!.place).toEqual({ latitude: 29.5572, longitude: -95.153 });
+  });
+
+  it('is none while the place kept is for an address Jobber has since changed', async () => {
+    const { service, prisma } = build();
+    prisma.jobberTask.findMany.mockResolvedValue([{ payload: task(), placeAddress: '1 Old Rd, Houston, Texas 77000', ...kept }]);
+    expect((await service.forDay(ORG, bounds, [ADA]))[0]!.place).toBeNull();
   });
 });
