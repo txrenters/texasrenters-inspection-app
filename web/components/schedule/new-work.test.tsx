@@ -1220,12 +1220,12 @@ describe('a task', () => {
   });
 
   /** The office, 2026-12-08: "add an option to track time too on this task, just a checkbox". */
-  it('tracks no time until Track time is ticked, and says a photo is needed before it is completed', async () => {
+  it('tracks no time until Track time is ticked, and says no photo is needed to complete it', async () => {
     mountGround('test');
     const window_ = await openOn('Task');
     expect(within(window_).getByRole('checkbox', { name: 'Track time' }).getAttribute('aria-checked')).toBe('false');
     const proof = within(window_).getByTestId('task-proof').textContent;
-    expect(proof).toContain('It needs a photo');
+    expect(proof).toContain('No photo is needed');
     expect(proof).not.toContain('its time runs');
     fireEvent.change(within(window_).getByRole('textbox', { name: 'Title' }), { target: { value: 'Call the vendor' } });
     fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
