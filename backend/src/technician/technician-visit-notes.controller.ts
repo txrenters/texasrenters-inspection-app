@@ -23,6 +23,7 @@ import { UserRole, VISIT_PHOTO_MAX_BYTES } from '@texasrenters/shared';
 import { diskStorage } from 'multer';
 
 import { ApiAuthGuard, Roles, RolesGuard, type AuthenticatedRequest } from '../common/auth';
+import { OfficeJobNotesService } from './office-job-notes.service';
 import { VisitNotesService, type UploadedVisitPhoto } from './visit-notes.service';
 
 /**
@@ -38,7 +39,16 @@ import { VisitNotesService, type UploadedVisitPhoto } from './visit-notes.servic
 @Roles(UserRole.INSPECTION_TECHNICIAN)
 @Controller('technician/inspections/:inspectionId')
 export class TechnicianVisitNotesController {
-  constructor(@Inject(VisitNotesService) private readonly notes: VisitNotesService) {}
+  constructor(
+    @Inject(VisitNotesService) private readonly notes: VisitNotesService,
+    @Inject(OfficeJobNotesService) private readonly officeNotes: OfficeJobNotesService,
+  ) {}
+
+  /** The office's notes on the visit's job (2026-12-29): every one, read-only, for any kind of visit they are on. */
+  @Get('job-notes')
+  jobNotes(@Req() request: AuthenticatedRequest, @Param('inspectionId', ParseUUIDPipe) inspectionId: string) {
+    return this.officeNotes.mine(request.user, inspectionId);
+  }
 
   @Get('visit-notes')
   mine(@Req() request: AuthenticatedRequest, @Param('inspectionId', ParseUUIDPipe) inspectionId: string) {

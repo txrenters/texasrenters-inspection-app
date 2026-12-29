@@ -14,6 +14,7 @@ import { InspectionMediaStorageService } from './inspection-media-storage.servic
 import { TechnicianTasksController } from './technician-tasks.controller';
 import { TechnicianTasksService } from './technician-tasks.service';
 import { TechnicianVisitNotesController } from './technician-visit-notes.controller';
+import { OfficeJobNotesService } from './office-job-notes.service';
 import { VisitNotesService } from './visit-notes.service';
 import { ChecklistAnswersService } from '../admin/checklist-answers.service';
 import { ChecklistPrefillService } from './checklist-prefill.service';
@@ -48,6 +49,7 @@ import { TrackingStatusStore } from './tracking-status.store';
     // A work order's notes, photographs and checklists while its visit runs (2026-12-28). The checklist
     // answers need only Prisma: provided here, as the admin module imports this one.
     VisitNotesService,
+    OfficeJobNotesService,
     ChecklistAnswersService,
     TechnicianLocationService,
     TrackingStatusStore,
