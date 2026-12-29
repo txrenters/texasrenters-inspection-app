@@ -9,7 +9,7 @@ import {
   RequirePermissions,
   type AuthenticatedRequest,
 } from '../common/auth';
-import { CorrectVisitDto, RecalculateDto, TimesheetQueryDto } from './time-tracking.dto';
+import { CorrectVisitDto, RecalculateDto, TimesheetQueryDto, TimesheetWeekQueryDto } from './time-tracking.dto';
 import { TimeTrackingService } from './time-tracking.service';
 
 export const TIME_TRACKING_TAG = 'Time tracking';
@@ -49,6 +49,16 @@ export class TimeTrackingController {
   @RequirePermissions('inspections:read')
   timesheet(@Req() request: AuthenticatedRequest, @Query() query: TimesheetQueryDto) {
     return this.time.timesheet(request.user, query);
+  }
+
+  /**
+   * Each technician's hours for each day of a week, Sunday to Saturday
+   * (2026-12-30). A read of what the sweep already wrote, as the day is.
+   */
+  @Get('timesheet/week')
+  @RequirePermissions('inspections:read')
+  week(@Req() request: AuthenticatedRequest, @Query() query: TimesheetWeekQueryDto) {
+    return this.time.week(request.user, query);
   }
 
   /**

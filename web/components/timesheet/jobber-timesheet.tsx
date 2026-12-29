@@ -4,6 +4,7 @@ import { MapIcon, PencilIcon, ChevronRightIcon } from 'lucide-react';
 import Link from 'next/link';
 import { Fragment, useState, type ReactNode } from 'react';
 
+import { Figure } from '@/components/figure-row';
 import { PersonDisc } from '@/components/schedule/calendar-visit';
 import { Button } from '@/components/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -58,11 +59,17 @@ export function JobberTimesheet({
   date,
   canChange,
   onCorrect,
+  camera,
+  children,
 }: {
   sheet: Timesheet;
   date: string;
   canChange: boolean;
   onCorrect: (visit: TimesheetVisit) => void;
+  /** The body cameras' figure, before the timesheet's own; null when there is none to show. */
+  camera?: { value: string; caption: string } | null;
+  /** What stands between the day's figures and the team. */
+  children?: ReactNode;
 }) {
   const seesStops = sheet.stops !== undefined;
   const [open, setOpen] = useState<ReadonlySet<string>>(() =>
@@ -84,6 +91,7 @@ export function JobberTimesheet({
     <>
       <section aria-label="The day at a glance" className="-mx-1 mb-6 overflow-x-auto px-1 pb-1">
         <div className="flex gap-3">
+          {camera ? <Figure caption={camera.caption} title="Camera shift" value={camera.value} /> : null}
           <Figure caption="Inside a property’s circle" title="On site" value={asHours(sum((row) => row.onsiteSeconds))} />
           <Figure caption="Moving between places" title="Driving" value={asHours(sum((row) => row.drivingSeconds))} />
           <Figure caption="Stores, supply runs, lunch" title="Stops" value={asHours(sum((row) => row.stopSeconds))} />
@@ -95,6 +103,8 @@ export function JobberTimesheet({
           <Figure caption="First arrival to last departure" title="Total" value={asHours(sum((row) => row.totalSeconds))} />
         </div>
       </section>
+
+      {children}
 
       <div className="mb-3 flex items-center justify-between gap-2">
         <h2 className="text-heading text-lg font-bold">
@@ -144,18 +154,6 @@ export function JobberTimesheet({
         </p>
       ) : null}
     </>
-  );
-}
-
-function Figure({ title, caption, value }: { title: string; caption: string; value: string }) {
-  return (
-    <div className="bg-card flex min-w-44 flex-1 flex-col rounded-lg border p-4">
-      <h3 className="text-heading text-base font-bold">{title}</h3>
-      <p className="text-muted-foreground text-xs">{caption}</p>
-      <span className="font-display text-heading mt-auto pt-4 text-3xl leading-none font-extrabold tabular-nums">
-        {value}
-      </span>
-    </div>
   );
 }
 

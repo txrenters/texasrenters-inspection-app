@@ -30,6 +30,13 @@ describe('DayFilter', () => {
     expect(screen.queryByRole('button', { name: 'All dates' })).toBeNull();
   });
 
+  it('says the day in few words where the page says it in full', () => {
+    const { rerender } = render(<DayFilter allowAllDates={false} label="The day" onChange={vi.fn()} short value="2026-10-07" />);
+    expect(screen.getByRole('button', { name: 'The day' })).toHaveTextContent(/^Today$/);
+    rerender(<DayFilter allowAllDates={false} label="The day" onChange={vi.fn()} short value="2026-10-06" />);
+    expect(screen.getByRole('button', { name: 'The day' })).toHaveTextContent(/^Tue, Oct 6$/);
+  });
+
   it('steps from today when every date is shown', () => {
     const onChange = vi.fn();
     render(<DayFilter onChange={onChange} value={null} />);

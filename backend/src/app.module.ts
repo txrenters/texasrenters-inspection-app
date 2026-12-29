@@ -17,6 +17,7 @@ import { GatewayModule } from './gateway/gateway.module';
 import { TenantScopeInterceptor } from './database/tenant-scope.interceptor';
 import { HealthController } from './health/health.controller';
 import { JobberModule } from './integrations/jobber/jobber.module';
+import { PlixModule } from './integrations/plix/plix.module';
 import { XeroModule } from './integrations/xero/xero.module';
 import { PropertywareModule } from './integrations/propertyware/propertyware.module';
 import { MediaModule } from './media/media.module';
@@ -51,6 +52,7 @@ import { JobCostsModule } from './job-costs/job-costs.module';
     PropertywareModule,
     JobberModule,
     XeroModule,
+    PlixModule,
     TechnicianModule,
     MediaModule,
     RealtimeModule,

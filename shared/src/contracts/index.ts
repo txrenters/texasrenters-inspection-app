@@ -168,3 +168,4 @@ export * from './visit-notes.js';
 export * from './office-job-notes.js';
 export * from './visit-reminder.js';
 export * from './visit-schedule-later.js';
+export * from './plix-cameras.js';

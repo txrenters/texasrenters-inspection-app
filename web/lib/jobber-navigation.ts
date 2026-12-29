@@ -41,7 +41,7 @@ export const JOBBER_SIDEBAR_SECTIONS: readonly (readonly string[])[] = [
   ['/inventory', '/purchasing'],
   // Jobber's tools beside the work: the quarter's plan and its groups, where
   // everybody is, and the hours it came to.
-  ['/planning', '/group-maker', '/map', '/timesheet'],
+  ['/planning', '/group-maker', '/map', '/cameras', '/timesheet'],
 ];
 
 /** What Jobber keeps behind the gear: the team, the connected apps, the plumbing. */
