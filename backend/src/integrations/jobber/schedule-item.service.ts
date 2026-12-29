@@ -3,8 +3,10 @@ import { JobberVisitChangeMode, Prisma, UserRole, type ScheduleItem } from '@pri
 import {
   scheduleItemCompleteSchema,
   scheduleItemCreateSchema,
+  supplyStoreLine,
   type ScheduleAssignee,
   type ScheduleDayItem,
+  type SupplyStoreOption,
 } from '@texasrenters/shared';
 
 import { z } from 'zod';
@@ -89,6 +91,14 @@ export class ScheduleItemService {
         })
       : null;
     if (input.propertywareBuildingId && !place) throw new ApplicationError(404, 'PROPERTY_NOT_FOUND', 'That property is not one of yours.');
+    // Or a store of this organization's own list (2026-12-29): its address and its place are read here, never sent by the browser.
+    const store = input.supplyStoreId
+      ? await this.prisma.supplyStore.findFirst({
+          where: { id: input.supplyStoreId, organizationId: user.organizationId },
+          select: { id: true, name: true, addressLine1: true, city: true, state: true, postalCode: true, latitude: true, longitude: true },
+        })
+      : null;
+    if (input.supplyStoreId && !store) throw new ApplicationError(404, 'SUPPLY_STORE_NOT_FOUND', 'That store is not on your list.');
 
     const existing = () =>
       this.prisma.scheduleItem.findFirst({ where: { organizationId: user.organizationId, requestKey: input.requestKey } });
@@ -108,7 +118,10 @@ export class ScheduleItemService {
               durationMinutes: Math.round(input.durationHours * 60),
               technicianIds: input.technicianIds,
               propertywareBuildingId: place?.id ?? null,
-              address: place ? addressOf(place) : null,
+              address: place ? addressOf(place) : store ? supplyStoreLine(store) : null,
+              supplyStoreId: store?.id ?? null,
+              placeLatitude: store?.latitude ?? null,
+              placeLongitude: store?.longitude ?? null,
               // A task is proved by a photograph of the work (the office, 2026-12-08). An event is not done by anybody.
               photoRequired: input.kind === 'TASK',
               trackTime: input.kind === 'TASK' && input.trackTime,
@@ -132,6 +145,7 @@ export class ScheduleItemService {
                 durationMinutes: made.durationMinutes,
                 technicianIds: made.technicianIds,
                 propertywareBuildingId: made.propertywareBuildingId,
+                supplyStoreId: made.supplyStoreId,
                 photoRequired: made.photoRequired,
                 trackTime: made.trackTime,
               },
@@ -330,6 +344,20 @@ export class ScheduleItemService {
     return items.map((item) => toDayItem(item, all));
   }
 
+  /**
+   * The stores a task can be at (2026-12-29), by city and street. One read of this app's own table: the list
+   * was filled by its migration, and nothing is asked of any service.
+   */
+  async stores(organizationId: string): Promise<SupplyStoreOption[]> {
+    const rows = await this.prisma.supplyStore.findMany({
+      where: { organizationId },
+      orderBy: [{ name: 'asc' }, { city: 'asc' }, { addressLine1: 'asc' }],
+      take: MOST_STORES,
+      select: { id: true, name: true, addressLine1: true, city: true, state: true, postalCode: true, phone: true, latitude: true, longitude: true },
+    });
+    return rows.map((row) => ({ ...row, latitude: Number(row.latitude), longitude: Number(row.longitude) }));
+  }
+
   /** Who a task can be given to: the organization's active technicians, by name. */
   async assignees(organizationId: string): Promise<ScheduleAssignee[]> {
     const people = await this.prisma.userProfile.findMany({
@@ -356,6 +384,9 @@ export class ScheduleItemService {
     return mode;
   }
 }
+
+/** The most stores read for the picker: every Home Depot in Texas is under two hundred. */
+const MOST_STORES = 1000;
 
 /** A property's address on one line, as the console writes one; its name when it has no street. */
 function addressOf(place: {
@@ -385,6 +416,11 @@ function toDayItem(item: ScheduleItem & ItemPhotos, names: ReadonlyMap<string, s
     completed: Boolean(item.completedAt),
     address: item.address ?? null,
     buildingId: item.propertywareBuildingId ?? null,
+    // A task at a store: where the store was when it was saved. A property is pinned as the property.
+    place:
+      !item.propertywareBuildingId && item.placeLatitude != null && item.placeLongitude != null
+        ? { latitude: Number(item.placeLatitude), longitude: Number(item.placeLongitude) }
+        : null,
     mode: item.mode === JobberVisitChangeMode.TEST ? 'test' : 'live',
     photoRequired: Boolean(item.photoRequired),
     trackTime: Boolean(item.trackTime),

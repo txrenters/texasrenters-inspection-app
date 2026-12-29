@@ -311,6 +311,13 @@ export class JobberIntegrationController {
     return this.scheduleItems.assignees(request.user.organizationId);
   }
 
+  /** The supply stores a task can be at (2026-12-29): this app's own list. */
+  @Get('day/stores')
+  @RequirePermissions('inspections:read')
+  dayStores(@Req() request: AuthenticatedRequest) {
+    return this.scheduleItems.stores(request.user.organizationId);
+  }
+
   @Post('day/items')
   @RequirePermissions('inspections:manage')
   createScheduleItem(@Req() request: AuthenticatedRequest, @Body() body: Record<string, unknown>) {
