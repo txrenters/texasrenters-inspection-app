@@ -143,6 +143,8 @@ const REFUSALS: Record<string, [status: number, code: string, message: string]> 
   remote_shift_disabled: [409, 'PLIX_SHIFTS_OFF', 'Plix has not turned on starting and ending shifts from outside for this account. Plix turns it on.'],
 };
 const BUSY = 'Plix is taking no more requests for now.';
+/** Plix counts live view by what was really shown. After a view that showed nothing it opens no other for some minutes, on any camera. */
+const NOTHING_SHOWN = ['playback_progress_required', 'playback_reporting_required'];
 
 /**
  * Every call to Plix (2026-12-30). The key goes in a header, to Plix's own
@@ -239,11 +241,25 @@ export class PlixClient {
         redirect: 'error',
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });
-    } catch {
+    } catch (error) {
+      // Plix waits for the camera before it answers this one: out of time is the camera's silence, not Plix's.
+      if (path === '/livestream/start' && (error as { name?: unknown } | null)?.name === 'TimeoutError') throw new PlixError(...REFUSALS.device_unreachable!);
       throw new PlixError(502, 'PLIX_UNREACHABLE', 'Plix did not answer.');
     }
     const answer: unknown = await response.json().catch(() => null);
-    if (!response.ok) throw this.refusal(response, path, answer);
+    if (!response.ok) {
+      const refused = this.refusal(response, path, answer);
+      // Somebody pressed a button and it did not happen: the page says it in words, this keeps what Plix called it.
+      if (method === 'POST')
+        this.logger.warn({
+          event: 'plix_refused',
+          path: path.replace(/^\/recordings\/[^/]+/, '/recordings/:id'),
+          status: response.status,
+          plixCode: refused.plixCode,
+          retryAfterSeconds: refused.retryAfterSeconds,
+        });
+      throw refused;
+    }
     const parsed = schema.safeParse(answer);
     if (!parsed.success) {
       this.logger.warn({ event: 'plix_unexpected_answer', path: path.split('?')[0], fields: parsed.error.issues.map((issue) => issue.path.join('.')).slice(0, 5) });
@@ -259,6 +275,16 @@ export class PlixClient {
     const retryAfter = Number.isFinite(wait) && wait > 0 ? Math.min(Math.ceil(wait), 3_600) : null;
     if (response.status === 429)
       return new PlixError(503, 'PLIX_BUSY', `${BUSY} Try again in ${waitWords(retryAfter ?? 60)}.`, plixCode, retryAfter ?? 60);
+    if (plixCode && NOTHING_SHOWN.includes(plixCode))
+      return path === '/livestream/start'
+        ? new PlixError(
+            409,
+            'PLIX_LIVE_WAIT',
+            `Plix is not opening another live view yet, because an earlier one showed no picture. Try again in ${retryAfter ? waitWords(retryAfter) : 'a few minutes'}.`,
+            plixCode,
+            retryAfter,
+          )
+        : new PlixError(410, 'LIVE_VIEW_OVER', 'No picture was reaching this page, so Plix stopped the live view.', plixCode, retryAfter);
     const known = plixCode ? REFUSALS[plixCode] : undefined;
     if (known) return new PlixError(...known, plixCode, retryAfter);
     if (response.status === 401) return new PlixError(...REFUSALS.invalid_token!, plixCode);

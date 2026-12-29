@@ -81,5 +81,6 @@ only, and a camera would tell it at any hour.
 | Plix has not answered since…         | The last reads failed; the reason is beside it. The last facts stay on the page             |
 | …'s camera did not answer            | The camera sent no picture within a minute: off, or out of signal                          |
 | Live view is used up for today       | The day's minutes are gone; opens again at midnight in Texas                               |
+| Live view has to wait                | Plix opens no other view for some minutes after one that showed no picture, on any camera  |
 | The camera was not asked             | Plix refused the command. Shifts from the console work only if Plix turned them on          |
 | Asked to end the shift… and nothing  | The camera did not obey within three minutes. Plix takes the request either way             |

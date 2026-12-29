@@ -182,6 +182,16 @@ describe('a live view', () => {
     expect(calls.stopLiveView).not.toHaveBeenCalled();
   });
 
+  it('says to wait when Plix holds the next view back, and lets it be tried again', async () => {
+    const message = 'Plix is not opening another live view yet, because an earlier one showed no picture. Try again in 4 minutes.';
+    calls.startLiveView.mockRejectedValue(new ApiError(409, 'PLIX_LIVE_WAIT', message));
+    render(tree());
+    await pass(0);
+    expect(screen.getByRole('alert')).toHaveTextContent('Live view has to wait');
+    expect(screen.getByRole('alert')).toHaveTextContent(message);
+    expect(screen.getByRole('button', { name: 'Watch again' })).toBeInTheDocument();
+  });
+
   it('tries again through a lost connection, and gives up before Plix does', async () => {
     render(tree());
     await pass(0);
