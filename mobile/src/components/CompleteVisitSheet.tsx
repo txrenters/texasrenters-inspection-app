@@ -1,19 +1,16 @@
 import { MAX_VISIT_NOTE } from '@texasrenters/shared';
-import { CameraIcon, ChevronRightIcon } from 'lucide-react-native';
-import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { CameraIcon } from 'lucide-react-native';
+import { ScrollView, Text, TextInput, View } from 'react-native';
 
 import { BottomSheet } from '@/src/components/BottomSheet';
 import { DraftPhotoRow } from '@/src/components/VisitEntrySheet';
+import { ItemsUsed } from '@/src/components/ItemsUsed';
 import { Button } from '@/src/components/ui';
-import { useOtherMaterials } from '@/src/features/other-materials';
-import { useJobStock, useJobStockLocal } from '@/src/features/queries';
 import { registerIcons } from '@/src/lib/icons';
 import { useThemeColors } from '@/src/lib/theme-colors';
-import { materialsLine, showsMaterials, takenForJob, unrecorded } from '@/src/utils/job-stock';
-import { otherMaterialsCount } from '@/src/utils/other-materials';
 import { completeBlocker, type DraftPhoto } from '@/src/utils/visit-work';
 
-registerIcons(CameraIcon, ChevronRightIcon);
+registerIcons(CameraIcon);
 
 /**
  * A work order's last step: Complete visit, confirmed (the office, 2026-12-21:
@@ -57,8 +54,9 @@ export function CompleteVisitSheet({
     onRemove: (key: string) => void;
   };
   /**
-   * The items used, optional: what is recorded for the job so far -- from the truck, and written by hand --
-   * and the way to its Materials screen, where both are added. Absent where the visit keeps none.
+   * The items used, optional, counted and typed on this sheet: from the truck, or written by hand. `onOpen`
+   * goes to the job's Materials screen, for scanning a label or putting something back. Absent where the
+   * visit keeps none.
    */
   items?: { inspectionId: string; onOpen: () => void };
   /** What the office asked for that is not there. Said, never enforced. */
@@ -103,7 +101,8 @@ export function CompleteVisitSheet({
           </View>
         ) : null}
 
-        {items ? <ItemsUsed busy={busy} items={items} /> : null}
+        {/* What was used, counted and typed right here (2026-12-29: "instead of opening to new page can we just put it there?"). */}
+        {items ? <ItemsUsed disabled={busy} inspectionId={items.inspectionId} onOpenMaterials={items.onOpen} /> : null}
 
         <View className="gap-1">
           <Text className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground" nativeID="visit-note">
@@ -150,48 +149,5 @@ export function CompleteVisitSheet({
         </View>
       </ScrollView>
     </BottomSheet>
-  );
-}
-
-/**
- * The items used on the visit, optional (the office, 2026-12-29).
- *
- * Recorded on the job's Materials screen, which this opens: an item is picked
- * and counted off the truck there, and what the truck did not have is typed
- * there ("if the item is not ont truck at least they can record it"). Under
- * the button, what the job has so far. Complete Visit is pressed again on the
- * way back.
- *
- * The same small reads the job's Materials row makes, kept with the job's
- * data; nothing is asked for on a timer, and no billed provider is called.
- */
-function ItemsUsed({ items, busy }: { items: { inspectionId: string; onOpen: () => void }; busy: boolean }) {
-  const stock = useJobStock(items.inspectionId);
-  const local = useJobStockLocal(items.inspectionId);
-  const others = useOtherMaterials(items.inspectionId);
-  // A slip the server already has is counted there, not again as waiting.
-  const pending = unrecorded(local.data?.pending ?? [], stock.data?.slips ?? []);
-  const truck = showsMaterials(stock.data, pending, local.data?.refused ?? []);
-  const line = [truck ? materialsLine(takenForJob(stock.data?.taken ?? [], pending), pending.length) : null, otherMaterialsCount(others.items)]
-    .filter(Boolean)
-    .join(' · ');
-  return (
-    <View className="gap-2">
-      <Text className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Items used · optional</Text>
-      <Pressable
-        accessibilityHint="Opens Materials, to pick what was used from the truck or write what the truck did not have"
-        accessibilityRole="button"
-        className="flex-row items-center gap-3 rounded-xl border border-border bg-background px-4 py-3 active:opacity-60"
-        disabled={busy}
-        onPress={items.onOpen}
-      >
-        <View className="flex-1 gap-0.5">
-          <Text className="text-sm font-semibold text-foreground">Add items used</Text>
-          <Text className="text-xs text-muted-foreground">{line || 'Nothing recorded for this job yet'}</Text>
-        </View>
-        <ChevronRightIcon className="text-muted-foreground" size={18} />
-      </Pressable>
-      <Text className="text-xs text-muted-foreground">{truck ? 'From the truck, or typed when the truck did not have it.' : 'Type what was used.'}</Text>
-    </View>
   );
 }

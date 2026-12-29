@@ -25,3 +25,22 @@ export function otherMaterialProblem(name: string, quantity: string): string | n
 export function otherMaterialsCount(items: readonly Pick<OtherMaterial, 'id'>[]): string | null {
   return items.length ? `${items.length} written by hand` : null;
 }
+
+/** How many of the truck's items the Complete visit sheet lists before it asks for a search. */
+export const MOST_TRUCK_ROWS = 4;
+
+/**
+ * The truck's items the sheet shows: the ones being counted first -- so a
+ * number chosen never scrolls out of sight -- then the rest, the first few
+ * with no search, and every match with one.
+ */
+export function truckRows<T extends { itemId: string; code: string; name: string }>(
+  offered: readonly T[],
+  quantities: Readonly<Record<string, number>>,
+  search: string,
+): T[] {
+  const words = search.trim().toLowerCase();
+  const counted = offered.filter((item) => (quantities[item.itemId] ?? 0) > 0);
+  const rest = offered.filter((item) => !(quantities[item.itemId] ?? 0) && (!words || `${item.code} ${item.name}`.toLowerCase().includes(words)));
+  return [...counted, ...(words ? rest : rest.slice(0, Math.max(0, MOST_TRUCK_ROWS - counted.length)))];
+}
