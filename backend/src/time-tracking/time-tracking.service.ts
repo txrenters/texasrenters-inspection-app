@@ -8,6 +8,7 @@ import {
   type JobAutoLaborRow,
   type DayReading,
   type SegmentFix,
+  type TimesheetWeek,
   computeDayLedger,
   defaultCircleOn,
   withoutIntervals,
@@ -15,7 +16,7 @@ import {
 
 import { propertyPosition } from '../admin/property-position';
 import { type AuthenticatedUser, auditActor } from '../common/auth';
-import { businessDate, businessDayBounds, businessDayFromQuery, businessInstant } from '../common/business-day';
+import { businessDate, businessDayBounds, businessDayFromQuery, businessInstant, businessWeekOf } from '../common/business-day';
 import { ApplicationError } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
 import { JobberDayService } from '../integrations/jobber/jobber-day.service';
@@ -921,6 +922,58 @@ export class TimeTrackingService {
       return row;
     });
     return { rows: list, totalSeconds: list.reduce((sum, row) => sum + row.seconds, 0), sharedWithJobs };
+  }
+
+  /**
+   * The week view: every technician's hours for each day, Sunday to Saturday
+   * (2026-12-30, to set beside the cameras' shifts).
+   *
+   * One read of the week's stretches, counted by the day's own rule -- a
+   * stretch on the Texas day it started -- so a day's cell and that day's page
+   * always agree. Totals and the day's two ends only: no name of a place, no
+   * job, and nothing asked of anybody else.
+   */
+  async week(user: AuthenticatedUser, query: { date: string }): Promise<TimesheetWeek> {
+    if (!DAY.test(query.date) || Number.isNaN(Date.parse(`${query.date}T12:00:00.000Z`)))
+      throw new ApplicationError(422, 'BAD_DATES', 'Give the day as YYYY-MM-DD.');
+    const days = businessWeekOf(query.date);
+    const { start } = businessDayBounds(businessDayFromQuery(days[0]));
+    const { end } = businessDayBounds(businessDayFromQuery(days[6]));
+    const segments = await this.prisma.timeSegment.findMany({
+      where: { organizationId: user.organizationId, startedAt: { gte: start, lt: end } },
+      select: {
+        technicianId: true,
+        startedAt: true,
+        endedAt: true,
+        durationSeconds: true,
+        technician: { select: { displayName: true } },
+      },
+      orderBy: { startedAt: 'asc' },
+    });
+
+    const rows = new Map<string, TimesheetWeek['technicians'][number]>();
+    for (const segment of segments) {
+      const row = rows.get(segment.technicianId) ?? {
+        technicianId: segment.technicianId,
+        technician: segment.technician.displayName,
+        days: {},
+      };
+      rows.set(segment.technicianId, row);
+      const date = businessDate(segment.startedAt);
+      const leftAt = segment.endedAt.toISOString();
+      const day = row.days[date];
+      if (!day) {
+        row.days[date] = { arrivedAt: segment.startedAt.toISOString(), leftAt, totalSeconds: segment.durationSeconds };
+        continue;
+      }
+      if (leftAt > day.leftAt) day.leftAt = leftAt;
+      day.totalSeconds += segment.durationSeconds;
+    }
+    return {
+      days,
+      // By name: the rows keep their places from week to week.
+      technicians: [...rows.values()].sort((left, right) => left.technician.localeCompare(right.technician)),
+    };
   }
 
   async timesheet(user: AuthenticatedUser, query: { technicianId?: string; date: string }) {

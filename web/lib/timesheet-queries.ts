@@ -1,9 +1,10 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { TimesheetWeek } from '@texasrenters/shared';
 
 import { api } from './api';
-import { businessToday } from './clock';
+import { businessToday, shiftDay } from './clock';
 import { humanize } from './format';
 
 /**
@@ -349,6 +350,7 @@ export function technicianDay(sheet: Timesheet, technicianId: string): DayEntry[
 export const timesheetKeys = {
   all: ['timesheet'] as const,
   day: (date: string, technicianId?: string) => ['timesheet', date, technicianId ?? 'everyone'] as const,
+  week: (date: string) => ['timesheet', 'week', date] as const,
 };
 
 /**
@@ -373,6 +375,38 @@ export function useTimesheet(date: string, technicianId?: string, enabled = true
     enabled: enabled && Boolean(date),
     refetchInterval: date === businessToday() ? REFRESH_EVERY_MS : false,
   });
+}
+
+/** The week a day is in, Sunday to Saturday: everybody's hours for each day (2026-12-30). */
+export function useTimesheetWeek(date: string, enabled = true) {
+  const days = weekOf(date);
+  return useQuery({
+    // By its first day, so every day of a week is the one question.
+    queryKey: timesheetKeys.week(days[0]!),
+    queryFn: ({ signal }) => api<TimesheetWeek>(`${TIME_TRACKING}/timesheet/week?date=${days[0]}`, { signal }),
+    enabled,
+    refetchInterval: days.includes(businessToday()) ? REFRESH_EVERY_MS : false,
+  });
+}
+
+/** The seven days of a day's week, Sunday first, as the server counts one. */
+export function weekOf(date: string): string[] {
+  const sunday = shiftDay(date, -new Date(`${date}T00:00:00.000Z`).getUTCDay());
+  return Array.from({ length: 7 }, (_, index) => shiftDay(sunday, index));
+}
+
+/** When somebody's day began and ended, whatever it began and ended with; null for a day with nothing in it. */
+export function workedSpan(sheet: Timesheet, technicianId: string): { from: string; to: string } | null {
+  const spans = [
+    ...sheet.visits.map((visit) => ({ technicianId: visit.technicianId, from: visit.arrivedAt, to: visit.leftAt })),
+    ...(sheet.stops ?? []).map((stop) => ({ technicianId: stop.technicianId, from: stop.arrivedAt, to: stop.leftAt })),
+    ...(sheet.drives ?? []).map((drive) => ({ technicianId: drive.technicianId, from: drive.startedAt, to: drive.endedAt })),
+  ].filter((span) => span.technicianId === technicianId);
+  if (!spans.length) return null;
+  return {
+    from: spans.reduce((first, { from }) => (from < first ? from : first), spans[0]!.from),
+    to: spans.reduce((last, { to }) => (to > last ? to : last), spans[0]!.to),
+  };
 }
 
 export function useTimesheetActions() {

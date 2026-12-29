@@ -508,6 +508,11 @@ model Organization {
   jobExpenses           JobExpense[]
   jobPageNotes          JobPageNote[]
   jobPageNoteFiles      JobPageNoteFile[]
+  plixReading           PlixReading?
+  plixCameras           PlixCamera[]
+  plixShifts            PlixShift[]
+  plixLiveViews         PlixLiveView[]
+  plixTechnicianMatches PlixTechnicianMatch[]
   workOrderCrew        WorkOrderCrewMember[]
   inspectionImportJobs InspectionImportJob[]
   clientErrorReports   ClientErrorReport[]
@@ -675,6 +680,7 @@ model AiEvaluationRun {
 }
 
 model UserProfile {
+  plixCamerasMatched   PlixTechnicianMatch[] @relation("PlixTechnicianMatchTechnician")
   invoicesCreated      Invoice[]          @relation("InvoiceCreatedBy")
   paymentsRecorded     InvoicePayment[]   @relation("InvoicePaymentRecordedBy")
   invoicesSent         InvoiceDelivery[]  @relation("InvoiceDeliverySentBy")
@@ -7879,4 +7885,110 @@ model VisitNotePhoto {
   @@unique([inspectionId, idempotencyKey])
   @@index([noteId])
   @@index([organizationId])
+}
+
+/// When Plix was last read for the office's body cameras, and when it may be read next (2026-12-30).
+/// One row per organization: the claim on `nextReadAt` is what keeps two servers from both reading,
+/// since Plix allows 120 reads an hour between them. See `plix-reader.service.ts`.
+model PlixReading {
+  organizationId String       @id @db.Uuid
+  nextReadAt     DateTime
+  lastReadAt     DateTime?
+  /// Why the last read failed; null once one works.
+  problemCode    String?
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+}
+
+/// A Plix camera as it was at the last read. Never its position: the office shares a technician's
+/// location only in office hours, and Plix reports one at any hour.
+model PlixCamera {
+  id             String         @id @default(uuid()) @db.Uuid
+  organizationId String         @db.Uuid
+  plixDeviceId   String
+  name           String
+  personId       String?
+  personName     String?
+  online         Boolean?
+  shiftActive    Boolean        @default(false)
+  isRecording    Boolean        @default(false)
+  /// The first read that found this recording running; null when it is not recording.
+  recordingSince DateTime?
+  isCharging     Boolean        @default(false)
+  batteryLevel   Int?
+  lastSeenAt     DateTime?
+  /// The last read that listed this camera.
+  readAt         DateTime
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  shifts         PlixShift[]
+  liveViews      PlixLiveView[]
+
+  @@unique([organizationId, plixDeviceId])
+}
+
+/// A camera's shift, as seen to start and end between two reads: Plix keeps no history of them.
+/// One open shift a camera, held by the partial unique index "PlixShift_one_open_per_camera".
+model PlixShift {
+  id             String       @id @default(uuid()) @db.Uuid
+  organizationId String       @db.Uuid
+  cameraId       String       @db.Uuid
+  personId       String?
+  personName     String?
+  startedAt      DateTime
+  /// The last read at which it was off; null when the camera was on shift when first seen.
+  startedAfter   DateTime?
+  /// The last time it was known to be on: the shift did not end before this.
+  lastOnAt       DateTime
+  endedAt        DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  camera         PlixCamera   @relation(fields: [cameraId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, startedAt])
+  @@index([cameraId, startedAt])
+}
+
+/// Somebody watching a camera live, from when they started until they were last known to be watching:
+/// who watched whom, and the minutes counted against the day's ceiling. The stream's address is never kept.
+model PlixLiveView {
+  id             String       @id @default(uuid()) @db.Uuid
+  organizationId String       @db.Uuid
+  cameraId       String       @db.Uuid
+  userId         String       @db.Uuid
+  plixSessionId  String
+  startedAt      DateTime
+  lastKeptAt     DateTime
+  /// When somebody last said they were watching: at the start, and with each "Keep watching".
+  confirmedAt    DateTime
+  endedAt        DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  camera         PlixCamera   @relation(fields: [cameraId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, startedAt])
+  @@index([userId, endedAt])
+}
+
+/// Which technician a Plix person is (2026-12-30). Set by the server when the names are the same, and by
+/// the office, once, when they are not. Held by the person and not the camera, which is handed around;
+/// by the camera only while Plix names nobody on it.
+model PlixTechnicianMatch {
+  id             String       @id @default(uuid()) @db.Uuid
+  organizationId String       @db.Uuid
+  /// "person:<Plix's id for them>", or "camera:<PlixCamera id>".
+  holderKey      String
+  technicianId   String       @db.Uuid
+  /// Who matched them; null when the names were the same.
+  matchedById    String?      @db.Uuid
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  technician     UserProfile  @relation("PlixTechnicianMatchTechnician", fields: [technicianId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, holderKey])
+  @@index([technicianId])
 }

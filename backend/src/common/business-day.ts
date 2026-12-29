@@ -82,6 +82,14 @@ export function businessDayFromQuery(value?: string, now: Date = new Date()): Da
   return Number.isNaN(parsed.getTime()) ? now : parsed;
 }
 
+/** Sunday to Saturday of the week a `YYYY-MM-DD` day is in. Calendar days, so no clock change moves one. */
+export function businessWeekOf(day: string): string[] {
+  const noon = new Date(`${day}T12:00:00.000Z`);
+  return Array.from({ length: 7 }, (_, index) =>
+    new Date(noon.getTime() + (index - noon.getUTCDay()) * 86_400_000).toISOString().slice(0, 10),
+  );
+}
+
 /** "14:30:00": the wall-clock time an instant shows in Texas. */
 export function businessClockTime(instant: Date): string {
   return zonedTime(instant).toISOString().slice(11, 19);
