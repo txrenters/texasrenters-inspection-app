@@ -2,6 +2,7 @@
 
 import {
   SCHEDULE_JOB_INSPECTION_KINDS,
+  inspectionJobTitle,
   isClientProperty,
   scheduleItemCreateSchema,
   typedHouseNumber,
@@ -60,6 +61,7 @@ import {
   useCreateJobberJob,
   useCreateJobberRequest,
   useJobberLineItems,
+  useJobTitleParts,
 } from '@/lib/schedule-jobber-jobs';
 import { useDebouncedValue } from '@/lib/use-debounced-value';
 
@@ -487,6 +489,25 @@ function JobForm({
   // More than one, with no work order to say which, is chosen in the New job window.
   const unitId = imported?.unitId ?? (activeUnits.length === 1 ? activeUnits[0]!.id : null);
 
+  /*
+   * An inspection's title is written, not typed (the office, 2026-12-29: "can
+   * we auto fill the title? so that user cant type"): the street, the zone, the
+   * kind, as they name one in Jobber. One read an address, and only once a kind
+   * is chosen. A work order's title is the one Import WO wrote. Only other
+   * work, with no kind chosen, is named by hand; what was typed for it is kept
+   * and comes back when the kind is taken off again.
+   */
+  const inspectionKind = toJobber ? kind : null;
+  const titleParts = useJobTitleParts(propertyId, inspectionKind !== null);
+  const written =
+    inspectionKind === null
+      ? null
+      : propertyId && titleParts.data
+        ? inspectionJobTitle({ ...titleParts.data, kind: inspectionKind })
+        : '';
+  const shownTitle = written ?? title;
+  const titleLocked = written !== null || imported !== null;
+
   /** The first thing still in the way of saving, said above the buttons. Only the client is required. */
   const blocker = !propertyId
     ? 'Choose the client or address.'
@@ -494,6 +515,10 @@ function JobForm({
       ? 'Checking the property…'
       : activeUnits.length > 1 && !unitId
         ? 'This property has more than one unit. Choose the unit in More Options.'
+        : inspectionKind && titleParts.isLoading
+          ? 'Writing the title…'
+        : inspectionKind && !titleParts.data
+          ? `The title could not be written: ${titleParts.error instanceof Error ? titleParts.error.message : 'the zone could not be read'}`
         : !day
           ? 'Choose the day.'
           : lengthProblem(startTime, hours)
@@ -512,7 +537,7 @@ function JobForm({
     technicianId: technician?.id,
     propertyId: propertyId || undefined,
     inspectionTypes: inspectionTypesOfLines(lines.map((line) => line.name)),
-    title: title.trim() || undefined,
+    title: shownTitle.trim() || undefined,
     notes: notes?.trim() || undefined,
     from: 'from the Schedule',
   });
@@ -524,7 +549,7 @@ function JobForm({
       requestKey,
       propertywareBuildingId: propertyId,
       propertywareUnitId: unitId,
-      title: title.trim(),
+      title: shownTitle.trim(),
       instructions: notes?.trim() ?? '',
       date: day,
       startTime,
@@ -616,10 +641,15 @@ function JobForm({
       />
       <Input
         aria-label="Title"
+        className={cn(titleLocked && 'bg-muted cursor-default')}
         maxLength={255}
-        onChange={(event) => setTitle(event.target.value)}
-        placeholder="Title"
-        value={title}
+        onChange={(event) => {
+          if (!titleLocked) setTitle(event.target.value);
+        }}
+        placeholder={written === null ? 'Title' : propertyId ? 'Writing the title…' : 'Title: written from the address'}
+        readOnly={titleLocked}
+        title={titleLocked ? shownTitle : undefined}
+        value={shownTitle}
       />
       {/* What it is (2026-12-16): an inspection is one here the moment it is saved; none leaves it as the title says. */}
       <div aria-label="Kind" className={cn('flex flex-wrap items-center gap-1', !toJobber && 'hidden')} role="group">
@@ -759,7 +789,7 @@ function JobForm({
           : catalog.data && !catalog.data.canSend
             ? `${catalog.data.reason ?? 'Nothing is sent to Jobber from here now.'}`
             : kind
-              ? 'Save makes this job in Jobber, named as that inspection if the title does not say so, and it is an inspection here at once. Only the client is required.'
+              ? 'Save makes this job in Jobber under the title written above -- the address, its zone, the kind -- and it is an inspection here at once. Only the client is required.'
               : 'Save makes this job in Jobber, and it comes onto the Schedule from there. Choose a kind above to make it an inspection here. Only the client is required.'}
       </p>
     </form>

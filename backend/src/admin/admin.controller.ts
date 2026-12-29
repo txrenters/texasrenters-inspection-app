@@ -395,6 +395,16 @@ export class AdminController {
   propertyPrivateDetails(@Req() request: AuthenticatedRequest, @Param('propertyId') id: string) {
     return this.service.propertyPrivateDetails(request.user, id);
   }
+  /**
+   * The street and zone the Schedule's New Job window writes an inspection's
+   * title from (2026-12-29). Behind the window's own permission; this app's
+   * tables only, no provider.
+   */
+  @Get('properties/:propertyId/job-title-parts')
+  @RequirePermissions('inspections:manage')
+  propertyJobTitleParts(@Req() request: AuthenticatedRequest, @Param('propertyId', ParseUUIDPipe) id: string) {
+    return this.service.propertyJobTitleParts(request.user, id);
+  }
   @Get('properties/:propertyId/lease-summary')
   @RequirePermissions('properties:read')
   leaseSummary(@Req() request: AuthenticatedRequest, @Param('propertyId') id: string) {

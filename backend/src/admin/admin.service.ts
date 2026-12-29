@@ -145,6 +145,7 @@ import {
 } from './demo-property';
 import { inspectionOnFile } from './inspection-on-file';
 import { inspectionEvidenceTimes, inspectionSpan } from './inspection-timing';
+import { jobTitleParts } from './job-title-parts';
 import { detailsView, ownerView, privateDetails } from './property-details-view';
 import { propertyPosition } from './property-position';
 import { SERVICE_STATUS_VIEW_SELECT, serviceStatusView } from './property-service-status';
@@ -1703,6 +1704,11 @@ export class AdminService {
     });
     if (!property) throw new ApplicationError(404, 'PROPERTY_NOT_FOUND', 'Property was not found.');
     return privateDetails(property.details, property.ownerDetails);
+  }
+
+  /** The street and zone an inspection job's title is written from: see `jobTitleParts`. */
+  propertyJobTitleParts(user: AuthenticatedUser, id: string) {
+    return jobTitleParts(this.prisma, user.organizationId, id);
   }
 
   async propertyLeaseSummary(user: AuthenticatedUser, id: string) {
