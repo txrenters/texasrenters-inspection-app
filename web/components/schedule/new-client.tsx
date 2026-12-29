@@ -282,7 +282,9 @@ function FindAddress({
           : !worthSuggesting(line)
             ? `No address here has that. ${NUMBER_ALONE}`
             : settled(suggested)
-              ? 'No suggestions for that. Keep typing, or press Find for a whole address.'
+              ? // The street is one this app holds and the number is on none of it: which numbers are (2026-12-29,
+                // of "18521" typed for 18251 and found by nothing).
+                suggested.data?.hint || 'No suggestions for that. Keep typing, or press Find for a whole address.'
               : null;
   const look = () => {
     const wanted = line.trim();

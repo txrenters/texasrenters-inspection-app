@@ -18,6 +18,7 @@ import { RoutingModule } from '../routing/routing.module';
 import { XeroModule } from '../integrations/xero/xero.module';
 import { PropertyGeocodeScheduler } from './property-geocode.scheduler';
 import { PropertyGeocodingService } from './property-geocoding.service';
+import { StreetDataModule } from '../street-data/street-data.module';
 import { TechnicianTimelineService } from '../technician/technician-timeline.service';
 import { AiEvaluationService } from './ai-evaluation.service';
 import { AiGuidanceService } from './ai-guidance.service';
@@ -137,6 +138,8 @@ import { TechnicianSkillsService } from './technician-skills.service';
   // AreaChecklistAiService is provided there rather than imported from here.
   // XeroModule (2026-11-13): an invoice made here goes to its company's Xero at once, through the sender.
   imports: [
+    // The streets of the office's counties, for the Address box of New address or client (2026-12-29).
+    StreetDataModule,
     RealtimeModule,
     MailModule,
     AuthModule,

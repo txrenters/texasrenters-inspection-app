@@ -18,6 +18,8 @@ const sent = vi.hoisted(() => ({
   refuse: null as string | null,
   found: null as unknown,
   suggested: [] as unknown[],
+  /** What the server says where the street is in its own list and the number typed is on none of it. */
+  hint: null as string | null,
   own: [] as unknown[],
 }));
 const toasts = vi.hoisted(() => ({ success: [] as string[], warning: [] as string[] }));
@@ -28,7 +30,7 @@ vi.mock('@/lib/api', () => ({
     const body = init.body ? JSON.parse(init.body) : undefined;
     sent.calls.push({ path, method: init.method ?? 'GET', body });
     if (path.includes('/addresses/find')) return { found: sent.found };
-    if (path.includes('/addresses/suggest')) return { suggestions: sent.suggested };
+    if (path.includes('/addresses/suggest')) return { suggestions: sent.suggested, hint: sent.hint };
     if (!init.method && path.includes('/admin/properties?')) return { items: sent.own };
     if (!init.method) return sent.clients;
     if (sent.refuse) throw new Error(sent.refuse);
@@ -103,6 +105,7 @@ const value = (label: string) => (screen.getByLabelText(label) as HTMLInputEleme
 
 beforeEach(() => {
   sent.calls = [];
+  sent.hint = null;
   sent.clients = [];
   sent.onMap = true;
   sent.refuse = null;
@@ -239,6 +242,16 @@ describe('Create client or address', () => {
     // Enter took the suggestion: it neither pressed Find nor saved.
     expect(finds()).toEqual([]);
     expect(posts()).toEqual([]);
+  });
+
+  // The office, 2026-12-29, of "18521" typed for a store at 18251 and found by nothing.
+  it('says which numbers the street has when the one typed is on none of it, from the app’s own street list', async () => {
+    sent.hint = 'No 18521 on that street in our street list. Nearest numbers: Gulf Fwy 18101–18399 in Webster 77598. Check the number.';
+    mount();
+    type('Find an address', '18521 gulf');
+    expect(await screen.findByText(/Nearest numbers: Gulf Fwy 18101–18399 in Webster 77598/)).toBeTruthy();
+    expect(screen.queryByText(/No suggestions for that/)).toBeNull();
+    expect(suggests()).toHaveLength(1);
   });
 
   it('says so when the words typed find nothing, once they have been asked about, and not before', async () => {

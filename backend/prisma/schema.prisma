@@ -8010,3 +8010,40 @@ model PlixTechnicianMatch {
   @@unique([organizationId, holderKey])
   @@index([technicianId])
 }
+
+/// A side of a street segment with the house numbers along it (2026-12-29), from the US Census Bureau's
+/// TIGER/Line address ranges (public domain). Reference data, the same for every organization: there is no
+/// organizationId and no row-level policy. Filled and found by StreetDataService. `baseKey` is the name in
+/// lower case without a direction in front; the positions are those of the lower and the higher number.
+model StreetRange {
+  id            BigInt  @id @default(autoincrement())
+  countyFips    String
+  name          String
+  baseKey       String
+  low           Int
+  high          Int
+  parity        String
+  zip           String
+  lowLatitude   Decimal @db.Decimal(9, 6)
+  lowLongitude  Decimal @db.Decimal(9, 6)
+  highLatitude  Decimal @db.Decimal(9, 6)
+  highLongitude Decimal @db.Decimal(9, 6)
+
+  @@index([baseKey(ops: raw("text_pattern_ops")), low, high])
+  @@index([countyFips])
+}
+
+/// The city the post names for a Texas ZIP code, from GeoNames (CC BY 4.0). Reference data.
+model ZipCity {
+  zip   String @id
+  city  String
+  state String
+}
+
+/// Which county's streets were read, how many rows, and when. One row a county.
+model StreetDataLoad {
+  countyFips String   @id
+  rows       Int
+  vintage    String
+  loadedAt   DateTime
+}
