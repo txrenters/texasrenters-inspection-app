@@ -33,6 +33,7 @@
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
     "date-fns": "^4.4.0",
+    "hls.js": "1.7.5",
     "jsbarcode": "3.11.6",
     "lucide-react": "^1.27.0",
     "mapbox-gl": "^3.31.0",

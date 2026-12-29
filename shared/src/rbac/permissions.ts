@@ -26,6 +26,9 @@ export const PERMISSION_KEYS = [
   'technicians:manage',
   'technicians:provision',
   'technicians:skills',
+  'cameras:read',
+  'cameras:watch',
+  'cameras:control',
   'planning:read',
   'planning:publish',
   'findings:read',
@@ -211,6 +214,29 @@ export const PERMISSION_CATALOG: PermissionGroup[] = [
         label: 'Manage technician skills',
         description:
           'Edit the skill catalog, grant and revoke skills on a technician, and set which skills each kind of inspection requires. Scheduling reads these to decide who is eligible for a visit.',
+      },
+    ],
+  },
+  {
+    group: 'Body cameras',
+    description: 'The Plix cameras technicians wear. Three grants, because seeing hours, watching somebody and recording them are three decisions.',
+    permissions: [
+      {
+        key: 'cameras:read',
+        label: 'View cameras',
+        description: 'See each camera, who holds it, whether it is on shift or recording, its shift times and the list of recordings.',
+      },
+      {
+        key: 'cameras:watch',
+        label: 'Watch cameras',
+        description:
+          'Open a live view of a camera and play its recordings. This is live video and sound of a named person at work, often inside somebody’s home. Every view and every recording opened is written to the audit log. With "View cameras".',
+      },
+      {
+        key: 'cameras:control',
+        label: 'Control cameras',
+        description:
+          'Start and stop a shift or a recording on a technician’s camera from the console. Every command is written to the audit log. With "View cameras".',
       },
     ],
   },
@@ -467,6 +493,9 @@ export const MACHINE_FORBIDDEN_PERMISSIONS = [
   'inspections:finalize',
   'planning:publish',
   'charges:review',
+  // Live video and sound of a named person at work, and their shift: somebody at the screen, in the audit log by name.
+  'cameras:watch',
+  'cameras:control',
   // Money, sent to Jobber: a person at the screen, never a stored credential.
   'invoices:manage',
   'payments:record',

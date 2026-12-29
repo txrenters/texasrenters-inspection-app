@@ -8,6 +8,7 @@ import {
   CalendarDays,
   CalendarRange,
   CalendarSync,
+  Cctv,
   ClipboardCheck,
   ClipboardList,
   Clock,
@@ -154,6 +155,14 @@ export const adminNavigation: AdminNavigationGroup[] = [
         // Someone who may see the directory but not track people should not be
         // shown a map that will refuse to load for them.
         permission: 'technicians:locate',
+      },
+      {
+        // The technicians' Plix body cameras (2026-12-30). Beside the map: that
+        // one says where somebody is, this one what they are looking at.
+        title: 'Cameras',
+        href: '/cameras',
+        icon: Cctv,
+        permission: 'cameras:read',
       },
     ],
   },

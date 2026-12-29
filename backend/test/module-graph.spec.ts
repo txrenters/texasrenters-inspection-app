@@ -26,6 +26,9 @@ import { LeaseInspectionService } from '../src/planning/lease-inspections.servic
 import { MapboxDirectionsClient } from '../src/routing/mapbox-directions.client';
 import { MapboxMonthlyUsage } from '../src/routing/mapbox-monthly-usage';
 import { PlanningModule } from '../src/planning/planning.module';
+import { CameraLiveService } from '../src/integrations/plix/camera-live.service';
+import { PlixModule } from '../src/integrations/plix/plix.module';
+import { PlixScheduler } from '../src/integrations/plix/plix.scheduler';
 import { TbpPublishService } from '../src/planning/tbp-publish.service';
 import { TbpStopEditService } from '../src/planning/tbp-stop-edit.service';
 import { TechnicianEventsGateway } from '../src/realtime/technician-events.gateway';
@@ -196,6 +199,19 @@ describe('the narration pre-fill', () => {
     expect(comparisons.aiSettings).toBeInstanceOf(AiProviderSettingsService);
     const pipelineComparison = (pipeline as unknown as { comparison?: { aiSettings?: unknown } }).comparison;
     expect(pipelineComparison?.aiSettings).toBeInstanceOf(AiProviderSettingsService);
+  });
+});
+
+/** The body cameras (2026-12-30): their minute reads the cameras and stops views nobody closed. */
+describe('the Plix module', () => {
+  it('gives its scheduler both of the things it does each minute', async () => {
+    const moduleRef = await Test.createTestingModule({ imports: [PlixModule] })
+      .overrideProvider(PrismaService)
+      .useValue({})
+      .compile();
+    const scheduler = moduleRef.get(PlixScheduler) as unknown as { live?: unknown; reader?: unknown };
+    expect(scheduler.live).toBe(moduleRef.get(CameraLiveService));
+    expect(scheduler.reader).toBeDefined();
   });
 });
 

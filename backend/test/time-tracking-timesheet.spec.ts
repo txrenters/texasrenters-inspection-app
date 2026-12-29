@@ -809,3 +809,51 @@ describe('what a row was for, by Jobber', () => {
     expect(sheet.visits[0]!.jobber).toEqual([]);
   });
 });
+
+/** The week view, to set beside the cameras' shifts (2026-12-30). */
+describe('the timesheet’s week', () => {
+  it('is Sunday to Saturday whatever day of it was asked for, in one read', async () => {
+    const { service, findMany } = sheetHarness([]);
+    const days = ['2026-10-04', '2026-10-05', '2026-10-06', '2026-10-07', '2026-10-08', '2026-10-09', '2026-10-10'];
+    for (const date of [days[0]!, DAY, days[6]!]) expect((await service.week(USER, { date })).days).toEqual(days);
+    expect(findMany).toHaveBeenCalledTimes(3);
+    expect(findMany.mock.calls[1][0].where).toEqual({
+      organizationId: 'org-1',
+      startedAt: { gte: new Date('2026-10-04T05:00:00.000Z'), lt: new Date('2026-10-11T05:00:00.000Z') },
+    });
+  });
+
+  it('keeps its seven days across the clocks going back', async () => {
+    const { service, findMany } = sheetHarness([]);
+    const week = await service.week(USER, { date: '2026-11-01' });
+    expect([week.days[0], week.days[6]]).toEqual(['2026-11-01', '2026-11-07']);
+    expect(findMany.mock.calls[0][0].where.startedAt).toEqual({ gte: new Date('2026-11-01T05:00:00.000Z'), lt: new Date('2026-11-08T06:00:00.000Z') });
+  });
+
+  it('adds up to each day’s own page, first arrival to last departure', async () => {
+    const segments = [
+      segment('tech-1', 'ONSITE', 0, 60),
+      segment('tech-1', 'GENERAL', 60, 75, { quietSeconds: 300 }),
+      segment('tech-1', 'ONSITE', 75, 200, ELSEWHERE),
+      segment('tech-1', 'ONSITE', 90, 100),
+      segment('tech-2', 'ONSITE', 10, 30),
+      segment('tech-1', 'ONSITE', 24 * 60, 24 * 60 + 45),
+    ];
+    const { service } = sheetHarness(segments);
+    const week = await service.week(USER, { date: DAY });
+    expect(week.technicians.map((technician) => technician.technician)).toEqual(['Kevin', 'Moses']);
+    const moses = week.technicians[1]!;
+    expect(Object.keys(moses.days)).toEqual([DAY, '2026-10-07']);
+    expect(moses.days[DAY]).toMatchObject({ arrivedAt: at(0).toISOString(), leftAt: at(200).toISOString() });
+
+    const { service: oneDay } = sheetHarness(segments.slice(0, 5));
+    const sheet = await oneDay.timesheet(USER, { date: DAY });
+    for (const total of sheet.totals)
+      expect(week.technicians.find((technician) => technician.technicianId === total.technicianId)!.days[DAY]!.totalSeconds).toBe(total.totalSeconds);
+  });
+
+  it('refuses a day that is not one', async () => {
+    const { service } = sheetHarness([]);
+    for (const date of ['last week', '2026-13-40']) await expect(service.week(USER, { date })).rejects.toMatchObject({ code: 'BAD_DATES' });
+  });
+});

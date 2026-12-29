@@ -5,6 +5,7 @@ import { ChevronLeftIcon, ChevronRightIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { DatePicker } from '@/components/ui/date-picker';
 import { businessToday, shiftDay } from '@/lib/clock';
+import { formatDay } from '@/lib/format';
 
 /**
  * One day of a list, picked as the timesheet picks it: the day before, the
@@ -22,6 +23,7 @@ export function DayFilter({
   label = 'Scheduled on',
   max,
   allowAllDates = true,
+  short = false,
 }: {
   value: string | null;
   onChange: (day: string | null) => void;
@@ -30,6 +32,8 @@ export function DayFilter({
   max?: string;
   /** False where "every date" means nothing, e.g. the timesheet. */
   allowAllDates?: boolean;
+  /** The day in few words ("Today", "Tue, Dec 29"), where the page says it in full under its title. */
+  short?: boolean;
 }) {
   const today = businessToday();
   // The arrows step from the day shown; from All dates, they step from today.
@@ -46,11 +50,12 @@ export function DayFilter({
       </Button>
       <DatePicker
         aria-label={label}
-        className="w-auto min-w-48"
+        className={short ? 'w-auto min-w-32' : 'w-auto min-w-48'}
         max={max}
         // Clearing the picker is All dates, not a day.
         onChange={(next) => onChange(next || (allowAllDates ? null : today))}
         placeholder={allowAllDates ? 'All dates' : 'Pick a day'}
+        text={short && value ? (value === today ? 'Today' : formatDay(value, 'short')) : undefined}
         value={value ?? ''}
       />
       <Button

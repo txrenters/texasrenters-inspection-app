@@ -230,6 +230,11 @@ const environmentSchema = z
      * never gain a NEXT_PUBLIC_ or EXPO_PUBLIC_ prefix. */
     GOOGLE_ROUTES_API_KEY: z.string().optional(),
     JOBBER_LOCAL_ORGANIZATION_ID: z.string().uuid().optional(),
+    /** Plix body cameras (docs/integrations/PLIX.md). SERVER-SIDE ONLY: the key
+     * opens live video of the technicians. It is one company's, so it says
+     * whose. Blank is unset: the cameras are off, and the server still starts. */
+    PLIX_API_KEY: z.string().optional(),
+    PLIX_ORGANIZATION_ID: z.union([z.literal(''), z.string().uuid()]).optional(),
     JOBBER_INCREMENTAL_SYNC_CRON: z.string().optional(),
     JOBBER_SYNC_LOOKBACK_DAYS: z.coerce.number().int().positive().max(365).default(7),
     JOBBER_SYNC_HORIZON_DAYS: z.coerce.number().int().positive().max(365).default(60),
