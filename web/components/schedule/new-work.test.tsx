@@ -46,6 +46,9 @@ const server = vi.hoisted(() => ({
   accessRefused: null as string | null,
   /** Jobber's Add Line Item list, and whether Save can send now. */
   catalog: { items: [] as unknown[], canSend: true, reason: null as string | null },
+  /** The street and zone an inspection's title is written from, and whether they can be read. Invented. */
+  titleParts: { address: '12 Sample St' as string | null, zone: '2' as string | null },
+  titlePartsRefused: null as string | null,
   /** Addresses saved in Jobber that are not a place here yet, as this app's copy has them. Invented. */
   jobberAddresses: [] as unknown[],
   /** Addresses nobody has yet, as the free services would suggest them. Invented. */
@@ -101,6 +104,10 @@ vi.mock('@/lib/api', async (original) => ({
     if (path.endsWith('/units?page=1&pageSize=100')) return { items: server.units };
     if (path.endsWith('/areas')) return server.areas;
     if (path.endsWith('/day/line-items')) return server.catalog;
+    if (path.endsWith('/job-title-parts')) {
+      if (server.titlePartsRefused) throw new Error(server.titlePartsRefused);
+      return server.titleParts;
+    }
     if (path.endsWith('/private-details')) {
       if (server.accessRefused) throw new Error(server.accessRefused);
       return { access: server.access, ownerPhones: null };
@@ -227,6 +234,8 @@ beforeEach(() => {
   server.workOrderRefused = null;
   server.access = [];
   server.accessRefused = null;
+  server.titleParts = { address: '12 Sample St', zone: '2' };
+  server.titlePartsRefused = null;
   server.workOrders = [
     {
       id: 'insp-wo-1',
@@ -326,6 +335,7 @@ describe('the ground of a column', () => {
     const list = await screen.findByRole('listbox', { name: "Jobber's products and services" });
     fireEvent.click(within(list).getByRole('button', { name }));
   };
+  const titleBox = (window_: HTMLElement) => within(window_).getByRole('textbox', { name: 'Title' }) as HTMLInputElement;
   const jobSaves = () => writes().filter((call) => call.path.endsWith('/day/jobs'));
   /** Jobber has been asked whether Save can send: until then Save says it is checking. */
   const catalogRead = () => waitFor(() => expect(calls.made.some((call) => call.path.endsWith('/day/line-items'))).toBe(true));
@@ -426,15 +436,69 @@ describe('the ground of a column', () => {
       'HVAC inspection',
     ]);
 
-    fireEvent.change(within(window_).getByPlaceholderText('Title'), { target: { value: 'Zone 2 - Q4 2026 Tenant Benefit Package' } });
     fireEvent.click(within(kinds).getByRole('button', { name: 'Occupied inspection' }));
     expect(within(window_).getByRole('note').textContent).toMatch(/an inspection here at once/);
+    await waitFor(() => expect(titleBox(window_).value).toBe('12 Sample St - Zone 2 - Occupied inspection'));
 
     fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(jobSaves()).toHaveLength(1));
-    // The title as typed: the server names it, by the sync's own rules.
-    expect(jobSaves()[0]!.body).toMatchObject({ title: 'Zone 2 - Q4 2026 Tenant Benefit Package', inspectionType: 'OCCUPIED' });
+    expect(jobSaves()[0]!.body).toMatchObject({ title: '12 Sample St - Zone 2 - Occupied inspection', inspectionType: 'OCCUPIED' });
     expect(writes()).toHaveLength(1);
+  });
+
+  /** The office, 2026-12-29, with a visit of theirs beside the form: "can we auto fill the title? so that user cant type". */
+  describe("an inspection's title", () => {
+    const titlePartsReads = () => calls.made.filter((call) => call.path.endsWith('/job-title-parts'));
+
+    it('is written from the address, its zone and the kind, as the office names one in Jobber, and cannot be typed in', async () => {
+      mountGround('live');
+      const window_ = await openOn('Job');
+      await pickProperty(window_);
+      await catalogRead();
+      const kinds = within(window_).getByRole('group', { name: 'Kind' });
+      // Other work is named by hand, and nothing is asked for it.
+      expect(titleBox(window_).readOnly).toBe(false);
+      fireEvent.change(titleBox(window_), { target: { value: 'Deliver the ladder' } });
+      expect(titlePartsReads()).toEqual([]);
+
+      fireEvent.click(within(kinds).getByRole('button', { name: 'Move-in inspection' }));
+      await waitFor(() => expect(titleBox(window_).value).toBe('12 Sample St - Zone 2 - Move in inspection'));
+      expect(titleBox(window_).readOnly).toBe(true);
+      fireEvent.change(titleBox(window_), { target: { value: 'Typed over it' } });
+      expect(titleBox(window_).value).toBe('12 Sample St - Zone 2 - Move in inspection');
+
+      // Another kind rewrites it, from the one read of the address.
+      fireEvent.click(within(kinds).getByRole('button', { name: 'Move-out inspection' }));
+      expect(titleBox(window_).value).toBe('12 Sample St - Zone 2 - Move out inspection');
+      expect(titlePartsReads().map((call) => call.path)).toEqual([`/api/v1/admin/properties/${server.propertyId}/job-title-parts`]);
+
+      // Other work again: what was typed for it is back, and can be typed in.
+      fireEvent.click(within(kinds).getByRole('button', { name: 'As the title says' }));
+      expect(titleBox(window_).value).toBe('Deliver the ladder');
+      expect(titleBox(window_).readOnly).toBe(false);
+    });
+
+    it('leaves the zone out for an address no tenancy names one for', async () => {
+      server.titleParts = { address: '12 Sample St', zone: null };
+      mountGround('live');
+      const window_ = await openOn('Job');
+      await pickProperty(window_);
+      await catalogRead();
+      fireEvent.click(within(window_).getByRole('button', { name: 'HVAC inspection' }));
+      await waitFor(() => expect(titleBox(window_).value).toBe('12 Sample St - HVAC inspection'));
+    });
+
+    it('says so and sends nothing when the zone cannot be read', async () => {
+      server.titlePartsRefused = 'The server could not be reached.';
+      mountGround('live');
+      const window_ = await openOn('Job');
+      await pickProperty(window_);
+      await catalogRead();
+      fireEvent.click(within(window_).getByRole('button', { name: 'Occupied inspection' }));
+      fireEvent.click(within(window_).getByRole('button', { name: 'Save' }));
+      expect((await within(window_).findByText(/The title could not be written: The server could not be reached\./)).textContent).toBeTruthy();
+      expect(writes()).toEqual([]);
+    });
   });
 
   it("lists Jobber's own line items with their prices, and sends their ids -- never a price", async () => {
