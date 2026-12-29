@@ -18,6 +18,8 @@ import { createContext, useContext, useEffect, useSyncExternalStore } from 'reac
 export interface DraftWork {
   /** The property chosen in the window. */
   buildingId: string;
+  /** Where it is when that is no property the map holds: a supply store picked for a task (2026-12-29). */
+  place?: { latitude: number; longitude: number } | null;
   /** Its address, as the window shows it. */
   label: string;
   /** The form's own day, `YYYY-MM-DD` -- not the day the calendar is showing. */
@@ -39,6 +41,8 @@ const same = (a: DraftWork | null, b: DraftWork | null) =>
   (a !== null &&
     b !== null &&
     a.buildingId === b.buildingId &&
+    a.place?.latitude === b.place?.latitude &&
+    a.place?.longitude === b.place?.longitude &&
     a.label === b.label &&
     a.date === b.date &&
     a.startTime === b.startTime &&
@@ -80,6 +84,8 @@ export function useScheduleDraft(): DraftWork | null {
  */
 export function useDraftPlace(draft: {
   buildingId: string | null;
+  /** Where it is when that is no property the map holds: a supply store picked for a task (2026-12-29). */
+  place?: { latitude: number; longitude: number } | null;
   label: string | null;
   date: string;
   startTime: string | null;
@@ -87,9 +93,12 @@ export function useDraftPlace(draft: {
 }) {
   const store = useContext(ScheduleDraftContext);
   const { buildingId, label, date, startTime, person } = draft;
+  const latitude = draft.place?.latitude;
+  const longitude = draft.place?.longitude;
   useEffect(() => {
-    store?.set(buildingId ? { buildingId, label: label ?? 'the address', date, startTime, person } : null);
-  }, [store, buildingId, label, date, startTime, person]);
+    const place = latitude !== undefined && longitude !== undefined ? { latitude, longitude } : undefined;
+    store?.set(buildingId ? { buildingId, label: label ?? 'the address', date, startTime, person, ...(place ? { place } : {}) } : null);
+  }, [store, buildingId, label, date, startTime, person, latitude, longitude]);
   useEffect(() => () => store?.set(null), [store]);
 }
 

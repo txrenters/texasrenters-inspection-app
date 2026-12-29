@@ -427,7 +427,8 @@ export function ScheduleMap({
   const ringed = useMemo(() => (pointed ? new Set([pointed.id]) : null), [pointed]);
   // The work being typed into the small window (2026-12-15): where it would be, whatever day is shown.
   const draft = useScheduleDraft();
-  const draftPlace = draft ? (positions.get(draft.buildingId) ?? null) : null;
+  // A supply store picked for a task carries its own place: it is no property the map holds.
+  const draftPlace = draft ? (positions.get(draft.buildingId) ?? (draft.place ? { id: draft.buildingId, ...draft.place } : null)) : null;
   // Everything pinned is framed, not only what an arrow reaches: a visit nobody is on is on the day too.
   // The draft with them, so the address is seen against the day's routes.
   // The day's tasks at a supply store: pinned and framed with the day's properties.
@@ -785,7 +786,10 @@ const draftLabel = (draft: { date: string; startTime: string | null }) =>
  * pins -- nothing is saved yet -- so it is drawn over them, takes no click,
  * and has no arrow: it is beside the routes, to be compared with them.
  */
-export function DraftMark({ place, label, person }: { place: PropertyPosition; label: string; person: string | null }) {
+/** A place on the map: a property, or the place of a store or a task that is none. */
+type Placed = Pick<PropertyPosition, 'id' | 'latitude' | 'longitude'>;
+
+export function DraftMark({ place, label, person }: { place: Placed; label: string; person: string | null }) {
   const { current: map } = useMap();
   const { under, side } = hoverLabelPlace(
     map ? map.project([place.longitude, place.latitude]) : null,
@@ -820,7 +824,7 @@ export function DraftMark({ place, label, person }: { place: PropertyPosition; l
 }
 
 /** Brings a property the page points to into view, each time a different one is picked, without zooming in. */
-function PointTo({ place, points }: { place: PropertyPosition | null; points: readonly Point[] }) {
+function PointTo({ place, points }: { place: Placed | null; points: readonly Point[] }) {
   const { current: map } = useMap();
   const id = place?.id ?? null;
   const latest = useRef({ place, points });

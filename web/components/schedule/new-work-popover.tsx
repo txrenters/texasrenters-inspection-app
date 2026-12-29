@@ -1451,10 +1451,14 @@ function ItemForm({
   const [problem, setProblem] = useState<string | null>(null);
   const task = kind === 'TASK';
   const words = task ? 'Instructions' : 'Details';
-  // A task with an address is somewhere on the map too (2026-12-15); an event has none.
+  // A task with an address is somewhere on the map too (2026-12-15); an event has none. A store picked is
+  // marked the same way, where the store is (2026-12-29: "when the store or property is loaded in the box,
+  // can it be highlited in map also?").
+  const store = task && storeId ? (stores.data ?? []).find((each) => each.id === storeId) ?? null : null;
   useDraftPlace({
-    buildingId: task ? (place?.id ?? null) : null,
-    label: place?.addressLine1 ?? place?.name ?? null,
+    buildingId: task ? (place?.id ?? (store ? `store:${store.id}` : null)) : null,
+    label: place ? (place.addressLine1 ?? place.name ?? null) : store ? `${store.name}, ${store.addressLine1}` : null,
+    place: store ? { latitude: store.latitude, longitude: store.longitude } : null,
     date: day,
     startTime,
     person: team.length === 1 ? team[0]!.name : null,
