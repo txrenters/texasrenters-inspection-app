@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import type { AddressSuggestion } from '@texasrenters/shared';
+import { OWN_OFFICE_NAME, isOwnOffice, type AddressSuggestion } from '@texasrenters/shared';
 import { CronJob } from 'cron';
 
 import { PrismaService } from '../common/prisma.service';
@@ -245,7 +245,12 @@ export class StreetDataService implements OnModuleInit, OnModuleDestroy {
 
   private async asSuggestions(number: number, rows: readonly { name: string; zip: string }[]): Promise<AddressSuggestion[]> {
     const cities = await this.citiesOf(rows.map((row) => row.zip));
-    return rows.map((row) => ({ name: null, street1: `${number} ${row.name}`, city: cities.get(row.zip) ?? '', state: 'TX', postalCode: row.zip }));
+    return rows.map((row) => {
+      const address = { street1: `${number} ${row.name}`, city: cities.get(row.zip) ?? '', state: 'TX', postalCode: row.zip };
+      // A street says nothing of what stands on it, except at our own office.
+      const ours = isOwnOffice(address);
+      return { name: ours ? OWN_OFFICE_NAME : null, ...address, kind: ours ? 'OFFICE' : null };
+    });
   }
 
   private async citiesOf(zips: readonly string[]): Promise<Map<string, string>> {

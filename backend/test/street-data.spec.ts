@@ -196,11 +196,17 @@ describe('the list under the Address box, from this app’s own streets', () => 
   it('offers the street the number is on, with its city and ZIP, trying the longest run of words first', async () => {
     const { service, prisma } = harness([[], [{ name: 'Gulf Fwy', zip: '77598' }]]);
     expect(await service.suggest('18251 Gulf Freeway Webster')).toEqual({
-      suggestions: [{ name: null, street1: '18251 Gulf Fwy', city: 'Webster', state: 'TX', postalCode: '77598' }],
+      suggestions: [{ name: null, street1: '18251 Gulf Fwy', city: 'Webster', state: 'TX', postalCode: '77598', kind: null }],
       hint: null,
     });
     // "gulf fwy webster" first, then "gulf fwy": two reads, and no third.
     expect(prisma.$queryRaw).toHaveBeenCalledTimes(2);
+  });
+
+  it('names our own office, and says it is one', async () => {
+    const { service } = harness([[{ name: 'Katy Fwy', zip: '77007' }]]);
+    const { suggestions } = await service.suggest('5225 katy fwy');
+    expect(suggestions).toEqual([expect.objectContaining({ name: 'TexasRenters office', street1: '5225 Katy Fwy', kind: 'OFFICE' })]);
   });
 
   it('answers the same words again from memory, with no read', async () => {
