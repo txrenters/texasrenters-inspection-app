@@ -5,6 +5,7 @@ import { Pressable, RefreshControl, Text, TextInput, View } from 'react-native';
 
 import { jobStockProblem, type JobStockItem, type PhoneSlipKind } from '@texasrenters/shared';
 
+import { OtherMaterialsCard } from '@/src/components/OtherMaterialsCard';
 import { HomeButton } from '@/src/components/HomeButton';
 import { ItemScanner } from '@/src/components/ItemScanner';
 import { KeyboardAwareScrollView } from '@/src/components/KeyboardAwareScrollView';
@@ -97,6 +98,8 @@ export default function JobStockScreen() {
               The truck&apos;s stock could not be loaded. It needs a signal the first time.
             </Text>
             <Button label="Try again" onPress={() => void stock.refetch()} variant="secondary" />
+            {/* What was not on the truck needs no truck's stock: it can still be written. */}
+            <OtherMaterialsCard inspectionId={id} />
           </View>
         ) : (
           <DetailSkeleton sections={2} />
@@ -350,6 +353,9 @@ export default function JobStockScreen() {
             <Text className="text-sm leading-relaxed text-muted-foreground">The office has not put you on a truck, so there is nothing to take from here. Ask them to add you to one.</Text>
           </Card>
         )}
+
+        {/* What the truck did not have, typed (2026-12-29): kept on the job, and no truck's stock is touched. */}
+        <OtherMaterialsCard className="mx-5" inspectionId={id} />
 
         {refused.length || waiting.length || data.slips.length ? (
           <Card className="mx-5 gap-4">

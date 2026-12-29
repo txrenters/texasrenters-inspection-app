@@ -3,6 +3,8 @@ import {
   VISIT_PHOTO_STAGES,
   type ChecklistAnswer,
   type OfficeJobNotes,
+  type OtherMaterialInput,
+  type OtherMaterials,
   type VisitChecklistFill,
   type VisitChecklists,
   type VisitNotes,
@@ -54,6 +56,12 @@ const officeNotesSchema = z.object({
   ),
 });
 
+const otherMaterialsSchema = z.object({
+  items: z.array(
+    z.object({ id: z.string(), name: z.string(), quantity: z.number(), note: z.string(), addedAt: z.string(), by: z.string().nullable() }),
+  ),
+});
+
 /** A server from before this was built has no such route: there is nothing to show yet. */
 const noRoute = (error: unknown) => error instanceof ApiRefusalError && error.status === 404 && error.code !== 'ASSIGNED_INSPECTION_NOT_FOUND';
 
@@ -100,6 +108,28 @@ export class ApiVisitWorkRepository implements VisitWorkRepository {
       if (noRoute(error)) return { notes: [] };
       throw error;
     }
+  }
+
+  /** One read of this app's own API. A server without the route yet has none to show. */
+  async otherMaterials(inspectionId: string): Promise<OtherMaterials> {
+    try {
+      return otherMaterialsSchema.parse(await requestJson(`${visit(inspectionId)}/other-materials`));
+    } catch (error) {
+      if (noRoute(error)) return { items: [] };
+      throw error;
+    }
+  }
+
+  async addOtherMaterial(inspectionId: string, materialId: string, input: OtherMaterialInput): Promise<OtherMaterials> {
+    return otherMaterialsSchema.parse(
+      await requestJson(`${visit(inspectionId)}/other-materials/${encodeURIComponent(materialId)}`, { method: 'PUT', body: JSON.stringify(input) }),
+    );
+  }
+
+  async removeOtherMaterial(inspectionId: string, materialId: string): Promise<OtherMaterials> {
+    return otherMaterialsSchema.parse(
+      await requestJson(`${visit(inspectionId)}/other-materials/${encodeURIComponent(materialId)}`, { method: 'DELETE' }),
+    );
   }
 
   async checklists(inspectionId: string): Promise<VisitChecklists> {

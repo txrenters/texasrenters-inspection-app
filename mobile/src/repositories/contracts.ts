@@ -1,6 +1,8 @@
 import type {
   ChecklistAnswer,
   OfficeJobNotes,
+  OtherMaterialInput,
+  OtherMaterials,
   VisitChecklistFill,
   VisitChecklists,
   VisitNotes,
@@ -538,6 +540,11 @@ export interface VisitWorkRepository {
   saveChecklist(inspectionId: string, checklistId: string, answers: ChecklistAnswer[]): Promise<VisitChecklistFill>;
   /** The office's notes on the visit's job (2026-12-29): read-only, for a visit of any kind. */
   officeNotes(inspectionId: string): Promise<OfficeJobNotes>;
+  /** What was used on the job that was not on the truck (2026-12-29): for a visit of any kind. */
+  otherMaterials(inspectionId: string): Promise<OtherMaterials>;
+  /** `materialId` is made on the phone: the same item sent again is one item. */
+  addOtherMaterial(inspectionId: string, materialId: string, input: OtherMaterialInput): Promise<OtherMaterials>;
+  removeOtherMaterial(inspectionId: string, materialId: string): Promise<OtherMaterials>;
 }
 
 export interface Repositories {

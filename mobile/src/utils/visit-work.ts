@@ -132,18 +132,3 @@ export function completeBlocker(after: { sent: number; taken: number } | null | 
   if (!after) return null;
   return after.sent + after.taken > 0 ? null : 'Take at least one after photo to complete the visit.';
 }
-
-/** What a note of typed items begins with, so the office reads at once what the lines under it are. */
-export const ITEMS_USED_HEADING = 'Items used, not from the truck:';
-
-/**
- * The items a technician typed for what was not on the truck, as the note the
- * office reads with the visit's other notes. Null when nothing was typed.
- */
-export function itemsUsedNote(typed: string): string | null {
-  const lines = typed
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
-  return lines.length ? `${ITEMS_USED_HEADING}\n${lines.join('\n')}` : null;
-}

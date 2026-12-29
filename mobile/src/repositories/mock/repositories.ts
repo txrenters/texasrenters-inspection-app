@@ -1,4 +1,4 @@
-import { jobStockProblem, jobStockTaken, taskBlocker, TASK_BLOCKER_WORDS, type JobStock, type MyTrucks, type NavigationLeg, type PhoneCatalogItem, type PhoneCounts, type SavePhoneCountResult, type TechnicianTask, type TechnicianTasks, type ChecklistAnswer, type OfficeJobNotes, type VisitChecklistFill, type VisitChecklists, type VisitNotes } from '@texasrenters/shared';
+import { jobStockProblem, jobStockTaken, taskBlocker, TASK_BLOCKER_WORDS, type JobStock, type MyTrucks, type NavigationLeg, type PhoneCatalogItem, type PhoneCounts, type SavePhoneCountResult, type TechnicianTask, type TechnicianTasks, type ChecklistAnswer, type OfficeJobNotes, type OtherMaterialInput, type OtherMaterials, type VisitChecklistFill, type VisitChecklists, type VisitNotes } from '@texasrenters/shared';
 
 import type {
   AddAreaInput,
@@ -891,6 +891,27 @@ export class MockVisitWorkRepository implements VisitWorkRepository {
         { id: 'demo-office-note', source: 'APP', text: 'The tenant asked to be the first visit of the day. Knock loudly: the bell does not work.', author: 'Demo Office', createdAt: '2026-12-28T15:00:00.000Z', files: 0 },
       ],
     };
+  }
+
+  private readonly others = new Map<string, OtherMaterials>();
+
+  /** The demo keeps what is typed for as long as the app is open. */
+  async otherMaterials(inspectionId: string): Promise<OtherMaterials> {
+    return this.others.get(inspectionId) ?? { items: [] };
+  }
+
+  async addOtherMaterial(inspectionId: string, materialId: string, input: OtherMaterialInput): Promise<OtherMaterials> {
+    const held = await this.otherMaterials(inspectionId);
+    if (held.items.some((item) => item.id === materialId)) return held;
+    const next = { items: [...held.items, { id: materialId, name: input.name, quantity: input.quantity, note: input.note ?? '', addedAt: new Date().toISOString(), by: 'You' }] };
+    this.others.set(inspectionId, next);
+    return next;
+  }
+
+  async removeOtherMaterial(inspectionId: string, materialId: string): Promise<OtherMaterials> {
+    const next = { items: (await this.otherMaterials(inspectionId)).items.filter((item) => item.id !== materialId) };
+    this.others.set(inspectionId, next);
+    return next;
   }
 
   async checklists(): Promise<VisitChecklists> {

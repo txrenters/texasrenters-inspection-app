@@ -5,10 +5,12 @@ import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { BottomSheet } from '@/src/components/BottomSheet';
 import { DraftPhotoRow } from '@/src/components/VisitEntrySheet';
 import { Button } from '@/src/components/ui';
+import { useOtherMaterials } from '@/src/features/other-materials';
 import { useJobStock, useJobStockLocal } from '@/src/features/queries';
 import { registerIcons } from '@/src/lib/icons';
 import { useThemeColors } from '@/src/lib/theme-colors';
 import { materialsLine, showsMaterials, takenForJob, unrecorded } from '@/src/utils/job-stock';
+import { otherMaterialsCount } from '@/src/utils/other-materials';
 import { completeBlocker, type DraftPhoto } from '@/src/utils/visit-work';
 
 registerIcons(CameraIcon, ChevronRightIcon);
@@ -55,10 +57,10 @@ export function CompleteVisitSheet({
     onRemove: (key: string) => void;
   };
   /**
-   * The items used, optional: what was taken from the truck for the job, with the way to its Materials screen,
-   * and a box for what was not on the truck. Absent where the visit keeps none.
+   * The items used, optional: what is recorded for the job so far -- from the truck, and written by hand --
+   * and the way to its Materials screen, where both are added. Absent where the visit keeps none.
    */
-  items?: { inspectionId: string; typed: string; onType: (next: string) => void; onPickFromTruck: () => void };
+  items?: { inspectionId: string; onOpen: () => void };
   /** What the office asked for that is not there. Said, never enforced. */
   reminders?: readonly string[];
   /** Why the last try did not go through. */
@@ -154,62 +156,42 @@ export function CompleteVisitSheet({
 /**
  * The items used on the visit, optional (the office, 2026-12-29).
  *
- * From the truck: the job's Materials screen, where an item is picked and
- * counted off the truck -- shown only where the office keeps a truck this
- * technician may use, or something is recorded for the job already. Not on
- * the truck: typed here, a line an item, and sent to the office as a note of
- * the visit when Complete visit is pressed.
+ * Recorded on the job's Materials screen, which this opens: an item is picked
+ * and counted off the truck there, and what the truck did not have is typed
+ * there ("if the item is not ont truck at least they can record it"). Under
+ * the button, what the job has so far. Complete Visit is pressed again on the
+ * way back.
  *
- * The same two small reads the job's Materials row makes, kept with the job's
+ * The same small reads the job's Materials row makes, kept with the job's
  * data; nothing is asked for on a timer, and no billed provider is called.
  */
-function ItemsUsed({
-  items,
-  busy,
-}: {
-  items: { inspectionId: string; typed: string; onType: (next: string) => void; onPickFromTruck: () => void };
-  busy: boolean;
-}) {
-  const theme = useThemeColors();
+function ItemsUsed({ items, busy }: { items: { inspectionId: string; onOpen: () => void }; busy: boolean }) {
   const stock = useJobStock(items.inspectionId);
   const local = useJobStockLocal(items.inspectionId);
+  const others = useOtherMaterials(items.inspectionId);
   // A slip the server already has is counted there, not again as waiting.
   const pending = unrecorded(local.data?.pending ?? [], stock.data?.slips ?? []);
   const truck = showsMaterials(stock.data, pending, local.data?.refused ?? []);
+  const line = [truck ? materialsLine(takenForJob(stock.data?.taken ?? [], pending), pending.length) : null, otherMaterialsCount(others.items)]
+    .filter(Boolean)
+    .join(' · ');
   return (
     <View className="gap-2">
-      <Text className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground" nativeID="visit-items">
-        Items used · optional
-      </Text>
-      {truck ? (
-        <Pressable
-          accessibilityHint="Opens the truck's items, to pick what was used on this job"
-          accessibilityRole="button"
-          className="flex-row items-center gap-3 rounded-xl border border-border bg-background px-4 py-3 active:opacity-60"
-          disabled={busy}
-          onPress={items.onPickFromTruck}
-        >
-          <View className="flex-1 gap-0.5">
-            <Text className="text-sm font-semibold text-foreground">Select from the truck</Text>
-            <Text className="text-xs text-muted-foreground">{materialsLine(takenForJob(stock.data?.taken ?? [], pending), pending.length)}</Text>
-          </View>
-          <ChevronRightIcon className="text-muted-foreground" size={18} />
-        </Pressable>
-      ) : null}
-      <TextInput
-        accessibilityLabel="Items used that are not on the truck, optional"
-        accessibilityLabelledBy="visit-items"
-        className="min-h-20 rounded-xl border border-border bg-background px-4 py-3 text-foreground"
-        editable={!busy}
-        maxLength={MAX_VISIT_NOTE - 40}
-        multiline
-        onChangeText={items.onType}
-        placeholder={truck ? 'Not on the truck? Type it: 2 door hinges, 1 tube of caulk…' : 'Type what was used: 2 door hinges, 1 tube of caulk…'}
-        placeholderTextColor={theme.mutedForeground}
-        textAlignVertical="top"
-        value={items.typed}
-      />
-      <Text className="text-xs text-muted-foreground">One item a line, with how many. Sent to the office when you press Complete visit.</Text>
+      <Text className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Items used · optional</Text>
+      <Pressable
+        accessibilityHint="Opens Materials, to pick what was used from the truck or write what the truck did not have"
+        accessibilityRole="button"
+        className="flex-row items-center gap-3 rounded-xl border border-border bg-background px-4 py-3 active:opacity-60"
+        disabled={busy}
+        onPress={items.onOpen}
+      >
+        <View className="flex-1 gap-0.5">
+          <Text className="text-sm font-semibold text-foreground">Add items used</Text>
+          <Text className="text-xs text-muted-foreground">{line || 'Nothing recorded for this job yet'}</Text>
+        </View>
+        <ChevronRightIcon className="text-muted-foreground" size={18} />
+      </Pressable>
+      <Text className="text-xs text-muted-foreground">{truck ? 'From the truck, or typed when the truck did not have it.' : 'Type what was used.'}</Text>
     </View>
   );
 }

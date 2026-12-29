@@ -55,7 +55,7 @@ import { isJobRemoved } from '@/src/utils/job-removed';
 import { withJobNote } from '@/src/utils/job-tasks';
 import { visitPlace } from '@/src/utils/next-visit';
 import { formatVisitDay, formatVisitWindow } from '@/src/utils/visit-window';
-import { completeBlocker, itemsUsedNote, newVisitNoteId, newVisitPhotoKey, suggestedStage, type DraftEntry, type DraftPhoto } from '@/src/utils/visit-work';
+import { completeBlocker, newVisitNoteId, newVisitPhotoKey, suggestedStage, type DraftEntry, type DraftPhoto } from '@/src/utils/visit-work';
 import {
   directionsUrl,
   mailingAddress,
@@ -190,9 +190,6 @@ export function WorkOrderVisit({
   const [afterOpening, setAfterOpening] = useState(false);
   /** One id for that entry however often Complete is pressed, so a second press adds no second entry. */
   const afterEntryId = useRef(newVisitNoteId());
-  /** The items used that were not on the truck, typed on the Complete sheet (2026-12-29): sent as a note of the visit, once. */
-  const [itemsTyped, setItemsTyped] = useState('');
-  const itemsEntryId = useRef(newVisitNoteId());
   const openChecklist = work.checklists.find((fill) => fill.checklist.id === checklistId) ?? null;
   const photosHeld = visitPhotoCount(work.notes) + work.unsent.reduce((total, entry) => total + entry.draft.photos.length, 0);
   const reminders = useMemo(() => work.checklists.flatMap(unansweredRequired), [work.checklists]);
@@ -321,17 +318,6 @@ export function WorkOrderVisit({
         // With the office now. Any taken after this are a new entry.
         setAfterTaken([]);
         afterEntryId.current = newVisitNoteId();
-      }
-      // What was used that was not on the truck, as a note of the visit, while the visit still takes one.
-      const itemsNote = itemsUsedNote(itemsTyped);
-      if (itemsNote) {
-        if (!(await work.send({ id: itemsEntryId.current, text: itemsNote, photos: [] }))) {
-          work.discard(itemsEntryId.current);
-          setError('The items used could not be sent. Check the connection and press Complete visit again, or clear the box to complete without them.');
-          return;
-        }
-        setItemsTyped('');
-        itemsEntryId.current = newVisitNoteId();
       }
       // Where it was ended, sent first: the server takes it only while the visit is in progress.
       await clock('COMPLETE').catch(() => undefined);
@@ -798,10 +784,8 @@ export function WorkOrderVisit({
         error={error}
         items={{
           inspectionId: id,
-          typed: itemsTyped,
-          onType: setItemsTyped,
-          // The truck's items are picked on the job's Materials screen; Complete Visit is pressed again on the way back.
-          onPickFromTruck: () => {
+          // What was used is recorded on the job's Materials screen -- from the truck, or typed; Complete Visit is pressed again on the way back.
+          onOpen: () => {
             setCompleting(false);
             router.push(`/job-stock/${id}`);
           },
