@@ -20,11 +20,15 @@ vi.mock('@/lib/api', () => ({
   api: async (path: string, init: { method?: string } = {}) => {
     // The tenant's contact and the codes for its Details (2026-12-21): a read as the card opens, not a change.
     if (!init.method && path.endsWith('/on-file')) return { tenants: [], access: [] };
+// The day's timesheet, for when the technician was on site (2026-12-29): a read of this app's own, not a change.
+    if (!init.method && path.includes('/time-tracking/timesheet')) return { visits: [] };
     sent.calls.push({ path, method: init.method });
     if (sent.refuse) throw new Error(sent.refuse);
     return { inspectionId: 'order-1', queued: true };
   },
 }));
+// Whether the timesheet may be read for the on-site line (2026-12-29): it may.
+vi.mock('@/lib/auth', () => ({ usePermissions: () => ({ has: () => true }) }));
 const toasts = vi.hoisted(() => ({ success: [] as string[], error: [] as string[] }));
 vi.mock('sonner', () => ({
   toast: { success: (words: string) => toasts.success.push(words), error: (words: string) => toasts.error.push(words) },

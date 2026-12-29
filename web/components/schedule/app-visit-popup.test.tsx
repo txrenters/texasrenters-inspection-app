@@ -59,6 +59,8 @@ vi.mock('@/lib/api', () => ({
     return {};
   },
 }));
+// Whether the timesheet may be read for the on-site line (2026-12-29): it may.
+vi.mock('@/lib/auth', () => ({ usePermissions: () => ({ has: () => true }) }));
 vi.mock('sonner', () => ({ toast: { success: () => undefined, error: () => undefined } }));
 // The job page's own notes component, which has its own tests: here, only that the window hands it the job.
 vi.mock('@/components/job-notes', () => ({
@@ -67,6 +69,7 @@ vi.mock('@/components/job-notes', () => ({
       office notes of {inspection.id}: {inspection.officeNotes.map((note) => note.text).join(' / ')}
     </div>
   ),
+  TechnicianNotes: ({ inspection }: { inspection: { id: string } }) => <div>technician notes of {inspection.id}</div>,
 }));
 
 const row = (over: Partial<JobberDayRow> = {}): JobberDayRow => ({
@@ -715,6 +718,8 @@ describe('the popup of a visit only this app has', () => {
     expect(sent.reads).toEqual([]);
     fireEvent.mouseDown(within(details).getByRole('tab', { name: 'Notes' }), { button: 0 });
     expect(await within(details).findByText('office notes of visit-1: Owner called. / Gate sticks.')).toBeInTheDocument();
+    // What the technician added on the phone is above them (the office, 2026-12-28: "i cant see the note").
+    expect(within(details).getByText('technician notes of visit-1')).toBeInTheDocument();
     expect(sent.reads).toEqual(['/api/v1/admin/inspections/visit-1']);
   });
 });

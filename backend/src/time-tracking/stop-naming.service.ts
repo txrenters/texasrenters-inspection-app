@@ -2,6 +2,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { TimeSegmentCategory, TimeStopPlaceKind } from '@prisma/client';
 import { haversineMeters } from '@texasrenters/shared';
 
+import { BUILDING_POSITION_SELECT, propertyPosition } from '../admin/property-position';
 import { PrismaService } from '../common/prisma.service';
 import { withSystemTenant } from '../database/tenant-context';
 import { OpenStreetMapPlacesClient } from './openstreetmap-places.client';
@@ -37,7 +38,7 @@ import { OpenStreetMapPlacesClient } from './openstreetmap-places.client';
 
 /** A stop this close to home was at home. A front door and a street's parking. */
 const HOME_WITHIN_METERS = 150;
-/** This close to a property's pin is at that property. */
+/** This close to where a property is (`propertyPosition`) is at that property. */
 const PROPERTY_WITHIN_METERS = 40;
 /** This close to a stop already named is the same place. */
 const SAME_PLACE_WITHIN_METERS = 60;
@@ -165,15 +166,28 @@ export class StopNamingService {
     )
       return { kind: TimeStopPlaceKind.HOME, name: 'Home', address: null, category: null };
 
+    // `propertyPosition` as the database can ask it: the centre the office gave
+    // is in the box, or it gave none and the looked-up pin is. The pin of a
+    // property the office moved is left out here, so it takes none of the twenty.
+    const box = this.boxAround(position, PROPERTY_WITHIN_METERS, 'latitude', 'longitude');
     const property = this.nearest(
       await this.prisma.propertywareBuilding.findMany({
-        where: { organizationId, ...this.boxAround(position, PROPERTY_WITHIN_METERS, 'latitude', 'longitude') },
-        select: { addressLine1: true, latitude: true, longitude: true },
+        where: {
+          organizationId,
+          OR: [
+            { geofence: { is: box } },
+            {
+              ...box,
+              OR: [{ geofence: { is: null } }, { geofence: { is: { OR: [{ latitude: null }, { longitude: null }] } } }],
+            },
+          ],
+        },
+        select: { addressLine1: true, ...BUILDING_POSITION_SELECT },
         take: 20,
       }),
       position,
       PROPERTY_WITHIN_METERS,
-      (row) => ({ latitude: Number(row.latitude), longitude: Number(row.longitude) }),
+      propertyPosition,
     );
     if (property?.addressLine1)
       return { kind: TimeStopPlaceKind.PROPERTY, name: property.addressLine1, address: null, category: null };
@@ -292,12 +306,12 @@ export class StopNamingService {
     rows: Row[],
     position: Position,
     withinMetres: number,
-    where: (row: Row) => Position,
+    where: (row: Row) => Position | null,
   ): Row | null {
     let best: { row: Row; metres: number } | null = null;
     for (const row of rows) {
       const at = where(row);
-      if (!Number.isFinite(at.latitude) || !Number.isFinite(at.longitude)) continue;
+      if (!at || !Number.isFinite(at.latitude) || !Number.isFinite(at.longitude)) continue;
       const metres = haversineMeters(position, at);
       if (metres <= withinMetres && (!best || metres < best.metres)) best = { row, metres };
     }

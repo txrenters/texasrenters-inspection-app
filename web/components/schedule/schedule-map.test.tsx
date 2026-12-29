@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDraftStore, ScheduleDraftContext } from '@/lib/schedule-draft';
 import { createHoverStore, ScheduleHoverContext } from '@/lib/schedule-hover';
 
-import { allInView, arrowHeads, bearing, dayRuns, hoverLabelPlace, joinedOutOfView, notOnMap, NOT_ON_MAP_WORDS, pinsOf, runArrows, ScheduleMap, techniciansNow } from './schedule-map';
+import { allInView, arrowHeads, bearing, dayRuns, hoverLabelPlace, joinedOutOfView, notOnMap, NOT_ON_MAP_WORDS, nowMarks, pinsOf, runArrows, ScheduleMap, techniciansNow } from './schedule-map';
 
 /**
  * The map beside the Schedule: only the shown day's properties, drawn as
@@ -27,9 +27,13 @@ const seen = vi.hoisted(() => ({
   routesRead: 0,
   // Where the console holds each technician to be, as the Technician map reads it.
   live: [] as unknown[],
+  // And each phone, as that map reads it.
+  phones: [] as unknown[],
   sources: {} as Record<string, { features: { properties: Record<string, unknown>; geometry: { coordinates: unknown } }[] }>,
 }));
 
+const went = vi.hoisted(() => ({ to: [] as string[] }));
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: (path: string) => went.to.push(path) }) }));
 vi.mock('@/components/console-map', () => ({
   ConsoleMap: ({ portfolio, children }: { portfolio: NonNullable<(typeof seen)['portfolio']>; children?: ReactNode }) => {
     seen.portfolio = portfolio;
@@ -38,7 +42,9 @@ vi.mock('@/components/console-map', () => ({
 }));
 vi.mock('react-map-gl/mapbox', () => ({
   Layer: () => null,
-  Marker: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+  Marker: ({ children, onClick }: { children?: ReactNode; onClick?: (event: { originalEvent: { stopPropagation: () => void } }) => void }) => (
+    <div onClick={onClick ? () => onClick({ originalEvent: { stopPropagation: () => undefined } }) : undefined}>{children}</div>
+  ),
   Source: ({ id, data }: { id: string; data: (typeof seen)['sources'][string] }) => {
     seen.sources[id] = data;
     return null;
@@ -58,6 +64,7 @@ vi.mock('@/lib/queries', () => ({
   useMapAssignments: () => ({ data: DAY, isLoading: false }),
   usePropertyLocations: () => ({ data: PLACES }),
   useTechnicianLocations: () => ({ data: seen.live }),
+  useTechnicianPhones: () => ({ data: seen.phones }),
   // The technician map's road routes: this map must never read them.
   useTechnicianRoutes: () => {
     seen.routesRead += 1;
@@ -617,21 +624,50 @@ describe('where each technician is now', () => {
     expect(people.map((person) => person.technicianId)).toEqual(['tech-a']);
   });
 
-  it('marks them on the map with their initials and first name, says so above it, and reads no routes for it', () => {
+  // The office, 2026-12-29: "the same as technician map like that walking logic".
+  it('draws them as the Technician map does: standing, walking, driving, or faded once thirty minutes old', () => {
+    const people = techniciansNow(
+      [position('tech-a', 'Ada Lane', 1), position('tech-w', 'Wes Hill', 1), position('tech-d', 'Dee Ross', 1), position('tech-z', 'Zoe Park', 45)],
+      new Set(),
+      NOW,
+    );
+    const moving = (state: 'ON_FOOT' | 'DRIVING', speedMetersPerSecond: number) => ({ state, speedMetersPerSecond, headingDegrees: 90, live: true }) as never;
+    const marks = nowMarks(people, [], new Map([['tech-w', moving('ON_FOOT', 1.2)], ['tech-d', moving('DRIVING', 15)]]), NOW);
+    expect(marks.map((mark) => [mark.status, mark.label])).toEqual([
+      ['LIVE_STILL', 'Ada · not moving'],
+      ['LIVE_STILL', 'Wes · on foot'],
+      ['LIVE_DRIVING', 'Dee · 54 km/h'],
+      ['OFFLINE', 'Zoe · last seen 2:15 PM'],
+    ]);
+  });
+
+  it('marks them on the map by first name with how they are moving, says so above it, and reads no routes for it', () => {
     seen.live = [
       { id: 'p-1', technicianId: 'tech-a', latitude: 29.76, longitude: -95.37, recordedAt: new Date().toISOString(), technician: { id: 'tech-a', displayName: 'Ada Lane' } },
     ];
     const { container } = render(mapOf());
-    const mark = container.querySelector('[data-now-mark="tech-a"]');
-    expect(mark?.textContent).toContain('AL');
-    expect(mark?.textContent).toContain('Ada · now');
+    const mark = container.querySelector('[data-status="LIVE_STILL"]');
+    expect(mark?.getAttribute('title')).toBe('Ada Lane');
+    expect(mark?.textContent).toContain('Ada · not moving');
     expect(screen.getByTestId('now-on-map').textContent).toContain('Where the technician is now');
+    expect(seen.routesRead).toBe(0);
+  });
+
+  // The office, 2026-12-29, with the Technician map's panel, lines and Re-center on screen: "when icon is click do this".
+  it('opens the Technician map on the person whose mark is clicked, and still reads no routes here', () => {
+    went.to = [];
+    seen.live = [
+      { id: 'p-1', technicianId: 'tech-a', latitude: 29.76, longitude: -95.37, recordedAt: new Date().toISOString(), technician: { id: 'tech-a', displayName: 'Ada Lane' } },
+    ];
+    const { container } = render(mapOf());
+    fireEvent.click(container.querySelector('[data-status="LIVE_STILL"]')!);
+    expect(went.to).toEqual(['/map?technician=tech-a']);
     expect(seen.routesRead).toBe(0);
   });
 
   it('draws nobody, and says nothing, when no position is held', () => {
     const { container } = render(mapOf());
-    expect(container.querySelector('[data-now-mark]')).toBeNull();
+    expect(container.querySelector('[data-status]')).toBeNull();
     expect(screen.queryByTestId('now-on-map')).toBeNull();
   });
 });

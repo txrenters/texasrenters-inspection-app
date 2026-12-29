@@ -28,6 +28,8 @@ interface Row {
   geocodePrecision: string | null;
   geocodeMissFor: string | null;
   geocodeMissAt: Date | null;
+  /** The office's own position, where it has given one. */
+  geofence?: { latitude: number | null; longitude: number | null } | null;
 }
 
 function row(id: string, street: string): Row {
@@ -51,9 +53,11 @@ function row(id: string, street: string): Row {
 function table(rows: Row[]) {
   return {
     rows,
-    findMany: async (args: { take: number }) =>
+    findMany: async (args: { take: number; where: { NOT?: { geofence?: unknown } } }) =>
       rows
         .filter((r) => r.latitude === null || r.longitude === null || r.geocodedFor === null)
+        // Only as far as the query asks for it: a pass that forgot to would be handed the row.
+        .filter((r) => !(args.where.NOT?.geofence && r.geofence?.latitude != null && r.geofence.longitude != null))
         .sort(
           (a, b) =>
             (a.geocodeMissAt?.getTime() ?? -Infinity) - (b.geocodeMissAt?.getTime() ?? -Infinity) ||
@@ -217,5 +221,37 @@ describe('a geocoder that cannot be reached', () => {
 
     expect(calls.census).toBe(2);
     expect(buildings[0].geocodeMissAt).toBeNull();
+  });
+});
+
+/** Placed by hand on its page (2026-12-28), because no geocoder knows its street. */
+describe('a property the office has placed itself', () => {
+  const placed = (id: string, street: string) => ({ ...row(id, street), geofence: { latitude: 29.875, longitude: -95.183 } });
+
+  it('is never looked up again, and keeps its position', async () => {
+    const { calls } = geocoders();
+    const buildings = [placed('b1', '1 Nowhere Rd'), placed('b2', '2 Real Rd')];
+    const { service } = serviceFor(buildings);
+
+    // Past the back-off, when a miss is asked about again.
+    for (const later of [0, HOUR, GEOCODE_MISS_BACKOFF_MS + HOUR]) {
+      jest.setSystemTime(NOW + later);
+      await hourlyPass(service);
+    }
+
+    expect(calls).toEqual({ google: 0, census: 0 });
+    for (const building of buildings)
+      expect(building).toMatchObject({ geofence: { latitude: 29.875, longitude: -95.183 }, latitude: null, geocodeMissAt: null });
+  });
+
+  it('is looked up like any other when only its distances were set', async () => {
+    const { calls } = geocoders();
+    const buildings = [{ ...row('b1', '1 Real Rd'), geofence: { latitude: null, longitude: null } }];
+    const { service } = serviceFor(buildings);
+
+    await hourlyPass(service);
+
+    expect(calls.google).toBe(1);
+    expect(buildings[0].latitude).not.toBeNull();
   });
 });

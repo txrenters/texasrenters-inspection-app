@@ -217,6 +217,69 @@ export function attentionOf(stop: AttentionStop): AttentionKind | null {
   return null;
 }
 
+/** What the plan holds about a visit that has no day. */
+export interface DaylessStop {
+  status: string;
+  scheduledOn: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  blockedCode: string | null;
+  blockedMessage: string | null;
+}
+
+/** The build's reasons for giving a visit no day, named in a few words. */
+const NO_DAY_TITLE: Record<string, string> = {
+  NOT_PLACED: 'No day found for it',
+  ZONE_EXCLUDED: 'Its zone was left out',
+  UNIT_REQUIRED: 'Its unit is not chosen',
+};
+
+/**
+ * Why a visit has no day, and what gives it one: a few words, then a sentence.
+ * Null for a visit with a day, or one nobody is waiting on.
+ *
+ * The office (2026-12-28), on two visits a quarter was published without a day
+ * for: "I want to know what group are those unschedule and why they became
+ * unscheduled during the publishing". Neither property's address had been found
+ * on the map, so the Group maker had no group for it and the build no route;
+ * the page said only "Unscheduled in Jobber".
+ *
+ * Publishing erased the build's reason until that day, so a visit published
+ * before then has none recorded. One with no place on the map still shows why;
+ * for any other, the page says it does not know.
+ */
+export function whyNoDay(stop: DaylessStop): { title: string; detail: string } | null {
+  if (stop.scheduledOn || stop.status === 'EXCLUDED' || stop.status === 'PUBLISHED') return null;
+  if (stop.status === 'FAILED')
+    return { title: 'Publishing failed', detail: stop.blockedMessage ?? 'Publish the quarter again to try it once more.' };
+
+  const onTheMap = stop.latitude !== null && stop.longitude !== null;
+  if (stop.blockedCode === 'NO_COORDINATES' && onTheMap)
+    return {
+      title: 'Was not on the map',
+      detail: 'Its address has been found since the plan was built. Give it a day and a technician.',
+    };
+  if (!onTheMap && (!stop.blockedCode || stop.blockedCode === 'NO_COORDINATES'))
+    return {
+      title: 'Not on the map',
+      detail: 'Its address was not found, so it could not go in a group or on a route. Give it a day and a technician.',
+    };
+  if (stop.blockedMessage)
+    return { title: NO_DAY_TITLE[stop.blockedCode ?? ''] ?? 'No day yet', detail: stop.blockedMessage };
+  if (stop.status === 'UNSCHEDULED')
+    return {
+      title: 'No reason recorded',
+      detail: 'It was taken off its day here or in Jobber, or the build found no day for it.',
+    };
+  return { title: 'Not laid out yet', detail: 'Rebuild the plan to place it, or give it a day and a technician.' };
+}
+
+/** Where a visit with no day stands in Jobber, which lists it with no day once the quarter is published. */
+export function daylessInJobber(stop: { status: string; jobberVisitId: string | null }): string {
+  if (stop.jobberVisitId) return 'Unscheduled list';
+  return stop.status === 'UNSCHEDULED' ? 'On its way there' : 'Not sent yet';
+}
+
 /** The same, in the words the map and the list use. */
 export const attentionText = (kind: AttentionKind) => ATTENTION_TEXT[kind];
 

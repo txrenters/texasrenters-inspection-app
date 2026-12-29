@@ -2,11 +2,19 @@ import { createHash } from 'node:crypto';
 
 import { Inject, Injectable } from '@nestjs/common';
 import { InspectionStatus } from '@prisma/client';
-import { orderStops, routeMeters, type OrderedStop, type RouteOrderResult } from '@texasrenters/shared';
+import {
+  orderStops,
+  routeMeters,
+  type OrderedStop,
+  type RouteOrderRequest,
+  type RouteOrderResult,
+  type RouteOrdersResult,
+} from '@texasrenters/shared';
 
 import { auditActor, type AuthenticatedUser } from '../common/auth';
 import { ApplicationError } from '../common/errors';
 import { PrismaService } from '../common/prisma.service';
+import { BUILDING_POSITION_SELECT, propertyPosition } from './property-position';
 
 /**
  * "Optimize route" for a technician's day (the office, 2026-12-22: "lets use
@@ -22,12 +30,34 @@ import { PrismaService } from '../common/prisma.service';
  * A visit with a clock time is not moved: its hour is its place in the day.
  * A cancelled one is not driven to. One finished keeps its place, so the
  * order of a day half done does not shift under whoever is reading it.
+ *
+ * The office can hold the day's first visit, its last, or both (Jobber's "Keep
+ * first appointment(s) as start of route(s)", 2026-12-28): the visit named
+ * stays at that end and the others are put in order between. Which visit is
+ * first or last is what the Schedule shows, so the Schedule names it.
  */
 @Injectable()
 export class RouteOrderService {
   constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
 
-  async optimize(user: AuthenticatedUser, input: { technicianId: string; date: string }): Promise<RouteOrderResult> {
+  /**
+   * Several days of several people in one press (Jobber's "Optimize anytime appointments" window,
+   * 2026-12-28), one after another: each is the same small work as one, asks no map provider, and is
+   * written and audited as one. A day whose stops are as they were last time is read, not worked out.
+   */
+  async optimizeMany(user: AuthenticatedUser, routes: readonly RouteOrderRequest[]): Promise<RouteOrdersResult> {
+    const seen = new Set<string>();
+    const done: RouteOrderResult[] = [];
+    for (const route of routes) {
+      const key = `${route.technicianId}|${route.date}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      done.push(await this.optimize(user, route));
+    }
+    return { routes: done };
+  }
+
+  async optimize(user: AuthenticatedUser, input: RouteOrderRequest): Promise<RouteOrderResult> {
     const organizationId = user.organizationId;
     const date = new Date(`${input.date}T00:00:00.000Z`);
     // Somebody of this organization: another's is not found, and none of its visits is read.
@@ -47,18 +77,29 @@ export class RouteOrderService {
         assignments: { some: { isCurrent: true, technicianId: input.technicianId } },
       },
       orderBy: { id: 'asc' },
-      select: { id: true, propertywareBuilding: { select: { latitude: true, longitude: true } } },
+      select: { id: true, propertywareBuilding: { select: BUILDING_POSITION_SELECT } },
     });
     const placed: OrderedStop[] = [];
     const unplaced: string[] = [];
     for (const visit of visits) {
-      const latitude = visit.propertywareBuilding?.latitude;
-      const longitude = visit.propertywareBuilding?.longitude;
-      if (latitude == null || longitude == null) unplaced.push(visit.id);
-      else placed.push({ id: visit.id, latitude: Number(latitude), longitude: Number(longitude) });
+      const at = propertyPosition(visit.propertywareBuilding);
+      if (at) placed.push({ id: visit.id, ...at });
+      else unplaced.push(visit.id);
     }
+    // The ends the office holds: only a visit that is one of these counts, and one named as both is the first.
+    const ofTheDay = new Set(visits.map((visit) => visit.id));
+    const keepFirst = input.keepFirstId && ofTheDay.has(input.keepFirstId) ? input.keepFirstId : null;
+    const keepLast = input.keepLastId && input.keepLastId !== keepFirst && ofTheDay.has(input.keepLastId) ? input.keepLastId : null;
+    // The key is as it was when no end is held, so an order saved before this is still read.
     const stopsKey = createHash('sha256')
-      .update([...placed.map((stop) => `${stop.id}:${stop.latitude},${stop.longitude}`), ...unplaced.map((id) => `${id}:-`)].join('|'))
+      .update(
+        [
+          ...placed.map((stop) => `${stop.id}:${stop.latitude},${stop.longitude}`),
+          ...unplaced.map((id) => `${id}:-`),
+          ...(keepFirst ? [`first:${keepFirst}`] : []),
+          ...(keepLast ? [`last:${keepLast}`] : []),
+        ].join('|'),
+      )
       .digest('hex');
 
     const where = { organizationId_technicianId_date: { organizationId, technicianId: input.technicianId, date } };
@@ -74,10 +115,19 @@ export class RouteOrderService {
     });
     // The same stops as last time: what was saved then, with nothing worked out and nothing written.
     if (saved && saved.stopsKey === stopsKey) return answer(saved.inspectionIds, saved.meters, true);
+    // Nobody to drive to and nothing saved: nothing to write. "Select All" names people with an empty day.
+    if (!visits.length && !saved) return answer([], 0, false);
 
-    const way = orderStops(placed);
-    const inspectionIds = [...way.map((stop) => stop.id), ...unplaced];
+    const way = orderStops(placed, { first: keepFirst, last: keepLast });
     const meters = routeMeters(way);
+    // One with no place on the map is last, as before -- but never after a visit held as the day's end, and a
+    // held one with no place is at its end all the same.
+    const inspectionIds = [
+      ...(keepFirst ? [keepFirst] : []),
+      ...way.map((stop) => stop.id).filter((id) => id !== keepFirst && id !== keepLast),
+      ...unplaced.filter((id) => id !== keepFirst && id !== keepLast),
+      ...(keepLast ? [keepLast] : []),
+    ];
     const data = { inspectionIds, stopsKey, placed: placed.length, meters };
     await this.prisma.$transaction(async (tx) => {
       await tx.visitRouteOrder.upsert({ where, create: { organizationId, technicianId: input.technicianId, date, ...data }, update: data });
@@ -88,7 +138,14 @@ export class RouteOrderService {
           action: 'ROUTE_ORDER_OPTIMIZED',
           entityType: 'UserProfile',
           entityId: input.technicianId,
-          metadata: { date: input.date, stops: inspectionIds.length, placed: placed.length, meters },
+          metadata: {
+            date: input.date,
+            stops: inspectionIds.length,
+            placed: placed.length,
+            meters,
+            ...(keepFirst ? { keptFirst: true } : {}),
+            ...(keepLast ? { keptLast: true } : {}),
+          },
         },
       });
     });

@@ -14,6 +14,7 @@ import { z } from 'zod';
 
 import { AdminService } from '../admin/admin.service';
 import { AiProviderSettingsService } from '../admin/ai-provider-settings.service';
+import { BUILDING_POSITION_SELECT, propertyPosition } from '../admin/property-position';
 import type { AuthenticatedUser } from '../common/auth';
 import { ceilingFrom, DailyAllowance, spendFrom } from '../common/daily-allowance';
 import { PrismaService } from '../common/prisma.service';
@@ -175,14 +176,6 @@ export function parseReading(answer: string, catalogKeys: ReadonlySet<string>): 
 type Place = { latitude: number; longitude: number };
 const METERS_PER_MILE = 1609.344;
 
-/** A building's stored coordinates as numbers, or null when it was never placed. */
-function placeOf(building: { latitude: unknown; longitude: unknown } | null | undefined): Place | null {
-  if (building?.latitude == null || building.longitude == null) return null;
-  const latitude = Number(building.latitude);
-  const longitude = Number(building.longitude);
-  return Number.isFinite(latitude) && Number.isFinite(longitude) ? { latitude, longitude } : null;
-}
-
 @Injectable()
 export class WorkOrderTriageService {
   private readonly logger = new Logger(WorkOrderTriageService.name);
@@ -218,7 +211,7 @@ export class WorkOrderTriageService {
         status: true,
         scheduledAt: true,
         assignments: { where: { isCurrent: true }, select: { id: true }, take: 1 },
-        propertywareBuilding: { select: { latitude: true, longitude: true } },
+        propertywareBuilding: { select: BUILDING_POSITION_SELECT },
         workOrderTriage: { select: { inputHash: true, skillKeys: true, scope: true, confidence: true, summary: true, outcome: true } },
       },
     });
@@ -295,7 +288,7 @@ export class WorkOrderTriageService {
       const skill = catalog.find((entry) => entry.key === key)!;
       return { id: skill.id, label: skill.label };
     });
-    const result = await this.rank(organizationId, inspectionId, inspection.scheduledAt, skills, reading.scope, placeOf(inspection.propertywareBuilding));
+    const result = await this.rank(organizationId, inspectionId, inspection.scheduledAt, skills, reading.scope, propertyPosition(inspection.propertywareBuilding));
     const ranking = result.ranking as unknown as Prisma.InputJsonValue;
 
     if (!result.picked)
@@ -454,14 +447,14 @@ export class WorkOrderTriageService {
             status: { not: InspectionStatus.CANCELLED },
           },
         },
-        select: { technicianId: true, inspection: { select: { propertywareBuilding: { select: { latitude: true, longitude: true } } } } },
+        select: { technicianId: true, inspection: { select: { propertywareBuilding: { select: BUILDING_POSITION_SELECT } } } },
       }),
     ]);
     const load = new Map<string, number>();
     const nearest = new Map<string, number>();
     for (const stop of loads) {
       load.set(stop.technicianId, (load.get(stop.technicianId) ?? 0) + 1);
-      const place = placeOf(stop.inspection.propertywareBuilding);
+      const place = propertyPosition(stop.inspection.propertywareBuilding);
       if (!at || !place) continue;
       const miles = haversineMeters(at, place) / METERS_PER_MILE;
       if (miles < (nearest.get(stop.technicianId) ?? Infinity)) nearest.set(stop.technicianId, miles);

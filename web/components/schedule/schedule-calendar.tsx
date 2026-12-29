@@ -73,7 +73,10 @@ import { cn } from '@/lib/utils';
 
 import { AiSuggestionsButton, AiSuggestionsCard } from './ai-suggestions-card';
 import { CalendarVisit, PersonDisc, personOf } from './calendar-visit';
+import { ColumnLastSeen, LastSeenToday } from './column-last-seen';
+import { OnSiteDay } from './on-site';
 import { NewWorkGround, NewWorkHost } from './new-work-popover';
+import { OptimizeAnytime } from './optimize-anytime';
 import { ListView } from './schedule-list-view';
 import { ScheduleMap } from './schedule-map';
 import { UnassignedButton, UnassignedPanel } from './unassigned-panel';
@@ -453,17 +456,22 @@ export function ScheduleCalendar({
           ) : loading && !byDate.size ? (
             <Skeleton className="h-96 rounded-xl" />
           ) : view === 'day' ? (
-            <DayView
-              date={anchor}
-              day={byDate.get(anchor)}
-              dayMenu={dayMenu}
-              hidden={hidden}
-              nameOf={nameOf}
-              onPickOnly={pickOnly}
-              only={onlyKey}
-              rows={shownOn(anchor)}
-              today={today}
-            />
+            // The location timer on its cards, and today the map's "last seen" on its columns (2026-12-29).
+            <OnSiteDay date={anchor}>
+              <LastSeenToday enabled={anchor === today && has('technicians:locate')}>
+                <DayView
+                  date={anchor}
+                  day={byDate.get(anchor)}
+                  dayMenu={dayMenu}
+                  hidden={hidden}
+                  nameOf={nameOf}
+                  onPickOnly={pickOnly}
+                  only={onlyKey}
+                  rows={shownOn(anchor)}
+                  today={today}
+                />
+              </LastSeenToday>
+            </OnSiteDay>
           ) : view === 'list' ? (
             <ListView days={days} nameOf={nameOf} onOpenDayView={openDayView} shownOn={shownOn} today={today} />
           ) : view === 'week' ? (
@@ -1201,6 +1209,7 @@ function DayView({
                     </span>
                   </span>
                   <VisitCount count={column.rows.filter(counts).length} />
+                  <ColumnLastSeen technicianId={column.technicianId} />
                 </button>
               ) : (
                 <div className="flex min-w-0 flex-col items-center gap-1 border-l px-2 py-2.5">
@@ -1211,13 +1220,25 @@ function DayView({
                     </span>
                   </span>
                   <VisitCount count={column.rows.filter(counts).length} />
+                  <ColumnLastSeen technicianId={column.technicianId} />
                 </div>
               ),
             ),
           )}
         </div>
         <div className="grid" style={{ gridTemplateColumns: template }}>
-          <span className="text-muted-foreground px-2 py-2 text-right text-[11px]">Anytime</span>
+          {/* Jobber's "Optimize anytime appointments", under the row's name where Jobber has it (2026-12-28):
+              for whoever may give work to a person, as "Optimize route" in a column's menu is. */}
+          <div className="flex flex-col items-end gap-1.5 px-2 py-2">
+            <span className="text-muted-foreground text-right text-[11px]">Anytime</span>
+            {dayMenu.onOptimizeRoute ? (
+              <OptimizeAnytime
+                date={date}
+                day={day}
+                people={dayColumns(day).flatMap((column) => (column.technicianId ? [{ id: column.technicianId, name: column.name }] : []))}
+              />
+            ) : null}
+          </div>
           {grid.map((column) =>
             menu(
               column,

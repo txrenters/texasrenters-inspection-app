@@ -155,6 +155,7 @@ function mount({
   changes = undefined as unknown,
   notBooked = undefined as unknown,
   templateGroups = [{ id: GROUP_ID, position: 1, name: 'North', color: '#e6194b', target: 9, buildingIds: ['b1', 'b2'] }] as unknown[],
+  withoutPosition = 0,
 } = {}) {
   hooks.useGroupTemplateChanges.mockReturnValue({ data: changes, refetch: refetchChanges, isFetching: false });
   hooks.usePlanQuarters.mockReturnValue({
@@ -163,7 +164,7 @@ function mount({
   hooks.usePlanNotBooked.mockReturnValue({ data: notBooked, isError: false });
   hooks.useGroupMakerProperties.mockReturnValue({
     isLoading: false,
-    data: { properties: [property('b1'), property('b2'), property('b3')], withoutPosition: 0 },
+    data: { properties: [property('b1'), property('b2'), property('b3')], withoutPosition },
   });
   hooks.useGroupTemplates.mockReturnValue({ isLoading: loading, data: loading ? undefined : templates });
   hooks.useGroupTemplate.mockReturnValue({
@@ -201,6 +202,15 @@ describe('the Group maker', () => {
     expect(screen.queryByRole('button', { name: /^Save$/ })).toBeNull();
     expect(screen.getByText('All changes saved')).toBeTruthy();
     expect(screen.getByText('Live')).toBeTruthy();
+  });
+
+  /** Two new homes had no day in a quarter, and nothing here said what to do about it (2026-12-28). */
+  it('says how many properties have no position, and where one is given', () => {
+    mount({ withoutPosition: 2 });
+
+    expect(screen.getByText(/2 enrolled properties have no position yet, so no group can hold them/)).toHaveTextContent(
+      'Set one under Map position on the property’s page.',
+    );
   });
 
   it('sends a change the moment it is made, as what was done', async () => {

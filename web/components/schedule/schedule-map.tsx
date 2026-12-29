@@ -1,7 +1,8 @@
 'use client';
 
-import { OFFICE, type JobberDayRow, type PropertyPosition, type TechnicianPosition } from '@texasrenters/shared';
-import { memo, useEffect, useMemo, useRef } from 'react';
+import { OFFICE, type JobberDayRow, type PropertyPosition, type TechnicianPhone, type TechnicianPosition } from '@texasrenters/shared';
+import { useRouter } from 'next/navigation';
+import { memo, useCallback, useEffect, useMemo, useRef } from 'react';
 import { CheckIcon, PlusIcon } from 'lucide-react';
 import { Layer, Marker, Source, useMap } from 'react-map-gl/mapbox';
 
@@ -9,19 +10,27 @@ import { ConsoleMap } from '@/components/console-map';
 import { fitTo } from '@/components/map-camera';
 import { VisitPin, type VisitPinKind } from '@/components/map-discs';
 import { featureCollection, lineFeature, pointFeature } from '@/components/map-geometry';
+import { AccuracyLayer, TechnicianMarker } from '@/components/map-portfolio';
 import { visitsByProperty } from '@/lib/day-visits';
 import { formatScheduledDate, initials } from '@/lib/format';
 import { businessTimeOfDay } from '@/lib/clock';
-import { useMapAssignments, usePropertyLocations, useTechnicianLocations } from '@/lib/queries';
+import { useMapAssignments, usePropertyLocations, useTechnicianLocations, useTechnicianPhones } from '@/lib/queries';
 import { dayOfMonth, peopleOf, sortVisits, statusGroup, technicianKey, visitName, weekdayOf } from '@/lib/schedule-calendar';
 import { draftClock, useScheduleDraft } from '@/lib/schedule-draft';
 import { useHoveredVisit } from '@/lib/schedule-hover';
+import { motionOf, type Motion } from '@/lib/technician-motion';
+import { firstName, markerNote, rowStatus, type RowStatus } from '@/lib/technician-status';
+import { useMotionTracks } from '@/lib/use-motion-tracks';
+import { useNow } from '@/lib/use-now';
 import { cn } from '@/lib/utils';
 
 import { useHeightToScreenBottom } from './panel-height';
 
 type Point = [number, number];
 type Path = Point[];
+
+const NO_LIVE: readonly TechnicianPosition[] = [];
+const NO_PHONES: readonly TechnicianPhone[] = [];
 
 /** A position older than this is not where anybody is now, and is not drawn. */
 export const NOW_WITHIN_MS = 12 * 60 * 60_000;
@@ -35,6 +44,8 @@ export interface TechnicianNow {
   longitude: number;
   /** "now", or the Texas time of a position that is some minutes old: "2:14 PM". */
   when: string;
+  /** The position itself, for the marker the Technician map draws from it. */
+  position: TechnicianPosition;
 }
 
 /**
@@ -63,8 +74,40 @@ export function techniciansNow(
         latitude: position.latitude,
         longitude: position.longitude,
         when: age <= NOW_FRESH_MS ? 'now' : (businessTimeOfDay(position.recordedAt) ?? 'earlier'),
+        position,
       },
     ];
+  });
+}
+
+/** One person as the map draws them: the Technician map's marker, and the words beside it. */
+export interface NowMarked {
+  person: TechnicianNow;
+  status: RowStatus;
+  motion: Motion | null;
+  /** "Ada · 42 km/h", "Ada · on foot", "Ada · not moving", "Ada · last seen 2:15 PM". */
+  label: string;
+}
+
+/**
+ * How each of them is drawn: as on the Technician map (the office, 2026-12-29:
+ * "the same as technician map like that walking logic"). The one rule that map
+ * reads everywhere (`rowStatus`) and its own words (`markerNote`): the arrow
+ * while they drive, the person while they stand or walk, faded once the
+ * position is thirty minutes old.
+ */
+export function nowMarks(
+  people: readonly TechnicianNow[],
+  phones: readonly TechnicianPhone[],
+  motions: ReadonlyMap<string, Motion | null>,
+  now: number,
+): NowMarked[] {
+  const phoneOf = new Map(phones.map((phone) => [phone.technicianId, phone]));
+  return people.map((person) => {
+    const motion = motions.get(person.technicianId) ?? null;
+    const status = rowStatus({ position: person.position, phone: phoneOf.get(person.technicianId) ?? null }, motion, now);
+    const note = markerNote(status, person.position, motion, now);
+    return { person, status, motion, label: note ? `${firstName(person.name)} · ${note}` : firstName(person.name) };
   });
 }
 
@@ -331,7 +374,22 @@ export function ScheduleMap({
     };
   }, [focus?.buildingId, focus?.fromBuildingId, hiddenTechnicians, locations.data, names, rows, shown, unscheduled]);
   // Where each person shown is now. Not framed: the map stays on the day's stops.
-  const people = useMemo(() => techniciansNow(live.data ?? [], hiddenTechnicians, Date.now()), [hiddenTechnicians, live.data]);
+  // Drawn as the Technician map draws them (2026-12-29): the same two reads of this app's own -- positions and
+  // phones, kept by the socket and asked again each minute -- and the same rule. No provider is asked anything.
+  const phones = useTechnicianPhones();
+  const now = useNow(30_000);
+  const tracks = useMotionTracks(live.data ?? NO_LIVE);
+  const people = useMemo(() => {
+    const shown = techniciansNow(live.data ?? NO_LIVE, hiddenTechnicians, now);
+    const motions = new Map(shown.map((person) => [person.technicianId, motionOf(tracks.get(person.technicianId) ?? [], now)] as const));
+    return nowMarks(shown, phones.data ?? NO_PHONES, motions, now);
+  }, [hiddenTechnicians, live.data, now, phones.data, tracks]);
+  const vague = useMemo(() => people.map((mark) => mark.person.position), [people]);
+  // A click on one of them opens the Technician map on that person, followed, with their day (the office,
+  // 2026-12-29, of that map's panel, lines and Re-center: "when icon is click do this"). That map reads
+  // their route; this one still reads none.
+  const router = useRouter();
+  const openOnTechnicianMap = useCallback((technicianId: string) => router.push(`/map?technician=${encodeURIComponent(technicianId)}`), [router]);
   // The suggested arrow: from the technician's stop it would go beside to the work order's property.
   const suggested = useMemo(
     () =>
@@ -421,7 +479,7 @@ export function ScheduleMap({
         ) : null}
         {people.length ? (
           <span className="flex items-center gap-1.5" data-testid="now-on-map">
-            <span aria-hidden className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: NOW_BLUE }} />
+            <span aria-hidden className="bg-map-technician size-2.5 shrink-0 rounded-full" />
             Where {people.length === 1 ? 'the technician is' : 'technicians are'} now
           </span>
         ) : null}
@@ -464,48 +522,24 @@ export function ScheduleMap({
               place={hoveredPlace}
             />
           ) : null}
-          {people.map((person) => (
-            <NowMark key={person.technicianId} person={person} />
+          {/* How sure the phone is of where it is, to scale, as on the Technician map: only for a vague position. */}
+          <AccuracyLayer positions={vague} />
+          {people.map((mark) => (
+            <TechnicianMarker
+              dim={false}
+              key={mark.person.technicianId}
+              label={mark.label}
+              motion={mark.motion}
+              onSelect={openOnTechnicianMap}
+              position={mark.person.position}
+              selected={false}
+              status={mark.status}
+            />
           ))}
           <FrameDay date={date} only={onlyKey} points={framed} />
         </ConsoleMap>
       </div>
     </section>
-  );
-}
-
-/** The blue of "you are here", apart from the pins' greens and the arrows' teal. */
-const NOW_BLUE = '#2563eb';
-
-/**
- * A technician where they are now: their initials on a blue disc, with their
- * first name and "now" -- or the time the position is from -- under it. Looked
- * at, not clicked: the Technician map is where a person's day is opened.
- */
-export function NowMark({ person }: { person: TechnicianNow }) {
-  const first = person.name.trim().split(/\s+/)[0] || person.name;
-  return (
-    <Marker anchor="center" latitude={person.latitude} longitude={person.longitude} style={{ zIndex: 140, pointerEvents: 'none' }}>
-      <span
-        className="pointer-events-none relative block size-8"
-        data-now-mark={person.technicianId}
-        title={`${person.name}: ${person.when === 'now' ? 'here now' : `last seen here at ${person.when}`}`}
-      >
-        {/* The mark's own colours, not the theme's, as the pins' are: it is read on the map's ground, light or dark. */}
-        <span
-          className="absolute inset-0 flex items-center justify-center rounded-full text-[11px] leading-none font-bold"
-          style={{ background: NOW_BLUE, border: '2px solid #fff', boxShadow: '0 0 0 2px rgba(37,99,235,0.35)', color: '#fff' }}
-        >
-          {initials(person.name)}
-        </span>
-        <span
-          className="absolute top-full left-1/2 mt-1 -translate-x-1/2 rounded-sm px-1.5 py-0.5 text-[11px] leading-4 font-medium whitespace-nowrap shadow-md"
-          style={{ border: `1px solid ${NOW_BLUE}`, background: '#fff', color: '#1e3a8a' }}
-        >
-          {first} · {person.when}
-        </span>
-      </span>
-    </Marker>
   );
 }
 

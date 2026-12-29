@@ -281,7 +281,9 @@ describe('publishing a reviewed quarter', () => {
     expect(queued![0].data).toMatchObject({ tbpStopId: 's2', organizationId: 'org-1' });
     expect(queued![0].data.inspectionId).toBeUndefined();
     const marked = stopUpdate.mock.calls.find((call) => call[0].where.id === 's2');
-    expect(marked![0].data.status).toBe(TbpStopStatus.UNSCHEDULED);
+    // Its status and nothing else: why the build gave it no day stays on it, for
+    // the plan to say (the office, 2026-12-28). Publishing used to erase it.
+    expect(marked![0].data).toEqual({ status: TbpStopStatus.UNSCHEDULED });
   });
 
   /**
@@ -297,7 +299,7 @@ describe('publishing a reviewed quarter', () => {
 
     expect(summary).toMatchObject({ unscheduled: 1, failed: 0 });
     expect(outboundCreate).not.toHaveBeenCalled();
-    expect(stopUpdate.mock.calls[0][0].data.status).toBe(TbpStopStatus.UNSCHEDULED);
+    expect(stopUpdate.mock.calls[0][0].data).toEqual({ status: TbpStopStatus.UNSCHEDULED });
   });
 
   it('leaves a visit still on its way to Jobber’s Unscheduled list for the next run, without stopping', async () => {

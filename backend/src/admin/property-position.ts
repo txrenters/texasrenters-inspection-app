@@ -24,6 +24,11 @@ export const BUILDING_POSITION_SELECT = {
   geofence: { select: { latitude: true, longitude: true } },
 } satisfies Prisma.PropertywareBuildingSelect;
 
+/** The buildings whose position the office gave, whatever the address lookup said. */
+export const POSITION_SET_BY_OFFICE = {
+  geofence: { is: { latitude: { not: null }, longitude: { not: null } } },
+} satisfies Prisma.PropertywareBuildingWhereInput;
+
 /** A Prisma `Decimal`, a number, or nothing -- whatever a column hands back. */
 type Coordinate = { toNumber(): number } | number | null | undefined;
 

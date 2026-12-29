@@ -1327,7 +1327,8 @@ export class QuarterPlannerService {
         data: {
           status: TbpStopStatus.BLOCKED,
           blockedCode: 'NO_COORDINATES',
-          blockedMessage: 'This property has not been geocoded, so it cannot be routed.',
+          blockedMessage:
+            'The map could not find this property’s address, so no day could be routed through it. Give it a day and a technician yourself.',
         },
       });
 

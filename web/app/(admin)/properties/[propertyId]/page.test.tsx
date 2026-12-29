@@ -26,6 +26,7 @@ vi.mock('@/components/floor-plan-manager', () => ({ FloorPlanManager: () => null
 vi.mock('@/components/property-details-panel', () => ({ PropertyDetailsPanel: () => null }));
 vi.mock('@/components/property-geofence-card', () => ({ PropertyGeofenceCard: () => null }));
 vi.mock('@/components/property-service-card', () => ({ PropertyServiceCard: () => null }));
+vi.mock('@/components/property-location-card', () => ({ PropertyLocationCard: () => <div>Map position</div> }));
 vi.mock('@/components/invoices/invoice-parts', () => ({ InvoicesCard: () => null }));
 // The billing history has its own tests (billing-card.test.tsx).
 vi.mock('@/components/invoices/billing-card', () => ({ BillingCard: () => null }));
@@ -94,6 +95,23 @@ describe('active or not', () => {
 
     expect(screen.getByText('Inactive')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'New job' })).toBeNull();
+  });
+});
+
+/** Where a property whose address nothing can find is given a place on the map (2026-12-28). */
+describe('its map position', () => {
+  const geofence = { enterRadiusMeters: 30, exitRadiusMeters: 40, centreMoved: false, set: false };
+
+  it('is on the page of a property that has none yet, which is who it is for', () => {
+    mount(property({ geofence, location: { at: null, fromAddress: null, approximate: false } }));
+
+    expect(screen.getByText('Map position')).toBeInTheDocument();
+  });
+
+  it('is left out where an older server does not say', () => {
+    mount(property({ geofence }));
+
+    expect(screen.queryByText('Map position')).toBeNull();
   });
 });
 

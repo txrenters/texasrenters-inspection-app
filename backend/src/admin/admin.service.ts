@@ -112,6 +112,7 @@ import {
 import { inspectionSearchWhere, inspectionStatusWhere } from './inspection-list-where';
 import { resizedPhotoKeyFor, thumbnailKeyFor } from '../common/object-storage';
 import { PrismaService } from '../common/prisma.service';
+import { searchTerms } from '../common/search-terms';
 import { autoAttachedChecklistIds } from './checklists.service';
 import {
   DUPLICATE_BOOKING_SELECT,
@@ -144,7 +145,9 @@ import {
 } from './demo-property';
 import { inspectionOnFile } from './inspection-on-file';
 import { inspectionEvidenceTimes, inspectionSpan } from './inspection-timing';
+import { jobTitleParts } from './job-title-parts';
 import { detailsView, ownerView, privateDetails } from './property-details-view';
+import { propertyPosition } from './property-position';
 import { SERVICE_STATUS_VIEW_SELECT, serviceStatusView } from './property-service-status';
 import { tenancyOnFile } from './tenancy-on-file';
 import { jobberUserIdForEmail, linkedJobberProperty } from '../integrations/jobber/jobber.booking';
@@ -927,16 +930,24 @@ export class AdminService {
       ...(query.portfolioId ? { portfolioId: query.portfolioId } : {}),
       ...(query.city ? { city: { equals: query.city, mode: 'insensitive' } } : {}),
       ...(query.state ? { state: { equals: query.state, mode: 'insensitive' } } : {}),
+      /**
+       * Word by word, each somewhere in the name or address, a street word in
+       * either spelling (the office, 2026-12-28: "6850 n fry" in the Schedule's
+       * new job window did not find "6850 North Fry Road", which Jobber's own
+       * search found). The whole line had been looked for as one run of letters.
+       */
       ...(query.search
         ? {
-            OR: [
-              { name: { contains: query.search, mode: 'insensitive' } },
-              { addressLine1: { contains: query.search, mode: 'insensitive' } },
-              { addressLine2: { contains: query.search, mode: 'insensitive' } },
-              { city: { contains: query.search, mode: 'insensitive' } },
-              { state: { contains: query.search, mode: 'insensitive' } },
-              { postalCode: { contains: query.search, mode: 'insensitive' } },
-            ],
+            AND: searchTerms(query.search).map((spellings) => ({
+              OR: spellings.flatMap((word) => [
+                { name: { contains: word, mode: 'insensitive' as const } },
+                { addressLine1: { contains: word, mode: 'insensitive' as const } },
+                { addressLine2: { contains: word, mode: 'insensitive' as const } },
+                { city: { contains: word, mode: 'insensitive' as const } },
+                { state: { contains: word, mode: 'insensitive' as const } },
+                { postalCode: { contains: word, mode: 'insensitive' as const } },
+              ]),
+            })),
           }
         : {}),
       /**
@@ -1554,6 +1565,10 @@ export class AdminService {
         geofence: {
           select: { enterRadiusMeters: true, exitRadiusMeters: true, latitude: true, longitude: true },
         },
+        // Where the address lookup put it, under the office's own position above.
+        latitude: true,
+        longitude: true,
+        geocodePrecision: true,
         // The office's switches: management ended, benefit package opted out
         // (2026-10-08). Their page has its own request; this is for the badges.
         serviceStatus: { select: SERVICE_STATUS_VIEW_SELECT },
@@ -1604,6 +1619,9 @@ export class AdminService {
       manualAreaUnit,
       updatedAt,
       geofence,
+      latitude,
+      longitude,
+      geocodePrecision,
       details,
       ownerDetails,
       serviceStatus,
@@ -1612,6 +1630,7 @@ export class AdminService {
     // The relevant lease for a unit is its active lease; a unit with none reads
     // "No relevant lease" (null) rather than an invented status.
     const relevantLease = new Map(property.leases.map((lease) => [lease.unitId, lease]));
+    const placedByOffice = Boolean(geofence?.latitude && geofence?.longitude);
     return {
       ...rest,
       category,
@@ -1625,12 +1644,24 @@ export class AdminService {
        * answer rather than an absence -- and a page that had to know about the
        * defaults to render "40 m" would be a second place for them to live.
        * `set` is what separates "nobody has decided" from "somebody chose 40".
+       * A row there only for the position the office gave holds the defaults, and
+       * has decided nothing about the distances.
        */
       geofence: {
         enterRadiusMeters: geofence?.enterRadiusMeters ?? SEGMENT_DEFAULTS.enterRadiusMeters,
         exitRadiusMeters: geofence?.exitRadiusMeters ?? SEGMENT_DEFAULTS.exitRadiusMeters,
-        centreMoved: Boolean(geofence?.latitude && geofence?.longitude),
-        set: Boolean(geofence),
+        centreMoved: placedByOffice,
+        set: Boolean(
+          geofence &&
+            (!placedByOffice ||
+              geofence.enterRadiusMeters !== SEGMENT_DEFAULTS.enterRadiusMeters ||
+              geofence.exitRadiusMeters !== SEGMENT_DEFAULTS.exitRadiusMeters),
+        ),
+      },
+      location: {
+        at: propertyPosition({ latitude, longitude, geofence }),
+        fromAddress: propertyPosition({ latitude, longitude }),
+        approximate: !placedByOffice && geocodePrecision === 'CENTROID',
       },
       totalArea: this.buildingTotalArea({
         totalArea,
@@ -1673,6 +1704,11 @@ export class AdminService {
     });
     if (!property) throw new ApplicationError(404, 'PROPERTY_NOT_FOUND', 'Property was not found.');
     return privateDetails(property.details, property.ownerDetails);
+  }
+
+  /** The street and zone an inspection job's title is written from: see `jobTitleParts`. */
+  propertyJobTitleParts(user: AuthenticatedUser, id: string) {
+    return jobTitleParts(this.prisma, user.organizationId, id);
   }
 
   async propertyLeaseSummary(user: AuthenticatedUser, id: string) {

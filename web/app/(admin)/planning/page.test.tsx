@@ -1289,6 +1289,73 @@ describe('the benefit package plan page', () => {
     expect(screen.getByRole('button', { name: 'Unscheduled 1' }).getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByText(/a published one is also in Jobber’s Unscheduled list/)).toBeTruthy();
     expect(within(screen.getByTestId('plan-attention-map')).getByText('s2: NO_DAY')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Give it a day: s2 Any St' }));
+    expect(within(screen.getByRole('dialog')).getByRole('heading', { name: 's2 Any St' })).toBeTruthy();
+  });
+
+  /**
+   * The office (2026-12-28), on two visits published with no day: "I want to
+   * know what group are those unschedule and why they became unscheduled during
+   * the publishing". The map above them showed every other property and neither
+   * of the two, and the list said only "Unscheduled in Jobber".
+   */
+  describe('the visits with no day', () => {
+    const dayless = (id: string, overrides: Record<string, unknown> = {}) =>
+      stop(id, {
+        status: 'UNSCHEDULED',
+        scheduledOn: null,
+        positionInDay: null,
+        assignedTechnicianId: null,
+        assignedTechnician: null,
+        jobberVisitId: `visit-${id}`,
+        templateGroup: null,
+        ...overrides,
+      });
+    const nowhere = { latitude: null, longitude: null };
+    const open = (stops: unknown[]) => {
+      url.state = { quarter: '2026-4', tab: 'visits', day: '', view: 'month', show: 'unscheduled' };
+      mount({ plans: [{ ...PLAN, status: 'PUBLISHED' }], stops: stops as ReturnType<typeof stop>[] });
+      return within(screen.getByRole('table', { name: 'Visits with no day' }));
+    };
+
+    it('names each one’s group, why it has no day, and where Jobber has it', () => {
+      const table = open([
+        dayless('s2', nowhere),
+        dayless('s3', {
+          templateGroup: { id: 'group-7', position: 7, name: 'Sample North', color: '#336699' },
+          blockedCode: 'NOT_PLACED',
+          blockedMessage: 'Every day is full.',
+        }),
+      ]);
+
+      const [, first, second] = table.getAllByRole('row');
+      expect(first).toHaveTextContent(/In no group.*Not on the map.*Its address was not found.*Unscheduled list/);
+      expect(second).toHaveTextContent(/Group 7 · Sample North.*No day found for it.*Every day is full\./);
+    });
+
+    it('leaves the map out when it can show none of them', () => {
+      open([stop('s1'), dayless('s2', nowhere)]);
+      expect(screen.queryByTestId('plan-attention-map')).toBeNull();
+    });
+
+    it('counts the ones the map cannot show beside those it can', () => {
+      open([dayless('s2', nowhere), dayless('s3')]);
+      expect(screen.getByTestId('plan-attention-map')).toBeTruthy();
+      expect(screen.getByText(/1 is not on the map: the address was not found\./)).toBeTruthy();
+    });
+
+    it('says in the visit’s own window why, its group, and that Jobber has it with no day', () => {
+      open([dayless('s2', nowhere)]);
+      fireEvent.click(screen.getByRole('button', { name: 'Give it a day: s2 Any St' }));
+
+      const dialog = within(screen.getByRole('dialog'));
+      expect(dialog.getByRole('alert')).toHaveTextContent(/Not on the map.*Its address was not found/);
+      expect(dialog.getByText('In no group')).toBeTruthy();
+      expect(dialog.getByText('Unscheduled list')).toBeTruthy();
+      expect(dialog.queryByText('Booked')).toBeNull();
+      expect(dialog.getByText('Not placed yet')).toBeTruthy();
+    });
   });
 
   /**
@@ -1343,9 +1410,10 @@ describe('the benefit package plan page', () => {
   it('says how many visits needing attention have no location to put on the map', () => {
     url.state = { quarter: '2026-4', tab: 'visits', day: '', view: 'month', show: 'attention' };
     const nowhere = stop('s2', { status: 'BLOCKED', scheduledOn: null, assignedTechnicianId: null, latitude: null, longitude: null });
-    mount({ stops: [stop('s1'), nowhere] });
+    const somewhere = stop('s3', { status: 'BLOCKED', scheduledOn: null, assignedTechnicianId: null });
+    mount({ stops: [stop('s1'), nowhere, somewhere] });
 
-    expect(screen.getByText(/1 is not on the map: Propertyware has no location for the property\./)).toBeTruthy();
+    expect(screen.getByText(/1 is not on the map: the address was not found\./)).toBeTruthy();
   });
 
   /** The office (2026-10-05): "let's remove this Ask AI". */

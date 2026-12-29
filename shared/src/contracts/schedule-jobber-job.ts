@@ -190,6 +190,50 @@ export function workOrderJobberTitle(input: {
   return [street, zone, category, number].filter(Boolean).join(' - ').slice(0, 255);
 }
 
+/**
+ * The kind's words in a job's title, as the office writes them in Jobber
+ * ("Move in inspection", not the chip's "Move-in inspection"). Each is read by
+ * the Jobber sync as its own kind (`DEFAULT_VISIT_TYPE_RULES`).
+ */
+export const INSPECTION_JOB_TITLE_WORDS: Record<ScheduleJobInspectionKind, string> = {
+  OCCUPIED: 'Occupied inspection',
+  MOVE_IN: 'Move in inspection',
+  MOVE_OUT: 'Move out inspection',
+  BACK_TO_MARKET: 'Back to market inspection',
+  HVAC: 'HVAC inspection',
+};
+
+/** What an inspection job's title is written from, read for the address chosen. */
+export interface ScheduleJobTitleParts {
+  /** The street line. */
+  address: string | null;
+  /** The zone's number, from the tenant report; null where it names none. */
+  zone: string | null;
+}
+
+/**
+ * An inspection's job, named as the office names one in Jobber (2026-12-29,
+ * with a visit of theirs beside the form: "can we auto fill the title? so that
+ * user cant type"):
+ *
+ *   12 Sample St - Zone 2 - Move in inspection
+ *
+ * The street line, the zone, the kind. A zone nobody has filed is left out,
+ * not invented.
+ */
+export function inspectionJobTitle(input: {
+  address: string | null | undefined;
+  zone: string | null | undefined;
+  kind: ScheduleJobInspectionKind;
+}): string {
+  const words = INSPECTION_JOB_TITLE_WORDS[input.kind];
+  const digits = input.zone?.match(/\d+/)?.[0];
+  const zone = digits ? `Zone ${Number(digits)}` : null;
+  const lead = [input.address?.split(',')[0]?.trim() || null, zone].filter(Boolean).join(' - ');
+  // The kind is never what is cut from a long address.
+  return [lead.slice(0, 255 - words.length - 3), words].filter(Boolean).join(' - ');
+}
+
 /** The order the office asked for them in (2026-12-03): "contact,gate,lockbox and key information". */
 const ACCESS_ORDER = ['Gate Code', 'Lockbox Code', 'Key Information'];
 

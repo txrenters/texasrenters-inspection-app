@@ -142,20 +142,23 @@ function firstDayToShow(days: readonly PlanDay[]) {
 export function TemplateGroupTag({
   group,
   className,
+  wrap = false,
 }: {
   group: NonNullable<PlanDay['templateGroup']>;
   className?: string;
+  /** A long name goes on to a second line instead of being cut short. */
+  wrap?: boolean;
 }) {
   const number = `Group ${group.position}`;
   const name = group.name.trim();
   return (
-    <span className={cn('flex min-w-0 items-center gap-1.5', className)}>
+    <span className={cn('flex min-w-0 gap-1.5', wrap ? 'items-baseline' : 'items-center', className)}>
       <span
         aria-hidden
         className="inline-block size-2.5 shrink-0 rounded-full border border-white shadow-sm"
         style={{ backgroundColor: calmColor(group.color) }}
       />
-      <span className="truncate">{name && name !== number ? `${number} · ${name}` : number}</span>
+      <span className={wrap ? 'text-pretty' : 'truncate'}>{name && name !== number ? `${number} · ${name}` : number}</span>
     </span>
   );
 }

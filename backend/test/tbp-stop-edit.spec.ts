@@ -427,6 +427,45 @@ describe('a coordinator editing a visit in a draft', () => {
     expect(result.placed).toBe(true);
   });
 
+  /** Why it had no day is kept through publishing (2026-12-28), so having one is what settles it. */
+  it.each(['NO_COORDINATES', 'NOT_PLACED', 'ZONE_EXCLUDED'])(
+    'drops why a published visit had no day (%s) once it has one',
+    async (blockedCode) => {
+      const { service, stopUpdate } = build(
+        { scheduledOn: null, assignedTechnicianId: null, status: TbpStopStatus.UNSCHEDULED, blockedCode },
+        { plan: { status: TbpPlanStatus.PUBLISHED } },
+      );
+
+      await service.edit(USER, 's1', { scheduledOn: '2026-10-06', assignedTechnicianId: 'tech-1' });
+
+      expect(written(stopUpdate)).toMatchObject({ blockedCode: null, blockedMessage: null });
+    },
+  );
+
+  it('keeps why a published visit has no day while something else about it changes', async () => {
+    const { service, stopUpdate } = build(
+      { scheduledOn: null, assignedTechnicianId: null, status: TbpStopStatus.UNSCHEDULED, blockedCode: 'NO_COORDINATES' },
+      { plan: { status: TbpPlanStatus.PUBLISHED } },
+    );
+
+    await service.edit(USER, 's1', { onSiteMinutes: 60 });
+
+    expect(written(stopUpdate)).not.toHaveProperty('blockedCode');
+  });
+
+  it('says a published visit still needs its day once its unit is chosen', async () => {
+    const { service, stopUpdate } = build(
+      { scheduledOn: null, assignedTechnicianId: null, status: TbpStopStatus.UNSCHEDULED, blockedCode: 'UNIT_REQUIRED' },
+      { plan: { status: TbpPlanStatus.PUBLISHED } },
+    );
+
+    await service.edit(USER, 's1', { propertywareUnitId: 'unit-half' });
+
+    const data = written(stopUpdate);
+    expect(data).toMatchObject({ blockedCode: 'NOT_PLACED', blockedMessage: 'Its unit is set. Choose its day and technician.' });
+    expect(data).not.toHaveProperty('status');
+  });
+
   /**
    * Giving a visit a day on a published quarter books it, so it is refused at a
    * property that left the package (2026-12-23) -- before anything is saved, or

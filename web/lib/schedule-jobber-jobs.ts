@@ -9,6 +9,7 @@ import type {
   ScheduleJobberJobResult,
   ScheduleJobberRequestCreate,
   ScheduleJobberRequestResult,
+  ScheduleJobTitleParts,
 } from '@texasrenters/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
@@ -31,6 +32,21 @@ export const useJobberLineItems = () =>
     staleTime: 10 * 60_000,
     refetchOnWindowFocus: false,
     retry: false,
+  });
+
+/**
+ * The street and zone an inspection's title is written from (2026-12-29).
+ * Asked only once a kind of inspection is chosen, once an address, and kept
+ * ten minutes: a zone does not change while a form is open. This app's own
+ * tables; no provider is asked.
+ */
+export const useJobTitleParts = (propertyId: string, enabled: boolean) =>
+  useQuery({
+    queryKey: ['admin', 'property', propertyId, 'job-title-parts'] as const,
+    queryFn: ({ signal }) => api<ScheduleJobTitleParts>(`/api/v1/admin/properties/${propertyId}/job-title-parts`, { signal }),
+    enabled: Boolean(propertyId) && enabled,
+    staleTime: 10 * 60_000,
+    refetchOnWindowFocus: false,
   });
 
 export const useCreateJobberJob = () => {

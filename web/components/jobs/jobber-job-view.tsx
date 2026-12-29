@@ -9,6 +9,7 @@ import { AddJobVisits } from '@/components/jobs/job-add-visits';
 import { JobExpenses } from '@/components/jobs/job-expenses';
 import { AppCosts, JobLabor } from '@/components/jobs/job-labor';
 import { BillingInvoices } from '@/components/jobs/jobber-billing';
+import { JobPageNotes } from '@/components/jobs/job-page-notes';
 import { JobberNotes } from '@/components/jobs/jobber-notes';
 import { PageHeader } from '@/components/page-header';
 import { Badge } from '@/components/ui/badge';
@@ -431,20 +432,31 @@ export function JobView({
                 <CardTitle>Notes</CardTitle>
               </CardHeader>
               <CardContent>
-                <JobberNotes
-                  empty="No notes on this job."
-                  filesUnread={job.noteFiles === null}
-                  inJobber={inJobber}
-                  notes={job.notes}
-                  total={job.notesTotal}
-                />
+                {here ? (
+                  <JobberNotes
+                    empty="No notes on this job."
+                    filesUnread={job.noteFiles === null}
+                    inJobber={inJobber}
+                    notes={job.notes}
+                    total={job.notesTotal}
+                  />
+                ) : (
+                  // Jobber's own card: its plus when there is none, its box to write in when there are (2026-12-28).
+                  <JobPageNotes
+                    filesUnread={job.noteFiles === null}
+                    inJobber={inJobber}
+                    jobberJobId={job.jobberJobId}
+                    jobberNotes={job.notes}
+                    jobberTotal={job.notesTotal}
+                  />
+                )}
               </CardContent>
             </Card>
           )}
           <p className="text-muted-foreground text-xs" role="note">
             {here
               ? `From this app's own record. Nothing on this page was read from Jobber.`
-              : `Read from Jobber ${formatDateTime(job.readAt)}. Time and expenses added here stay in this app; only a visit added here is sent to Jobber.`}
+              : `Read from Jobber ${formatDateTime(job.readAt)}. Time, expenses and notes added here stay in this app; only a visit added here is sent to Jobber.`}
           </p>
         </aside>
       </div>

@@ -41,6 +41,7 @@ import { InspectionImportService } from './inspection-import/inspection-import.s
 import type { UploadedReport } from './inspection-import/inspection-import.service';
 import { AccessService } from './access.service';
 import { AccountProfileService } from './account-profile.service';
+import { JobberAddressSearchService } from '../integrations/jobber/jobber-address-search.service';
 import { JobberDayService } from '../integrations/jobber/jobber-day.service';
 import { withJobberWork } from '../integrations/jobber/jobber-map-work';
 import { RouteService } from '../routing/route.service';
@@ -206,6 +207,9 @@ export class AdminController {
     @Optional()
     @Inject(RecordingSummaryService)
     private readonly recordingSummary?: RecordingSummaryService,
+    @Optional()
+    @Inject(JobberAddressSearchService)
+    private readonly jobberAddressSearch?: JobberAddressSearchService,
   ) {}
 
   private summaries() {
@@ -298,11 +302,16 @@ export class AdminController {
   createFromJobberAddress(@Req() request: AuthenticatedRequest, @Body() body: Record<string, unknown>) {
     return this.service.createClientAddress(request.user, { jobber: true }, body, (address) => this.propertyGeocoding.geocodeAddress(address));
   }
-  /** Addresses saved in Jobber that are not a place here yet. This database only. */
+  /**
+   * Addresses saved in Jobber that are not a place here yet. This database's
+   * copy; and Jobber's own search, bounded, when the copy has none for what
+   * reads as an address -- one made in Jobber since the copy's daily walk.
+   */
   @Get('jobber-addresses')
   @RequirePermissions('properties:read')
   jobberAddresses(@Req() request: AuthenticatedRequest, @Query('search') search?: string) {
-    return this.service.jobberAddresses(request.user, typeof search === 'string' ? search : undefined);
+    const typed = typeof search === 'string' ? search : undefined;
+    return this.jobberAddressSearch ? this.jobberAddressSearch.search(request.user, typed) : this.service.jobberAddresses(request.user, typed);
   }
   /**
    * "Find": an address typed on one line, read into street, city, state and
@@ -385,6 +394,16 @@ export class AdminController {
   @RequirePermissions('properties:manage')
   propertyPrivateDetails(@Req() request: AuthenticatedRequest, @Param('propertyId') id: string) {
     return this.service.propertyPrivateDetails(request.user, id);
+  }
+  /**
+   * The street and zone the Schedule's New Job window writes an inspection's
+   * title from (2026-12-29). Behind the window's own permission; this app's
+   * tables only, no provider.
+   */
+  @Get('properties/:propertyId/job-title-parts')
+  @RequirePermissions('inspections:manage')
+  propertyJobTitleParts(@Req() request: AuthenticatedRequest, @Param('propertyId', ParseUUIDPipe) id: string) {
+    return this.service.propertyJobTitleParts(request.user, id);
   }
   @Get('properties/:propertyId/lease-summary')
   @RequirePermissions('properties:read')
@@ -1497,7 +1516,8 @@ export class AdminController {
    * is on the tenancy agreement long before it reaches this console.
    */
   /**
-   * Set a property's own arrival and departure distances.
+   * Set a property's own arrival and departure distances, and where it is when
+   * the office says so itself.
    *
    * `properties:manage` rather than an inspections grant: this is a fact about
    * the property, set once and read by every visit to it afterwards. It does
@@ -1526,7 +1546,7 @@ export class AdminController {
     return this.propertyGeocoding.locateFromStop(request.user, propertyId, body.segmentId);
   }
 
-  /** Back to the defaults, and back onto the geocoded pin. */
+  /** Back to the default distances. A position the office gave stays. */
   @Delete('properties/:propertyId/geofence')
   @ApiTags(CONSOLE_MAP_TAG)
   @RequirePermissions('properties:manage')

@@ -118,6 +118,7 @@ import {
 import { useCallback, useEffect, useRef } from 'react';
 
 import { api, apiUpload, type Page, queryString } from './api';
+import { planningKeys } from './planning-queries';
 import {
   beginEntityOperation,
   cancelAffectedQueries,
@@ -2275,6 +2276,16 @@ export function useAdminMutations() {
       keys.propertyAreas(propertyId),
     ]);
   };
+  /**
+   * Where a property is, or its circle, changed. The Group maker's list is only
+   * marked old, so it is read when the maker is next opened: read again under
+   * somebody grouping, it would renumber the map they are working on.
+   */
+  const refreshPropertyPlace = (propertyId: string) => {
+    void client.invalidateQueries({ queryKey: keys.property(propertyId) });
+    void client.invalidateQueries({ queryKey: keys.propertyLocations });
+    void client.invalidateQueries({ queryKey: planningKeys.groupMakerProperties, refetchType: 'none' });
+  };
   return {
     uploadFloorPlan: useMutation({
       mutationFn: ({
@@ -2405,6 +2416,10 @@ export function useAdminMutations() {
      * Invalidates the property rather than patching it: this is the number the
      * hours are computed from, and a card showing one radius while the server
      * held another would be worse than a moment's delay.
+     *
+     * With a latitude and longitude it is also where the property is, for every
+     * map and the planner; both null goes back to where its address was found,
+     * and leaving them out changes only the distances.
      */
     setPropertyGeofence: useMutation({
       mutationFn: ({
@@ -2421,10 +2436,7 @@ export function useAdminMutations() {
           `/api/v1/admin/properties/${propertyId}/geofence`,
           { method: 'PUT', body: JSON.stringify(body) },
         ),
-      onSuccess: (_data, variables) => {
-        void client.invalidateQueries({ queryKey: keys.property(variables.propertyId) });
-        void client.invalidateQueries({ queryKey: keys.propertyLocations });
-      },
+      onSuccess: (_data, variables) => refreshPropertyPlace(variables.propertyId),
     }),
 
     /**
@@ -2439,23 +2451,19 @@ export function useAdminMutations() {
           { method: 'POST', body: JSON.stringify({ segmentId }) },
         ),
       onSuccess: (result, variables) => {
-        void client.invalidateQueries({ queryKey: keys.property(variables.propertyId) });
-        void client.invalidateQueries({ queryKey: keys.propertyLocations });
+        refreshPropertyPlace(variables.propertyId);
         void client.invalidateQueries({ queryKey: keys.technicianTimeline(result.technicianId, result.day) });
       },
     }),
 
-    /** Back to the defaults, and back onto the geocoded pin. */
+    /** Back to the default distances. A position the office gave stays. */
     clearPropertyGeofence: useMutation({
       mutationFn: ({ propertyId }: { propertyId: string }) =>
         api<{ enterRadiusMeters: number; exitRadiusMeters: number; geofenceMoved: boolean }>(
           `/api/v1/admin/properties/${propertyId}/geofence`,
           { method: 'DELETE' },
         ),
-      onSuccess: (_data, variables) => {
-        void client.invalidateQueries({ queryKey: keys.property(variables.propertyId) });
-        void client.invalidateQueries({ queryKey: keys.propertyLocations });
-      },
+      onSuccess: (_data, variables) => refreshPropertyPlace(variables.propertyId),
     }),
 
     createFallbackPropertyArea: useMutation({

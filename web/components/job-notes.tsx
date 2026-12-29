@@ -314,6 +314,29 @@ export function OfficeNotes({ inspection }: { inspection: AdminInspection }) {
   );
 }
 
+/**
+ * What the technician wrote and photographed: the notes sent with the job, and
+ * on a work order what was added on the phone while its visit ran (2026-12-28).
+ * On the job's page, and in the Schedule's Visit details, where the office
+ * looked for them first ("i cant see the note").
+ */
+export function TechnicianNotes({ inspection }: { inspection: AdminInspection }) {
+  const fromTechnician = technicianNotes(inspection);
+  return (
+    <>
+      <NoteGroup title="From the technician">
+        {fromTechnician.length ? (
+          <NoteList notes={fromTechnician} />
+        ) : (
+          <p className="text-muted-foreground text-sm">No notes from the technician.</p>
+        )}
+      </NoteGroup>
+      {/* An inspection has none of these: its evidence is its rooms. */}
+      {inspectionIsWorkOrder(inspection.inspectionType) ? <VisitWorkNotes inspectionId={inspection.id} /> : null}
+    </>
+  );
+}
+
 export function JobNotes({
   className = 'mt-4',
   inspection,
@@ -322,7 +345,6 @@ export function JobNotes({
   className?: string;
   inspection: AdminInspection;
 }) {
-  const fromTechnician = technicianNotes(inspection);
   const onTheReport = reportComments(inspection);
   return (
     <Card aria-labelledby="notes-title" className={className}>
@@ -343,15 +365,7 @@ export function JobNotes({
         still set the width of the note it is in.
       */}
       <CardContent className="grid grid-cols-[minmax(0,1fr)] gap-5 wrap-anywhere">
-        <NoteGroup title="From the technician">
-          {fromTechnician.length ? (
-            <NoteList notes={fromTechnician} />
-          ) : (
-            <p className="text-muted-foreground text-sm">No notes from the technician.</p>
-          )}
-        </NoteGroup>
-        {/* What was added on the phone while a work order's visit ran (2026-12-28). An inspection has none: its evidence is its rooms. */}
-        {inspectionIsWorkOrder(inspection.inspectionType) ? <VisitWorkNotes inspectionId={inspection.id} /> : null}
+        <TechnicianNotes inspection={inspection} />
         {inspection.jobberJobId ? <JobberJobNotes jobberJobId={inspection.jobberJobId} /> : null}
         {onTheReport.length ? (
           <NoteGroup title="Printed on the report">

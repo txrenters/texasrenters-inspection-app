@@ -33,7 +33,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
-import { OfficeNotes } from '@/components/job-notes';
+import { OfficeNotes, TechnicianNotes } from '@/components/job-notes';
 import { useAppVisitActions } from '@/lib/app-visit-actions';
 import { BUSINESS_TIME_ZONE, businessTimeOfDay, businessToday } from '@/lib/clock';
 import { formatScheduledDate } from '@/lib/format';
@@ -335,7 +335,13 @@ function VisitNotes({ inspectionId }: { inspectionId: string }) {
         The notes could not be read.
       </p>
     );
-  return <OfficeNotes inspection={read.data} />;
+  // What the technician wrote and photographed on the visit comes first (2026-12-28).
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-5 wrap-anywhere">
+      <TechnicianNotes inspection={read.data} />
+      <OfficeNotes inspection={read.data} />
+    </div>
+  );
 }
 
 /**

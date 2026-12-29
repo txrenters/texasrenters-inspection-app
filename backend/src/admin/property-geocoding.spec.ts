@@ -1,7 +1,9 @@
+import { ValidationPipe } from '@nestjs/common';
 import { SEGMENT_DEFAULTS } from '@texasrenters/shared';
 
 import type { AuthenticatedUser } from '../common/auth';
 import type { PrismaService } from '../common/prisma.service';
+import { SetPropertyGeofenceDto } from './admin.dto';
 import { PropertyGeocodingService, parseCensusResponse } from './property-geocoding.service';
 
 /**
@@ -165,6 +167,21 @@ describe('positions', () => {
     expect(position?.geofenceMoved).toBe(true);
   });
 
+  /** Its address was never found, so before 2026-12-28 this property was on no map at all. */
+  it('draws a property only the office has placed', async () => {
+    const [position] = await serviceFor([
+      {
+        ...BUILDING,
+        latitude: null,
+        longitude: null,
+        geocodePrecision: null,
+        geofence: { latitude: decimal(29.875), longitude: decimal(-95.183), enterRadiusMeters: 40, exitRadiusMeters: 60 },
+      },
+    ]).positions(USER);
+
+    expect(position).toMatchObject({ latitude: 29.875, longitude: -95.183, geofenceMoved: true });
+  });
+
   /**
    * A half-written geofence is not a moved one.
    *
@@ -207,18 +224,22 @@ describe('setting a property geofence', () => {
       return Promise.resolve({
         enterRadiusMeters: data.enterRadiusMeters,
         exitRadiusMeters: data.exitRadiusMeters,
-        latitude: data.latitude === null ? null : { toNumber: () => data.latitude },
-        longitude: data.longitude === null ? null : { toNumber: () => data.longitude },
+        latitude: data.latitude == null ? null : { toNumber: () => data.latitude },
+        longitude: data.longitude == null ? null : { toNumber: () => data.longitude },
       });
     });
     const deleteMany = jest.fn().mockResolvedValue({ count: 1 });
     const auditCreate = jest.fn().mockResolvedValue({});
+    const findFirst = jest.fn().mockResolvedValue(building);
+    const bump = jest.fn().mockResolvedValue(undefined);
     const prisma = {
-      propertywareBuilding: { findFirst: jest.fn().mockResolvedValue(building) },
-      propertyGeofence: { upsert, deleteMany },
+      propertywareBuilding: { findFirst },
+      // No row here holds a position, so there is none to keep.
+      propertyGeofence: { upsert, updateMany: jest.fn().mockResolvedValue({ count: 0 }), deleteMany },
       auditLog: { create: auditCreate },
     } as unknown as PrismaService;
-    return { service: new PropertyGeocodingService(prisma), upsert, deleteMany, auditCreate };
+    const service = new PropertyGeocodingService(prisma, undefined, { bump } as never);
+    return { service, upsert, deleteMany, auditCreate, findFirst, bump };
   }
 
   it('stores the distances the office chose', async () => {
@@ -291,11 +312,13 @@ describe('setting a property geofence', () => {
   });
 
   it('refuses a property in another organization', async () => {
-    const { service } = harness(null);
+    const { service, findFirst, upsert } = harness(null);
 
     await expect(
-      service.setGeofence(USER, 'b-1', { enterRadiusMeters: 40, exitRadiusMeters: 60 }),
+      service.setGeofence(USER, 'b-1', { enterRadiusMeters: 40, exitRadiusMeters: 60, latitude: 29.76, longitude: -95.37 }),
     ).rejects.toThrow(/was not found/);
+    expect(findFirst.mock.calls[0]![0].where).toEqual({ id: 'b-1', organizationId: 'org-1' });
+    expect(upsert).not.toHaveBeenCalled();
   });
 
   /** It decides what somebody is paid, so somebody's name is on it. */
@@ -309,6 +332,15 @@ describe('setting a property geofence', () => {
       actorUserId: 'admin-1',
       metadata: { enterRadiusMeters: 90, exitRadiusMeters: 120, centreMoved: false },
     });
+  });
+
+  /** The property's page is read from a cache kept for five minutes, and says where the property is. */
+  it('has the property’s page read afresh', async () => {
+    const { service, bump } = harness();
+
+    await service.setGeofence(USER, 'b-1', { enterRadiusMeters: 40, exitRadiusMeters: 60, latitude: 29.76, longitude: -95.37 });
+
+    expect(bump).toHaveBeenCalledWith('propertyDetails', 'org-1');
   });
 
   /**
@@ -327,5 +359,150 @@ describe('setting a property geofence', () => {
       exitRadiusMeters: SEGMENT_DEFAULTS.exitRadiusMeters,
       geofenceMoved: false,
     });
+  });
+});
+
+/**
+ * The office's own word on where a property is (2026-12-28).
+ *
+ * Two new homes had no day in a whole quarter because no geocoder knew their
+ * street. The centre is what every map, the Group maker and the planner read
+ * first, so giving it is all it takes -- and losing it takes the property off
+ * all of them again.
+ */
+describe('giving a property a position by hand', () => {
+  const USER = { id: 'admin-1', organizationId: 'org-1', principalType: 'USER' } as AuthenticatedUser;
+  const degrees = (value: number) => ({ toNumber: () => value });
+  const FROM_ADDRESS = { latitude: degrees(29.8), longitude: degrees(-95.2) };
+  const BY_OFFICE = { latitude: degrees(29.875), longitude: degrees(-95.183) };
+  const DISTANCES = { enterRadiusMeters: 40, exitRadiusMeters: 60 };
+
+  function harness(
+    building: {
+      sourceSystem?: string;
+      latitude?: { toNumber: () => number } | null;
+      longitude?: { toNumber: () => number } | null;
+      geofence?: typeof BY_OFFICE | null;
+    } = {},
+  ) {
+    const row = { id: 'b-1', sourceSystem: 'propertyware', latitude: null, longitude: null, geofence: null, ...building };
+    const written = (value: number | null | undefined, held: unknown) =>
+      value === undefined ? held : value === null ? null : degrees(value);
+    const upsert = jest.fn().mockImplementation(({ update }) =>
+      Promise.resolve({
+        enterRadiusMeters: update.enterRadiusMeters,
+        exitRadiusMeters: update.exitRadiusMeters,
+        latitude: written(update.latitude, row.geofence?.latitude ?? null),
+        longitude: written(update.longitude, row.geofence?.longitude ?? null),
+      }),
+    );
+    const updateMany = jest.fn().mockResolvedValue({ count: row.geofence ? 1 : 0 });
+    const deleteMany = jest.fn().mockResolvedValue({ count: 0 });
+    const audit = jest.fn().mockResolvedValue({});
+    const prisma = {
+      propertywareBuilding: { findFirst: jest.fn().mockResolvedValue(row) },
+      propertyGeofence: { upsert, updateMany, deleteMany },
+      auditLog: { create: audit },
+    } as unknown as PrismaService;
+    return { service: new PropertyGeocodingService(prisma), upsert, updateMany, deleteMany, audit };
+  }
+
+  it('audits who put it where, and where it was before', async () => {
+    const { service, audit } = harness({ ...FROM_ADDRESS });
+
+    await service.setGeofence(USER, 'b-1', { ...DISTANCES, latitude: 29.76, longitude: -95.37 });
+
+    expect(audit.mock.calls[0]![0].data).toMatchObject({
+      actorUserId: 'admin-1',
+      organizationId: 'org-1',
+      entityId: 'b-1',
+      metadata: {
+        centreMoved: true,
+        positionFrom: { latitude: 29.8, longitude: -95.2 },
+        positionTo: { latitude: 29.76, longitude: -95.37 },
+      },
+    });
+  });
+
+  it('refuses one outside Texas, saying what is wrong with it, and writes nothing', async () => {
+    const { service, upsert, audit } = harness();
+
+    await expect(
+      service.setGeofence(USER, 'b-1', { ...DISTANCES, latitude: 29.76, longitude: 95.37 }),
+    ).rejects.toThrow(/minus sign/);
+    await expect(
+      service.setGeofence(USER, 'b-1', { ...DISTANCES, latitude: 40.71, longitude: -74.01 }),
+    ).rejects.toThrow(/outside Texas/);
+    expect(upsert).not.toHaveBeenCalled();
+    expect(audit).not.toHaveBeenCalled();
+  });
+
+  /** "can i use my current location?" (2026-12-15), asked from outside Texas. */
+  it('lets a demo property be wherever whoever is testing is', async () => {
+    const { service } = harness({ sourceSystem: 'demo' });
+
+    await expect(
+      service.setGeofence(USER, 'b-1', { ...DISTANCES, latitude: 14.5995, longitude: 120.9842 }),
+    ).resolves.toMatchObject({ geofenceMoved: true });
+  });
+
+  /**
+   * The trap this replaced: the distances were saved without the centre, and
+   * what was not sent was written as null. One change of an arrival distance
+   * would have taken the property off the map again, with nothing said.
+   */
+  it('leaves it alone when only the distances are saved', async () => {
+    const { service, upsert, audit } = harness({ geofence: BY_OFFICE });
+
+    const result = await service.setGeofence(USER, 'b-1', { enterRadiusMeters: 90, exitRadiusMeters: 120 });
+
+    for (const side of ['create', 'update'])
+      for (const coordinate of ['latitude', 'longitude'])
+        expect(upsert.mock.calls[0]![0][side]).not.toHaveProperty(coordinate);
+    expect(result).toMatchObject({ enterRadiusMeters: 90, geofenceMoved: true });
+    // And claims no change of position it did not make.
+    expect(audit.mock.calls[0]![0].data.metadata).not.toHaveProperty('positionTo');
+  });
+
+  it('goes back to where its address was found when it is taken away', async () => {
+    const { service, upsert, audit } = harness({ ...FROM_ADDRESS, geofence: BY_OFFICE });
+
+    const result = await service.setGeofence(USER, 'b-1', { ...DISTANCES, latitude: null, longitude: null });
+
+    expect(upsert.mock.calls[0]![0].update).toMatchObject({ latitude: null, longitude: null });
+    expect(result.geofenceMoved).toBe(false);
+    expect(audit.mock.calls[0]![0].data.metadata).toMatchObject({
+      positionFrom: { latitude: 29.875, longitude: -95.183 },
+      positionTo: { latitude: 29.8, longitude: -95.2 },
+    });
+  });
+
+  it('stays when the distances go back to the standard ones', async () => {
+    const { service, updateMany, deleteMany } = harness({ geofence: BY_OFFICE });
+
+    const result = await service.clearGeofence(USER, 'b-1');
+
+    const { where, data } = updateMany.mock.calls[0]![0];
+    expect(where).toMatchObject({ buildingId: 'b-1', organizationId: 'org-1' });
+    expect(data).not.toHaveProperty('latitude');
+    expect(data).toMatchObject({
+      enterRadiusMeters: SEGMENT_DEFAULTS.enterRadiusMeters,
+      exitRadiusMeters: SEGMENT_DEFAULTS.exitRadiusMeters,
+    });
+    expect(deleteMany).not.toHaveBeenCalled();
+    expect(result.geofenceMoved).toBe(true);
+  });
+
+  /** The pipe `main.ts` builds: it refuses the whole request over one field the DTO does not take. */
+  it('is accepted by the route with a position, with none, and with one taken away', async () => {
+    const pipe = new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true });
+    const read = (body: unknown) => pipe.transform(body, { type: 'body', metatype: SetPropertyGeofenceDto });
+
+    await expect(read({ ...DISTANCES, latitude: 29.76, longitude: -95.37 })).resolves.toMatchObject({ latitude: 29.76 });
+    // Left out and null are different answers, so both have to arrive as they were sent.
+    expect((await read(DISTANCES)).latitude).toBeUndefined();
+    await expect(read({ ...DISTANCES, latitude: null, longitude: null })).resolves.toMatchObject({ latitude: null, longitude: null });
+    await expect(read({ ...DISTANCES, latitude: '29.76', longitude: -95.37 })).rejects.toThrow();
+    await expect(read({ ...DISTANCES, latitude: 129.76, longitude: -95.37 })).rejects.toThrow();
   });
 });

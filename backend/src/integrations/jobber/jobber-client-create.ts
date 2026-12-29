@@ -297,7 +297,7 @@ const ADDRESS_FIELDS = 'address { street1 street2 city province postalCode }';
  * schema says `clients` takes and how a client holds its properties. Asked
  * rather than guessed, as the mutations are. Introspection only.
  */
-export async function clientSearchQuery(ask: Ask): Promise<{ query: string; propertiesField: string }> {
+export async function clientSearchQuery(ask: Ask, page = SEARCH_PAGE): Promise<{ query: string; propertiesField: string }> {
   const cannot = (why: string) =>
     new JobberError(
       `This property is not linked to a property in Jobber yet, and Jobber could not be asked whether it has it: ${why} Make the job in Jobber.`,
@@ -327,7 +327,7 @@ export async function clientSearchQuery(ask: Ask): Promise<{ query: string; prop
     propertiesField: properties.name,
     query: `
   query FindClients($term: String!) {
-    clients(first: ${SEARCH_PAGE}, searchTerm: $term) {
+    clients(first: ${page}, searchTerm: $term) {
       nodes {
         id
         name
